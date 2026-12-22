@@ -161,6 +161,7 @@ struct PageStatusLine<Trailing: View>: View {
     let kind: HomeTag
     let value: String
     var sub = ""
+    var subLines = 1      // PB-308: the Organization line of a server project is longer than one line
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.pnTheme) private var t
 
@@ -178,7 +179,8 @@ struct PageStatusLine<Trailing: View>: View {
                     .padding(.horizontal, plate == nil ? 0 : 5).background(plate ?? .clear)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 if !sub.isEmpty {
-                    Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text3).lineLimit(1).truncationMode(.tail)
+                    Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text3).lineLimit(subLines).truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: subLines > 1).help(sub)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

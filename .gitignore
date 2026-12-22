@@ -68,3 +68,6 @@ spikes/m0/tests/test_zz_review_scratch.py
 
 # W4: the W2 spike lives in the branches win/w2-spike and win/w3 only; a local copy (its .venv, models) stays untracked
 win/spike/
+
+# PB-294: agent-team NEEDS notes belong in the step reply, never in the repo
+/NEEDS-*.md

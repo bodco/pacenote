@@ -4291,9 +4291,13 @@ account, and you see it in Who viewed my calls). The organization is responsible
   in, with your role and plan, and **New calls go to** (shown with more than one). A call keeps its organization once
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.
 - **Who sees a call.** Next to a call (the call page) and its Meeting Sheet a small line says who else sees it:
-  "Visible to your team lead", "Visible to leadership" or both. They see the notes, decisions, tasks and the Meeting
-  Sheet, never the transcript, audio or tips. The call's analysis (PB-15) they see only while the organization's lead
-  view of call analysis is on, and its own line under the Analysis tab says how much (section 14.1z17).
+  "Visible to your team lead", "Visible to leadership" or both. For a project kept on this Mac only they see the
+  notes, decisions, tasks and the Meeting Sheet, never the transcript, audio or tips. For a project on the Pacenote
+  server (or the server with a copy on this Mac), the call page line follows the organization's policies: whether
+  leads can open the transcript (`share_transcripts`) and the recording (`share_recordings`), that every opening shows
+  in Who viewed my calls, and the Meeting Sheet only when the organization's policy **Share Meeting Sheets with
+  managers** is on. They never see the tips (PB-308). The call's analysis (PB-15) they see only while the
+  organization's lead view of call analysis is on, and its own line under the Analysis tab says how much (section 14.1z17).
 - **Team tab (0.20.0, server 0.12.0).** A team lead, and C-level on Enterprise, get a **Team** tab in the Home
   header next to Console (plans with the team view). It lists the calls of the people you see: the members of the
   teams you lead, or everyone in the organization for C-level. Filters: the period (7, 30 or 90 days, this quarter or

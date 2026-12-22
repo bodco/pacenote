@@ -392,6 +392,19 @@ public enum PacenoteServer {
         return lead && top ? "org.visible.both" : lead ? "org.visible.lead" : top ? "org.visible.leadership" : nil
     }
 
+    /// PB-308: the call page's line under "Organization" for a call that is not private, as L10n keys to join with a
+    /// space. M1 keeps the old text. M2 and M3 follow the organization's policies the app already holds: what a lead
+    /// may open (`share_transcripts`, `share_recordings`) and the Meeting Sheet (`share_meeting_sheets`). Tips never.
+    public static func callLineSubKeys(_ org: Org, mode: StorageMode) -> [String] {
+        guard mode.onServer else { return ["org.line.visibleSub"] }
+        let t = org.storagePolicy.shareTranscripts, r = org.storagePolicy.shareRecordings
+        var keys = [org.shareMeetingSheets ? "org.line.srv.notesSheet" : "org.line.srv.notes"]
+        keys.append(t && r ? "org.line.srv.openBoth" : t ? "org.line.srv.openTranscript" : r ? "org.line.srv.openRecording" : "org.line.srv.openNone")
+        if t || r { keys.append("org.line.srv.logged") }
+        keys.append("org.line.srv.tips")
+        return keys
+    }
+
     /// May this call be (made) private here? A call already private on the server stays private (D36).
     public static func privateAllowed(_ org: Org?, alreadyPrivate: Bool) -> Bool { alreadyPrivate || (org?.allowPrivateCalls ?? true) }
 

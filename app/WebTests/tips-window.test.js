@@ -488,6 +488,65 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`LiveTips.setLang('en'); true`);
       assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
     });
+    // PB-294: LT_PREFS.unsupported (the Windows shell) hides what has nothing behind it; without it the page is as before.
+    await test('no unsupported prefs (the Mac): nothing is hidden and no style is added', async () => {
+      await open(b, 1100);
+      assert.strictEqual(await b.evaluate(`!document.getElementById('platformLimits')`), true);
+      assert.notStrictEqual(await b.evaluate(`getComputedStyle(document.getElementById('homeBtn')).display`), 'none');
+    });
+    const WIN_PREFS = { platform: 'windows', unsupported: { acts: ['home', 'liveprep', 'rec-menu'], menu: ['open-sheet', 'settings'], hide: ['#recCtl', '#projBar'] } };
+    const { identifier } = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.LT_PREFS = ${JSON.stringify(WIN_PREFS)};` }).then((r) => r.result);
+    await open(b, 1100);
+    await test('windows prefs: the listed controls, menu items and boxes are hidden, the rest stays', async () => {
+      assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('homeBtn')).display`), 'none');
+      assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('recCtl')).display`), 'none');
+      assert.strictEqual(await b.evaluate(`document.documentElement.dataset.platform`), 'windows');
+      assert.notStrictEqual(await b.evaluate(`getComputedStyle(document.getElementById('micBtn')).display`), 'none');
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`); await sleep(120);
+      const items = await b.evaluate(`[...document.querySelectorAll('#menu [data-act="menu"]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.dataset.item)`);
+      assert.ok(items.length > 0 && !items.includes('open-sheet') && !items.includes('settings'), 'menu: ' + items);
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`);
+    });
+    await test('windows prefs: a click on a hidden control sends nothing to the shell', async () => {
+      await b.evaluate(`window.__posts = []; document.getElementById('homeBtn').click(); true`); await sleep(80);
+      assert.deepStrictEqual(await b.evaluate(`window.__posts.filter((m) => m.action === 'menu')`), []);
+    });
+    await test('windows prefs: a shown control still works (End call)', async () => {
+      await b.evaluate(`window.__posts = []; document.querySelector('[data-act="end-call"]').click(); true`); await sleep(80);
+      const p = await b.evaluate(`window.__posts.filter((m) => m.action === 'menu').map((m) => m.item)`);
+      assert.deepStrictEqual(p, ['end-call']);
+    });
+    // the Windows shell calls these guarded (`window.toastMsg && ...`): a renamed hook would fail silently there
+    await test('windows prefs: ask threads and tips reach the page through the hooks the shell calls', async () => {
+      assert.strictEqual(await b.evaluate(`typeof window.toastMsg === 'function' && typeof window.addThreadEvents === 'function' && typeof window.addItems === 'function'`), true);
+    });
+    // Exactly the JS the shell sends for HELP NOW or a question without a Claude key (tips::no_engine_reply). The Rust
+    // test help_and_questions_without_a_key_show_the_key_line_in_the_window checks these strings are its own output.
+    const SHELL_NO_KEY = {
+      en: ['window.toastMsg && window.toastMsg("Tips need a Claude API key. Add it in the main Pacenote window.")', /Claude API key/],
+      uk: ['window.toastMsg && window.toastMsg("Для підказок потрібен ключ Claude API. Додайте його в головному вікні Pacenote.")', /ключ Claude API/],
+    };
+    for (const [lang, [js, want]] of Object.entries(SHELL_NO_KEY)) {
+      await test(`windows prefs: the shell's no-key line (${lang}) shows in the window`, async () => {
+        await b.evaluate(`LiveTips.setLang('${lang}'); ${js}; true`); await sleep(80);
+        assert.ok(want.test(await b.evaluate(`document.getElementById('toast').textContent`)));
+        assert.ok(/show/.test(await b.evaluate(`document.getElementById('toast').className`)));
+      });
+    }
+    // The line when the engine did not start or stopped (tips::engine_failed_line); String.raw keeps its backslashes.
+    const SHELL_ENGINE_FAILED = {
+      en: [String.raw`window.toastMsg && window.toastMsg("Tips are not running for this call. The reason is in logs\\window.log and logs\\tips-engine.log.")`, /Tips are not running for this call/],
+      uk: [String.raw`window.toastMsg && window.toastMsg("Підказки для цього дзвінка не працюють. Причина в logs\\window.log і logs\\tips-engine.log.")`, /не працюють/],
+    };
+    for (const [lang, [js, want]] of Object.entries(SHELL_ENGINE_FAILED)) {
+      await test(`windows prefs: the shell's failed-engine line (${lang}) shows in the window`, async () => {
+        await b.evaluate(`LiveTips.setLang('${lang}'); ${js}; true`); await sleep(80);
+        const text = await b.evaluate(`document.getElementById('toast').textContent`);
+        assert.ok(want.test(text) && /logs\\window\.log/.test(text), text);
+      });
+    }
+    await b.evaluate(`LiveTips.setLang('en'); true`);
+    await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   } finally {
     try { b.ws.close(); } catch (e) {}
     br.proc.kill('SIGKILL');

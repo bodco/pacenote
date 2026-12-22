@@ -73,6 +73,8 @@ struct Call(Arc<Mutex<Option<Child>>>);
 struct TipsPage {
     ready: AtomicBool,
     pending: Mutex<Vec<String>>,
+    /// The call's tips engine (`tips::Engine` as u8): without a running one HELP NOW and questions answer with a line.
+    engine: std::sync::atomic::AtomicU8,
 }
 
 impl TipsPage {
@@ -857,7 +859,9 @@ struct Live {
 }
 
 impl Live {
-    fn new(_app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
+    fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
+        // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
+        app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
         Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None, meeting_lock: None, event_end_ms: None }
     }
 
@@ -886,8 +890,23 @@ impl Live {
             self.adopt_prep(python, core, file);
             self.speakers = Some(speakers::Watch::new(file));
             self.threads = winact::threads_file(tips_file).map(tips::Tail::new);
-            self.engine = self.start_engine(app, python, core, file, tips_file, s, &ui);
+            let state = match self.start_engine(app, python, core, file, tips_file, s, &ui) {
+                Ok(c) => {
+                    self.engine = Some(c);
+                    tips::Engine::Running
+                }
+                Err(e) => e,
+            };
+            page.engine.store(state as u8, Ordering::SeqCst);
             slice7::call_started(app, &self.data, &self.req, s, python, core); // W14: talk, recording, consent, PowerPoint
+        }
+        // an engine that stopped during the call: questions get a line instead of going to an inbox nobody reads
+        let ending = matches!(s.get("state").and_then(|v| v.as_str()), Some("stopping" | "stopped"));
+        if let Some(c) = self.engine.as_mut().filter(|_| !ending) {
+            if page.engine.load(Ordering::SeqCst) == tips::Engine::Running as u8 && matches!(c.try_wait(), Ok(Some(_))) {
+                page.engine.store(tips::Engine::Failed as u8, Ordering::SeqCst);
+                tips::log_window(&self.data, "tips engine stopped during the call (logs/tips-engine.log)");
+            }
         }
         let raw = with_minutes_left(s, self.event_end_ms, now_ms()).to_string();
         if raw != self.last_status {
@@ -931,7 +950,8 @@ impl Live {
         }
     }
 
-    fn start_engine(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Option<Child> {
+    /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
+    fn start_engine(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Result<Child, tips::Engine> {
         // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
         let key = match secret::get(&secret::target(&self.identifier)) {
             Ok(Some(k)) => Some(k),
@@ -940,11 +960,11 @@ impl Live {
                 tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
                 let t = notices::texts(&ui_lang());
                 notices::post(app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
-                return None;
+                return Err(tips::Engine::NoKey);
             }
             Err(e) => {
                 tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                return None;
+                return Err(tips::Engine::Failed);
             }
         };
         let state = self.data.join("state");
@@ -965,7 +985,10 @@ impl Live {
             ai::merge_sidecar(&mut cfg, &p);
         }
         let cfg_path = state.join("sidecar-config.json");
-        std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()).ok()?;
+        if let Err(e) = std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()) {
+            tips::log_window(&self.data, &format!("tips engine not started: sidecar-config.json: {e}"));
+            return Err(tips::Engine::Failed);
+        }
         let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let md = PathBuf::from(file);
         let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
@@ -977,12 +1000,12 @@ impl Live {
             Ok(child) => {
                 let _ = job::adopt(&child);
                 tips::log_window(&self.data, &format!("tips engine started (AI: {})", tips::ai_route(key.as_deref())));
-                Some(child)
+                Ok(child)
             }
             Err(e) => {
                 tips::log_window(&self.data, &format!("tips engine not started: {e}"));
                 notices::post(app, notices::texts(&ui_lang()).engine_failed, notices::Level::Error, None);
-                None
+                Err(tips::Engine::Failed)
             }
         }
     }
@@ -1458,7 +1481,8 @@ fn open_tips(app: &AppHandle) {
         show_quietly(&w);
         return;
     }
-    let st = settings::read(&line::data_dir(&line::current(), line::appdata()).unwrap_or_default());
+    let data = line::data_dir(&line::current(), line::appdata()).ok();
+    let st = settings::read(&data.clone().unwrap_or_default());
     let card = tips::card_mode(&st); // W15 (B11): the compact card under the camera, Expand opens the window
     CARD.store(card, std::sync::atomic::Ordering::Relaxed);
     let mon = app.primary_monitor().ok().flatten();
@@ -1467,22 +1491,59 @@ fn open_tips(app: &AppHandle) {
         .map(|m| if card { tips::card_spot(m.work_area(), m.scale_factor()) } else { tips::panel_spot(m.work_area(), m.scale_factor(), 440.0 + 16.0) })
         .unwrap_or((40.0, 40.0));
     let (w, h, min_h) = if card { (tips::CARD_WIDTH, 160.0, 96.0) } else { (440.0, 680.0, 360.0) };
+    // PB-294: the full window comes back where it was left on this line, if that is still on a monitor (logical
+    // pixels); the card always opens under the camera
+    let fallback = tips::Geometry { x, y, w, h };
+    let geo = if card {
+        fallback
+    } else {
+        let areas: Vec<(f64, f64, f64, f64)> = app
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| {
+                let (a, sc) = (m.work_area(), if m.scale_factor() > 0.0 { m.scale_factor() } else { 1.0 });
+                (a.position.x as f64 / sc, a.position.y as f64 / sc, a.size.width as f64 / sc, a.size.height as f64 / sc)
+            })
+            .collect();
+        data.as_deref().and_then(tips::load_geometry).map(|g| tips::visible_geometry(g, &areas, fallback)).unwrap_or(fallback)
+    };
     let r = WebviewWindowBuilder::new(app, "tips", WebviewUrl::App("tips/index.html".into()))
         .title("Pacenote tips")
-        .inner_size(w, h)
-        .position(x, y)
+        .inner_size(geo.w, geo.h)
+        .position(geo.x, geo.y)
         .min_inner_size(320.0, min_h)
         .decorations(!card)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .content_protected(settings::flag(&st, "stealthDefault", true))
-        .focused(false)
+        .always_on_top(tips::SPEC.always_on_top)
+        .skip_taskbar(tips::SPEC.skip_taskbar)
+        .content_protected(settings::flag(&st, "stealthDefault", tips::SPEC.content_protected))
+        .focused(tips::SPEC.focused)
         .initialization_script(tips::BRIDGE)
         .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now(), card, &tips::look_of(&st)))
         .build();
-    if let Err(e) = r {
-        eprintln!("tips window: {e}");
+    match r {
+        Ok(w) => {
+            let w2 = w.clone();
+            w.on_window_event(move |ev| {
+                if matches!(ev, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                    save_tips_geometry(&w2);
+                }
+            });
+        }
+        Err(e) => eprintln!("tips window: {e}"),
     }
+}
+
+/// Remembers where the panel is (logical pixels) in the line's data folder, for the next call.
+fn save_tips_geometry(w: &tauri::WebviewWindow) {
+    if CARD.load(std::sync::atomic::Ordering::Relaxed) {
+        return; // the compact card's place under the camera is not the window's place
+    }
+    let (Ok(p), Ok(sz), Ok(sc), Ok(data)) = (w.outer_position(), w.inner_size(), w.scale_factor(), line::data_dir(&line::current(), line::appdata())) else { return };
+    if sz.width == 0 || sz.height == 0 || p.x <= -30000 {
+        return; // minimized or not yet laid out
+    }
+    tips::save_geometry(&data, tips::Geometry { x: p.x as f64 / sc, y: p.y as f64 / sc, w: sz.width as f64 / sc, h: sz.height as f64 / sc });
 }
 
 /// W15 (B11): the tips window shows as the compact card (Settings > Calls); Expand or the end of the call turns it
@@ -1646,7 +1707,13 @@ fn pn_strip(app: AppHandle, window: tauri::WebviewWindow, act: String, call: Sta
 #[tauri::command]
 fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>, page: State<'_, TipsPage>) -> Result<(), String> {
     let data = line::data_dir(&line::current(), line::appdata())?;
-    match tips::action(&msg) {
+    let act = tips::action(&msg);
+    // PB-294: no engine to answer (no key, or it failed): a line in the window instead of an inbox nobody reads
+    if let Some(js) = tips::no_engine_reply(&act, tips::Engine::from_u8(page.engine.load(Ordering::SeqCst)), &ui_lang()) {
+        page.push(&app, js);
+        return Ok(());
+    }
+    match act {
         // W15 (D16): End the call? in the tips window first, as AskCenter does on the Mac
         tips::Action::EndCall => {
             let _ = &call;
