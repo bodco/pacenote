@@ -586,7 +586,15 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await test(`windows prefs: Correct context contrast is at least 4.5:1 (${style}, ${theme})`, async () => {
         await b.evaluate(`LiveTips.setStyle('${style}'); LiveTips.setTheme('${theme}'); true`); await sleep(150);
         const ratio = await b.evaluate(`(() => {
-          const rgb = (c) => (c.match(/[\\d.]+/g) || []).map(Number);
+          // computed colors come as rgb(0..255) or, for color-mix and srgb tokens, color(srgb 0..1 / alpha); any other
+          // format (display-p3, oklch, lab) fails the test instead of being misread (PB-312 round 1)
+          const rgb = (c) => {
+            let m = c.match(/^rgba?\\(([^)]*)\\)$/);
+            if (m) return m[1].split(/[\\s,\\/]+/).filter(Boolean).map(Number);
+            m = c.match(/^color\\(srgb ([^)]*)\\)$/);
+            if (m) return m[1].split(/[\\s\\/]+/).filter(Boolean).map((x, i) => (i < 3 ? Number(x) * 255 : Number(x)));
+            throw new Error('unknown color format: ' + c);
+          };
           const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
           const el = ${CC};
           const fg = rgb(getComputedStyle(el).color);
@@ -594,9 +602,9 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
           for (let n = el; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.length >= 3 && (c.length === 3 || c[3] === 1)) { bg = c; break; } }
           bg = bg || [255, 255, 255];
           const [a, b2] = [lum(fg), lum(bg)].sort((x, y) => y - x);
-          return (a + 0.05) / (b2 + 0.05);
+          return { r: (a + 0.05) / (b2 + 0.05), fg: fg.join(','), bg: bg.join(',') };
         })()`);
-        assert.ok(ratio >= 4.5, `contrast ${ratio.toFixed(2)}`);
+        assert.ok(ratio.r >= 4.5, `contrast ${ratio.r.toFixed(2)} (text ${ratio.fg}, background ${ratio.bg})`);
       });
     }
     await b.evaluate(`LiveTips.setStyle('modern'); LiveTips.setTheme('auto'); true`);
