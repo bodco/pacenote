@@ -118,6 +118,14 @@ public enum CallLanguage {
             ?? normalize(settings) ?? defaultCode
     }
 
+    /// PB-315: the call languages a preparation is made for, the same ones the call starts with
+    /// (`CallLanguageDefaults.newer`, as the start request does): a pick in the tips window made after the form's
+    /// languages were set (a saved Up Next call, a series' last call, an open form) wins. Before, Prepare sent the form's
+    /// older languages, so the brief was Ukrainian while the call started English.
+    public static func prepLanguages(_ formLanguage: String, setAt: Date, remembered: String?, rememberedAt: Date?) -> [String] {
+        CallLanguageDefaults.codes(CallLanguageDefaults.newer(formLanguage, setAt: setAt, remembered: remembered, rememberedAt: rememberedAt))
+    }
+
     /// The languages the Output language control lists: after the call those spoken from 10% of it, before the call
     /// the ones chosen in Start call (up to 3). The control is shown only for two or more.
     public static func toggleLanguages(_ sp: Spoken?, startLangs: [String] = [], afterCall: Bool = true) -> [String] {
