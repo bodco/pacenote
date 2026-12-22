@@ -6,4 +6,5 @@ pyyaml>=6,<=6.0.3
 jsonschema>=4.20,<=4.26.0
 onnxruntime>=1.17,<=1.31.0
 tokenizers>=0.15,<=0.23.3
+cryptography>=47,<=51.0.1
 sherpa-onnx>=1.10,<=1.13.8

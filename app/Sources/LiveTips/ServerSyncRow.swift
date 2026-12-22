@@ -8,6 +8,7 @@ struct ServerSyncRow: View {
     let file: String
     @ObservedObject private var sync = CallSyncService.shared
     @ObservedObject private var pending = WorkspacePending.shared
+    @ObservedObject private var uploads = SX3Service.shared
 
     /// PB-122-int-C: the files of this call (M2, M3, in the workspace) that wait for the server; 0 for any other call.
     private var waitingHere: Int {
@@ -21,6 +22,10 @@ struct ServerSyncRow: View {
             PageStatusLine(key: L("sync.line.key"), kind: .neutral, value: L(key)) { EmptyView() }
             if waitingHere > 0 {
                 PageStatusLine(key: L("sync.line.key"), kind: .neutral, value: L("storage.pending.now", ["n": "\(waitingHere)"])) { EmptyView() }
+                // 0.34.2: the upload worker did not start: said here, not only in the log
+                if let why = uploads.startError {
+                    PageStatusLine(key: L("sync.line.key"), kind: .notReady, value: L("storage.worker.failed", ["err": why])) { EmptyView() }
+                }
             }
         }
         if let s = sync.status(file) {
@@ -29,7 +34,7 @@ struct ServerSyncRow: View {
                 switch s {
                 case .failed, .waiting:
                     // PB-6 T4b: a call deleted from the server asks "Send it again?" first; only Yes lifts it
-                    Button(L("sync.page.retry")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.sync(file) } }.buttonStyle(.pnRow)
+                    Button(L("sync.page.retry")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.syncNow(file) } }.buttonStyle(.pnRow)
                 case .skipped:
                     PageLineLink(L("sync.call.allow")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.setSkip(false, transcript: file) } }
                 case .synced:

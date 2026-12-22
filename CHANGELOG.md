@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A call stays with the account that made it.** On a computer where more than one Pacenote account signs in, a call is synced only by the account that was signed in when it ended; before, a change of account sent the last 30 days of calls again as the new account's own. A call from before is checked with the server, and one whose owner cannot be told waits for Sync now on its page. Home on the Mac lists the signed-in account's calls; the files stay where they are.
+- **Call files upload again for projects kept on the server.** The upload program missed a library (cryptography) and ended at start; it is installed with the next component update, Settings > Components checks for it, and the call page says when uploads cannot start.
 - **Windows: the Pacenote browser.** Prepare opens a page in Pacenote's own private window and Add this page to sources reads it (a LinkedIn profile with the detail pages you tick), contacts removed, as on the Mac.
 - **Windows: What's new.** After an update, Home shows what the new version brought to Windows, once, and Settings > Help lists every version, as on the Mac.
 - **Windows: Delete call takes the call out of HubSpot too.** A call logged to HubSpot can lose its call activity there and, if you tick it, the notes and tasks Pacenote made for it; anything changed in HubSpot since stays, as on the Mac.

@@ -294,6 +294,7 @@ final class CallSyncService: ObservableObject {
     private func remember(meta: [String: String], transcript t: String) {
         let p = CallSync.statePath(transcript: t)
         let me = PacenoteAccount.shared.me
+        let owner = Self.myID            // 0.34.2: who is signed in when the call ends owns it
         let proj = PyTool.project(of: t).project
         // PB-164 (fix round 3): read, changed and written on the state queue, in order with the toggles and the syncs
         Self.stateQueue.async {
@@ -304,13 +305,14 @@ final class CallSyncService: ObservableObject {
             case .state(let s): st = s
             }
             st.meta.merge(meta) { _, new in new }
+            if st.ownerID.isEmpty, st.callID.isEmpty { st.ownerID = owner }
             // 0.17.0 (B6b, D36): the call's organization is where new calls go when it ends (or where its project is
             // linked), and stays so; a project's "private by default" marks it private when the organization allows that
             if let me, st.orgID.isEmpty, st.callID.isEmpty {
                 st.orgID = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: proj?.homeOrg ?? "", me: me)
                 if proj?.privateByDefault == true, PacenoteServer.privateAllowed(me.org(st.orgID), alreadyPrivate: false) { st.isPrivate = true }
             }
-            guard !meta.isEmpty || !st.orgID.isEmpty else { return }
+            guard !meta.isEmpty || !st.orgID.isEmpty || !st.ownerID.isEmpty else { return }
             let saved = st.save(p) ? st : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -457,6 +459,68 @@ final class CallSyncService: ObservableObject {
         updateState(t, { $0.skip = skip }) { if !skip { self.sync(t) } }
     }
 
+    // MARK: 0.34.2: a call is synced only by the account it belongs to (CallOwner)
+
+    /// Calls the server did not show to this account and no owner is kept for: held until "Sync now". Per account.
+    private var unclaimed = Set<String>()
+    private var claims = Set<String>()
+
+    /// The signed-in account's id, lowercase; "" while it is not known.
+    static var myID: String { (PacenoteAccount.shared.session?.userID ?? PacenoteAccount.shared.me?.userID ?? "").lowercased() }
+
+    private var soleAccount: Bool {
+        CallOwner.sole(me: Self.myID, email: PacenoteAccount.shared.session?.email ?? "",
+                       accounts: KeyScope.candidates(SecretStore.scopeState), projectKeys: Array(projectIDs.keys))
+    }
+
+    /// "Sync now" on the call's page: the person's own word that a call with no known owner is theirs. A call known to
+    /// be another account's stays that account's.
+    func syncNow(_ t: String) { claims.insert(t); sync(t) }
+
+    /// Why the call is held for its owner; nil when it is this account's (or that is not known yet).
+    private func ownerHold(_ t: String, _ st: CallSync.State?) -> String? {
+        guard let st, CallSync.sends(st), !running.contains(t) else { return nil }
+        switch CallOwner.verdict(ownerID: st.ownerID, callID: st.callID, me: Self.myID, soleAccount: soleAccount) {
+        case .other: return L("sync.owner.other")
+        case .unknown: return L("sync.owner.unknown")
+        case .ask: return unclaimed.contains(Self.myID + "|" + t) ? L("sync.owner.unknown") : nil
+        case .mine, .signedOut: return nil
+        }
+    }
+
+    /// True when this account may sync the call; then the state says so. Writes a learned owner to the state file.
+    private func settleOwner(_ t: String, path: String, state st: inout CallSync.State) async -> Bool {
+        let me = Self.myID, claimed = claims.remove(t) != nil, holdKey = me + "|" + t
+        var owner = ""
+        switch CallOwner.verdict(ownerID: st.ownerID, callID: st.callID, me: me, soleAccount: soleAccount) {
+        case .signedOut: return false
+        case .other: owner = st.ownerID
+        case .mine: owner = me
+        case .unknown: if claimed { owner = me }
+        case .ask:
+            guard let r = try? await PacenoteAccount.shared.api("GET", "/v1/calls/" + st.callID + CallSync.orgQuery(st.orgID)) else { return false }
+            switch CallOwner.answer(status: r.1, body: r.0) {
+            case .owner(let id): owner = id
+            case .notVisible: if claimed { owner = me }
+            case .tryLater: return false
+            }
+        }
+        guard Self.myID == me else { return false }          // the account changed while the server answered
+        guard !owner.isEmpty else { unclaimed.insert(holdKey); stateVersion += 1; return false }
+        unclaimed.remove(holdKey)
+        CallHistory.shared.setOwner(file: t, owner)
+        if st.ownerID.isEmpty {
+            st.ownerID = owner
+            // a new call has no state file yet: the end of this sync writes it
+            if !st.callID.isEmpty || !CallOwner.same(owner, me) {
+                let r = await onStateQueue { CallSync.update(path) { if $0.ownerID.isEmpty { $0.ownerID = owner } } }
+                guard let saved = r.saved else { AppLog.app("sync: call owner not saved"); return false }
+                cacheState(saved, for: t)
+            }
+        }
+        return CallOwner.same(st.ownerID, me)
+    }
+
     func sync(_ t: String) {
         if running.contains(t) { syncAgain.insert(t); return }     // PB-164 (fix round 3): runs once this one ends
         guard let p = project(for: t) else { return }
@@ -492,6 +556,7 @@ final class CallSyncService: ObservableObject {
     func status(_ t: String) -> CallSync.Status? {
         let st = cachedState(for: t).map { CallSync.effective($0, mode: mode(for: t)) }     // PB-122 app-T6: no "not synced" in M2, M3
         guard project(for: t) != nil || (PacenoteAccount.shared.signedIn && st?.removed == true) else { return nil }
+        if let why = ownerHold(t, st) { return .failed(why) }          // 0.34.2
         let base = CallSync.status(st, syncing: running.contains(t))
         // PB-122-int-G (BUG E): no sync record because the files were wiped: the call is on the server, never "not synced"
         if base == .waiting, filesWiped(t) { return .synced(ServerCallFacts.shared.syncedAt(t) ?? .distantPast) }
@@ -518,7 +583,8 @@ final class CallSyncService: ObservableObject {
         case .state(let s): st = s
         }
         guard CallSync.canDelete(st) else { return nil }     // already removed: nothing on the server to delete
-        let out = await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path, userID: nil, transcript: t)
+        let out = await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path,
+                                         userID: st.ownerID.isEmpty ? nil : st.ownerID, transcript: t)
         switch out.result {
         case .busy: return L("call.delete.serverBusy")
         case .failed(let why):
@@ -588,6 +654,8 @@ final class CallSyncService: ObservableObject {
             if let saved = cleared.saved { cacheState(saved, for: t) }
         }
         guard CallSync.sends(st) else { return false }
+        // 0.34.2: another account's call is never sent as this one's (the server would make a second call of it)
+        guard await settleOwner(t, path: path, state: &st) else { return false }
         if st.clientCallID.isEmpty { st.clientCallID = CallSync.clientCallID(device: Self.deviceKey, transcript: t) }
         let started = st
         await push(t, project: p, state: &st)
@@ -599,10 +667,11 @@ final class CallSyncService: ObservableObject {
 
     private func push(_ t: String, project p: Project, state st: inout CallSync.State) async {
         // PB-164 (fix round 4): before every request, the PM's Private and Don't sync on disk still match this sync
-        let path = CallSync.statePath(transcript: t), sentPrivate = st.isPrivate
+        let path = CallSync.statePath(transcript: t), sentPrivate = st.isPrivate, owner = st.ownerID
         // a toggle made while this read waits (Drive) is written after it: its generation moved, so read again behind it
         let allowed: @MainActor () async -> Bool = {
             while true {
+                guard CallOwner.same(owner, Self.myID) else { return false }     // 0.34.2: the account changed during the sync
                 let gen = self.stateGen[t, default: 0]
                 let ok = await self.onStateQueue { CallSync.mayKeepSending(path, isPrivate: sentPrivate) }
                 if !ok { return false }
@@ -803,7 +872,8 @@ final class CallSyncService: ObservableObject {
             .map { CallSync.statePath(transcript: $0.file) }
         await onStateQueue {
             for path in paths {
-                guard var st = CallSync.State.load(path), !st.callID.isEmpty || !st.orgID.isEmpty else { continue }
+                guard var st = CallSync.State.load(path), !st.callID.isEmpty || !st.orgID.isEmpty,
+                      st.ownerID.isEmpty || CallOwner.same(st.ownerID, me.userID) else { continue }      // 0.34.2: my calls only
                 st.orgID = target; st.error = ""
                 st.save(path)
             }
