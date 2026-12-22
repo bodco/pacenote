@@ -109,8 +109,13 @@ fn tmp_dir(data: &Path) -> Result<PathBuf, String> {
     Ok(d)
 }
 
+/// The core's command for one render: `python -m livetips_m0.sheet_export <args>` (`core_cmd` adds the package).
+pub fn export_cmd(python: &Path, root: &Path, data: &Path, args: &[OsString]) -> std::process::Command {
+    crate::sheet::core_cmd(python, root, data, "sheet_export", args)
+}
+
 fn run(core: &crate::sidecar::Core, data: &Path, args: Vec<OsString>) -> Result<Value, String> {
-    let c = crate::sheet::core_cmd(&core.python, &core.root, data, "livetips_m0.sheet_export", &args);
+    let c = export_cmd(&core.python, &core.root, data, &args);
     let v = crate::one_shot(c)?;
     if v["ok"].as_bool() == Some(true) { Ok(v) } else { Err(format!("sheet_export_{}", v["error"].as_str().unwrap_or("failed"))) }
 }
@@ -215,5 +220,12 @@ mod tests {
         print_pdf(&e, &d.join("s.html"), &d.join("s.pdf"), &d.join("profile")).unwrap();
         assert!(std::fs::read(d.join("s.pdf")).unwrap().starts_with(b"%PDF"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn export_runs_the_core_module_once_prefixed() {
+        let c = export_cmd(Path::new("py"), Path::new("C:\\core"), Path::new("C:\\data"), &["render".into()]);
+        let a: Vec<String> = c.get_args().map(|x| x.to_string_lossy().into_owned()).collect();
+        assert_eq!(&a[..3], ["-m", "livetips_m0.sheet_export", "render"]);
     }
 }

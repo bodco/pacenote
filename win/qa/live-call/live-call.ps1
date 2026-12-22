@@ -106,6 +106,8 @@ function L([string]$key, [hashtable]$vars = @{}) {
     foreach ($s in @($out)) { $x = $s; foreach ($k in $vars.Keys) { $x = $x.Replace("{$k}", $vars[$k]) }; $x }
 }
 function Rx([string]$key, [hashtable]$vars = @{}) { '(' + ((L $key $vars | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')' }
+# a text with placeholders, in every language: each {x} stands for some text
+function Rx-Fill([string]$key) { '(' + ((L $key | ForEach-Object { [regex]::Replace([regex]::Escape($_), '\\\{\w+}', '.+?') }) -join '|') + ')' }
 function Rx-Lead([string]$key) { '(' + ((L $key | ForEach-Object { [regex]::Escape(($_ -split '\{')[0].TrimEnd()) }) -join '|') + ')' }
 $Audio = Join-Path $Here 'audio'
 $stamp = Get-Date -Format 'yyyy-MM-dd'
@@ -220,6 +222,18 @@ function Read-Shared([string]$p) {
 }
 function Status { try { Read-Shared (Join-Path $Data 'state\status.json') | ConvertFrom-Json } catch { $null } }
 function Read-Lines([string]$p) { if ($p -and (Test-Path $p)) { @(Get-Content -Encoding UTF8 $p) } else { @() } }
+# a Windows Save dialog of this app: type the full path into its focused name box and Enter, as a person does
+function Save-In-Dialog([string]$target, [scriptblock]$done) {
+    $dlg = Wait-Until { $w = Windows-Of $proc.Id | Where-Object { $_.Current.ClassName -eq '#32770' } | Select-Object -First 1; if (-not $w) { $m = Main-Window; if ($m) { $w = $m.FindFirst([System.Windows.Automation.TreeScope]::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770'))) } }; $w } 15
+    if (-not $dlg) { return $null }
+    Start-Sleep 2
+    Set-Clipboard -Value $target
+    [PnWin]::Ctrl(0x41); Start-Sleep -Milliseconds 200; [PnWin]::Ctrl(0x56); Start-Sleep -Milliseconds 400
+    [PnWin]::Key(0x0D)
+    $ok = Wait-Until $done 60
+    if (-not $ok) { Note "Save as: no file at $target (window in front was '$([PnWin]::Front())'): Esc"; [PnWin]::Key(0x1B); Start-Sleep 1 }
+    [bool]$ok
+}
 # app.log lines carry a date ("2026-12-21 16:32:42 +0200 stall: ..."): only this run's, by count
 function App-Lines { $p = Join-Path $Data 'logs\app.log'; if (-not (Test-Path $p)) { return @() }; $skip = if ($LogBase.ContainsKey('app.log')) { $LogBase['app.log'] } else { 0 }; @(Get-Content -Encoding UTF8 $p | Select-Object -Skip $skip) }
 function Log-Since([string]$file, [datetime]$since) {
@@ -368,6 +382,21 @@ try {
             $pr = Wait-Until { $x = Text-Of (Main-Window); if ($x -match (Rx-Lead 'prep.joins')) { 'joins' } elseif ($x -match (Rx-Lead 'prep.otherTitle')) { 'other title' } elseif ($x -match (Rx-Lead 'problem.prepare')) { 'problem' } } 240 1000
             Check 'Prepare: the brief is ready and joins this call' ($pr -eq 'joins') $(if ($pr) { "$pr after {0:N0} s" -f ((Get-Date) - $prepAt).TotalSeconds } else { 'no answer in 240 s' })
             Shot 'prepared'
+            # C12: the Meeting Sheet's Export, PDF (printed by Edge in the background) and Markdown, through the Save dialog
+            if ($pr -eq 'joins' -and (Click-Name (L 'sheet.tab.export') $null 10)) {
+                foreach ($fx in @(@{ f = 'pdf'; ext = 'pdf'; ok = { (Test-Path $tx) -and ((Get-Item $tx).Length -gt 1000) -and ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($tx), 0, 4) -eq '%PDF') } }, @{ f = 'md'; ext = 'md'; ok = { (Test-Path $tx) -and ((Get-Content -Raw -Encoding UTF8 $tx) -match 'Northwind|Emily') } })) {
+                    $tx = Join-Path $Shots "$runId-sheet.$($fx.ext)"
+                    $radio = Find (L "sheet.export.f.$($fx.f)") $null 10
+                    if ($radio) { [void](Press $radio) }
+                    if (Click-Name (L 'sheet.export.go') 'Button' 10) {
+                        $ok = Save-In-Dialog $tx $fx.ok
+                        $said = Wait-Until { (Text-Of (Main-Window)) -match (Rx-Lead 'sheet.export.saved') } 10
+                        Check "Meeting Sheet: Export $($fx.f) writes the file" ($ok -and [bool]$said) $(if ($ok) { "$tx, $((Get-Item $tx).Length) bytes" } else { ((Text-Of (Main-Window)) -split "`n" | Where-Object { $_ -match (Rx-Lead 'problem.sheet') + '|' + (Rx-Lead 'sheet.export.error.pdf_failed') + '|' + (Rx-Lead 'sheet.export.error.no_edge') } | Select-Object -First 1) })
+                    } else { Check "Meeting Sheet: Export $($fx.f) button" $false }
+                }
+                Shot 'sheet-export'
+                [void](Click-Name (L 'sheet.tab.sheet') $null 5)
+            } elseif ($pr -eq 'joins') { Check 'Meeting Sheet: the Export tab' $false }
         } else { Check 'Prepare button' $false }
     } elseif ($ctxBox) { Note 'Prepare skipped: it runs on the Claude API key only (-Ai code)' }
     $started = Click-Name (L 'home.call.start')
@@ -593,6 +622,20 @@ try {
         $st = Text-Of (Main-Window)
         Check 'Settings: call shortcuts (HELP NOW, pause, microphone) with Change' (($st -match (Rx 'settings.keys.title')) -and ($st -match (Rx 'settings.keys.mute')) -and [bool](Find-In (Main-Window) (L 'settings.keys.change') 'Button' -Prefix))
         Shot 'settings'
+        # W16: Settings > AI with the Claude key this run put in: every job has an AI, Check now gets an answer
+        $st = Text-Of (Main-Window)
+        Check 'Settings > AI: the card and its jobs' (($st -match (Rx 'winai.jobs')) -and [bool](Find-In (Main-Window) (L 'winai.check') 'Button'))
+        Check 'Settings > AI: no job without an AI' (-not ($st -match (Rx-Fill 'winai.item.no_ai'))) (($st -split "`n" | Where-Object { $_ -match (Rx-Fill 'winai.item.no_ai') } | Select-Object -First 2) -join ' | ')
+        if ($Ai -eq 'api' -and (Click-Name (L 'winai.check') 'Button' 5)) {
+            $ans = Wait-Until { $m = [regex]::Match((Text-Of (Main-Window)), '[^\n]*(' + (Rx-Fill 'winai.checked.ok') + '|' + (Rx-Fill 'winai.checked.down') + ')'); if ($m.Success) { $m.Value.Trim() } } 60
+            Check 'Settings > AI: Check now gets an answer from the AI' ($ans -and -not ($ans -match (Rx-Fill 'winai.checked.down'))) "$ans"
+        }
+        Check 'Settings > Spending: a monthly limit per AI key' ($st -match (Rx-Lead 'winai.spend.title'))
+        Check 'Settings > Call agent: off, its component not installed, Install offered' (($st -match (Rx-Lead 'winai.agent.missing')) -and [bool](Find-In (Main-Window) (L 'winai.agent.install') 'Button'))
+        # W11 slice 4 without real accounts: the cards are there and say what they need first
+        Check 'Settings > Google Drive: the card, Google account needed first' (($st -match (Rx 'drive.title')) -and (($st -match (Rx-Lead 'drive.noGoogle')) -or ($st -match (Rx-Lead 'drive.allowFirst')) -or ($st -match (Rx-Lead 'drive.account'))))
+        Check 'Settings > HubSpot: the card with Connect (no key kept)' (($st -match (Rx 'hubspot.title')) -and [bool](Find-In (Main-Window) (L 'hubspot.connect') 'Button'))
+        if ($st -match (Rx 'mirror.title')) { Check 'Settings > Notion local copy: the card' $true } else { Note 'Notion local copy: its card shows only with Notion connected (not on this Dev line)' }
     } else { Check 'Settings opens' $false }
 
     # ---------- Delete call (C11): this run's own call to the Recycle Bin; it has no Notion page, so no Notion step ----------
@@ -617,7 +660,7 @@ try {
             }
         } else { Check 'Delete call: the button on the call page' $false }
     } else { Check 'Delete call: the call on Home' $false }
-    Note 'not emulated: the D9 calendar offer (needs a signed-in Google Calendar; the shell has no fake event route) and the night quality pass (runs from 01:05 only)'
+    Note 'not emulated: the D9 calendar offer (needs a signed-in Google Calendar; the shell has no fake event route) and the night quality pass (runs from 01:05 only); real Google Drive, Google links, Google Doc export, HubSpot and Notion writes stay for the owner'
 } catch {
     Check 'run finished without an error' $false "$_"
 } finally {
