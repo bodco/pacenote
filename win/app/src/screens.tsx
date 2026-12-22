@@ -29,6 +29,8 @@ import { ProjectBar, ProjectsSettings } from "./projects";
 import { UpNext, eventOf } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { NotionAfterCall, NotionCard } from "./Notion";
+import { DriveCard } from "./Drive";
+import { HubSpotCard } from "./HubSpot";
 import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progressPercent, progressText, stateText, summaryText } from "./texts";
 import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
@@ -397,12 +399,14 @@ export function Settings({ c }: { c: Ctx }) {
       <ViewsCard t={t} lang={c.lang} />
       <GoogleCalendar c={c} />
       <NotionCard c={c} />
+      <HubSpotCard c={c} />
       <W15SettingsCards t={t} lang={c.lang} />
       <DictionaryCard t={t} />
       <EngineCard c={c} />
       <LocalAiCard t={t} />
       <MemoryCard t={t} lang={c.lang} />
       <RecordingSettings t={t} report={c.report} />
+      <DriveCard c={c} />
       <AnswerCards t={t} report={c.report} />
       <section className="card" aria-labelledby="h-model">
         <h2 id="h-model">{t("settings.model.title")}</h2>

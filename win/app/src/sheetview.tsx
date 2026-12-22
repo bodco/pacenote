@@ -7,12 +7,13 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { Markdown } from "./markdown";
+import { SheetExport } from "./sheetexport";
 import { setPrepared, type Prepared } from "./prep";
 import {
   ageText, checklist, dayOfBase, hiddenBlocks, readinessText, shownBlocks, type Fresh, type Gap, type Sheet,
 } from "./sheet";
 
-type Tab = "sheet" | "readiness" | "brief" | "versions";
+type Tab = "sheet" | "readiness" | "brief" | "versions" | "export";
 
 export function SheetView({ c, prepared, refresh, busy, joins = true }: { c: Ctx; prepared: Prepared; refresh: (o?: Record<string, unknown>) => void; busy: boolean; joins?: boolean }) {
   const { t } = c;
@@ -44,7 +45,7 @@ export function SheetView({ c, prepared, refresh, busy, joins = true }: { c: Ctx
     }, (e) => c.report("problem.sheet", e));
 
   const age = ageText(t, fresh);
-  const tabs: Tab[] = prepared.sheet ? ["sheet", "readiness", "brief", "versions"] : ["brief"];
+  const tabs: Tab[] = prepared.sheet ? ["sheet", "readiness", "brief", "versions", "export"] : ["brief"];
   return (
     <div className="sheet" data-testid="sheet-view">
       <p className={fresh?.stale || !joins ? "note" : "muted"} data-testid="prep-joins">
@@ -61,6 +62,7 @@ export function SheetView({ c, prepared, refresh, busy, joins = true }: { c: Ctx
       {tab === "sheet" && sheet && <Blocks c={c} sheet={sheet} edit={edit} />}
       {tab === "readiness" && sheet && <ReadinessTab c={c} sheet={sheet} edit={edit} findAgain={(g) => refresh({ options: { find_again: [g.id] } })} busy={busy} />}
       {tab === "brief" && <BriefTab c={c} prepared={prepared} />}
+      {tab === "export" && sheet && prepared.sheet && <SheetExport c={c} path={prepared.sheet} sheet={sheet} />}
       {tab === "versions" && (
         <ul className="plain" data-testid="versions">
           {versions.length === 0 && <li className="muted">{t("sheet.versions.none")}</li>}

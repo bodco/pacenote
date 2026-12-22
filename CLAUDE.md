@@ -74,7 +74,13 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `src/GoogleCalendar.tsx` (Settings). `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
     pasted key in `/notion_token`, choices in `<data>/state/notion.json`), runs the core's `livetips_m0.notion_link`
     (Connect with Notion through the server, token check and refresh) and after the notes `livetips_m0.wrapup_notion`
-    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. The Google Desktop OAuth client is baked in at build time from
+    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `notionmirror.rs` runs the Notion local copy (`livetips_m0.notion_mirror` over the staged
+    `notion-mirror/mirror.py`, config and state in `<data>\notion-mirror`, the copy in `<work>\_notion`); the page part is `src/NotionMirror.tsx`. `hubspot.rs` keeps the HubSpot Service key (`<credentialTarget>/hubspot`) and runs the core's `livetips_m0.hubspot` (test, search, link, view, plan, apply, undo; the snapshot in `sheetcall.prepare` with PN_HUBSPOT); the page parts are `src/HubSpot.tsx` (Settings card, the call page's Update HubSpot). `drive.rs` copies a call's recording to
+    Google Drive through the core's `livetips_m0.gdrive` (the D7 accounts with drive.file added by a second consent,
+    `gcal::signin` with `extra`; folder ids in `<data>/drive-folders.json`); the page part is `src/Drive.tsx`. `sheetexport.rs` exports a Meeting Sheet
+    (`livetips_m0.sheet_export`; the PDF is printed by the system's Edge headless; a Google Doc through `livetips_m0.gdocs`),
+    the page part is `src/sheetexport.tsx`. Google links of a preparation are read by `livetips_m0.gdocs` (`read_links`) from
+    `sheetcall.prepare`, with the accounts that allowed them in `PN_GOOGLE` (`gcal::links_env`); `src/GoogleLinks.tsx` allows it. The Google Desktop OAuth client is baked in at build time from
     `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
     them the build has no Google sign-in. Slice 7 (W14): `rec.rs` runs a
     recording (pnmedia, the consent, the `pnrec` player scheme), `modes.rs` the deck, talk, rehearsal, Sales and answer

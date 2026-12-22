@@ -1,6 +1,7 @@
 // Settings > Notion (parity F2) and the after-call line (C8): Connect with Notion through the Pacenote server (the
 // Mac's way; the consent happens in the default browser, the token pair stays in Credential Manager), or a pasted
 // integration key under Advanced; the Meetings database the call's page goes to; write after the call on or off.
+import { NotionMirrorRow } from "./NotionMirror";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
@@ -147,6 +148,7 @@ export function NotionCard({ c }: { c: Ctx }) {
       )}
       {busy && <p aria-live="polite">{t("notion.waiting")}</p>}
       {msg && <p aria-live="polite">{msg}</p>}
+      <NotionMirrorRow c={c} connected={connected} />
     </section>
   );
 }

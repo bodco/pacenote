@@ -17,6 +17,10 @@ pub mod history;
 pub mod hello;
 pub mod gcal;
 pub mod notion;
+pub mod drive;
+pub mod sheetexport;
+pub mod notionmirror;
+pub mod hubspot;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -796,6 +800,8 @@ fn pn_call_start(
                 if let Some(done) = notion::after_call(&python, &core_root, &data, &md, notes_ok) {
                     let _ = app.emit("pn://call-notion", done);
                 }
+                // slice 4 (A21): the recording's copy in Google Drive when Settings say so (a thread of its own, 40 s later)
+                drive::after_call(&app, &data, &md);
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
                 let slug = sheet::current_slug(&data);
@@ -1081,6 +1087,14 @@ fn run_prep(app: &AppHandle, bundled: Option<PathBuf>, args: &serde_json::Value)
     }
     let path = sheet::write_request(&data, "prepare", &req)?;
     let mut cmd = sheet::prepare_cmd(&core.python, &core.root, &data, &path, key.as_deref(), claude.as_deref())?;
+    // F1: the Google links of the call are read by the core before the build, with the accounts that allowed it
+    if let Some(g) = gcal::links_env(&data) {
+        cmd.env("PN_GOOGLE", g);
+    }
+    // F4: the HubSpot snapshot is taken by the core before the build, with the key in this child only
+    if let Some(h) = hubspot::prepare_env() {
+        cmd.env("PN_HUBSPOT", h);
+    }
     if let Some(p) = plan.as_ref() {
         ai::apply(&mut cmd, key.as_deref(), "prep", p, &keys);
         cmd.env("LT_AI_AUTO", "0");
@@ -2110,7 +2124,8 @@ fn pn_recovery_codes_save(app: AppHandle, text: String) -> Result<Option<String>
     Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
-/// The Windows Save dialog over `owner`, for a Markdown ("md") or Word ("docx") file named `name` at first.
+/// The Windows Save dialog over `owner`, for a Markdown ("md"), Word ("docx"), PDF ("pdf") or text ("txt") file named
+/// `name` at first.
 #[cfg(windows)]
 fn save_dialog(owner: Option<&tauri::WebviewWindow>, name: &str, kind: &str) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
@@ -2120,6 +2135,8 @@ fn save_dialog(owner: Option<&tauri::WebviewWindow>, name: &str, kind: &str) -> 
     }
     let (filter, ext) = if kind == "docx" {
         ("Word (*.docx)\0*.docx\0All files (*.*)\0*.*\0\0", "docx\0")
+    } else if kind == "pdf" {
+        ("PDF (*.pdf)\0*.pdf\0All files (*.*)\0*.*\0\0", "pdf\0")
     } else if kind == "zip" {
         ("Zip (*.zip)\0*.zip\0All files (*.*)\0*.*\0\0", "zip\0")
     } else if kind == "txt" {
@@ -3327,7 +3344,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -3385,6 +3402,7 @@ pub fn run() {
                 stall::watch(data, move |f| h.run_on_main_thread(f).is_ok());
             }
             notices::start_timer(app.handle().clone());
+            notionmirror::start_timer(app.handle().clone());
             // B16: project memory's background moments (every 10 minutes: folder changes, idle and on power hourly)
             if let Ok(c) = sidecar::probe_here(app.state::<Bundled>().0.clone()) {
                 if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
