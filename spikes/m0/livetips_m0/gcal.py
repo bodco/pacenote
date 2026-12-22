@@ -4,13 +4,16 @@ Windows has no EventKit, so the calendar comes from Google itself, the same way 
 connected in Pacenote (rules/google.yaml, GoogleCalendarOffer): OAuth for installed apps with the Pacenote Desktop
 client, the system browser, a one-shot listener on 127.0.0.1, PKCE S256, and only the read-only scopes identity +
 calendar.calendarlist.readonly + calendar.events.readonly. The Pacenote server is not involved and nothing is written
-to Google.
+to Google. Only when the person turns on something that needs more (the recording's Drive copy and the Google Doc
+export: drive.file; Google links in the brief: the read-only Docs, Sheets and Slides scopes) the same sign-in asks for
+that group too (`extra`), with include_granted_scopes so the calendar access stays.
 
 Secrets never touch a file here: the shell passes the client and the refresh tokens on stdin and keeps the refresh
 tokens in Windows Credential Manager; access tokens live only in this process. Output is JSON on stdout, without any
 token except the one `signin` hands back to the shell.
 
-    python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?}  stdout {"open": url} then the result
+    python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?, "extra": ["drive", "links"]?}
+                                         stdout {"open": url} then the result
     python -m livetips_m0.gcal events    stdin {"client", "accounts": [...], "started": [...], "now"?}
     python -m livetips_m0.gcal revoke    stdin {"token"}
 """
@@ -36,6 +39,15 @@ IDENTITY = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 CALENDAR = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly",
             "https://www.googleapis.com/auth/calendar.events.readonly"]
 SCOPES = IDENTITY + CALENDAR
+# Extra groups asked only when the person turns on what needs them (a second consent with include_granted_scopes, so
+# the calendar stays): "drive" for the recording's copy and the Google Doc export (rules/google.yaml > scopes.export),
+# "links" for reading Google links of the call context into the brief (scopes.links). Never the restricted ones.
+EXTRA = {
+    "drive": ["https://www.googleapis.com/auth/drive.file"],
+    "links": ["https://www.googleapis.com/auth/documents.readonly",
+              "https://www.googleapis.com/auth/spreadsheets.readonly",
+              "https://www.googleapis.com/auth/presentations.readonly"],
+}
 
 # rules/google.yaml > calendar.window, the same as EventKit on the Mac
 BEFORE = timedelta(hours=3)
@@ -65,11 +77,24 @@ def pkce() -> tuple[str, str]:
     return verifier, b64url(hashlib.sha256(verifier.encode()).digest())
 
 
-def auth_url(client_id: str, redirect: str, state: str, challenge: str, hint: str | None = None) -> str:
+def scopes_for(extra: list[str] | None) -> list[str]:
+    """The base scopes plus the known extra groups asked for; unknown names are ignored."""
+    out = list(SCOPES)
+    for g in extra or []:
+        for s in EXTRA.get(g, []):
+            if s not in out:
+                out.append(s)
+    return out
+
+
+def auth_url(client_id: str, redirect: str, state: str, challenge: str, hint: str | None = None,
+             extra: list[str] | None = None) -> str:
+    scopes = scopes_for(extra)
     q = {
-        "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(SCOPES),
+        "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(scopes),
         "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
-        "access_type": "offline", "prompt": "consent select_account", "include_granted_scopes": "false",
+        "access_type": "offline", "prompt": "consent select_account",
+        "include_granted_scopes": "true" if extra else "false",
     }
     if hint:
         q["login_hint"] = hint
@@ -135,7 +160,8 @@ def exchange(client: dict, code: str, verifier: str, redirect: str, post=_post) 
         return {"ok": False, "error": "exchange_failed"}
     scopes = [s for s in o.get("scope", "").split() if s]
     return {"ok": True, "email": email, "refresh_token": o["refresh_token"], "scopes": scopes,
-            "calendar": all(s in scopes for s in CALENDAR)}
+            "calendar": all(s in scopes for s in CALENDAR), "drive": all(s in scopes for s in EXTRA["drive"]),
+            "links": all(s in scopes for s in EXTRA["links"])}
 
 
 def access_token(client: dict, refresh_token: str, post=_post) -> str:
@@ -144,7 +170,8 @@ def access_token(client: dict, refresh_token: str, post=_post) -> str:
     return o["access_token"]
 
 
-def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S, post=_post) -> dict:
+def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S, post=_post,
+           extra: list[str] | None = None) -> dict:
     """One sign-in: listener on 127.0.0.1 (random port), `say({"open": url})` for the shell to open the browser, then
     the code exchange. The listener answers the one redirect and closes."""
     state = b64url(secrets.token_bytes(16))
@@ -173,7 +200,7 @@ def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S
     srv = HTTPServer(("127.0.0.1", 0), H)
     srv.timeout = open_wait
     redirect = f"http://127.0.0.1:{srv.server_address[1]}"
-    say({"open": auth_url(client["client_id"], redirect, state, challenge, hint)})
+    say({"open": auth_url(client["client_id"], redirect, state, challenge, hint, extra)})
     try:
         while "r" not in got:
             srv.handle_request()
@@ -398,7 +425,8 @@ def main(argv: list[str]) -> int:
         if not client.get("client_id"):
             say({"ok": False, "error": "no_client"})
             return 2
-        say(signin(client, req.get("hint"), say))
+        extra = [g for g in req.get("extra") or [] if g in EXTRA]
+        say(signin(client, req.get("hint"), say, extra=extra))
         return 0
     if cmd == "events":
         say(read_all(req))

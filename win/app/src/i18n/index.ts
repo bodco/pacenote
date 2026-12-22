@@ -16,6 +16,8 @@ import sheetUk from "./sheet.uk.json";
 // W14: recording, Sales and presentation words (modes.en.json, modes.uk.json)
 import modesEn from "./modes.en.json";
 import modesUk from "./modes.uk.json";
+import aiEn from "./ai.en.json";
+import aiUk from "./ai.uk.json";
 
 export type Lang = "en" | "uk";
 export const LANGS: Lang[] = ["en", "uk"];
@@ -23,8 +25,8 @@ export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
 const TABLES: Record<Lang, Record<string, string>> = {
-  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn, ...w15En },
-  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk, ...w15Uk },
+  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn, ...w15En, ...aiEn },
+  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk, ...w15Uk, ...aiUk },
 };
 const STORE_KEY = "pn.lang";
 

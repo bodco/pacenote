@@ -92,7 +92,8 @@ language (they follow the language of Windows).
 4. The sheet shows under the button: Sheet (correct a fact by clicking it, add or remove facts, hide, show and order
    blocks, settle facts the sources disagree on), Readiness (what is missing: ask it on the call, mark it right, look
    again, or drop it), Brief (tick its checklist, Correct the brief to edit the whole text; your text is what the call
-   uses) and Versions. A line says how old the brief is and how many files changed since; Refresh rebuilds it, never
+   uses), Versions and Export (PDF, Google Doc, Word, Markdown or Copy as rich text; sources as footnotes or a link
+   next to each fact; all blocks, a choice, or For a colleague without My focus and Red lines). A line says how old the brief is and how many files changed since; Refresh rebuilds it, never
    by itself. A sheet made today for the same title shows again instead of a new one. Start the call with the same
    title and the brief, cards and facts join it. A brief made for another title never joins.
 5. During the call, Prepare now (or Prepare again) builds the sheet again with what was said so far and an optional
@@ -223,9 +224,10 @@ Every call in the recent list opens its call page:
 - Recording and Sales: the call's recording, played inside the window, and the Sales section of a sales call
   (see Recording the call and Sales mode).
 - Open folder shows this call's files in Explorer.
-- Export... builds a document from the notes: choose Word or Markdown and the sections (and the transcript if you want
-  it), edit the text, then save where the Windows Save dialog says. Edits change only
-  the export, never the notes. Notion and Google Docs export come with those integrations.
+- Export... builds a document from the notes: choose Word, Markdown or Google Doc and the sections (and the transcript
+  if you want it), edit the text, then save where the Windows Save dialog says, or Make a Google Doc in the Drive
+  account's My Drive (see Google Drive), which opens in your browser. Edits change only the export, never the notes.
+  Notion export comes later.
 - Pacenote server: with Settings > Projects > Sync to Pacenote server on for the call's project (off by default) and
   a Pacenote account signed in, the call's notes, decisions, tasks, risks, its Meeting Sheet and its numbers go to the
   server after the call, as on the Mac; never the audio, the transcript, the tips or the participants' emails. The
@@ -367,6 +369,32 @@ Pacenote account, for your phone only; when a call you prepared in the current p
 goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server and is
 not private by default. Turning it off, unticking or signing out removes your events and sheets from the server.
 
+## AI
+
+Settings > AI chooses the AI of each job (preparation, during the call, after the call) from the ones you connected,
+as on the Mac: the Claude API key, your Claude account (Claude Code), your ChatGPT account (the Codex CLI), an OpenAI or
+Gemini key, or a local model through Ollama (never for live tips, it is too slow for a call). Paste an OpenAI or Gemini
+key there; it is kept in Windows Credential Manager and only reaches the AI process that needs it. Sign in opens the
+Claude or ChatGPT sign-in in a console window. A newly connected account takes the preparation and after the call; a
+job whose AI goes away moves to one that is there. With Switch to the next AI automatically on, a job that hits a usage
+limit, no credit, a rejected key or a sign-out goes to the next AI in the order you set, and back once its own answers.
+The dot next to the title is green when every job has a working AI, amber when an AI no job uses is out, red when a
+key was rejected, the credit is gone or a job has no AI; the lines under it say which and what to do. Check now asks
+one AI a one-word question. The OpenAI and Gemini model of each job comes from the provider's own list (with your key,
+kept for 6 hours), newest first; a model with no known price is marked.
+
+Settings > Spending also has a monthly limit for each AI key you saved (Claude, OpenAI, Gemini; 0 is none) with the
+share that alerts you (80 % by default). The spend is what this PC's jobs paid through the keys this month (the
+accounts are paid by their plans and are not counted). A notice comes once a month at the alert share and once at the
+limit, and from the limit on Pacenote stops using that key until next month or until you raise the limit; the other
+AIs take over if the switch is on.
+
+The call agent (Settings > Call agent, off by default) keeps one Claude agent for the whole call that looks through
+your project for a question the brief does not answer. It needs its component, the Claude Agent SDK (about 320 MB):
+Install the call agent downloads exactly the pinned packages, each checked against its SHA-256, into the speech
+engine's Python; Remove the call agent takes it out again. It runs on your Claude API key only and never on your
+Claude account; without the component, the key or with Claude's monthly limit reached, the quick lookup answers.
+
 ## The tips window
 
 The tips window's buttons work as on the Mac: rate a tip (used, partly, not useful, with a reason), edit or hide a
@@ -503,6 +531,13 @@ shown, and one meeting in two of your accounts shows once. When Up next is empty
 calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
 read on Windows yet.
 
+Google links in a brief: under each account, Allow reading Google links asks Google once more, for read-only access
+to Docs, Sheets and Slides. Then Prepare reads the Google Docs, Sheets and Slides links of the call's context, its
+sources and the invitation through that account before it builds the Meeting Sheet, keeps their text in the project's
+`live\google` folder and uses those copies as sources. A link no account can open shows in Readiness as No access;
+an uploaded Word or Excel file behind a Docs link shows as not a Google file. Google Picker (Confirm in Google for a
+Drive file) and the Meet record are not on Windows yet.
+
 ## Notion
 
 Settings > Notion > Connect with Notion opens Notion's consent page in your default browser, through the Pacenote
@@ -516,8 +551,53 @@ After a call, once its notes are written, Pacenote puts the call's page into the
 decisions, action items and the transcript as a sub-page, or adds them to the page your calendar already made for the
 meeting. Home then shows Open in Notion, or why the page was not written. Untick "Write the call's page to Notion after
 the call" to stop it. Only text goes to Notion. Disconnect forgets Notion on this PC; to end Pacenote's access in
-Notion too, open Settings > Connections in Notion. The decisions and risks registers, the Tasks database and the local
-copy of Notion are not on Windows yet.
+Notion too, open Settings > Connections in Notion. The decisions and risks registers and the Tasks database are not on
+Windows yet.
+
+Local copy of Notion: Turn on the local copy (under Notion in Settings) finds the databases Pacenote's connection can
+see and makes a read-only Markdown copy of them and of the pages shared with Pacenote in your work folder's `_notion`
+(the work folder is `work` or `Pacenote Projects` in your user folder). It updates every 2 hours from 7:00 to 22:00 at
+low priority, never during a call; Run now updates it at once, and the row says when it last did and what went wrong
+in plain words. Add the `_notion` folder as a source of a brief to use it. Edit in Notion, not in the copy. Turn off
+stops the updates; the copy stays.
+
+## Google Drive
+
+Settings > Google Drive copies a call's recording to your own Google Drive, into My Drive > Pacenote > the project, so
+you can share it; the original stays on this PC. Allow Drive for one of your Google accounts first: Google asks you
+once in the browser, for access to the files Pacenote makes only (Pacenote sees nothing else in your Drive), and the
+calendar access stays as it was. Then choose the account, tick "Copy each recording to Drive after the call" (or use
+Copy to Drive on the call's page), and choose whether the transcript goes too: Off, With the recording, or For every
+call. The transcript is a Markdown file with the call's header and the spoken lines, next to the video, and it is
+updated in place when it changes.
+
+The copy goes up in 8 MB pieces and goes on from the last piece Google confirmed after a dropped connection. You may
+move the Pacenote folder in Drive (to a shared drive, or share it with a colleague): Pacenote keeps writing into it by
+its id. If the folder is deleted or you lose access, the call's page says so and offers Create a new folder; Use
+default in Settings forgets the folder so the next copy makes My Drive > Pacenote again.
+
+The PDF of a Meeting Sheet is printed by Microsoft Edge, which comes with Windows, in the background without a
+print dialog, the way the Mac makes it with WebKit.
+
+## HubSpot
+
+Settings > HubSpot connects a portal with a HubSpot Service key (in HubSpot: Settings > Integrations > Service keys,
+with the CRM read and write scopes for companies, contacts, deals and owners). Pacenote checks the key with HubSpot
+first and keeps it in Windows Credential Manager; Test connection names the portal, and a missing scope is named in
+plain words. Disconnect removes the key; the calls keep their links.
+
+With HubSpot connected, Prepare finds the participants' emails in the call's context, looks up their contacts, the
+company by their domain (never a free-mail domain or one of your own Google accounts' domains) and its open deal
+updated last, and adds a short "From HubSpot" page to the brief: the company, the deal with its stage, amount, close
+date and next step, the contacts, the last ten activities and the open tasks, with the time it was taken.
+
+On the call page, the HubSpot part links the call (from the participants' emails the call keeps, or a contact you find
+by name, email or company when nothing matched) and Update HubSpot shows what will be written before anything is:
+a note with the summary, decisions and next steps of the notes, the Call (logged once, an update the next time), the
+deal's next step and a follow-up task. The transcript goes only into the note and only when you tick it. Nothing is
+written to another portal than the one the call was linked in. Undo the last update takes it back within 24 hours:
+the note and the task are deleted, the deal's next step and an updated Call get their old values back. Each write is
+a line in the call's `.crm-log.json`; the link is `.crm.json` and the brief's page `.crm.md`, next to the call.
 
 ## Updates
 
@@ -529,9 +609,8 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's registers (decisions, risks, tasks) and its local copy, HubSpot, Google Drive and Docs, the Outlook calendar, the meeting title in the offer to start
+Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
-the call agent,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs
@@ -544,4 +623,5 @@ Meetings settings),
 `config.json` (your recorder settings, kept across updates), `settings.json` (the app's settings), `edits.jsonl` (your
 ratings and card edits), `google\accounts.json` (the connected Google addresses and the ticked calendars, no token),
 `state\upnext-started.json` (the calls started from Up next), `state\notion.json` (the
-Notion workspace name, the Meetings database and the after-call switch, no token), `logs\notion.log`.
+Notion workspace name, the Meetings database and the after-call switch, no token), `logs\notion.log`,
+`drive-folders.json` (the ids of the Drive folders Pacenote made, per Google account, no token).

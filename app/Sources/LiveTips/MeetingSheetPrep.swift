@@ -106,7 +106,7 @@ struct SheetPrepView: View {
         .frame(minWidth: 720, minHeight: 600)
         // PB-96: the sign-in is checked again when Get ready opens and when the app comes back (a sign-in in Terminal),
         // and the route lines redraw on its answer and on the out state's next check time
-        .onAppear { draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132
+        .onAppear { draft.model.adoptStartLanguages(); draft.objectWillChange.send(); draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132; PB-315: the output language default is the call's start language
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
         }
@@ -338,7 +338,7 @@ struct SheetQuickView: View {
                     Button { startCall() } label: { CallStartLabel(title: L("sheet.ui.startWithout"), busy: callStart.starting != nil) }
                         .buttonStyle(.pnSecondary).disabled(ready.blocked || callStart.starting != nil)
                 }
-                Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { Task { if let e = await draft.build() { draft.note = e } } }
+                Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { draft.model.adoptStartLanguages(); Task { if let e = await draft.build() { draft.note = e } } }
                     .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(routeProblem != nil || draft.checking)
             }
         }
@@ -734,6 +734,7 @@ struct SheetExpertView: View {
         case 3: Button(nextLabel("sheet.ui.next.size")) { draft.step = 4; draft.checkSize() }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
         default:
             Button(nextLabel("sheet.ui.build")) {
+                draft.model.adoptStartLanguages()   // PB-315
                 Task { if let e = await draft.build() { draft.note = e } else { draft.step = 5 } }
             }
             .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
@@ -2361,6 +2362,7 @@ struct SheetNoProjectOffer: View {
                     guard let s = slug else { return }
                     draft.model.target = "project:" + s
                     draft.needsProject = false; draft.note = ""
+                    draft.model.adoptStartLanguages()   // PB-315
                     Task { if let e = await draft.build() { draft.note = e } }
                 }
             }

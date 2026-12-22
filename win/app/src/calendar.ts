@@ -19,7 +19,7 @@ export type AccountStatus = "ok" | "reconnect" | "no_scope" | "error";
 export type CalAccount = { email: string; status: AccountStatus; calendars: Calendar[] };
 export type EmptyCause = "no_account" | "no_scope" | "reconnect" | "all_off" | "error";
 export type UpNextData = { enabled: boolean; accounts: CalAccount[]; events: UpEvent[]; empty: EmptyCause | null };
-export type GoogleStatus = { enabled: boolean; accounts: { email: string; calendar: boolean }[] };
+export type GoogleStatus = { enabled: boolean; accounts: { email: string; calendar: boolean; drive?: boolean; links?: boolean }[] };
 
 /** Refresh every 5 minutes, as on the Mac (rules/google.yaml > calendar.window). */
 export const REFRESH_MS = 5 * 60 * 1000;
