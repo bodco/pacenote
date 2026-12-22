@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: the Pacenote browser.** Prepare opens a page in Pacenote's own private window and Add this page to sources reads it (a LinkedIn profile with the detail pages you tick), contacts removed, as on the Mac.
 - **Windows: What's new.** After an update, Home shows what the new version brought to Windows, once, and Settings > Help lists every version, as on the Mac.
 - **Windows: Delete call takes the call out of HubSpot too.** A call logged to HubSpot can lose its call activity there and, if you tick it, the notes and tasks Pacenote made for it; anything changed in HubSpot since stays, as on the Mac.
 - **Windows: Delete call can take the Notion pages the call made.** Made from this call lists the decision and risk pages written to Notion from the call; they stay unless you tick the box, and then go to Notion's trash with the call, as on the Mac.

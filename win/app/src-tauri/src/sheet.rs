@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The sheetcall commands the window may run (anything else is refused before a process starts).
-pub const SHEET_CMDS: &[&str] = &["draft", "find", "view", "edit", "version", "sameday", "site", "presets"];
+pub const SHEET_CMDS: &[&str] = &["draft", "find", "view", "edit", "version", "sameday", "site", "presets", "capture"];
 pub const PROJECT_CMDS: &[&str] = &["list", "create", "use", "remove", "adopt", "default"];
 
 /// `python -m livetips_m0.<module> <args>` from <core>/spikes/m0 with no AI key in its environment.

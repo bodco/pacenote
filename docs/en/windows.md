@@ -89,6 +89,12 @@ language (they follow the language of Windows).
    lists the site's pages, you tick them, they are read as sources). It uses your Claude key when there is one, else
    Claude Code signed in on this PC; a failure names the missing piece (no key, Claude Code not signed in, no
    connection, a limit). With no project, Prepare offers New project and then prepares.
+   Open in Pacenote browser opens a page (the address you type, or the first link of the sources) in Pacenote's own
+   window, as on the Mac: a private window, so a sign-in there ends when you close it, and Pacenote never signs in
+   for you. When the page you want is shown, Add this page to sources reads it: it scrolls to the end, opens "see
+   more" and saves the main content into the call's folder with emails and phone numbers removed. For a LinkedIn
+   profile you first tick the detail pages to read too (experience, education, skills, certifications, languages);
+   they open one by one with a short pause. A page that is empty or asks to sign in is not added.
 4. The sheet shows under the button: Sheet (correct a fact by clicking it, add or remove facts, hide, show and order
    blocks, settle facts the sources disagree on), Readiness (what is missing: ask it on the call, mark it right, look
    again, or drop it), Brief (tick its checklist, Correct the brief to edit the whole text; your text is what the call

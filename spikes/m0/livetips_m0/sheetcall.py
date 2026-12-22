@@ -685,6 +685,30 @@ def site(req: dict, what: str) -> int:
     return W.cli("webplan" if what == "plan" else "webfetch", str(rp))
 
 
+def capture(req: dict) -> dict:
+    """E5 (Windows): a page read in the Pacenote browser (the shell wrote its parts to
+    <app_root>/state/sheet/browser-capture.json, never a path from the request) saved as two files in the call's
+    .work/web/browser folder, contacts removed, and the stored web page source Prepare adds."""
+    from .sheet import browser as BR
+    from .sheet import web as W
+    support = Path(str(req.get("app_root") or "."))
+    cap = json.loads((support / "state" / "sheet" / "browser-capture.json").read_text(encoding="utf-8"))
+    start = str(cap.get("start") or "")
+    if not BR.from_input(start):
+        raise ValueError("bad_address")
+    r = request(req)
+    folder = CL.sidecar_mk(r["base"], ".sheet.json").parent / "web" / "browser"
+    page = BR.assemble(start, str(cap.get("kind") or BR.kind(start)), list(cap.get("parts") or []),
+                       bool(cap.get("signed_in")), dt.datetime.now(dt.timezone.utc), folder)
+    got = W.captured_sources([{"html": page["html_path"], "txt": page["text_path"], "url": page["url"],
+                               "title": page["title"], "captured_at": page["captured_at"]}])["sources"][0]
+    source = {"type": "web_page", "uri": page["url"], "title": got.get("title") or page["title"],
+              "path": page["text_path"], "why": ["captured in the Pacenote browser"]}
+    if got.get("used") == "not_used" or got.get("access") not in (None, "ok"):
+        source["empty"] = True
+    return {"page": {k: v for k, v in page.items()}, "source": source}
+
+
 def presets(app_root: str = "") -> dict:
     from .sheet import presets as P
     rules = P.load_rules()
@@ -696,7 +720,7 @@ def presets(app_root: str = "") -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m livetips_m0.sheetcall")
     ap.add_argument("cmd", choices=["prepare", "draft", "find", "view", "edit", "version", "sameday", "site", "presets",
-                                    "adopt"])
+                                    "adopt", "capture"])
     ap.add_argument("--request", default="")
     ap.add_argument("--sheet", default="")
     ap.add_argument("--op", default="")
@@ -736,6 +760,8 @@ def main(argv=None) -> int:
             return site(req, a.what or "plan")
         if a.cmd == "presets":
             return out(presets(a.app_root))
+        if a.cmd == "capture":
+            return out(capture(req))
         return out({"adopted": adopt(a.base, a.transcript, a.late, a.inbox)})
     except (OSError, ValueError, KeyError) as e:
         return out({"error": str(e)}, 3)
