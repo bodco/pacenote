@@ -31,7 +31,8 @@ check: |
   weekday that ends a clause or comes before a part of the day: "send it Monday", "Friday morning") becomes the due
   when it ends a clause, else its date is written in place (mid-sentence, another day than the due, a past day such
   as "yesterday", a start such as "з понеділка" or "from Monday", or a day after "and", "to", "is" or "than");
-  "next Friday" is the nearest Friday after the call day; a day after "every" or "last" ("every Friday", "минулої
+  "next Friday" is the nearest Friday after the call day, and an action item's due the model counted itself gives way
+  to the one date its evidence quote names in such words (QA 21.12: "next Wednesday" was a week later than in Promises); a day after "every" or "last" ("every Friday", "минулої
   п'ятниці") is no date and stays; an abbreviation in the item text is not read; "in two weeks", "через
   тиждень", "this week" and "next month" are dated too, "in a few days" is only counted (undated_relative); a day in
   a decision's text is written in place as a date; a day word that is part of a name stays ("the Friday release

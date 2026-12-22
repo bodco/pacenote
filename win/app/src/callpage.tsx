@@ -5,28 +5,48 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
+import { CallRecording, CallSales } from "./modesview";
+import { CallDrive } from "./Drive";
+import { CallHubSpot } from "./HubSpot";
 import { optional } from "./optional";
+import { noAi } from "./account";
 import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
+import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
+import { MovePanel } from "./callmove";
+import { ServerSyncRow } from "./callsync";
+import { ContinueButton } from "./continue";
+import { CallListsPanel } from "./calllists";
+import { SeriesPanel } from "./series";
+import { CallAnalysis } from "./callanalysis";
+import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
+import { markSwitch } from "./stallwatch";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
 
-function Transcript({ c, page }: { c: Ctx; page: Page }) {
+function Transcript({ c, page, id }: { c: Ctx; page: Page; id: string }) {
   const { t } = c;
   const [q, setQ] = useState("");
+  const sp = useSpeakers(id, c.report);
+  // W15 (A14): with the call's speakers file the lines carry its names and Said by...; otherwise the page's lines
+  const edit = sp.view?.editable ? sp.view : null;
   const shown = filterLines(page.lines, q);
+  const keep = new Set(filterLines(edit?.lines ?? [], q));
   if (!page.lines.length) return <p className="muted">{t("callpage.transcript.empty")}</p>;
   return (
     <div>
+      {edit && <SpeakersBlock t={t} view={edit} busy={sp.busy} err={sp.err} change={sp.change} />}
       <input type="search" aria-label={t("callpage.transcript.filter")} placeholder={t("callpage.transcript.filter")} value={q} onChange={(e) => setQ(e.target.value)} />
-      {q.trim() && <p className="muted" aria-live="polite">{t("callpage.transcript.found", { n: shown.length, total: page.lines.length })}</p>}
-      <ol className="lines" data-testid="transcript">
-        {shown.map((l, i) => (
-          <li key={`${l.t}-${i}`}><span className="muted">{l.t}</span> <b>{l.who}</b>: {l.text}</li>
-        ))}
-      </ol>
+      {q.trim() && <p className="muted" aria-live="polite">{t("callpage.transcript.found", { n: edit ? keep.size : shown.length, total: edit ? edit.lines.length : page.lines.length })}</p>}
+      {edit ? <SpeakerLines t={t} view={edit} busy={sp.busy} change={sp.change} shown={(l) => keep.has(l)} /> : (
+        <ol className="lines" data-testid="transcript">
+          {shown.map((l, i) => (
+            <li key={`${l.t}-${i}`}><span className="muted">{l.t}</span> <b>{l.who}</b>: {l.text}</li>
+          ))}
+        </ol>
+      )}
       {page.cut && <p className="note">{t("callpage.transcript.cut")}</p>}
     </div>
   );
@@ -54,19 +74,34 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  // W15 (C5): the draft as the AI last wrote it (the PM's hand edits are the lines changed since) and how many of
+  // the PM's recurring corrections the draft used
+  const [written, setWritten] = useState<Followup | null>(null);
+  const [lessons, setLessons] = useState(0);
+  const wrote = (d: Followup) => { setDraft(d); setWritten(d); };
   const make = () => {
     setBusy(true);
     setErr(null);
     setMsg(null);
-    invoke<unknown>("pn_call_followup", { id }).then(
-      (v) => { const d = followupOf(v); if (d) setDraft(d); else setErr(""); },
+    const was = draft && written ? { draft: { subject: draft.subject, body: draft.body }, written } : {};
+    invoke<unknown>("pn_call_followup", { id, ...was }).then(
+      (v) => {
+        const d = followupOf(v);
+        if (d) { wrote(d); setLessons(Number((v as { lessons?: number })?.lessons) || 0); } else setErr("");
+      },
       (e) => setErr(e == null ? "" : String(e)),
     ).finally(() => setBusy(false));
   };
+  // W15 (C5): Copy and Open in mail log the hand edits (the Mac's logHandEdits); asks no AI
+  const logEdits = () => {
+    if (!draft || !written || (draft.subject === written.subject && draft.body === written.body)) return;
+    invoke("pn_call_followup", { id, op: "edits", draft: { subject: draft.subject, body: draft.body }, written }).then(() => setWritten(draft), () => {});
+  };
   const text = draft ? `${draft.subject}\n\n${draft.body}` : "";
-  const copy = () => copyText(text).then(() => setMsg(t("callpage.followup.copied")), (e) => c.report("problem.copy", e));
+  const copy = () => (logEdits(), copyText(text)).then(() => setMsg(t("callpage.followup.copied")), (e) => c.report("problem.copy", e));
   const mail = () => {
     if (!draft) return;
+    logEdits();
     // The body goes on the clipboard first: a long one does not fit in the mail link.
     copyText(draft.body).catch(() => {}).finally(() => {
       invoke<boolean>("pn_open_mail", { subject: draft.subject, body: draft.body }).then(
@@ -75,7 +110,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
       );
     });
   };
-  if (c.hasKey === false && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
+  if (noAi(c) && !draft) return <p className="muted">{t("callpage.followup.noKey")}</p>;
   return (
     <div>
       <p className="muted">{t("callpage.followup.body")}</p>
@@ -94,6 +129,8 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
             <button onClick={mail}>{t("callpage.followup.mail")}</button>
             <button disabled={busy} onClick={make}>{busy ? t("callpage.followup.making") : t("callpage.followup.again")}</button>
           </div>
+          {lessons > 0 && <p className="muted" data-testid="followup-lessons">{t("followup.uses", { n: lessons })}</p>}
+          <ReviseBox c={c} id={id} draft={draft} written={written} done={wrote} />
         </div>
       )}
       {msg && <p aria-live="polite">{msg}</p>}
@@ -101,18 +138,26 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
-export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back: () => void; tab?: Tab }) {
+export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void }) {
   const { t } = c;
   const row = c.recent.find((r) => r.id === id);
   const [tab, setTab] = useState<Tab>(first ?? "summary");
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
+    const opened = performance.now();      // H14 (PB-164): the switch from the click until the page's data shows
     optional<unknown>("pn_call_page", { id }).then(
-      (r) => { if (r.available) { setPage(pageOf(r.value)); setState("ok"); } else setState("unavailable"); },
+      (r) => {
+        if (r.available) {
+          setPage(pageOf(r.value));
+          setState("ok");
+          requestAnimationFrame(() => markSwitch(performance.now() - opened));
+        } else setState("unavailable");
+      },
       (e) => { setErr(e == null ? "" : String(e)); setState("error"); },
     );
   }, [id]);
@@ -121,6 +166,7 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
   return (
     <main className="screen" aria-labelledby="h">
       <h1 ref={h} tabIndex={-1} id="h">{title}</h1>
+      <ContinueButton c={c} id={id} />
       {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}{row.minutes !== null ? `, ${lengthText(t, row.minutes)}` : ""}</p>}
       <div role="tablist" aria-label={t("callpage.tabs")} className="row tabs">
         {TABS.map((x) => (
@@ -129,24 +175,39 @@ export function CallPage({ c, id, back, tab: first }: { c: Ctx; id: string; back
           </button>
         ))}
       </div>
+      {(tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
       <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "summary" && (
           <>
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
+            <CallRecording t={t} id={id} report={c.report} />
+            <CallDrive c={c} id={id} />
+            <CallHubSpot c={c} id={id} />
+            <CallSales t={t} id={id} report={c.report} />
+            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
+            <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
+            <CallAnalysis t={t} id={id} report={c.report} />
+            <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}
         {needsPage(tab) && state === "loading" && <p className="muted" aria-live="polite">{t("callpage.loading")}</p>}
         {needsPage(tab) && state === "unavailable" && <p className="muted">{t("app.unavailable")}</p>}
         {needsPage(tab) && state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
-        {tab === "transcript" && page && <Transcript c={c} page={page} />}
+        {tab === "transcript" && page && <Transcript c={c} page={page} id={id} />}
         {tab === "tips" && page && <Tips c={c} page={page} />}
         {tab === "followup" && <FollowupTab c={c} id={id} />}
       </section>
       <div className="row actions">
         <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
+        <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
+        <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>
+        <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>
         <button onClick={back}>{t("notes.back")}</button>
       </div>
+      {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}
+      {panel === "move" && <MovePanel c={c} id={id} title={title} close={() => setPanel(null)} moved={() => { c.reload(); back(); }} />}
+      {panel === "delete" && <DeletePanel c={c} id={id} close={() => setPanel(null)} deleted={() => { c.reload(); back(); }} />}
     </main>
   );
 }

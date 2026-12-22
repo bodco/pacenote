@@ -94,6 +94,35 @@ after_call: >-
   read from or written to HubSpot. Home shows once "N commitments added to HubSpot tasks" with Undo: each new task is
   deleted and its item unlinked only once HubSpot deleted it; a refused delete keeps the link and the toast says so;
   offline the delete waits in the queue. Linked twins stay linked. Items owned by someone else never go to HubSpot.
+safe_mode:
+  # PB-212: read only until the person confirms each write (app/Sources/LiveTipsCore/HubSpotSafeMode.swift)
+  where: Settings > Integrations > HubSpot > Tasks, the first section ("Safe mode"), with the list of waiting writes
+  default: >-
+    On for a new install (crm.safeMode true). A settings file from before PB-212 that already tested a HubSpot key
+    (crm.lastTest set) decodes it off, so existing writers keep writing (team call, owner standing rule 16.12). A saved
+    choice is kept as it is.
+  gate: >-
+    HubSpotConnector.call, the one path of every HubSpot request: while safe mode is on, a write (any method but GET,
+    and a POST that is not a search or a batch read) is held or refused there and does not go out. Reads go as before.
+    The queue file is read and written on its own background queue (PB-164).
+  queued: >-
+    POST tasks (a new task), PATCH tasks/<id> (a tick or reopen; a newer status of the same task replaces the older),
+    DELETE crm/v3/objects/<type>/<id> (Remove of a task, the HubSpot step of Delete call), POST notes. They wait in
+    state/hubspot-safe-mode.json with the portal checked before them; the same request held twice is one entry.
+  refused: >-
+    Every other write (deal fields, the Call log, associations, contacts, companies, Leads, Meetings, Emails, an Undo
+    that restores fields) is refused with a line saying so: each takes several requests that only make sense together
+    (an Undo that deletes a created object is a DELETE and waits like one). The caller sees an
+    error with code 428, a HubSpot "no", so nothing retries it by itself.
+  confirm: >-
+    Takes the write out of the file first, then sends it once past the gate, and only while the key opens the portal it
+    was held for (else it goes back with a line). HubSpot's "no" puts it back with the answer; no answer at all does not
+    (it may have arrived). A confirmed task create links its register item when the item is still open and unlinked.
+    A confirmed note or task of a call (held with HubSpotHold.context "stem": Apply in Update HubSpot, the tasks after
+    the call) gets its create line in that call's sync log, as an unheld write does, so Undo and Delete call find it;
+    one whose call was deleted meanwhile (no transcript, no sync log) is dropped and nothing is sent.
+  skip: drops the write; nothing is sent
+  shown: the kind, a task's subject or new status, or the HubSpot id; never a note's text
 scopes: >-
   No new scope: tasks are read and written with the ten scopes the HubSpot page lists (as for notes and calls, spec
   section 4). To be confirmed on a real portal; a 403 names the missing scope.

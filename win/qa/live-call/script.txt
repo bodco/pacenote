@@ -1,0 +1,55 @@
+# Pacenote QA: an emulated sales and status call, spoken by Windows' own voice (make-audio.ps1).
+# Fictional people and companies only: Mike (the Pacenote user, the "me" channel, the microphone)
+# sells Brightpath Analytics to Emily at Northwind Logistics (the "them" channel, the call app's sound).
+# Format: "me: text" or "them: text", one turn per line. "@cue <name>" marks a moment the harness acts on
+# right after the turn before it ends (timeline.json gives the time). Lines starting with # are comments.
+# The harness pauses the tips from "pause" to "resume" and mutes the microphone from "mute" to "unmute": the one
+# line between those two must not reach the transcript.
+
+me: Hi Emily, thanks for making the time today. Can you hear me okay?
+them: Hi Mike, yes, I can hear you fine. Thanks for setting this up.
+me: Great. The plan for today is a quick status on the pilot, then pricing for the full rollout, and the next steps. Does that work for you?
+them: That works. I have a hard stop at the top of the hour, so let's keep it tight.
+me: Sure. So the pilot has been running for four weeks with your dispatch team in Denver. Twelve users, and the weekly reports go out every Monday.
+them: Right. The team likes the delay dashboard a lot. Our dispatch lead said it saves her about an hour every morning.
+me: That is great to hear. Are there any problems we should fix before the rollout?
+them: One thing. The route export to our planning system failed twice last week. The files came out empty.
+me: Yes, we saw that. It was a time zone bug in the export job. The fix went out on Tuesday, and the last three exports were complete.
+them: Okay, good. I will ask the team to confirm on their side.
+@cue pause
+me: Thank you. Now, for the full rollout you mentioned around one hundred and fifty users across three regions. Is that still the plan?
+them: It is. Denver, Phoenix and Salt Lake City. Phoenix would go first in February.
+me: Perfect. Who else is involved in the decision on your side?
+them: Me, and our finance director, Daniel. He signs anything above fifty thousand dollars a year.
+me: Understood. Would it help if I joined a short call with Daniel to walk through the numbers?
+them: Maybe later. First I need to get the price into a shape I can defend.
+@cue resume
+me: Fair enough. So our proposal is forty eight dollars per user per month on an annual plan. For one hundred and fifty users that is about eighty six thousand dollars a year.
+them: Honestly, Mike, that is too expensive. We got a quote from Fleetwise at thirty dollars per user. I cannot take forty eight to Daniel.
+@cue mute
+me: Sorry, one moment, my neighbor is drilling the wall again.
+@cue unmute
+me: I understand. Can I ask what the Fleetwise quote includes? For example, do they include the delay prediction and the route export?
+them: I think the prediction is an add on with them. I would have to check.
+me: That is worth checking, because the prediction is what saved your dispatch lead that hour every morning. Our price includes it, plus support and onboarding.
+them: Still, the gap is big. What can you do on the price if we sign for two years?
+me: For a two year term I can bring it to forty two dollars per user. And we can phase the users, so you pay for Phoenix first and add the other regions as they go live.
+them: That helps. Phasing would make the first year much easier to approve.
+me: Good. Let me put both options in writing: the annual plan at forty eight, and the two year plan at forty two with phasing.
+them: Yes, please. And one more question. Our security team will ask this for sure.
+them: Where exactly is our data stored, and can you keep it inside the United States only? And do you have a SOC 2 type two report we can review?
+@cue help_now
+me: Good question. Let me make sure I give you the exact answer on that.
+me: Our data is hosted in the United States, in two regions, and we can pin your account to the US only. The SOC 2 type two report is available under a mutual NDA.
+them: Okay. Can you send the report and our security questionnaire answers together? Our security review takes about two weeks.
+me: Yes. I will send the security questionnaire answers and the SOC 2 report by Friday.
+them: Perfect. And I will set up the security review with our IT team for the week after.
+me: Great. So, to sum up the next steps. I send the two pricing options and the security package by Friday.
+them: And I take the pricing to Daniel next Wednesday, and I book the security review.
+me: And if the review goes well, we target a Phoenix start on February first.
+them: That sounds realistic. Let's also plan a check in call two weeks from now.
+me: Sounds good. I will send an invite for Thursday the seventh at ten in the morning, your time.
+them: Thursday the seventh works. Thanks, Mike. This was helpful.
+me: Thank you, Emily. Talk soon, and have a great rest of the day.
+them: You too. Bye.
+@cue end

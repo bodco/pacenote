@@ -2460,6 +2460,9 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "ureq",
+ "webview2-com",
+ "windows",
+ "windows-future",
  "windows-sys 0.59.0",
 ]
 

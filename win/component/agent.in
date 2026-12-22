@@ -1,0 +1,5 @@
+# The optional call agent on Windows (W16, parity: the call agent): the Claude Agent SDK, which brings its own Claude Code.
+# The same range as app/Resources/setup.sh install:agent on the Mac. Locked by win/app/scripts/lock-core.mjs agent into
+# agent.lock (on top of core.lock, exact versions and SHA-256 hashes, wheels only); Settings > Call agent installs it
+# into <data>\venv with --require-hashes on a click.
+claude-agent-sdk>=0.2.170,<=0.2.178

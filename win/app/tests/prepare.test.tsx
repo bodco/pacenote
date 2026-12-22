@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// W8 (parity D3/D6): Prepare in Start call, the brief in the window, and its base handed to the call's start.
+// W8 + W13 (parity D3/D5/D6): Prepare in Start call is the Meeting Sheet, the brief in the window, and its base
+// handed to the call's start.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
@@ -32,6 +33,7 @@ const overview = {
   dataDir: "C:\\data", core: { python: "p", root: "r", source: "s" }, coreError: null, setup: { ready: true, todo: [] },
 };
 const BASE = "C:\\Users\\Mike\\Documents\\Pacenote Dev\\live\\2026-12-18-weekly-sync-with-mike\\prep-2026-12-18-0905-weekly-sync-with-mike";
+const RESULT = { prepared: true, title: "Weekly sync with Mike", base: BASE, briefText: "# Live Brief: Weekly sync with Mike\n\n## 1. Goal\n- Agree the **release date**\n- <img src=x onerror=\"window.__p=1\">", cost_usd: 0.21 };
 const PREPARED = { title: "Weekly sync with Mike", base: BASE, brief: "# Live Brief: Weekly sync with Mike\n\n## 1. Goal\n- Agree the **release date**\n- <img src=x onerror=\"window.__p=1\">", costUsd: 0.21 };
 
 beforeEach(() => {
@@ -50,12 +52,14 @@ describe("Prepare in Start call", () => {
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
-    fireEvent.click(screen.getByText("Prepare"));
+    fireEvent.change(screen.getByLabelText("Sources"), { target: { value: "https://acme.com\nC:\\Users\\Mike\\Documents\\Acme\\notes.md" } });
+    fireEvent.click(screen.getByText("Prepare brief"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_prepare")?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "en", context: "Mike wants the date" } });
-    await act(async () => handlers["pn://prep-line"]?.({ payload: { stage: "model", pass: "cards", step: 3, steps: 4 } }));
-    expect(screen.getByTestId("prep-step").textContent).toBe("Writing the cards, step 3 of 4");
-    await act(async () => release(PREPARED));
+    expect(calls.find((c) => c.cmd === "pn_prepare")?.args).toEqual({ args: { title: "Weekly sync with Mike", languages: ["en"], context: "Mike wants the date", mode: "quick",
+      sources: [{ uri: "https://acme.com" }, { path: "C:\\Users\\Mike\\Documents\\Acme\\notes.md" }] } });
+    await act(async () => handlers["pn://prep-line"]?.({ payload: { stage: "model", progress: 0.5 } }));
+    expect(screen.getByTestId("prep-step").textContent).toBe("Writing the Meeting Sheet (50%)");
+    await act(async () => release(RESULT));
     const brief = await screen.findByTestId("prep-brief");
     expect(brief.querySelector("strong")?.textContent).toBe("release date");
     expect(brief.querySelector("img, script")).toBeNull();
@@ -65,7 +69,7 @@ describe("Prepare in Start call", () => {
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "en", uiLang: "en", prepBase: BASE } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "en", uiLang: "en", prepBase: BASE, standby: true } });
   });
 
   it("never hands another call's brief to the call", async () => {
@@ -77,23 +81,29 @@ describe("Prepare in Start call", () => {
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Pricing review with Emily", meLang: "en", uiLang: "en" } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Pricing review with Emily", meLang: "en", uiLang: "en", standby: true } });
   });
 
   it("needs the key and a title, and a failed preparation shows a problem", async () => {
     answers.pn_key_status = false;
     const first = render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
-    expect((screen.getByText("Prepare") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("Preparing needs your Claude API key (Settings).")).toBeTruthy();
+    expect((screen.getByText("Prepare brief") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Preparing needs a Claude key (Settings) or Claude Code signed in on this computer.")).toBeTruthy();
     first.unmount();
     answers.pn_key_status = true;
-    answers.pn_prepare = new Error("No API key: add it in Settings > AI > Claude");
+    answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
-    expect((await screen.findByText("Prepare") as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByText("Prepare brief") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Sync" } });
-    fireEvent.click(screen.getByText("Prepare"));
-    expect((await screen.findByTestId("problem-banner")).textContent).toContain("Could not prepare the call.");
+    fireEvent.click(screen.getByText("Prepare brief"));
+    expect((await screen.findByTestId("prep-problem")).textContent).toBe("Claude Code is not signed in. Run claude in a terminal and sign in.");
+    cleanup();
+    answers.pn_prepare = new Error("the core stopped");
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
+    fireEvent.click(screen.getByText("Prepare brief"));
+    expect((await screen.findByTestId("prep-problem")).textContent).toContain("Could not prepare the call.");
   });
 });
 

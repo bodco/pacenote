@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Pacenote",
-  "version": "0.1.0",
   "identifier": "io.github.example.livetips",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,7 +13,7 @@
       { "label": "main", "title": "Pacenote", "width": 720, "height": 520, "minWidth": 480, "minHeight": 360 }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; media-src 'self' http://pnrec.localhost pnrec:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

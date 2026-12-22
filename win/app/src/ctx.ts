@@ -3,8 +3,10 @@ import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
 import type { Lang, T } from "./i18n";
 import type { Progress, Status } from "./setup";
+import type { ModesCtx } from "./modesview";
+import type { UpEvent } from "./calendar";
 
-export type Line = { line: string; productName: string; identifier: string; api: string };
+export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string };
 export type Core = { python: string; root: string; source: string };
 export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
 export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };
@@ -12,6 +14,9 @@ export type NotesState = { ok: boolean; path: string | null; error: string | nul
 export type Update = { enabled: boolean; current: string; available: string | null };
 /** D9, D10 (meeting.rs): stop the call when the meeting ends; suggest starting tips when a meeting app takes the mic. */
 export type MeetingPrefs = { stopOnEnd: boolean; suggest: boolean };
+/** W15 (D11): the calendar event a call starts from (Up next): its id holds the meeting's lock (D2), its end feeds the
+ * time coach (B25), a meeting link lets the PM's own speech start a standby call (PB-268). */
+export type CallEvent = { id: string; endMs: number | null; link: boolean };
 
 export type Ctx = {
   t: T;
@@ -32,10 +37,20 @@ export type Ctx = {
   setTitle: (s: string) => void;
   meLang: string;
   setMeLang: (s: string) => void;
-  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting"). */
-  startCall: (titleIfEmpty?: string) => void;
+  /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
+   * `override` replaces the typed title (a call started from Up next, D8). */
+  startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => void;
+  /** W15 (A15): Start recording when the other side speaks (standby), remembered on this computer as on the Mac. */
+  standby?: boolean;
+  setStandby?: (on: boolean) => void;
+  /** W15 (A22): the ended call's transcript is still being finished in the background. */
+  finishing?: boolean;
+  /** W15 (A16): continue the last ended call (the core keeps its request); `title` is shown while it starts. */
+  continueCall: (title: string) => void;
   /** D9: the meeting app that took the microphone (Home banner), or null. */
   meetingOffer: string | null;
+  /** D9, the calendar half: the Up next event the offer is for, or null for a meeting app alone. */
+  meetingEvent: UpEvent | null;
   dismissOffer: () => void;
   meetingPrefs: MeetingPrefs | null;
   setMeetingPrefs: (p: MeetingPrefs) => void;
@@ -53,6 +68,13 @@ export type Ctx = {
   update: { info: Update | null; busy: boolean; check: () => void; install: () => void };
   /** Shows a problem: `what` is the i18n key of a plain lead line, `e` the raw error, shown only under Details. */
   report: (what: string, e: unknown) => void;
+  /** W13: an AI can prepare (a Claude key, or Claude Code signed in on this computer) */
+  aiReady: boolean;
+  /** W13: changes when the current project changes (the window reloads what belongs to the project) */
+  projectKey: string;
+  projectChanged: () => void;
+  /** W14, slice 7: recording, Sales and presentation (modesview.tsx); absent in screens tested alone. */
+  modes?: ModesCtx;
 };
 
 /** A problem the window shows: a translated lead (i18n key, translated at render) and the raw text for Details. */

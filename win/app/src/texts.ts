@@ -20,7 +20,10 @@ export function lagText(t: T, v: CallView): string | null {
   return v.behind ? t("call.behind") : null;
 }
 
+/// The same order as audioWarning in call.ts (PB-293): blocked by Windows, then digital zeros, then the other side.
 export function audioText(t: T, v: CallView): string | null {
+  if (v.micAudio === "blocked") return t("call.micBlocked");
+  if (v.micAudio === "zeros") return t("call.micZeros");
   return v.callAudio && v.callAudio !== "ok" ? t("call.audio") : null;
 }
 

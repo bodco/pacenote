@@ -13,8 +13,8 @@ enum StorageServerSyncService {
     static let syncedKey = "pn.sx3.modeSynced"
     /// Set while the account default chosen on this Mac has not reached the server.
     static let defaultDirtyKey = "pn.sx3.accountDefaultDirty"
-    /// Set once the account default on this Mac was agreed with the server (read from it or saved on it). A default
-    /// confirmed before this key existed has it unset, so it is sent first instead of being replaced by the server's.
+    /// Set once the account default on this Mac was agreed with the server (read from it or saved on it). PB-311: an
+    /// unset key no longer sends the cache; only a confirmed, dirty default is sent (StorageServerSync.defaultToPush).
     static let defaultSyncedKey = "pn.sx3.accountDefaultSynced"
     private static var observer: NSObjectProtocol?
     /// The end of the grace period the server reports for a project in M1 whose organization forbids it (the banner).
@@ -63,7 +63,15 @@ enum StorageServerSyncService {
 
     static func refreshAccountDefault() async {
         let d = UserDefaults.standard
-        if let m = StorageFirstRunWindow.savedDefault, d.bool(forKey: defaultDirtyKey) || !d.bool(forKey: defaultSyncedKey) {
+        let confirmed = d.bool(forKey: StorageFirstRunWindow.defaultConfirmedKey)
+        // PB-311: a cached default nobody chose (an earlier build, a preselected row, a flag flip) is dropped, never sent
+        if !confirmed, StorageFirstRunWindow.cachedDefault != nil || d.bool(forKey: defaultDirtyKey) {
+            d.removeObject(forKey: StorageFirstRunWindow.defaultKey)
+            d.removeObject(forKey: defaultDirtyKey)
+            d.removeObject(forKey: defaultSyncedKey)
+            AppLog.app("sx3 account default: a cached default nobody confirmed was dropped, not sent")
+        }
+        if let m = StorageServerSync.defaultToPush(cached: StorageFirstRunWindow.cachedDefault, confirmed: confirmed, dirty: d.bool(forKey: defaultDirtyKey)) {
             await pushAccountDefault(m); return          // chosen here and not agreed yet: the server does not replace it
         }
         let asked = StorageFirstRunWindow.savedDefault
@@ -71,24 +79,28 @@ enum StorageServerSyncService {
         // a default chosen here while the answer was on its way wins: its own PUT is running or already done
         guard StorageServerSync.serverDefaultApplies(asked: asked, now: StorageFirstRunWindow.savedDefault, dirty: d.bool(forKey: defaultDirtyKey))
         else { return }
-        guard let m = StorageServerSync.accountDefault(server: StorageServerSync.parseAccountDefault(data), cached: StorageFirstRunWindow.savedDefault)
-        else { return }
+        // the server said nothing (no one chose yet): nothing to agree on, the cache stays as it is
+        guard let m = StorageServerSync.parseAccountDefault(data) else { return }
         if m != StorageFirstRunWindow.savedDefault { d.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey) }
+        d.set(true, forKey: StorageFirstRunWindow.defaultConfirmedKey)      // another Mac's choice counts as chosen
         d.set(true, forKey: defaultSyncedKey)
     }
 
     /// The default chosen on this Mac goes to the server; until it got there the choice stays marked, so the next read
-    /// does not replace it.
+    /// does not replace it. PB-311: never a value without the marker that a person chose it.
     static func pushAccountDefault(_ m: StorageMode) async {
-        guard SX3Flag.on(SettingsWindow.model.config), PacenoteAccount.shared.signedIn else { return }
+        guard SX3Flag.on(SettingsWindow.model.config), PacenoteAccount.shared.signedIn,
+              UserDefaults.standard.bool(forKey: StorageFirstRunWindow.defaultConfirmedKey) else { return }
         let d = UserDefaults.standard
         let ok = ((try? await PacenoteAccount.shared.api("PUT", "/v1/me/storage", body: StorageServerSync.accountBody(m)))?.1) == 200
         if ok { d.removeObject(forKey: defaultDirtyKey); d.set(true, forKey: defaultSyncedKey) } else { d.set(true, forKey: defaultDirtyKey) }
         AppLog.app("sx3 account default: \(m.rawValue) \(ok ? "saved on the server" : "not saved, kept for the next start")")
     }
 
-    /// A choice made here: the cache is already written by the caller.
+    /// A choice made here: the cache is already written by the caller. The only place (with the server read above) that
+    /// sets the confirmed marker (PB-311): the first-start Confirm and Settings > Storage call it.
     static func accountDefaultChosen(_ m: StorageMode) {
+        UserDefaults.standard.set(true, forKey: StorageFirstRunWindow.defaultConfirmedKey)
         UserDefaults.standard.set(true, forKey: defaultDirtyKey)
         Task { @MainActor in await pushAccountDefault(m) }
     }

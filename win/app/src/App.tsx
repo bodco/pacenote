@@ -1,23 +1,35 @@
 // The Pacenote window (PB-295): the first-run guide, Home, Settings, the call and its notes. State and the shell's
 // events live here; the screens are in screens.tsx and the words in i18n/en.json and i18n/uk.json.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { CallView, Quality } from "./call";
 import type { Choice } from "./choice";
-import { problemOf, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
+import type { UpEvent } from "./calendar";
+import { problemOf, type CallEvent, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
+import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
+import { NoticeBar, useNotices } from "./notices";
+import { applyAppearance, followSystemMode } from "./w15settings";
+import type { SettingsView } from "./settingsmodel";
+import { setupOf, startArgs } from "./modes";
+import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
-import { prepBaseFor } from "./prep";
+import { prepBaseFor, setPrepared } from "./prep";
+import { StatsScreen } from "./stats";
+import { TeamScreen, teamOrgs, type Org } from "./team";
+import { markScreen } from "./stallwatch";
+import { action, screenView } from "./screenview";
 
-type Screen = "home" | "settings";
+type Screen = "home" | "settings" | "stats" | "team";
 
+type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
 const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
 
 export function App() {
@@ -27,6 +39,11 @@ export function App() {
   const [screen, setScreen] = useState<Screen>("home");
   const [notesId, setNotesId] = useState<string | null>(null);
   const [afterCall, setAfterCall] = useState(false);
+  // W15 (A15): standby is on by default, as the Mac's Start call (MenuBar standby)
+  const [standby, setStandbyState] = useState<boolean>(() => { try { return localStorage.getItem("pn.standby") !== "0"; } catch { return true; } });
+  // W15 (A22): the ended call's transcript is finished in the background; a call running now ignores the old notes
+  const [finishing, setFinishing] = useState(false);
+  const inCallRef = useRef(false);
   const [ov, setOv] = useState<Overview | null>(null);
   const [err, setErr] = useState<Problem | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -48,9 +65,30 @@ export function App() {
   const [recent, setRecent] = useState<CallRow[]>([]);
   const [version, setVersion] = useState<string | null>(null);
   const [upd, setUpd] = useState<Update | null>(null);
+  const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
+  // E7: the Team tab shows for a team lead or C-level (the organizations whose team they see)
+  const [teamOrgsList, setTeamOrgs] = useState<Org[]>([]);
+  useEffect(() => { teamOrgs().then(setTeamOrgs); }, [screen]);
+  // W15 (D1): a regular meeting starts with the setup of its last call (type, audience, interview role)
+  useEffect(() => {
+    const name = title.trim();
+    if (!name) return;
+    const h = setTimeout(() => {
+      optional<unknown>("pn_call_setup", { title: name }).then((r) => {
+        const s = r.available ? setupOf(r.value) : null;
+        if (s) modes.setOpts((o) => ({ ...o, ...s }));
+      }, () => {});
+    }, 400);
+    return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title]);
   const [updBusy, setUpdBusy] = useState(false);
+  const noticeView = useNotices();
   const [meetingOffer, setMeetingOffer] = useState<string | null>(null);
+  const [meetingEvent, setMeetingEvent] = useState<UpEvent | null>(null);
   const [meetingPrefs, setMeetingPrefsState] = useState<MeetingPrefs | null>(null);
+  const [claudeCode, setClaudeCode] = useState(false);
+  const [projectKey, setProjectKey] = useState("0");
 
   // A problem keeps its i18n key, not words: the banner is translated when drawn, so it follows a language change.
   const report = (what: string, e: unknown) => setErr(problemOf(what, e));
@@ -90,12 +128,30 @@ export function App() {
       if (o.core && o.setup?.ready !== false) refreshChoice();
     }, (e) => report("problem.overview", e));
 
+  // W15 (D15): what a pacenote:// link opens; the shell already checked it and found the call
+  const takeLink = (l: LinkEvent) => {
+    optional("pn_take_link").catch(() => {});
+    if (l.kind === "call") {
+      loadRecent();
+      setNotesId(l.id);
+    } else {
+      setNotesId(null);
+      setScreen("home");
+      if (l.title) setTitle(l.title);
+    }
+  };
   useEffect(() => {
     load();
     loadRecent();
     invoke<boolean>("pn_key_status").then(setHasKey, () => setHasKey(false));
+    optional<AiWay>("pn_ai_way").then((r) => setClaudeCode(r.available && r.value.claudeCode), () => {});
     getVersion().then(setVersion, () => {});
-    optional<{ app: string | null }>("pn_meeting_offer").then((r) => r.available && setMeetingOffer(r.value.app), () => {});
+    // W15 (D15): a link the app was started with
+    optional<LinkEvent | null>("pn_take_link").then((r) => { if (r.available && r.value) takeLink(r.value); }, () => {});
+    // W15 (H13): the saved look (light, dark or as Windows)
+    optional<SettingsView>("pn_settings_get").then((r) => r.available && applyAppearance(r.value.settings.appearance, r.value.settings.appearanceStyle), () => {});
+    followSystemMode();
+    optional<{ app: string | null; event?: UpEvent | null }>("pn_meeting_offer").then((r) => { if (r.available) { setMeetingOffer(r.value.app); setMeetingEvent(r.value.event ?? null); } }, () => {});
     optional<MeetingPrefs>("pn_meeting_prefs").then((r) => r.available && setMeetingPrefsState(r.value), () => {});
     invoke<CallView | null>("pn_call_state").then((v) => {
       if (v) {
@@ -107,10 +163,13 @@ export function App() {
     const subs = [
       listen<CallView>("pn://call-status", (e) => {
         setInCall(true);
+        inCallRef.current = true;
         setCall(e.payload);
       }),
-      listen<{ ok: boolean; file: string; error: string | null }>("pn://call-done", (e) => {
+      listen<{ ok: boolean; file: string; error: string | null; finishing?: boolean }>("pn://call-done", (e) => {
         setInCall(false);
+        inCallRef.current = false;
+        setFinishing(!!e.payload.finishing);
         setEnding(false);
         setCall(null);
         setLastFile(e.payload.file || null);
@@ -118,12 +177,24 @@ export function App() {
         loadRecent();
         if (!e.payload.ok) report("problem.callDone", e.payload.error);
       }),
+      // W15 (A22): the tail of the last call is written; its notes come next
+      listen("pn://call-finished", () => setFinishing(false)),
       listen<NotesState>("pn://call-notes", (e) => {
+        if (inCallRef.current) return; // A22: an earlier call's notes, finished while this call runs
         setNotes(e.payload);
         if (e.payload.ok) loadRecent();
       }),
-      listen<Quality>("pn://call-quality", (e) => setQuality(e.payload)),
-      listen<{ app: string | null }>("pn://meeting-suggest", (e) => setMeetingOffer(e.payload.app)),
+      listen<Quality>("pn://call-quality", (e) => { if (!inCallRef.current) setQuality(e.payload); }),
+      // W15 (D15): a pacenote:// link: a call page, or the call form with its title
+      listen<LinkEvent>("pn://link", (e) => { takeLink(e.payload); }),
+      // W15: Home or Settings from the tips window's menu (the call goes on)
+      listen<string>("pn://goto", (e) => {
+        if (e.payload === "home" || e.payload === "settings") {
+          setNotesId(null);
+          setScreen(e.payload);
+        }
+      }),
+      listen<{ app: string | null; event?: UpEvent | null }>("pn://meeting-suggest", (e) => { setMeetingOffer(e.payload.app); setMeetingEvent(e.payload.event ?? null); }),
       listen<{ text: string }>("pn://setup-line", (e) => {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
@@ -184,35 +255,74 @@ export function App() {
         report("problem.install", e);
       });
     },
-    reload: load,
+    // the overview and the calls: a call the call page deleted or moved leaves Home's lists at once (C11)
+    reload: () => { load(); loadRecent(); },
     recent, title, setTitle, meLang, setMeLang,
-    startCall: (titleIfEmpty) => {
+    standby,
+    setStandby: (on: boolean) => {
+      setStandbyState(on);
+      try { localStorage.setItem("pn.standby", on ? "1" : "0"); } catch { /* private mode: this run only */ }
+    },
+    finishing,
+    startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => {
       setErr(null);
       setMeetingOffer(null);
+      setMeetingEvent(null);
       setLastFile(null);
       setNotes(null);
       setQuality(null);
       setAfterCall(false);
       setInCall(true);
-      const name = title.trim() || titleIfEmpty || title;
+      inCallRef.current = true;
+      const name = override ?? (title.trim() || titleIfEmpty || title);
       if (name !== title) setTitle(name);
-      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined } }).catch((e) => {
+      const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link } : {};
+      setFinishing(false);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(modes.opts) } }).catch((e) => {
         setInCall(false);
-        report("problem.start", e);
+        inCallRef.current = false;
+        // D2: one call per meeting; the shell names the window that holds it
+        const raw = e == null ? "" : String(e);
+        if (raw.startsWith("call.heldElsewhere")) {
+          const holder = raw.split(":").slice(1).join(":").trim();
+          report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
+        } else report("problem.start", e);
+      });
+    },
+    continueCall: (name: string) => {
+      setErr(null);
+      setMeetingOffer(null);
+      setMeetingEvent(null);
+      setLastFile(null);
+      setNotes(null);
+      setQuality(null);
+      setAfterCall(false);
+      setInCall(true);
+      inCallRef.current = true;
+      setTitle(name);
+      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
+        setInCall(false);
+        inCallRef.current = false;
+        // A22: the last call's transcript is still being finished in the background
+        if (String(e) === "eng.tailContinue") report(t("eng.tailContinue"), null);
+        else report("problem.continue", e);
       });
     },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
     call, now, ending,
     endCall: () => {
       setEnding(true);
+      action("end_call", "home"); // G7: the main window's End call
       invoke("pn_call_stop").catch((e) => {
         setEnding(false);
         report("problem.stop", e);
       });
     },
     meetingOffer,
+    meetingEvent,
     dismissOffer: () => {
       setMeetingOffer(null);
+      setMeetingEvent(null);
       optional("pn_meeting_dismiss").catch(() => {});
     },
     meetingPrefs,
@@ -238,7 +348,19 @@ export function App() {
       },
     },
     report,
+    aiReady: hasKey === true || claudeCode,
+    projectKey,
+    projectChanged: () => {
+      setPrepared(null);
+      loadRecent();
+      setProjectKey(String(Date.now()));
+    },
+    modes,
   };
+
+  // W15 (H14): the screen for the stall watch's lines (an id, never a title)
+  const shown = !flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : screen;
+  useEffect(() => { markScreen(shown); screenView(shown); }, [shown]);
 
   let body;
   if (!flow.done) {
@@ -247,12 +369,18 @@ export function App() {
     body = <CallScreen key="call" c={ctx} />;
   } else if (afterCall) {
     body = <AfterCall key="after" c={ctx} home={() => setAfterCall(false)} />;
+  } else if (modes.talk) {
+    body = <TalkScreen key={`talk-${modes.talk.id}`} t={t} lang={lang} m={modes} report={report} />;
   } else if (notesId) {
-    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} />;
+    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} openOther={setNotesId} />;
   } else if (screen === "settings") {
     body = <Settings key="settings" c={ctx} />;
+  } else if (screen === "team" && teamOrgsList.length > 0) {
+    body = <TeamScreen key="team" t={t} lang={lang} orgs={teamOrgsList} />;
+  } else if (screen === "stats") {
+    body = <StatsScreen key="stats" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else {
-    body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} />;
+    body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} goStats={() => setScreen("stats")} />;
   }
 
   const showNav = flow.done && !inCall && !afterCall;
@@ -260,10 +388,14 @@ export function App() {
     <div className="shell">
       <header className="top">
         <span className="brand">{ov?.line.productName ?? "Pacenote"}</span>
+        {ov?.line.badge && <span className="badge" data-testid="variant-badge">{ov.line.badge}</span>}
         {showNav && (
           <nav aria-label={t("nav.label")}>
-            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); setScreen("home"); }}>{t("nav.home")}</button>
-            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); setScreen("settings"); }}>{t("nav.settings")}</button>
+            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
+            {teamOrgsList.length > 0 && (
+              <button aria-current={screen === "team" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("team"); }}>{t("team.tab")}</button>
+            )}
+            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }}>{t("nav.settings")}</button>
           </nav>
         )}
       </header>
@@ -273,7 +405,9 @@ export function App() {
           <button onClick={() => setErr(null)}>{t("common.close")}</button>
         </div>
       )}
+      <NoticeBar t={t} view={noticeView} />
       {body}
+      <RecPicker t={t} m={modes} report={report} />
     </div>
   );
 }

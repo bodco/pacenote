@@ -1,0 +1,149 @@
+//! W15 (parity G7): product analytics and telemetry through the core's `livetips_m0.analytics` (the Mac's
+//! AnalyticsTracker and Analytics rules, the same catalog `rules/analytics.yaml`). Help improve Pacenote is the
+//! Mac's switch (`shareUsage` and `usageLog` in settings.json, on by default, D15); with it off nothing is queued or
+//! sent. Only event names and numbers go, never the words of a call. The saved session goes to the core over stdin
+//! for `flush` only, and the turned-over session it answers is saved again (`account::outcome`).
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::account;
+
+/// The page's steps: the switch (consent), one event (track), Show what is sent (preview).
+pub const PAGE_OPS: [&str; 3] = ["consent", "track", "preview"];
+
+/// `python -m livetips_m0.analytics <args> --app-version <v> --ui-lang <lang> --line <line> [--signed-in]`.
+pub fn command(python: &Path, core: &Path, data: &Path, args: &[String], version: &str, lang: &str, line: &str, signed_in: bool) -> Command {
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.analytics"]);
+    c.args(args);
+    c.args(["--app-version", version, "--ui-lang", lang, "--line", line]);
+    if signed_in {
+        c.arg("--signed-in");
+    }
+    c.current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c
+}
+
+/// What `flush` reads on stdin: the saved session when there is one to use (none while Windows Hello keeps it closed).
+pub fn flush_request(session: Option<&str>) -> Value {
+    match session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
+        Some(s) => json!({ "session": s }),
+        None => json!({}),
+    }
+}
+
+/// The page's request as the core's arguments; anything else is refused before Python starts.
+pub fn page_args(op: &str, on: Option<bool>, event: Option<&str>, props: Option<&Value>, scr: Option<&str>) -> Result<Vec<String>, String> {
+    let mut a = vec![op.to_string()];
+    match op {
+        "consent" => a.push(match on { Some(true) => "--on", Some(false) => "--off", None => "--get" }.into()),
+        "track" => {
+            let e = event.filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')).ok_or("bad event")?;
+            a.extend(["--event".into(), e.into()]);
+            if let Some(p) = props {
+                a.extend(["--props".into(), p.to_string()]);
+            }
+            if let Some(s) = scr.filter(|s| !s.is_empty()) {
+                a.extend(["--scr".into(), s.into()]);
+            }
+        }
+        "preview" => {}
+        _ => return Err(format!("unknown analytics step {op}")),
+    }
+    Ok(a)
+}
+
+/// W15 (G7): one `action` event (AnalyticsTracker.action) as the core's arguments: the button's name from the catalog
+/// and the screen it was on; the core checks both against rules/analytics.yaml and keeps nothing without consent.
+pub fn action_args(name: &str, scr: &str) -> Result<Vec<String>, String> {
+    page_args("track", None, Some("action"), Some(&json!({ "name": name })), Some(scr))
+}
+
+/// The screen of a question's place: the tips window's, or the main window's Home (AnalyticsTracker's two places).
+pub fn ask_screen(place: &str) -> &'static str {
+    if place == "tips" { "tips_window" } else { "home" }
+}
+
+/// The facts `call --ended` takes at the end of a call (CallEndedFacts): its minutes; the core finds the rest (the
+/// tips shown, the asks, whether it was recorded) in the call's files.
+pub fn ended(minutes: u64) -> Value {
+    json!({ "minutes": minutes, "rated": 0 })
+}
+
+/// Runs one step of the core. `flush` carries the saved session and applies the one the core answers.
+pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, lang: &str, args: &[String]) -> Result<Value, String> {
+    let target = account::session_target(&line.credential_target);
+    #[cfg(windows)]
+    let saved = crate::secret::get(&target).ok().flatten();
+    #[cfg(not(windows))]
+    let saved: Option<String> = None;
+    let signed_in = saved.is_some();
+    let flush = args.first().map(|s| s == "flush").unwrap_or(false);
+    let mut all = args.to_vec();
+    if flush {
+        all.extend(["--api".into(), line.api.clone()]);
+    }
+    let mut child = command(python, core, data, &all, version, lang, &line.line, signed_in).spawn().map_err(|e| format!("analytics: {e}"))?;
+    let _ = crate::job::adopt(&child);
+    if let Some(mut i) = child.stdin.take() {
+        let open = !(crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked());
+        let req = if flush && open { flush_request(saved.as_deref()) } else { json!({}) };
+        let _ = i.write_all(req.to_string().as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("analytics: {e}"))?;
+    let answer: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
+        let err = String::from_utf8_lossy(&out.stderr);
+        format!("analytics: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
+    })?;
+    if !flush {
+        return Ok(answer);
+    }
+    let (keep, page_answer) = account::outcome(answer);
+    #[cfg(windows)]
+    match keep {
+        account::Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
+        account::Keep::Forget => crate::secret::delete(&target)?,
+        account::Keep::Leave => {}
+    }
+    #[cfg(not(windows))]
+    let _ = keep;
+    Ok(page_answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_action_is_a_track_of_the_catalog_event_with_its_screen() {
+        assert_eq!(action_args("end_call", "tips_window").unwrap(), vec!["track", "--event", "action", "--props", r#"{"name":"end_call"}"#, "--scr", "tips_window"]);
+        assert_eq!(ask_screen("tips"), "tips_window");
+        assert_eq!(ask_screen("window"), "home");
+    }
+
+    #[test]
+    fn the_page_s_steps_become_the_core_s_arguments() {
+        assert_eq!(page_args("consent", None, None, None, None).unwrap(), ["consent", "--get"]);
+        assert_eq!(page_args("consent", Some(false), None, None, None).unwrap(), ["consent", "--off"]);
+        let p = json!({"name": "open_console"});
+        assert_eq!(page_args("track", None, Some("action"), Some(&p), Some("settings")).unwrap(), ["track", "--event", "action", "--props", r#"{"name":"open_console"}"#, "--scr", "settings"]);
+        assert!(page_args("track", None, Some("Bad Event; rm"), None, None).is_err());
+        assert!(page_args("flush", None, None, None, None).is_err(), "the page never sends");
+    }
+
+    #[test]
+    fn flush_carries_the_saved_session_only() {
+        assert_eq!(flush_request(Some(r#"{"refresh_token":"pnr_1"}"#))["session"]["refresh_token"], "pnr_1");
+        assert_eq!(flush_request(Some("not json")), json!({}));
+        assert_eq!(flush_request(None), json!({}));
+        let c = command(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), &["launch".into()], "0.1.0", "uk", "dev", true);
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["-m", "livetips_m0.analytics", "launch", "--app-version", "0.1.0", "--ui-lang", "uk", "--line", "dev", "--signed-in"]);
+        assert_eq!(ended(42), json!({"minutes": 42, "rated": 0}));
+    }
+}

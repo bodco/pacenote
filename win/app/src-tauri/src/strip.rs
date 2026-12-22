@@ -53,6 +53,13 @@ pub fn origin(frame: Rect, screens: &[Rect], main: Option<Rect>, dragging: bool)
     (frame.x.max(b.x).min(b.x.max(b.x + b.w - frame.w)), frame.y.max(b.y).min(b.y.max(b.y + b.h - frame.h)))
 }
 
+/// True when the strip lies on the tips window and should be put back above it. Both are always on top, and the
+/// strip never activates (WS_EX_NOACTIVATE), so a click into the tips window would otherwise leave it covered and its
+/// buttons out of reach. The place stays the person's own; only the order changes, and never under the hand.
+pub fn raise_over_tips(strip: Rect, tips: Option<Rect>, dragging: bool) -> bool {
+    !dragging && tips.is_some_and(|t| t.overlap(&strip) > 0.0)
+}
+
 /// Where the strip first opens (logical pixels): left of the tips panel, at its top, so it covers no tip.
 pub fn default_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64) {
     let (px, py) = crate::tips::panel_spot(work, scale, 440.0 + 16.0);
@@ -159,6 +166,19 @@ fn no_activate(w: &tauri::WebviewWindow) {
     let _ = w;
 }
 
+/// Puts the strip first among the always-on-top windows without taking the focus.
+fn to_top(w: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE};
+        unsafe {
+            SetWindowPos(h.0 as _, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = w;
+}
+
 fn left_button_down() -> bool {
     #[cfg(windows)]
     unsafe {
@@ -186,6 +206,13 @@ pub fn tick(app: &AppHandle, data: &Path, status: Option<&Value>, lang: &str, ke
     let (x, y) = origin(frame, &screens, main, dragging);
     if (x, y) != (frame.x, frame.y) {
         let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32));
+    }
+    let tips = app.get_webview_window("tips").filter(|t| t.is_visible().unwrap_or(false)).and_then(|t| {
+        let (p, z) = (t.outer_position().ok()?, t.outer_size().ok()?);
+        Some(Rect { x: p.x as f64, y: p.y as f64, w: z.width as f64, h: z.height as f64 })
+    });
+    if raise_over_tips(Rect { x, y, ..frame }, tips, dragging) {
+        to_top(&w);
     }
     // A place the person chose is kept for the next call (once the drag is over).
     let here = (x as i32, y as i32);
@@ -234,6 +261,16 @@ mod tests {
         // partly on the second display, mostly: onto that one
         assert_eq!(origin(f(3700.0, 100.0), &[A, B], Some(A), false), (3540.0, 100.0));
         assert_eq!(origin(f(5.0, 5.0), &[], None, false), (5.0, 5.0), "no display known: left as it is");
+    }
+
+    #[test]
+    fn a_strip_on_the_tips_window_is_kept_above_it() {
+        let tips = Rect { x: 608.0, y: 40.0, w: 456.0, h: 900.0 };
+        // QA 18.12: the strip saved at x=548 on a 1080 px screen, the tips panel at x=608: it must stay clickable
+        assert!(raise_over_tips(f(548.0, 60.0), Some(tips), false));
+        assert!(!raise_over_tips(f(100.0, 60.0), Some(tips), false), "apart: the z-order is left alone");
+        assert!(!raise_over_tips(f(548.0, 60.0), None, false), "no tips window open");
+        assert!(!raise_over_tips(f(548.0, 60.0), Some(tips), true), "never while dragged");
     }
 
     #[test]

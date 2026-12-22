@@ -10,9 +10,19 @@ import { translator } from "../src/i18n";
 const sent: Record<string, unknown>[] = [];
 let reply: (req: Record<string, unknown>) => unknown = () => ({ ok: true, signed_in: false });
 let aiWay: unknown = { key: false, claudeCode: true, route: "code" };
+let localAi: unknown = null;
+let consoleAnswer: unknown = { ok: true, opened: true };
+const heard: Record<string, (e: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, f: (e: { payload: unknown }) => void) => { heard[name] = f; return () => {}; },
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args?: { req: Record<string, unknown> }) => {
     if (cmd === "pn_ai_way") return aiWay;
+    if (cmd === "pn_local_ai") return localAi;
+    if (cmd === "pn_console_open") { sent.push({ cmd, ...(args as object) }); return consoleAnswer; }
+    if (cmd === "pn_analytics") { sent.push({ cmd, ...(args as object) }); return { ok: true }; }
+    if (cmd === "pn_local_ai_install") { sent.push({ cmd }); return null; }
     if (cmd !== "pn_account") throw `Command ${cmd} not found`;
     sent.push(args!.req);
     return reply(args!.req);
@@ -82,6 +92,20 @@ describe("Settings > Pacenote account", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  });
+
+  it("opens the console in its own window and says why it did not (G6)", async () => {
+    reply = () => ({ ok: true, signed_in: true, account: { ...me, orgs: [{ id: "t1", name: "Acme", kind: "team", role: "admin", plan: "team", manages: true }] }, rights: rights() });
+    render(<AccountCard t={t} lang="en" />);
+    const box = await screen.findByTestId("console");
+    expect(box.textContent).toContain("Your organization's people, teams and projects.");
+    fireEvent.click(screen.getByRole("button", { name: "Console" }));
+    await waitFor(() => expect(sent).toContainEqual({ cmd: "pn_console_open", next: null }));
+    expect(sent).toContainEqual({ cmd: "pn_analytics", op: "track", event: "action", props: { name: "open_console" }, scr: expect.any(String) }); // G7
+    consoleAnswer = { ok: true, console_error: { key: "console.err.server", args: { code: "503" } } };
+    fireEvent.click(await screen.findByRole("button", { name: "Console" }));
+    expect((await screen.findByTestId("console-error")).textContent).toBe("The server answered 503. Try again in a minute.");
+    consoleAnswer = { ok: true, opened: true };
   });
 
   it("shows the server's problem in words", async () => {
@@ -160,6 +184,23 @@ describe("Home note", () => {
   });
 });
 
+describe("Local AI install (B16)", () => {
+  it("offers the model while it is missing, shows the download and checks again when it is done", async () => {
+    const { LocalAiCard } = await import("../src/localai");
+    const row = (state: string) => ({ hardware: { cores: 8, ram_gb: 16, providers: ["CPUExecutionProvider"] }, rows: [{ id: "embed", state, backend: "cpu", best: "cpu", threads: 2 }] });
+    localAi = row("model_missing");
+    render(<LocalAiCard t={t} />);
+    fireEvent.click(await screen.findByTestId("localai-install"));
+    await waitFor(() => expect(sent).toContainEqual({ cmd: "pn_local_ai_install" }));
+    heard["pn://localai-line"]!({ payload: { text: "PROGRESS 285000000 570000000 B" } });
+    expect(await screen.findByText("Downloading the model: 50%")).toBeTruthy();
+    localAi = row("ready");
+    heard["pn://localai-done"]!({ payload: { ok: true, error: null } });
+    await waitFor(() => expect(screen.queryByTestId("localai-install")).toBeNull());
+    expect(screen.getByTestId("localai-embed").textContent).toContain("ready");
+  });
+});
+
 describe("Local AI rows", () => {
   it("names the backend, a better one the computer has, Ollama and the tips rule", async () => {
     const { rowText } = await import("../src/localai");
@@ -171,5 +212,17 @@ describe("Local AI rows", () => {
     expect(rowText(t, { id: "llm", state: "missing" })).toContain("not installed");
     expect(rowText(t, { id: "tips", state: "cloud_only" })).toContain("never a local model");
     expect(translator("uk")("localai.title")).toBe("Локальний AI");
+  });
+});
+
+describe("the no-AI notes (win-qa-live bug: Claude Code without a key was told it needs a key)", () => {
+  it("say nothing when Claude Code carries the AI, and fall back to the key in a build without pn_ai_way", async () => {
+    const { noAi } = await import("../src/account");
+    expect(noAi({ hasKey: false, aiReady: true })).toBe(false);
+    expect(noAi({ hasKey: false, aiReady: false })).toBe(true);
+    expect(noAi({ hasKey: false, aiReady: null })).toBe(true);
+    expect(noAi({ hasKey: false })).toBe(true);
+    expect(noAi({ hasKey: true, aiReady: null })).toBe(false);
+    expect(noAi({ hasKey: null, aiReady: null })).toBe(false);
   });
 });

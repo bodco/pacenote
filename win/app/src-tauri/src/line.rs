@@ -17,6 +17,9 @@ pub struct Line {
     pub console: String,
     pub updates: String,
     pub support: String,
+    /// W15 (E8, PB-278): the variant's label on Home ("Dev"), empty for Prod.
+    #[serde(default)]
+    pub badge: String,
     /// W4 step 8: the updater's public key; empty when this build does not update itself.
     #[serde(default)]
     pub updater_pubkey: String,
@@ -31,8 +34,14 @@ pub fn current() -> Line {
     serde_json::from_str(BAKED).expect("line.gen.json is written by scripts/line-config.mjs")
 }
 
-/// `%APPDATA%\<dataFolder>`: the support folder of this line (LT_SUPPORT_DIR for the core). Two lines, two folders.
+/// The support folder of this line (LT_SUPPORT_DIR for the core): `%APPDATA%\<dataFolder>`, or the folder the data
+/// was moved to (H10, `datafolder::resolve` over its `location.json`). Two lines, two folders.
 pub fn data_dir(line: &Line, appdata: Option<PathBuf>) -> Result<PathBuf, String> {
+    Ok(crate::datafolder::resolve(&default_dir(line, appdata)?))
+}
+
+/// `%APPDATA%\<dataFolder>`: where the data is unless it was moved, and where `location.json` is kept.
+pub fn default_dir(line: &Line, appdata: Option<PathBuf>) -> Result<PathBuf, String> {
     let base = appdata.ok_or("APPDATA is not set")?;
     if line.data_folder.is_empty() || line.data_folder.contains(['\\', '/', ':']) {
         return Err(format!("bad data folder: {:?}", line.data_folder));
@@ -60,6 +69,7 @@ mod tests {
             console: String::new(),
             updates: String::new(),
             support: String::new(),
+            badge: "Dev".into(),
             updater_pubkey: String::new(),
             entitlement_keys: Default::default(),
         }
@@ -76,6 +86,18 @@ mod tests {
     fn data_dir_is_under_appdata() {
         let d = data_dir(&line("LiveTips-dev"), Some(PathBuf::from(r"C:\Users\Mike\AppData\Roaming"))).unwrap();
         assert_eq!(d, PathBuf::from(r"C:\Users\Mike\AppData\Roaming\LiveTips-dev"));
+    }
+
+    #[test]
+    fn data_dir_follows_the_moved_folder() {
+        let base = std::env::temp_dir().join(format!("pn-h10-line-{}", std::process::id()));
+        let moved = base.join("Moved");
+        std::fs::create_dir_all(base.join("LiveTips-dev")).unwrap();
+        std::fs::create_dir_all(&moved).unwrap();
+        std::fs::write(base.join("LiveTips-dev").join("location.json"), serde_json::json!({"root": moved.display().to_string()}).to_string()).unwrap();
+        assert_eq!(data_dir(&line("LiveTips-dev"), Some(base.clone())).unwrap(), moved);
+        assert_eq!(default_dir(&line("LiveTips-dev"), Some(base.clone())).unwrap(), base.join("LiveTips-dev"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

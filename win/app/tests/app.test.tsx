@@ -56,12 +56,42 @@ describe("first run", () => {
     expect(localStorage.getItem("pn.firstrun.done")).toBe("1");
   });
 
+  it("checks this PC quietly on the first screen and offers Copy diagnostics when one is not right (F10)", async () => {
+    answers.pn_diagnostics = { ok: true, text: "Pacenote 0.1.0 diagnostics",
+      rows: [{ id: "windows", state: "ok", detail: "Windows 11" }, { id: "audio_helper", state: "fail", detail: "blocked by Smart App Control", fix: "settings" }] };
+    render(<App />);
+    const box = await screen.findByTestId("first-check");
+    expect(box.querySelectorAll("li")).toHaveLength(2);
+    expect(box.textContent).toContain("blocked by Smart App Control");
+    expect(box.textContent).not.toContain("Windows 11");
+    expect(box.textContent).toContain("Audio helper (microphone and call sound)");
+    expect(screen.getByText("Next")).toBeTruthy();
+    fireEvent.click(screen.getByText("Copy diagnostics"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_diagnostics" && (c.args as { op: string }).op === "text")).toBe(true));
+  });
+
   it("uses the mic check when this build has it", async () => {
     answers.pn_mic_check = { ok: true };
     localStorage.setItem("pn.firstrun.step", "3");
     render(<App />);
     fireEvent.click(await screen.findByText("Check the microphone"));
     expect((await screen.findByTestId("mic-result")).textContent).toBe("The microphone works.");
+  });
+
+  it("shows the microphone's Windows privacy state live, and the key field even with a saved key (H6)", async () => {
+    answers.pn_diagnostics = { ok: true, mic: "denied" };
+    localStorage.setItem("pn.firstrun.step", "3");
+    const first = render(<App />);
+    expect((await screen.findByTestId("mic-access")).textContent).toContain("Windows blocks the microphone");
+    answers.pn_diagnostics = { ok: true, mic: "allowed" };
+    await waitFor(() => expect(screen.getByTestId("mic-access").textContent).toBe("Windows lets apps use the microphone."), { timeout: 4500 });
+    first.unmount();
+    answers.pn_key_status = true;
+    localStorage.setItem("pn.firstrun.step", "4");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Claude API key" });
+    expect(await screen.findByText("Saved in Windows Credential Manager for this computer.")).toBeTruthy();
+    expect(document.querySelector('input[type="password"]')).toBeTruthy();
   });
 
   it("resumes where it stopped, and a finished guide opens Home", async () => {
@@ -78,6 +108,63 @@ describe("first run", () => {
 describe("Home and Settings", () => {
   beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
 
+  it("says before a call that without an AI way it records and transcribes only, and Connect AI opens Settings (D17)", async () => {
+    answers.pn_ai_way = { key: false, claudeCode: false, route: "none" };
+    render(<App />);
+    const card = await screen.findByTestId("ready-transcript");
+    expect(card.textContent).toContain("Only recording and transcript");
+    fireEvent.click(within(card).getByRole("button", { name: "Connect AI" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("finds a setting by its words and hides the other cards (H3 search)", async () => {
+    answers.pn_ai_way = { key: false, claudeCode: false, route: "none" };
+    render(<App />);
+    fireEvent.click(within(await screen.findByTestId("ready-transcript")).getByRole("button", { name: "Connect AI" }));
+    await screen.findByRole("heading", { name: "Settings" });
+    const box = screen.getByRole("searchbox", { name: "Search" });
+    fireEvent.change(box, { target: { value: "UPDATES" } });
+    await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toMatch(/^Found: [1-9]/));
+    const upd = screen.getByRole("heading", { name: "Updates" }).closest("section")!;
+    expect(upd.hidden).toBe(false);
+    expect(screen.getByRole("heading", { name: "About", hidden: true }).closest("section")!.hidden).toBe(true);
+    fireEvent.change(box, { target: { value: "zebra quantum" } });
+    await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toContain("Nothing found"));
+    fireEvent.keyDown(box, { key: "Escape" });
+    await waitFor(() => expect(upd.hidden).toBe(false));
+    expect(screen.getByRole("heading", { name: "About" }).closest("section")!.hidden).toBe(false);
+  });
+
+  it("shows no transcript-only card when the AI way is there", async () => {
+    answers.pn_ai_way = { key: true, claudeCode: false, route: "api" };
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_ai_way")).toBe(true));
+    expect(screen.queryByTestId("ready-transcript")).toBeNull();
+  });
+
+  it("offers to continue the last ended call and starts it with continueCall (A16)", async () => {
+    answers.pn_continue_offer = { file: "C:\\Users\\Mike\\Documents\\Pacenote\\live\\2026-12-21-0930-weekly.app.md", title: "Weekly with Mike", until: "2026-12-21T11:00:00", parts: 1 };
+    answers.pn_call_start = null;
+    render(<App />);
+    const box = await screen.findByTestId("continue");
+    expect(box.textContent).toContain('Continue "Weekly with Mike" with live tips. Available until 11:00.');
+    fireEvent.click(within(box).getByRole("button", { name: "Continue call" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_start")).toBe(true));
+    expect(calls.find((x) => x.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly with Mike", meLang: "en", uiLang: "en", continueCall: true } });
+  });
+
+  it("shows the variant's label next to the product name, and none for Prod (E8)", async () => {
+    answers.pn_overview = { ...overview, line: { ...overview.line, badge: "Dev" } };
+    const r = render(<App />);
+    expect((await screen.findByTestId("variant-badge")).textContent).toBe("Dev");
+    r.unmount();
+    answers.pn_overview = overview;
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    expect(screen.queryByTestId("variant-badge")).toBeNull();
+  });
+
   it("starts a call with the chosen interface language", async () => {
     localStorage.setItem("pn.lang", "uk");
     render(<App />);
@@ -87,7 +174,7 @@ describe("Home and Settings", () => {
     fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
     const start = calls.find((c) => c.cmd === "pn_call_start");
-    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk" } });
+    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk", standby: true } });
     expect(document.documentElement.lang).toBe("uk");
     expect(calls.some((c) => c.cmd === "pn_set_lang")).toBe(true);
   });
@@ -143,7 +230,26 @@ describe("D9 and D10: meetings", () => {
     answers.pn_call_start = null;
     fireEvent.click(within(offer).getByText("Start tips"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en" } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en", standby: true } });
+  });
+
+  it("D9, the calendar half: a call that begins now is offered by its title and starts with its event, not opened again", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    const event = { key: "k1", id: "ev1", account: "mike@example.com", title: "Weekly sync with Emily", start: "2026-12-21T10:00:00Z",
+      end: "2026-12-21T10:30:00Z", link: "https://meet.google.com/abc", place: "now", people: [] };
+    emit("pn://meeting-suggest", { app: "Google Meet", event });
+    const offer = await screen.findByTestId("meeting-offer");
+    expect(within(offer).getByRole("heading").textContent).toBe("Start tips for Weekly sync with Emily?");
+    answers.pn_call_start = null;
+    answers.pn_upnext_started = null;
+    fireEvent.click(within(offer).getByText("Start tips"));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    const args = (calls.find((c) => c.cmd === "pn_call_start")?.args as { args: Record<string, unknown> }).args;
+    expect(args.title).toBe("Weekly sync with Emily");
+    expect(args.eventId).toBe("ev1");
+    expect(calls.some((c) => c.cmd === "pn_open_meeting")).toBe(false);
+    expect(calls.find((c) => c.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1" });
   });
 
   it("a typed title wins over the offer's name, Not now hides the banner, the shell's null hides it too", async () => {
@@ -249,6 +355,21 @@ describe("problems speak the window's language, raw text only under Details", ()
     const box = await screen.findByTestId("notes-error");
     expect(box.textContent).toContain("Could not open the notes.");
     rawOnlyInDetails(box, "Access is denied. (os error 5)");
+  });
+
+  it("starts right away when the person picks it, and says the transcript is finished in the background (A15, A22)", async () => {
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
+    fireEvent.change(screen.getByTestId("standby"), { target: { value: "now" } });
+    expect(localStorage.getItem("pn.standby")).toBe("0");
+    answers.pn_call_start = null;
+    fireEvent.click(screen.getByText("Start call", { selector: "button" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    expect((calls.find((c) => c.cmd === "pn_call_start")!.args as { args: { standby: boolean } }).args.standby).toBe(false);
+    emit("pn://call-done", { ok: true, file: "C:\\Docs\\2026-12-16-2121-weekly.app.md", error: null, finishing: true });
+    expect((await screen.findByTestId("tail-finishing")).textContent).toContain("You can start the next call");
+    emit("pn://call-finished", null);
+    await waitFor(() => expect(screen.queryByTestId("tail-finishing")).toBeNull());
   });
 
   it("notes that cannot be written get a plain lead", async () => {

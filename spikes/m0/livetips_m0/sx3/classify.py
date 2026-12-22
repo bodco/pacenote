@@ -34,7 +34,7 @@ _UPLOAD = (
     ".app.threads.jsonl .app.timing.jsonl .app.tips.jsonl .brief.md .brief.orig.md .brief.prev.md .brief.preverify.md "
     ".cards-fired.jsonl .cards.json .clean.md .context-correction.txt .context.json .crm-log.json .crm.json .crm.md "
     ".decision-register.json .deck.json .digest.md .drive.json .edits.jsonl .facts.json .feedback.jsonl .inbox.jsonl "
-    ".judge .late.jsonl .meet.md .named.md .notes.md .notion-blocks.json .notion-blocks.pending.json .notion.json "
+    ".judge .late.jsonl .meet.md .named.md .notes.md .notion-blocks.json .notion-blocks.pending.json .notion-page.json .notion.json "
     ".outlang.json .outline.json .polls.jsonl .prep-usage.json .prep.json .prompts.json .quality.json .sales.json "
     ".semantic-summary.json .semantic.jsonl .semantic.npz .sheet-check.json .sheet-live.json .sheet.json .sheet.md "
     ".sheet.request.json .sheet.reuse.json .sheet.sameday-fails.json .sheet.sources.json .slides.json .slides.prev.json "

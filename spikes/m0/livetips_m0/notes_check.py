@@ -375,14 +375,21 @@ def relative_in_text(text: str):
     """The relative day an item's text names ("send it tomorrow", "до п'ятниці") as a match, None when none. A day
     after "every" or "last" ("every Friday", "минулої п'ятниці") is no due and no date: skipped."""
     s = str(text or "")
-    return next((m for m in TEXT_RELATIVE.finditer(s) if not _no_day(s, m.start())), None)
+    return next((m for m in TEXT_RELATIVE.finditer(s)
+                 if not _no_day(s, m.start()) and not _dated_after(s, m)), None)
+
+
+def _dated_after(s: str, m) -> bool:
+    """A weekday with its date right after it ("Thursday 2027-01-07", "Thursday, January 7"): that date, no relative
+    day (dated_weekdays wrote it)."""
+    return _WD_RX.search(m.group(0)) is not None and bool(_WD_THEN_DATE.match(s[m.end():]))
 
 
 def dates_in_text(what: str, due: str, day: Optional[_dt.date], may_due: bool = True) -> Tuple[str, str, int]:
     """The relative days of a text dated from the call day: (text, due, how many were changed). A day that ends a clause
     becomes the due when there is none or it is the same (may_due); another day, a past day, a start ("з понеділка"),
     a day after "and" or one mid-sentence is written in place as YYYY-MM-DD, its preposition kept."""
-    n = 0
+    what, n = dated_weekdays(what, day)
     for _ in range(6):
         rel = relative_in_text(what)
         iso_t = to_iso(rel.group(0).strip(" ,"), day) if rel else ""
@@ -408,6 +415,19 @@ def dates_in_text(what: str, due: str, day: Optional[_dt.date], may_due: bool = 
     return what, due, n
 
 
+def said_day(quote: str, day: Optional[_dt.date]) -> str:
+    """The one date the relative day words of a quote name ("I take it to Emily next Wednesday" -> its YYYY-MM-DD),
+    read as dates_in_text and Promises read them; "" when the quote names none, a past day, or more than one date."""
+    s = str(quote or "")
+    isos = {to_iso(m.group(0).strip(" ,"), day) for m in TEXT_RELATIVE.finditer(s)
+            if not _no_day(s, m.start()) and not _dated_after(s, m)}
+    isos.discard("")
+    if len(isos) != 1:
+        return ""
+    iso = isos.pop()
+    return "" if day is not None and iso < day.isoformat() else iso
+
+
 def _loose_relative(text: str) -> bool:
     """For counts(): a relative day the wide RELATIVE sees in a text, apart from the undated ones ("in a few days",
     counted apart) and a day used as a word of a name ("tomorrow's demo", "the Friday release notes")."""
@@ -416,7 +436,7 @@ def _loose_relative(text: str) -> bool:
         return True
     und = [m.span() for m in _UNDATED.finditer(s)]
     for m in RELATIVE.finditer(s):
-        if any(a <= m.start() and m.end() <= b for a, b in und) or _no_day(s, m.start()):
+        if any(a <= m.start() and m.end() <= b for a, b in und) or _no_day(s, m.start()) or _dated_after(s, m):
             continue
         after = s[m.end():]
         if re.match(r"\.\w", after):
@@ -502,6 +522,11 @@ def to_iso(due: str, day: Optional[_dt.date]) -> str:
         return (nxt - _dt.timedelta(nxt.day)).isoformat()
     if re.search(r"end of (?:the |this )?week|\beow\b|кін\w* (?:цього )?тижн|this week|цього тижня|цей тиждень", s):
         return (day + _dt.timedelta((4 - day.weekday()) % 7)).isoformat()
+    dm = _WD_DATED.search(s)
+    if dm:                                 # "thursday the 7th": that date, not the next thursday
+        iso = _day_of_iso(dm, day)
+        if iso:
+            return iso
     wd = _weekday(s)
     if re.search(r"(?:next|coming) week|наступн\w* (?:тижн|тиждень)", s) and wd is None:
         return (day + _dt.timedelta(7 - day.weekday())).isoformat()
@@ -800,6 +825,9 @@ def _check(section: str, transcript: str, md, lang: str, aliases, gate: bool,
                 iso = ""                       # fix round 6: "Fri, Dec 18" is its own date, never re-dated as a weekday
             else:
                 iso = to_iso(due, day) or (str(e.get("due") or "") if re.fullmatch(r"\d{4}-\d\d-\d\d", str(e.get("due") or "")) else "")
+            spoken = said_day(str(e.get("quote") or ""), day)
+            if spoken and iso and iso != spoken:   # the model's own count of the calendar: the said words win
+                iso = spoken                       # (QA 21.12: "next Wednesday" on a Monday is 2 days on, as Promises)
             if iso:
                 stats["dates"] += int(iso != due.strip())
                 due = iso
@@ -936,6 +964,62 @@ _A_DATE = (r"(?:\d{4}-\d\d-\d\d|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTHS 
            + r"\s+\d{1,2}(?:st|nd|rd|th)?(?!\d)|(?<![\d.])\d{1,2}\.\d{1,2}(?:\.\d{2,4})?(?![\d.]))")
 _GLOSS = re.compile(r"(?:" + _A_DATE + r")\s*,?\s*\(\s*" + _WD + r"\s*\)|(?<!\w)" + _WD + r"\s*,?\s*\(?\s*(?:"
                     + _A_DATE + r")\)?", re.I)
+# A weekday with its day of the month names one date, never "the next Thursday" (QA call 21.12: "Thursday the 7th"
+# said on 2026-12-21 is 2027-01-07, not 2026-12-24). The day number takes an ordinal ending or a month ("the 7th",
+# "7th of January", "January 7", "7 січня"); "Thursday 3 pm" is no date. A date written after it ("(2027-01-07)") is
+# taken in, so the date is written once.
+_DAY_OF = (r"(?:the\s+)?(?P<d1>\d{1,2})(?:st|nd|rd|th)(?:\s+of\s+(?P<m1>" + _MONTHS + r"))?(?!\w)"
+           r"|(?P<m2>" + _MONTHS + r")\.?\s+(?:the\s+)?(?P<d2>\d{1,2})(?:st|nd|rd|th)?(?!\w)"
+           r"|(?P<d3>\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<m3>" + _MONTHS + r")(?!\w)")
+_WD_DATED = re.compile(r"(?<!\w)(?P<wd>" + _WD + r")\s*,?\s+(?:" + _DAY_OF + r")(?:\s*\((?P<iso>\d{4}-\d\d-\d\d)\))?",
+                       re.I)
+_MONTH_NO = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
+             "nov": 11, "dec": 12, "січ": 1, "лют": 2, "бер": 3, "кві": 4, "тра": 5, "чер": 6, "лип": 7, "сер": 8,
+             "вер": 9, "жов": 10, "лис": 11, "гру": 12}
+
+
+def _day_of_iso(m, day: Optional[_dt.date]) -> str:
+    """The date a _WD_DATED match names from the call day: the first day on or after it with that day of the month
+    (and month, when said) that falls on the weekday, within a year; when none does, the first such day."""
+    if day is None:
+        return ""
+    dn = int(m.group("d1") or m.group("d2") or m.group("d3"))
+    mon = m.group("m1") or m.group("m2") or m.group("m3")
+    mn = _MONTH_NO.get(mon.lower()[:3]) if mon else None
+    wd = _WDAYS.get(re.sub(r"['ʼ’]", "", m.group("wd").lower()))
+    first = ""
+    for k in range(13):
+        y, mo = divmod(day.month - 1 + k, 12)
+        if mn and mo + 1 != mn:
+            continue
+        try:
+            cand = _dt.date(day.year + y, mo + 1, dn)
+        except ValueError:
+            continue
+        if cand < day:
+            continue
+        if cand.weekday() == wd:
+            return cand.isoformat()
+        first = first or cand.isoformat()
+    return first
+
+
+def dated_weekdays(text: str, day: Optional[_dt.date]) -> Tuple[str, int]:
+    """A weekday with its day of the month written as the weekday and its one date: "for Thursday the 7th
+    (2027-01-07)" -> "for Thursday 2027-01-07". Returns (text, how many were changed)."""
+    n = 0
+
+    def one(m):
+        nonlocal n
+        iso = _day_of_iso(m, day)
+        if not iso:
+            return m.group(0)
+        n += 1
+        return f"{m.group('wd')} {iso}"
+    return _WD_DATED.sub(one, str(text or "")), n
+
+
+_WD_THEN_DATE = re.compile(r"^\s*,?\s*\(?\s*(?:\d{4}-\d\d-\d\d|" + _A_DATE + r")", re.I)
 
 
 def _promise_bounds(ls: List[str]) -> Tuple[Optional[int], int]:
@@ -1089,6 +1173,8 @@ def _date_text(text: str, day: Optional[_dt.date]) -> Tuple[str, int]:
         keep.append(m.group(0))
         return "\x00" + chr(0xE000 + len(keep) - 1) + "\x00"
     masked = _QUOTED.sub(mask, text)
+    masked, k0 = dated_weekdays(masked, day)       # "Thursday the 7th" -> "Thursday 2027-01-07", kept by _GLOSS
+    n += k0
     masked = _GLOSS.sub(hide, masked)
     k = 0
 

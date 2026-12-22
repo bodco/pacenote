@@ -35,28 +35,72 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     with SHA-256; `core.lock`: packages with hashes, from `core.in`); update both only with
     `node win/app/scripts/lock-core.mjs` (`python <version> <tag>` for Python), never by hand.
     `win/component/voices.json` pins the voice model for speaker names (downloaded into `<data>\models` by `setup.rs`).
+    `win/component/localai.json` pins the Local AI model (bge-m3 int8, installed from Settings > Local AI into
+    `<data>\models\bge-m3-int8`); `embed.rs` starts the core's `embed_server` on 127.0.0.1:11435 when a call needs it.
     `win/audiocap/` is the Windows `audiocap.exe` (Rust, WASAPI; `cargo test` there, `-- --ignored` for the real
     devices); `stage-core.mjs` builds it into the installer, the shell copies it to `<data>\bin` with the recorder.
+    `win/media/` is `pnmedia.exe` (Rust: call recording with Windows Graphics Capture, WASAPI and Media Foundation,
+    the window list and previews, PowerPoint follow and slide pictures through COM; `cargo test`, `-- --ignored` for
+    the real screen and encoders), staged and copied the same way. Build both with `CARGO_TARGET_DIR` set when C: is full.
     In `win/app/src-tauri/src`: `call.rs` starts and stops the recorder (`control/start.json`), `tips.rs` runs the
     tips window (the Mac page, staged into `public/tips` by `stage-core.mjs`, never edited there), the tips engine
-    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `account.rs` keeps the Pacenote account's session there
+    and the notes, `secret.rs` keeps the Claude key in Credential Manager, `ai.rs` the OpenAI and Gemini keys (`/openai_api`, `/gemini_api`) and Settings > AI through the core's `livetips_m0.ai_setup` (routes per job, the switch, health, model lists; its plan `state/ai-plan.json` reaches every AI child through `tips::ai_env`, the card is `src/aiview.tsx`; F8 spending alerts and limits come from the same module), `agent.rs` installs the call agent's component (claude-agent-sdk from `win/component/agent.lock`, pinned on top of core.lock by `node win/app/scripts/lock-core.mjs agent`; the rows of both live in W15's Spending and Call agent cards, `src/spendagent.tsx`), `account.rs` keeps the Pacenote account's session there
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
-    checked with `ed25519_pure.py`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, Local AI rows come
+    checked with `ed25519_pure.py`); its op `console_handoff` opens the web console in the window `console` (`pn_console_open`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, `server.rs` runs one step of a core module against the
+    Pacenote server with the saved session (`livetips_m0.server_step`; the Team tab `src/team.tsx` over
+    `livetips_m0.team_calls`; the team and phone calendars `src/teamcal.tsx` over `livetips_m0.calendar_share`, their 5-minute sync
+    `start_calendar_worker`; an organization project's link, shared card and registers `src/orgs.tsx` over
+    `livetips_m0.org_projects`), `sx3.rs` where a project is kept and its graph on the server (`livetips_m0.sx3_drive`, one SX3
+    worker op per run; the dedup key in `<credentialTarget>/sx3_dedup_key`; `src/storage.tsx`), `evidence.rs` runs project memory (the core's
+    `livetips_m0.evidence.app`: its passes, call-active.json, the live and notes blocks; Settings in `src/memory.tsx`), Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
     registered only while a call runs), `strip.rs` the floating call strip (its page is `strip.html` + `src/strip.ts`),
-    `prep.rs` starts the brief before the call (the core's `livetips_m0.prepcall`, the Mac's Claude API way) and its
-    adoption into the call; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. `meeting.rs` lists who holds the
+    `prep.rs` adopts the chosen preparation into the call (`livetips_m0.prepcall adopt`) and checks its base and
+    brief; the window's Prepare is `src/prepare.tsx` with its state in `src/prep.ts`. From W13 every Prepare is the Meeting Sheet:
+    `sheet.rs` runs the core's `livetips_m0.sheetcall` (prepare, draft, find, view, edit, version, sameday, site, presets,
+    adopt), `livetips_m0.projects` (`projects.json`, the wizard, PB-208) and `livetips_m0.freshness` (age, brief edits);
+    `livetips_m0.call_lock` holds one call per meeting (D2) and `livetips_m0.prepfail` names a failed preparation (PB-192);
+    in `win/app/src` `sheet.ts` holds the sheet's shapes and helpers, `sheetview.tsx` the sheet, readiness, brief and
+    versions, `projects.tsx` the picker, wizard and Settings list, `liveprep.tsx` Prepare now / again in the call, and
+    the words are in `src/i18n/sheet.en.json` and `sheet.uk.json`. `meeting.rs` lists who holds the
     microphone (`audiocap.exe sessions`) into `state/mic-holders.json` for the meeting-end rule (D10, the rule itself
     is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
-    microphone (D9). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
+    microphone or a Google Calendar call begins while it is held (D9, `calendar_offer`). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
-    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `npm run build:<line>` signs updates only
+    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
+    Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
+    the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
+    `src/GoogleCalendar.tsx` (Settings). `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
+    pasted key in `/notion_token`, choices in `<data>/state/notion.json`), runs the core's `livetips_m0.notion_link`
+    (Connect with Notion through the server, token check and refresh) and after the notes `livetips_m0.wrapup_notion`
+    with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `notionmirror.rs` runs the Notion local copy (`livetips_m0.notion_mirror` over the staged
+    `notion-mirror/mirror.py`, config and state in `<data>\notion-mirror`, the copy in `<work>\_notion`); the page part is `src/NotionMirror.tsx`. `hubspot.rs` keeps the HubSpot Service key (`<credentialTarget>/hubspot`) and runs the core's `livetips_m0.hubspot` (test, search, link, view, plan, apply, undo; the snapshot in `sheetcall.prepare` with PN_HUBSPOT); the page parts are `src/HubSpot.tsx` (Settings card, the call page's Update HubSpot). `drive.rs` copies a call's recording to
+    Google Drive through the core's `livetips_m0.gdrive` (the D7 accounts with drive.file added by a second consent,
+    `gcal::signin` with `extra`; folder ids in `<data>/drive-folders.json`); the page part is `src/Drive.tsx`. `sheetexport.rs` exports a Meeting Sheet
+    (`livetips_m0.sheet_export`; the PDF is printed by the system's Edge headless; a Google Doc through `livetips_m0.gdocs`),
+    the page part is `src/sheetexport.tsx`. Google links of a preparation are read by `livetips_m0.gdocs` (`read_links`) from
+    `sheetcall.prepare`, with the accounts that allowed them in `PN_GOOGLE` (`gcal::links_env`); `src/GoogleLinks.tsx` allows it. The Google Desktop OAuth client is baked in at build time from
+    `PACENOTE_GOOGLE_CLIENT_ID` and `PACENOTE_GOOGLE_CLIENT_SECRET` (secrets file, read by `build-line.mjs`); without
+    them the build has no Google sign-in. Slice 7 (W14): `rec.rs` runs a
+    recording (pnmedia, the consent, the `pnrec` player scheme), `modes.rs` the deck, talk, rehearsal, Sales and answer
+    cards one-shots of the core (`livetips_m0.deck`, `talk`, `rehearse`, `sales`, `answer_cards`, `recording`),
+    `slice7.rs` their commands and the call hooks; in `win/app/src` `modesview.tsx` and `modes.ts` their screens, with
+    the words in `i18n/modes.{en,uk}.json`. `npm run build:<line>` signs updates only
     for a line with `updaterPubkey`, the private key by the name in `signingKeyVar`; `scripts/feed.mjs` writes the feed,
     `scripts/publish-win.mjs <line> [--go]` puts the installer and the feed next to the line's Mac download (release only).
     In `win/app/src`: `notes.tsx` is the notes view (Copy, Save as Markdown); `i18n/` holds the window's own en/uk
     strings, and a string the Mac has comes from `app/Resources/i18n` by the keys in `i18n/shared.json` (picked by
     `vite.config.ts` at build time).
+    W15: `winact.rs` sends the tips window's actions to the core's `livetips_m0.window_actions` (ratings, card edits,
+    agenda, On you, EditLog `edits.jsonl`), `notices.rs` is the notice and question center (`notices.tsx` draws it),
+    `settings.rs` reads and writes `<data>\settings.json` through `livetips_m0.app_settings` (schema
+    `rules/settings.schema.json`, the AppConfig names) and the Run key for start at sign-in, `diag.rs` runs
+    `livetips_m0.diagnostics` (check, redacted text, support bundle), `links.rs` registers and parses `pacenote://` links (the CallLink and StartLink contract), `aijobs.rs` builds the AI one-shots outside a call
+    (Ask about Pacenote `docs_ask`, follow-up with revise and its lessons `livetips_m0.followup_learn`) on the key or Claude Code; the call page's Export and Delete
+    run `livetips_m0.doc_export` and `livetips_m0.call_files` (`w15callpage.tsx`; its Notion step `livetips_m0.call_delete_notion`, the page remembered by `notion.rs` after the write; its HubSpot step `livetips_m0.call_delete_hubspot` through `hubspot::delete_step`), Change project `livetips_m0.call_move` (`callmove.tsx`, `pn_call_move`), the call's server copy `livetips_m0.call_sync` (`sync.rs`, `callsync.tsx`, `pn_call_sync`, `pn_project_sync`; the project's `serverSync` in projects.json), Settings cards are `w15settings.tsx`
+    and `w15help.tsx`; Insights is `stats.tsx` over `livetips_m0.call_stats` (`pn_stats`), the meeting launcher
+    `livetips_m0.meeting_launch` (`pn_open_meeting`), `callkind.rs` the call type kept per series (`state/call-kinds.json`) and the Start call setup of a regular meeting (`state/call-setups.json`), Continue call `livetips_m0.resumable_call` (`continue.tsx`, `pn_continue_offer`), Transcribe a recording `livetips_m0.transcribe_file` (`transcribe.rs`, `transcribe.tsx`), the PM dictionary `livetips_m0.pm_dictionary` (`pn_dictionary`, `dictionary.tsx`), the call page's Decisions and Risks edit `livetips_m0.call_page_edit` (`calllists.tsx`), Home's On you over the commitments register `livetips_m0.register_view` (`onyou.tsx`, `pn_register`); call series by hand `livetips_m0.call_series` (`series.tsx`, `pn_series`); the call analysis `livetips_m0.call_analysis_run` (`callanalysis.tsx`, `pn_call_analysis`); `power.rs` and `src/pagetimer.ts` are battery mode (the window's page timers); two-factor setup is `twofactor.tsx` over `pn_account`'s `two_factor_*` ops, and `hello.rs` the Windows Hello lock of the saved session (`pn_account_lock`); What's new is `livetips_m0.whats_new` over `rules/whatsnew-windows.yaml` (`pn_whats_new`, `src/whatsnew.tsx`; at a release its items get the release's version); `browser.rs` is the Pacenote browser (E5: a private WebView2 window, ExecuteScript through `webview2-com`, the plan `livetips_m0.sheet.browser`, the capture `sheetcall capture`; `src/browser.tsx` in Prepare); `datafolder.rs` is the data folder and moving it (H10: `line::data_dir` follows `location.json` in `%APPDATA%\<dataFolder>`, the move runs at start; `src/datafolder.tsx`); `analytics.rs` runs the core's `livetips_m0.analytics` (Help improve Pacenote, `pn_analytics`, the hourly send). The end of a call: a saved call with a tail ends for the window at once and its after-call work waits for the recorder (the call loop in `lib.rs`), `livetips_m0.call_tail` closes a dead call's status and says at start whether a quit left a tail (`transcriber.py --finish-tails`); standby is `control/go` (`call::request_go`); `src/launch.tsx` opens an Up next meeting in its place (`pn_open_meeting`). The call page's speakers: `livetips_m0.call_speakers` (view, plan) and `recorder/src/fromfile.py edit` through `pn_call_speakers` (`speakers.rs`, `src/speakers.tsx`). `stall.rs` is the stall watch (a probe a second to the main thread, `logs/app.log` lines for `tools/stall_report.py`), the commands timed at the shell's `invoke_handler` (Tauri 2's invoke is read-only: never wrap it in the page), with the page's screen and long tasks from `src/stallwatch.ts` (`pn_ui_mark`; `tests/main.test.tsx` renders `main.tsx` with a read-only invoke). `judge.rs` is the quality judge's queue after a call (`livetips_m0.quality_judge`, QualityJudge rules, `shareQuality` in settings.json, `logs/judge.log`).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.
