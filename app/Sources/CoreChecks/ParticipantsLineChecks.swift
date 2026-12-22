@@ -25,9 +25,27 @@ func participantsLinePB319() {
     let hand = PeopleSides.merge(["Mike Brown", "M. Carter"] + ["Emily Ross", "M Carter"])
     expect(hand == ["Mike Brown", "M. Carter", "Emily Ross"], "PB-319: hand names kept, one Carter (\(hand))")
 
+    // an exact repeat (last setup plus the calendar) is one entry, kept as first written
+    let jd = PeopleSides.merge(["J. D."] + ["J. D."])
+    expect(jd == ["J. D."], "PB-319: J. D. twice is one (\(jd))")
+    let single = PeopleSides.merge(["M"] + ["M"])
+    expect(single == ["M"], "PB-319: M twice is one (\(single))")
+    let nodot = PeopleSides.merge(["J D"] + ["J D"])
+    expect(nodot == ["J D"], "PB-319: J D twice is one and not respelled (\(nodot))")
+    let caseOnly = PeopleSides.merge(["mike brown"] + ["Mike Brown"])
+    expect(caseOnly == ["mike brown"], "PB-319: a case-only repeat keeps the first spelling (\(caseOnly))")
+    let mail = PeopleSides.merge(["m.carter@orbit.com"] + ["m.carter@orbit.com"])
+    expect(mail == ["m.carter@orbit.com"], "PB-319: an email twice is one, unchanged (\(mail))")
+    let mailFirst = PeopleSides.merge(["m.carter@orbit.com"] + ["M. Carter"])
+    expect(mailFirst == ["M. Carter"], "PB-319: an email then the name gives the name (\(mailFirst))")
+    let nameFirst = PeopleSides.merge(["M. Carter"] + ["m.carter@orbit.com"])
+    expect(nameFirst == ["M. Carter"], "PB-319: the name then the email keeps the name (\(nameFirst))")
+    let jk = PeopleSides.merge(["J. D."] + ["J. K."])
+    expect(jk == ["J. D.", "J. K."], "PB-319: J. D. and J. K. stay two (\(jk))")
+
     // Our side and Their side: both spellings once, the full one shown; a hand-added short name next to a full invitee
     let sides = CallSides.build(participants: ["M Carter", "M. Carter", "Emily R.", "Emily Ross", "Emily Reed"], team: [], internalCall: false, company: "Orbit")
-    expect(sides.theirs.map(\.name) == ["M Carter", "Emily Ross", "Emily Reed"].map { $0 == "M Carter" ? "M. Carter" : $0 }, "PB-319: sides name each person once (\(sides.theirs.map(\.name)))")
+    expect(sides.theirs.map(\.name) == ["M. Carter", "Emily Ross", "Emily Reed"],"PB-319: sides name each person once (\(sides.theirs.map(\.name)))")
     let team = CallSides.build(participants: ["Mike Brown", "Mike B."], team: ["Mike Brown"], internalCall: false)
     expect(team.ours == ["Mike Brown"] && team.theirs.isEmpty, "PB-319: our side, one Mike Brown (\(team.ours))")
     let withHand = CallSides.build(participants: ["Emily Ross"], team: [], internalCall: false, theirEdits: PeopleEdits(added: [HandPerson(name: "Emily R.")]))

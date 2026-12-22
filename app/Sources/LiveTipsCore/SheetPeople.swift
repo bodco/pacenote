@@ -88,6 +88,8 @@ public enum PeopleSides {
     public static func merge(_ names: [String]) -> [String] {
         var out: [String] = []
         for n in names.flatMap(splitGlued) {
+            // an exact repeat (case aside) is the same entry and stays as first written
+            if out.contains(where: { $0.caseInsensitiveCompare(n) == .orderedSame }) { continue }
             if let i = out.firstIndex(where: { samePerson($0, n) }) { out[i] = fuller(out[i], n) } else { out.append(n) }
         }
         return out
@@ -98,7 +100,8 @@ public enum PeopleSides {
         guard let x = parts(a), let y = parts(b) else { return a }
         if x.firstFull && x.lastFull { return a }
         if y.firstFull && y.lastFull { return b }
-        let words: (String) -> [String] = { $0.replacingOccurrences(of: ".", with: ". ").split(separator: " ").map(String.init) }
+        // an email gives only its name part ("m.carter@orbit.com" -> "m. carter"), as in parts
+        let words: (String) -> [String] = { String($0.split(separator: "@", maxSplits: 1).first ?? "").replacingOccurrences(of: ".", with: ". ").split(separator: " ").map(String.init) }
         let wa = words(a), wb = words(b)
         guard let fa = wa.first, let la = wa.last, let fb = wb.first, let lb = wb.last, wa.count > 1, wb.count > 1 else { return a }
         let first = x.firstFull ? fa : (y.firstFull ? fb : fa), last = x.lastFull ? la : (y.lastFull ? lb : la)
