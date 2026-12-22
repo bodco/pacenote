@@ -8,6 +8,10 @@ func filePanelPB313() {
     expect(!one.allowsMultipleSelection && !one.canChooseDirectories && one.canChooseFiles, "PB-313 panel: one file, no folders")
     let many = FilePanelOptions(allowsMultiple: true, allowsDirectories: true)
     expect(many.allowsMultipleSelection && many.canChooseDirectories && many.canChooseFiles, "PB-313 panel: several files and folders when the page asks")
+    let filesOnly = FilePanelOptions(allowsMultiple: true, allowsDirectories: false)
+    expect(filesOnly.allowsMultipleSelection && !filesOnly.canChooseDirectories, "PB-313 panel: multiple does not offer folders")
+    let folder = FilePanelOptions(allowsMultiple: false, allowsDirectories: true)
+    expect(!folder.allowsMultipleSelection && folder.canChooseDirectories, "PB-313 panel: a folder does not allow several")
 
     let a = URL(fileURLWithPath: "/tmp/mike-playbook.pdf"), b = URL(fileURLWithPath: "/tmp/emily-notes.pdf")
     expect(FilePanelOptions.answer(urls: [a], accepted: false, allowsMultiple: false) == nil, "PB-313 panel: Cancel answers nil")
