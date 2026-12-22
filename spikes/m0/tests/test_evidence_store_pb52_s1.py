@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -611,14 +612,18 @@ def test_supersede_override_through_the_cli(env, order):
     root = env
     old_id, new_id = NID, NID[::-1]
     base = ["--project-uid", "p-s", "--root", str(root), "--no-embed", "--quiet-seconds", "0"]
-    put(root, CALL + ".notes.md", "# Notes\n\n### Decisions\n- Acme SSO uses SAML, not OIDC.\n- Acme SSO uses OIDC after all.\n")
+    # every date here is fixed: the files right after the call (12.11), the question 18.11, the override 19.11
+    written = datetime(2026, 11, 12, 15, 0, tzinfo=timezone.utc).timestamp()
+    put(root, CALL + ".notes.md", "# Notes\n\n### Decisions\n- Acme SSO uses SAML, not OIDC.\n- Acme SSO uses OIDC after all.\n",
+        mtime=written)
     if order == "before the sidecar":
         assert CLI.main(["ingest"] + base) == 0
     ov = ["override", "--project-uid", "p-s", "--target", "entity", "--key", "notion:" + old_id, "--field", "supersede",
           "--value", "notion:" + new_id, "--at", "2026-11-19T10:00:00Z", "--via", "app"]
     assert CLI.main(ov) == 0
     put(root, CALL + ".notion.json", json.dumps({"decisions": {"acme sso uses saml not oidc": {"id": old_id},
-                                                               "acme sso uses oidc after all": {"id": new_id}}}))
+                                                               "acme sso uses oidc after all": {"id": new_id}}}),
+        mtime=written)
     assert CLI.main(["ingest"] + base) == 0
     st = S.Store.open(uid="p-s")
     old = ID.item_id("d", CALL, "Acme SSO uses SAML, not OIDC.")
