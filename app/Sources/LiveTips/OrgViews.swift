@@ -235,7 +235,8 @@ struct CallOrgRow: View {
             let vk = PacenoteServer.visibilityKey(org, isPrivate: pv.isPrivate)
             let who = pv.isPrivate ? L("org.private.badge") : vk.map { L($0) } ?? ""
             PageStatusLine(key: L("org.line.key"), kind: .neutral, value: who.isEmpty ? org.name : org.name + " · " + who,
-                           sub: pv.isPrivate ? L("org.private.help") : L("org.line.visibleSub")) {
+                           sub: pv.isPrivate ? L("org.private.help") : PacenoteServer.callLineSubKeys(org, mode: sync.onServer(file) ? .server : .local).map { L($0) }.joined(separator: " "),
+                           subLines: 3) {
                 Toggle(L("org.private.toggle"), isOn: Binding(get: { pv.isPrivate },
                                                               set: { sync.setPrivate($0, transcript: file); tick += 1 }))
                     .toggleStyle(.pnSwitch).controlSize(.small)

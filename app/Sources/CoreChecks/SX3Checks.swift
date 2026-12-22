@@ -37,6 +37,7 @@ func sx3Checks() async {
     await sx3CheckPB280()
     await sx3CheckF4()
     await sx3CheckPb285()
+    await sx3CheckPB308()
 }
 
 private func decodeProject(_ json: String) -> Project? {
