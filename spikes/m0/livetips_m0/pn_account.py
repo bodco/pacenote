@@ -10,7 +10,8 @@ One JSON request on stdin, one JSON answer on stdout. The password and the refre
 are never printed or logged. Requests: `{"op": ..., ...}`; the shell adds `session` (the saved one, if any),
 `device_name` and `app_version`.
 
-ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout, console_handoff;
+ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout, console_handoff,
+google, google_link;
 W15 (G2), two-factor sign-in in Settings: two_factor_status, two_factor_setup, two_factor_confirm,
 two_factor_recovery, two_factor_off.
 
@@ -18,8 +19,11 @@ The answer: `{"ok": bool, ...}`. `session` in an answer is the new session to sa
 use), `ended: true` means forget the saved session (signed out, or the server ended it). `error` is
 `{"key": <i18n key>, "args": {...}, "type": <server type>, "status": <HTTP status>}`. Everything else is for the page.
 
-Sign-in is email and password (server 0.13.0, B13): Google sign-in needs the line's Google client and comes with the
-Google accounts of slice 4. Entitlements are the server's signed records (Ed25519, `kid` keys of the build variant,
+Sign-in is email and password (server 0.13.0, B13) or Google (parity G1, PacenoteAccount.finishSignIn): the shell gets
+Google's ID token with `livetips_m0.gcal idtoken` (only `openid email profile`, apart from the calendar's Google
+accounts) and sends it here once as `id_token` (op google, POST /v1/auth/google). A 409 `link_required` (the address
+has a password account) answers `link` (id, email, expires_in); op google_link sends that id with the password
+(POST /v1/auth/google/link) and signs in. The ID token is never kept or printed. Entitlements are the server's signed records (Ed25519, `kid` keys of the build variant,
 `app/variants/<id>.json > entitlementKeys`), checked on every read, cached in `<data>/state/entitlements.json` in the
 Mac's format; offline never takes anything away (spec 6.3).
 """
@@ -202,8 +206,14 @@ def message(p: dict, context: str = "signIn") -> dict:
         "invalid_email": ("account.err.emailFormat", {}), "undeliverable": ("account.err.undeliverable", {}),
         "email_signin_off": ("account.err.off", {}), "email_taken": ("account.err.emailTaken", {}),
         "link_required": ("account.err.linkRequired", {}),
+        "link_expired": ("account.err.linkExpired", {}), "google_taken": ("account.err.googleTaken", {}),
     }
-    if t == "invalid_credentials":
+    if context == "google" and t == "email_taken":
+        # the Google route's email_taken: the address belongs to an account of another Google account (D48.6)
+        key, args = "account.err.googleEmailTaken", {}
+    elif context == "google" and st == 401:
+        key, args = "account.err.googleRefused", {}
+    elif t == "invalid_credentials":
         key, args = "account.err.credentials", {}
     elif t == "invalid_code":
         n = p.get("attempts_left")
@@ -838,6 +848,10 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             return two_factor_settings(op, req, srv, s, now)
         if op == "console_handoff":
             return console_handoff(srv, s, req.get("next", ""), req.get("console", ""), now)
+        if op == "google":
+            return google_sign_in(srv, data, keys, req, now)
+        if op == "google_link":
+            return google_link(srv, data, keys, req, now)
         if op == "logout":
             try:
                 s2, access, _ = refreshed(srv, s, now)
@@ -859,6 +873,51 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             return {"ok": True, "signed_in": False, "ended": True}
         return local_error("account.err.network", msg=str(e))
     return local_error("account.err.unknownOp", op=str(op)[:40])
+
+
+def google_sign_in(srv: "Server", data: Path, keys: dict, req: dict, now: float) -> dict:
+    """POST /v1/auth/google with Google's ID token (parity G1). 409 link_required: nothing is merged silently, the page
+    asks for the account's password (op google_link)."""
+    tok = req.get("id_token") if isinstance(req.get("id_token"), str) else ""
+    if not tok or len(tok) > 4096 or tok.count(".") != 2:
+        return local_error("account.err.badRequest")
+    email = google_email(tok)
+    st, o, h = srv.sign_in("/v1/auth/google", {"id_token": tok}, req.get("device_name") or "")
+    if st == 409:
+        p = problem_of(st, o, h.get("retry-after"))
+        lid = o.get("link_id") if isinstance(o, dict) else None
+        if p["type"] == "link_required" and isinstance(lid, str) and lid:
+            exp = o.get("expires_in") if isinstance(o.get("expires_in"), int) else 600
+            return {"ok": True, "link": {"id": lid, "email": email, "expires_in": max(60, exp)}}
+    ch = two_factor_challenge(st, o, now)
+    if ch:
+        return {"ok": True, "two_factor": ch}
+    return adopt(srv, data, keys, o, email, now) if st == 200 else fail(st, o, h, "google")
+
+
+def google_link(srv: "Server", data: Path, keys: dict, req: dict, now: float) -> dict:
+    """POST /v1/auth/google/link after link_required: the password joins Google to the account and signs in."""
+    lid = req.get("link_id") if isinstance(req.get("link_id"), str) else ""
+    if not lid:
+        return local_error("account.err.linkExpired")
+    email = clean_email(req.get("email", ""))
+    st, o, h = srv.sign_in("/v1/auth/google/link", {"link_id": lid[:100], "password": req.get("password", "")},
+                           req.get("device_name") or "")
+    ch = two_factor_challenge(st, o, now)
+    if ch:
+        return {"ok": True, "two_factor": ch}
+    return adopt(srv, data, keys, o, email, now) if st == 200 else fail(st, o, h, "link")
+
+
+def google_email(id_token: str) -> str:
+    """The email claim of the ID token Google just gave this computer over TLS (the server checks the signature)."""
+    try:
+        part = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError):
+        return ""
+    e = claims.get("email") if isinstance(claims, dict) else None
+    return clean_email(e) if isinstance(e, str) else ""
 
 
 def code_started(st: int, o: Any, h: dict, id_key: str, known: Optional[str] = None) -> dict:

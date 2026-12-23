@@ -289,8 +289,11 @@ spend against your monthly limit. Sales calls only narrows it to calls with a sa
 
 Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
 the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit
-code of your authenticator app (or a recovery code) when two-step sign-in is on. Google sign-in is not on Windows yet:
-an account that only has Google gets a password on the Mac first. The card then shows your plan, a trial's days left
+code of your authenticator app (or a recovery code) when two-step sign-in is on. Continue with Google signs you in
+with Google, as on the Mac: the browser opens Google, Pacenote gets only your email, name and picture (no access to your
+calendar or files, which stay with Settings > Google Calendar), and the Pacenote server gets Google's answer once.
+When the email already has an account with a password, the card asks for that password once to connect Google to the
+same account; after that both ways work. Google sign-in needs a build with the line's Google client. The card then shows your plan, a trial's days left
 and what the plan keeps closed; Home says so in one line when you are signed out or the plan has no live tips. The
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
@@ -644,7 +647,7 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, confirming Google for the console's Platform zone, the company playbook and moving a project to another organization,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs
