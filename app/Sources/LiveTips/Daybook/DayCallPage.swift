@@ -445,23 +445,31 @@ extension CallPageView {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         let steps = items.filter(\.mine) + items.filter { !$0.mine }
+        let lc = leadCall, added = leadMember(lc)       // PB-330: a lead's tasks and comments on this call
         DayOwnItems(share: player.share, tasks: steps.isEmpty ? lists.tasks.map(\.text) : steps.map(\.text), decisions: lists.decisionItems.map(\.text), risks: lists.riskItems.map(\.text)) { own in
             if !steps.isEmpty {
-                daySection(L("page.tab.nextSteps"), "tasks") { ForEach(Array(steps.enumerated()), id: \.element.id) { n, c in dayStep(c, own("task", n)) } }
+                daySection(L("page.tab.nextSteps"), "tasks") { ForEach(Array(steps.enumerated()), id: \.element.id) { n, c in
+                    dayStep(c, own("task", n))
+                    if let lc { LeadCommentsView(call: lc.call, org: lc.org, taskID: leadTaskID(c)) }
+                }
+                if let added { added } }
             } else if !lists.tasks.isEmpty {
                 daySection(L("page.tab.nextSteps"), "tasks") {
                     ForEach(Array(lists.tasks.enumerated()), id: \.offset) { n, k in
                         let who = k.mine == true ? L("day.you") : k.owner
                         dayRow(who.isEmpty ? k.text : L("day.step", ["who": who, "what": k.text]), k.t, hint: k.due, own: own("task", n))
                     }
+                    if let added { added }
                 }
+            } else if let added {
+                daySection(L("page.tab.nextSteps"), "tasks") { added }
             }
             dayItems(L("day.page.decided"), "decisions", lists.decisionItems) { own("decision", $0) }
             dayItems(L("day.page.open"), "discussed", m.open)
             dayItems(L("page.tab.risks"), "risks", lists.riskItems.map { i in
                 var i = i; if i.t.isEmpty { i.t = lists.riskTimes[i.text] ?? "" }; return i
             }) { own("risk", $0) }
-            if !m.isEmpty, lists.isEmpty, items.isEmpty, m.open.isEmpty {
+            if !m.isEmpty, lists.isEmpty, items.isEmpty, m.open.isEmpty, added == nil {
                 Text(L("page.sum.nothingDecided")).font(t.homeText(14)).foregroundStyle(PN.C.text2)
             }
         }
@@ -470,6 +478,7 @@ extension CallPageView {
             HStack(spacing: 18) { ForEach(more, id: \.0) { k, name in dayLink(k, name) } }
             VStack(alignment: .leading, spacing: 8) { ForEach(more, id: \.0) { k, name in dayLink(k, name) } }
         }
+        .background { Color.clear.task(id: lc?.call ?? "") { await loadLead(lc) } }
     }
 
     private func dayLink(_ k: String, _ name: String) -> some View { HomeLink(name, size: 14, color: PN.C.text2) { tab = k } }

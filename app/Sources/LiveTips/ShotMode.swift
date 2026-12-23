@@ -158,6 +158,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "pb278" { if lang == "en" { pb278(theme) }; continue }   // PB-278: Home of Prod (no label) and Dev (label), both in one run
             if env["LT_SHOTS_ONLY"] == "pb163" { pb163(theme, uk: lang == "uk"); continue }   // PB-163: Missed calls and the prep failure reason
             if env["LT_SHOTS_ONLY"] == "pb329" { pb329(theme, uk: lang == "uk"); continue }   // PB-329: the lead's page of a team call
+            if env["LT_SHOTS_ONLY"] == "pb330" { pb330(theme, uk: lang == "uk"); continue }   // PB-330: a lead's tasks and comments, both pages
             if env["LT_SHOTS_ONLY"] == "redesign" { if lang == "en" || theme == "light" { redesignShots(theme, uk: lang == "uk") }; continue }   // redesign 0.23.0: every style   // 0.10.0: co-driver cards for the site
             if !tipsOnly {
             steps.append { [unowned self] in self.splash(theme) }
@@ -1067,6 +1068,66 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             self.r4Route(.teamCall("pb329-org", "pb329-call", "summary"), "pb329-old-summary-\(tt)")
         }
         steps.append { [unowned self] in TeamCallPage.shotDetail = nil; HomeNav.shared.path = []; self.next() }
+    }
+
+    /// PB-330: a lead's tasks and comments, from fixed answers (no request). The lead's page (Summary and Tasks): the
+    /// honest label, Add task, Comment on each task with a server id, the lead's own task with a comment. The member's
+    /// call page (Summary and Tasks): the lead's task with "Added by Emily", its comment, a declined task folded away.
+    /// Files: pb330-lead-<tab>-<theme>[-uk].png and pb330-member-past-<tab>-<theme>[-uk].png. Demo names only.
+    func pb330(_ theme: String, uk: Bool) {
+        let tt = theme + (uk ? "-uk" : "")
+        func item(_ id: String, _ kind: String, _ text: String, task: String? = nil, assignee: String = "", due: String = "",
+                  state: String = "active", edit: Bool, decline: Bool) -> [String: Any] {
+            ["id": id, "kind": kind, "task_id": task.map { $0 as Any } ?? NSNull(), "text": text, "assignee": assignee, "due_date": due, "status": "open",
+             "state": state, "author": ["user_id": "u-emily", "name": "Emily Parker"], "created_at": "2026-12-23T09:00:00Z", "rev": 1,
+             "can_edit": edit, "can_decline": decline]
+        }
+        func list(_ items: [[String: Any]], canAdd: Bool) -> LeadItems.List? {
+            LeadItems.list((try? JSONSerialization.data(withJSONObject: ["enabled": true, "can_add": canAdd, "items": items] as [String: Any])) ?? Data(), status: 200)
+        }
+        let leadList = list([item("li-1", "task", "Book the pilot kickoff with the client", assignee: "Mike Carter", due: "2026-12-30", edit: true, decline: false),
+                             item("li-2", "comment", "Please confirm the five users by Friday", task: "t-1", edit: true, decline: false),
+                             item("li-3", "comment", "Good, add the owner", task: "li-1", edit: true, decline: false)], canAdd: true)
+        let memberList = list([item("li-1", "task", "Book the pilot kickoff with the client", assignee: "Mike Carter", due: "2026-12-30", edit: true, decline: true),
+                               item("li-3", "comment", "Good, add the owner", task: "li-1", edit: false, decline: true),
+                               item("li-4", "task", "Draft the pilot budget", state: "declined", edit: true, decline: true)], canAdd: false)
+        let notes = """
+        # Call notes: Orbit weekly with the client
+        **Participants:** ours: Mike Carter; theirs: Emily Clark
+
+        ## Meeting notes
+
+        ### TL;DR
+        The pilot starts on January 12 with five users.
+
+        ### Action items
+        - [10:05:00] **I**: Send the test account list (due: 2026-12-26)
+        """
+        let detail = TeamCalls.detail((try? JSONSerialization.data(withJSONObject: [
+            "id": "pb330-call", "owner_id": "u-mike", "title": "Orbit weekly with the client", "duration_s": 539,
+            "started_at": "2026-12-22T08:00:05Z", "call_type": "client", "summary": ["body_md": notes],
+            "tasks": [["id": "t-1", "text": "Send the test account list", "assignee": "Mike Carter", "due_date": "2026-12-26", "status": "open"],
+                      ["id": "t-2", "text": "Share the security checklist", "assignee": "Emily Clark", "status": "open"]]] as [String: Any])) ?? Data())
+        let close: () -> Void = { [unowned self] in HomeNav.shared.path = []; self.next(after: 0.5) }
+        for tab in ["summary", "tasks"] {
+            steps.append(close)
+            steps.append { [unowned self] in
+                LeadItemsStore.shot = leadList.map { ["pb330-call": $0] }
+                TeamCallPage.shotDetail = detail.map { ($0, "Mike Carter") }
+                self.r4Route(.teamCall("pb330-org", "pb330-call", tab), "pb330-lead-\(tab)-\(tt)")
+            }
+        }
+        steps.append { [unowned self] in
+            TeamCallPage.shotDetail = nil; HomeNav.shared.path = []
+            if let r = self.demoCall { Self.writeDemoNotes(r.file); Self.r2Demo(r.file) }
+            LeadItemsStore.shot = memberList.map { ["pb330-member": $0] }
+            LeadItemsStore.shotMemberCall = "pb330-member"
+            self.next(after: 0.3)
+        }
+        for tab in ["summary", "tasks"] { steps.append { [unowned self] in self.r2Past(tab, theme, prefix: "pb330-member") } }
+        steps.append { [unowned self] in
+            LeadItemsStore.shot = nil; LeadItemsStore.shotMemberCall = nil; HomeNav.shared.path = []; self.next()
+        }
     }
 
     static func r2Stem(_ f: String) -> String { f.hasSuffix(".md") ? String(f.dropLast(3)) : f }

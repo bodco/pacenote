@@ -70,7 +70,7 @@ extension TeamCallPage {
         let when = [who, d.start.map(PastCallsView.dayName) ?? "", hours, mins].filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L("team.readonly") + (who.isEmpty ? "" : "\n" + L("team.page.voice", ["name": who])))
+                Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L(lead.list(callID)?.offersAdd == true ? "lead.readonlyExceptTasks" : "team.readonly") + (who.isEmpty ? "" : "\n" + L("team.page.voice", ["name": who])))
                 Spacer(minLength: 0)
                 DayPeople(names: d.isPrivate && d.title == nil ? [] : p.ours + p.theirs + p.other, ground: fill)
             }
@@ -134,7 +134,8 @@ extension TeamCallPage {
 
     private func dayNotes(_ d: TeamCalls.Detail, wide: Bool) -> some View {
         let tasks = share.shown(d.tasks, "task"), decisions = share.shown(d.decisions, "decision"), risks = share.shown(d.risks, "risk")
-        let lists = !(tasks.isEmpty && decisions.isEmpty && risks.isEmpty) || share.comments != nil || share.canEdit
+        let extra = leadTasks       // PB-330: the lead's tasks and Add task, under the tasks wherever the page has them
+        let lists = !(tasks.isEmpty && decisions.isEmpty && risks.isEmpty) || share.comments != nil || share.canEdit || (extra != nil && notes.lists.tasks.isEmpty)
         let threads = CallSharing.placed(CallSharing.threads(share.comments ?? []), items: Set((tasks + decisions + risks).map(\.id)))
         // what only the notes have: a list the server has no rows of, the open questions and the questions of the call
         let l = notes.lists, m = notes.notes
@@ -146,7 +147,9 @@ extension TeamCallPage {
             layout {
                 if lists {
                     VStack(alignment: .leading, spacing: 20) {
-                        DaySharedList(share: share, title: L("page.tab.nextSteps"), kind: "task", lines: tasks, threads: threads.at)
+                        DaySharedList(share: share, title: L("page.tab.nextSteps"), kind: "task", lines: tasks, threads: threads.at, extra: parts.contains("tasks") ? nil : extra) { id in
+                            lead.list(callID) == nil || id.hasPrefix("tasks-") || !LeadItems.safeID(id) ? nil : AnyView(LeadCommentsView(call: callID, org: orgID, taskID: id))
+                        }
                         DaySharedList(share: share, title: L("day.page.decided"), kind: "decision", lines: decisions, threads: threads.at)
                         DaySharedList(share: share, title: L("team.sec.risks"), kind: "risk", lines: risks, threads: threads.at)
                         DayCallComments(share: share, threads: threads.rest)
@@ -156,7 +159,7 @@ extension TeamCallPage {
                 if text {
                     VStack(alignment: .leading, spacing: 26) {
                         if let m { CallNotesSummaryBlocks(m: m) }
-                        if !parts.isEmpty { CallNotesListBlocks(m: m, lists: l, taskDone: notes.taskDone, parts: parts) }
+                        if !parts.isEmpty { CallNotesListBlocks(m: m, lists: l, taskDone: notes.taskDone, parts: parts, leadTasks: extra) }
                         if !notes.rest.isEmpty { CallNotesTextBlocks(blocks: notes.rest) }
                     }
                     .environment(\.pageFlat, true).environment(\.pageDay, PageDay())
@@ -177,17 +180,24 @@ private struct DaySharedList: View {
     let kind: String
     let lines: [TeamCalls.Line]
     let threads: [String: [CallSharing.Thread]]
+    /// PB-330: after the lines, and under one of them by its id
+    var extra: AnyView? = nil
+    var footer: (String) -> AnyView? = { _ in nil }
     @State private var adding = false
 
     var body: some View {
-        if !lines.isEmpty || share.canEdit {
+        if !lines.isEmpty || share.canEdit || extra != nil {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
                     DayHead(text: title)
                     if share.canEdit { HomeIconButton(symbol: "plus", label: L("day.team.i.new")) { adding = true } }
                 }
                 .frame(minHeight: 24)
-                ForEach(lines) { l in DaySharedRow(share: share, line: l, kind: kind, threads: threads[l.id] ?? []) }
+                ForEach(lines) { l in
+                    DaySharedRow(share: share, line: l, kind: kind, threads: threads[l.id] ?? [])
+                    if let f = footer(l.id) { f }
+                }
+                if let extra { extra }
                 DayAddItem(share: share, kind: kind, open: $adding)
             }
         }

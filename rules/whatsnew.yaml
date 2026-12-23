@@ -573,6 +573,12 @@ items:
     title_uk: "Дзвінок колеги читається як ваш"
     body_en: "A team lead sees decisions, next steps, risks and open questions as blocks instead of raw text."
     body_uk: "Лід бачить рішення, наступні кроки, ризики й відкриті питання блоками, а не сирим текстом."
+  - id: lead_adds_tasks
+    version: 0.35.0
+    title_en: "A lead can add tasks and comments"
+    title_uk: "Лід може додавати завдання й коментарі"
+    body_en: "On a colleague's call a team lead adds a task or comments on one. The member sees who added it and can edit, tick or decline it."
+    body_uk: "На сторінці дзвінка колеги лід додає завдання або коментує наявне. Власник дзвінка бачить, хто це додав, і може змінити, закрити або відхилити."
   - id: meet_right_record
     version: 0.35.0
     title_en: "Voices named from the right meeting"
