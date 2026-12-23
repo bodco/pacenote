@@ -5742,7 +5742,7 @@
  "day.team.c.private": "Бачу лише я",
  "day.team.c.long": "Коментар може мати до {n} символів.",
  "day.team.c.gone": "про пункт, якого вже немає",
- "day.team.c.notSent": "Не надіслано. Ваш текст лишився тут.",
+ "day.team.c.notSent": "Не вдалося надіслати. Ваш текст лишився тут.",
  "day.team.c.notSaved": "Не збережено.",
  "day.team.c.notDeleted": "Не видалено.",
  "day.team.a.title": "Хто може відкрити",

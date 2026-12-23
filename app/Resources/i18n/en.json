@@ -5742,7 +5742,7 @@
  "day.team.c.private": "Only I see it",
  "day.team.c.long": "A comment can have up to {n} characters.",
  "day.team.c.gone": "about an item that is not here any more",
- "day.team.c.notSent": "Not sent. Your text is still here.",
+ "day.team.c.notSent": "Could not send it. Your text is still here.",
  "day.team.c.notSaved": "Not saved.",
  "day.team.c.notDeleted": "Not deleted.",
  "day.team.a.title": "Who can open it",
