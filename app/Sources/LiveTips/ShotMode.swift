@@ -641,6 +641,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         shot("page-risks", 1280, 860) { place("risks") }
         shot("page-narrow", 820, 860) { place("summary") }
         shot("page-narrow-talk", 820, 860) { place("transcript") }
+        DayTeamShots.addOwn(shot) { page("summary") }
         shot("page-again", 1280, 860) { page("discussed") }        // opened again: the conversation and the player are there at once
         steps.append { [unowned self] in
             if let k = kept {
@@ -709,7 +710,9 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let keys = panes.map { SettingsSearch.advancedKey($0) }
         let saved = keys.map { UserDefaults.standard.string(forKey: $0) }
         let model = SettingsWindow.model, registry = model.registry, look = model.config.appearanceStyle
+        let only = ProcessInfo.processInfo.environment["LT_SHOTS_DAY"]?.split(separator: ",").map(String.init)      // =first,recording: only those
         func shot(_ name: String, _ window: @escaping () -> NSWindow?, _ size: NSSize?, _ set: @escaping () -> Void) {
+            if let only, !only.contains(where: { name.hasPrefix($0) }) { return }
             steps.append { [unowned self] in
                 set()
                 if let size { window()?.setContentSize(size) }
@@ -759,6 +762,20 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         for st in OnboardingModel.Step.allCases {
             shot("first-\(st)", { OnboardingWindow.window }, nil) { OnboardingWindow.show(); OnboardingWindow.model.step = st }
         }
+        let first = OnboardingWindow.model, given = (first.micState, first.sysAudio, first.screen)
+        for end in [false, true] {      // with the buttons: the top of the step and its end
+            shot("first-permissions-off" + (end ? "-end" : ""), { OnboardingWindow.window }, nil) {
+                OnboardingWindow.show(); first.step = .permissions; first.micState = .denied; first.sysAudio = false; first.screen = false
+                guard end else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    func list(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap(list).first }
+                    guard let s = OnboardingWindow.window?.contentView.flatMap(list), let d = s.documentView else { return }
+                    s.contentView.scroll(to: NSPoint(x: 0, y: d.isFlipped ? max(0, d.frame.height - s.contentView.bounds.height) : 0))
+                    s.reflectScrolledClipView(s.contentView)
+                }
+            }
+        }
+        steps.append { [unowned self] in (first.micState, first.sysAudio, first.screen) = given; self.next() }
         steps.append { [unowned self] in
             OnboardingWindow.window?.close(); SettingsWindow.window?.close()
             for (k, v) in zip(keys, saved) { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } }

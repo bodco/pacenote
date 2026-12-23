@@ -9,8 +9,6 @@ import SwiftUI
 final class DayTeamStore: ObservableObject {
     static let shared = DayTeamStore()
 
-    /// The team's own choice of organization. The screen takes it as a parameter, so another choice can stand in its place.
-    @Published var org = ""
     @Published var day = Calendar.current.startOfDay(for: ShotDemo.now)
     @Published var picked = Set<String>()
     @Published private(set) var people: [TeamBoard.Person] = []
@@ -24,9 +22,12 @@ final class DayTeamStore: ObservableObject {
     /// The pictures: fixed entries, nothing is asked from a server.
     private(set) var demo = false
 
-    private struct Part { var entries: [TeamBoard.Entry]; var partial: Bool; var at: TimeInterval }
+    private struct Part { var said: TeamBoard.Answers; var partial: Bool; var at: TimeInterval }
     private var parts: [String: Part] = [:]
-    private var list: [TeamCalls.Person] = [], listOrg = ""
+    /// The people the server lists, by organization.
+    private var lists: [String: [TeamCalls.Person]] = [:]
+    /// The organizations on the screen.
+    private var shown: [String] = []
     private var colours: ProjectColours?
     private var generation = 0, asked = false
     private var granted = Set<String>()
@@ -41,7 +42,7 @@ final class DayTeamStore: ObservableObject {
 
     func clear() {
         generation += 1
-        parts = [:]; list = []; listOrg = ""; people = []; entries = []; picked = []; problem = nil; partial = false; loading = false
+        parts = [:]; lists = [:]; shown = []; people = []; entries = []; picked = []; problem = nil; partial = false; loading = false
         guestOrgs = []; granted = []; asked = false; colours = nil
     }
 
@@ -81,54 +82,73 @@ final class DayTeamStore: ObservableObject {
         [org, "\(r.start.timeIntervalSince1970)", "\(r.end.timeIntervalSince1970)", owners.joined(separator: ",")].joined(separator: "|")
     }
 
-    /// The span around `day`. What was read less than two minutes ago is shown again; older data shows while it is read anew.
-    func load(org: String, span: TeamBoard.Span, force: Bool = false) async {
-        guard !demo, !org.isEmpty else { return }
+    /// The span around `day` for one organization or for several as one team. What was read less than two minutes ago is
+    /// shown again; older data shows while it is read anew. Every call ends the one before: an answer that is still on its
+    /// way for another organization, day or choice of people is dropped when it comes.
+    func load(orgs: [String], span: TeamBoard.Span, force: Bool = false) async {
+        guard !demo else { return }
         generation += 1
-        let gen = generation, range = TeamBoard.range(span, day), whole = key(org, range, [])
+        let gen = generation, range = TeamBoard.range(span, day)
+        if orgs != shown { shown = orgs; picked = [] }          // other people
         // everyone at once, so a click on a person needs no server; only where that is too much are the chosen asked for
-        let owners = parts[whole]?.partial == true ? picked.sorted() : []
-        let k = key(org, range, owners), known = parts[k] ?? parts[whole]
-        entries = known?.entries ?? []; partial = known?.partial ?? false; problem = nil
-        refreshPeople(org)
-        if !force, let p = parts[k], ProcessInfo.processInfo.systemUptime - p.at < 120 { loading = false; return }
+        let plan = orgs.map { o -> (org: String, owners: [String], key: String, whole: String) in
+            let whole = key(o, range, []), owners = parts[whole]?.partial == true ? picked.sorted() : []
+            return (o, owners, key(o, range, owners), whole)
+        }
+        show(plan.compactMap { parts[$0.key] ?? parts[$0.whole] })
+        problem = nil
+        let ask = plan.filter { p in force || parts[p.key].map { ProcessInfo.processInfo.systemUptime - $0.at >= 120 } ?? true }
+        guard !ask.isEmpty else { loading = false; return }
         loading = true
         defer { if gen == generation { loading = false } }
 
+        let answers = await withTaskGroup(of: (String, Answer).self) { g in
+            for p in ask { g.addTask { @MainActor in (p.key, await self.read(p.org, range, p.owners)) } }
+            var out: [String: Answer] = [:]
+            for await (k, a) in g { out[k] = a }
+            return out
+        }
+        guard gen == generation, !Task.isCancelled else { return }
+        if parts.count > 10 + 2 * orgs.count { parts = parts.filter { k, _ in plan.contains { $0.key == k || $0.whole == k } } }
+        var failed: [(org: String, text: String)] = []
+        for p in ask {
+            guard let a = answers[p.key] else { continue }
+            if let l = a.people { lists[p.org] = l }
+            if let x = a.part { parts[p.key] = x }
+            if let t = a.problem { failed.append((PacenoteAccount.shared.me?.org(p.org)?.name ?? "", t)) }
+        }
+        show(plan.compactMap { parts[$0.key] ?? parts[$0.whole] })
+        problem = TeamBoard.problem(failed, asked: orgs.count)
+    }
+
+    private struct Answer { var part: Part?; var people: [TeamCalls.Person]?; var problem: String? }
+
+    /// One organization's answers. Nothing here changes the store: the caller knows whether they are still wanted.
+    private func read(_ org: String, _ range: DateInterval, _ owners: [String]) async -> Answer {
         let lead = Self.leads(org)
         async let events = lead ? calendar(org, range) : []
-        async let names: Void = lead ? loadPeople(org, gen) : ()
+        async let names = lead ? loadPeople(org) : nil
         var calls: [TeamCalls.Item] = [], byName: [TeamCalls.Item] = [], more = false
         do {
             if lead { (calls, more) = try await pages(org, range, owners, "team") }
-        } catch let e as Trouble {
-            if gen == generation, !Task.isCancelled { problem = e.text }
-            return
         } catch {
-            if gen == generation, !Task.isCancelled { problem = L("team.err.network") }
-            return
+            return Answer(people: await names, problem: (error as? Trouble)?.text ?? L("team.err.network"))
         }
         if Self.shares(org) {      // an extra: without it the team's own calls still show
             if let s = try? await pages(org, range, owners, "shared") { byName = s.0; more = more || s.1 }
-            else if !lead, gen == generation, !Task.isCancelled { problem = L("team.err.network"); return }
+            else if !lead { return Answer(problem: L("team.err.network")) }
         }
-        let shared = await events
-        await names
-        guard gen == generation, !Task.isCancelled else { return }
-        let all = TeamBoard.merge(org: org, calls: calls, granted: byName, events: shared, me: me)
-        if parts.count > 11 { parts = parts.filter { $0.key == whole } }
-        parts[k] = Part(entries: all, partial: more, at: ProcessInfo.processInfo.systemUptime)
-        show(all, partial: more)
-        refreshPeople(org)
+        let said = TeamBoard.Answers(org: org, calls: calls, granted: byName, events: await events)
+        return Answer(part: Part(said: said, partial: more, at: ProcessInfo.processInfo.systemUptime), people: await names)
     }
+
+    private func show(_ p: [Part]) { show(TeamBoard.merge(p.map(\.said), me: me), partial: p.contains { $0.partial }) }
 
     private func show(_ all: [TeamBoard.Entry], partial p: Bool) {
         granted.formUnion(all.filter(\.granted).compactMap(\.callID))
         entries = all; partial = p
-    }
-
-    private func refreshPeople(_ org: String) {
-        let now = TeamBoard.people(listOrg == org ? list : [], entries, me: me)
+        guard !demo else { return }
+        let now = TeamBoard.people(shown.flatMap { lists[$0] ?? [] }, all, me: me)
         if now != people { people = now }
     }
 
@@ -161,10 +181,10 @@ final class DayTeamStore: ObservableObject {
         return a.1 == 200 ? TeamCalendar.shared(a.0, org: org) ?? [] : []
     }
 
-    private func loadPeople(_ org: String, _ gen: Int) async {
-        guard listOrg != org, let r = try? await PacenoteAccount.shared.api("GET", TeamCalls.peoplePath(org: org)), r.1 == 200,
-              let p = TeamCalls.people(r.0), gen == generation else { return }
-        list = p.people; listOrg = org
+    /// nil: known already, or no answer.
+    private func loadPeople(_ org: String) async -> [TeamCalls.Person]? {
+        guard lists[org] == nil, let r = try? await PacenoteAccount.shared.api("GET", TeamCalls.peoplePath(org: org)), r.1 == 200 else { return nil }
+        return TeamCalls.people(r.0)?.people
     }
 
     // MARK: colours
@@ -189,9 +209,9 @@ final class DayTeamStore: ObservableObject {
     }
 
     /// The pictures only.
-    func shotState(people p: [TeamBoard.Person], entries e: [TeamBoard.Entry]) {
+    func shotState(people p: [TeamBoard.Person], entries e: [TeamBoard.Entry], problem said: String? = nil) {
         guard ShotDemo.active else { return }
-        demo = true; people = p; show(e, partial: false); picked = []; problem = nil; loading = false
+        demo = true; people = p; show(e, partial: false); picked = []; problem = said; loading = false
         day = Calendar.current.startOfDay(for: ShotDemo.now)
     }
     func shotEnd() { demo = false; clear() }

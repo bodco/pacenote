@@ -44,31 +44,34 @@ struct DayCallsSwitch: View {
 struct DayCallsSides<Mine: View>: View {
     @ViewBuilder let mine: () -> Mine
     @AppStorage("dayCallsTeam") private var team = false
+    @AppStorage("callFilterOrg") private var chosen = ""          // the side menu's organization, "" all
     @ObservedObject private var store = DayTeamStore.shared
     @ObservedObject private var acct = PacenoteAccount.shared
 
     var body: some View {
-        Group { if team && store.visible { DayTeamView(org: $store.org) } else { mine() } }
+        Group { if team && store.visible { DayTeamView(chosen: chosen) } else { mine() } }
             .task(id: acct.me?.userID) { await store.askGuest() }
     }
 }
 
 struct DayTeamView: View {
-    @Binding var org: String
+    /// The organization of the side menu, the one that filters Mine too; "" shows the people of all of them as one team.
+    let chosen: String
     @ObservedObject private var store = DayTeamStore.shared
+    @ObservedObject private var acct = PacenoteAccount.shared
     @AppStorage("dayTeamSpan") private var spanName = TeamBoard.Span.day.rawValue
     @State private var tries = 0
     @Environment(\.pnTheme) private var t
 
     private var span: TeamBoard.Span { TeamBoard.Span(rawValue: spanName) ?? .day }
-    /// The organization in use: the choice, or the first one when there is none.
-    private var orgID: String { store.orgs.contains { $0.id == org } ? org : store.orgs.first?.id ?? "" }
-    private struct Ask: Equatable { let org: String; let span: String; let from: Date; let who: Set<String>; let tries: Int }
+    private var orgs: [String] { TeamBoard.orgs(chosen: chosen, mine: acct.me?.orgs.map(\.id) ?? [], team: store.orgs.map(\.id)) }
+    private struct Ask: Equatable { let orgs: [String]; let span: String; let from: Date; let who: Set<String>; let tries: Int }
 
     var body: some View {
         let picked = TeamBoard.picked(store.picked, among: store.people)
         let shown = TeamBoard.filter(store.entries, picked)
         let names = TeamBoard.shortNames(store.people)
+        let orgs = orgs
         VStack(alignment: .leading, spacing: 14) {
             bar
             if store.people.count > 1 { DayTeamPeople(people: store.people, names: names, picked: picked) { store.picked = $0 } }
@@ -79,17 +82,21 @@ struct DayTeamView: View {
                 }
             }
             if store.partial { Text(L("day.team.partial")).font(t.homeText(14)).foregroundStyle(PN.C.text2) }
-            board(shown, picked, names).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            ZStack(alignment: .topLeading) {
+                Color.clear          // the card keeps its size when there is nothing under the bar
+                if orgs.isEmpty && !store.demo { say(L("day.team.noTeam", ["org": acct.me?.org(chosen)?.name ?? ""])) } else { board(shown, picked, names) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(20)
         .background(PN.C.bg, in: RoundedRectangle(cornerRadius: t.radiusCard))
         .clipShape(RoundedRectangle(cornerRadius: t.radiusCard))
         .padding(.vertical, 12).padding(.trailing, 12).padding(.leading, 4)
         .background(PN.C.surface2)
-        .task(id: Ask(org: orgID, span: spanName, from: TeamBoard.range(span, store.day).start, who: store.partial ? picked : [], tries: tries)) {
-            await store.load(org: orgID, span: span, force: tries > 0 && store.problem != nil)
+        .task(id: Ask(orgs: orgs, span: spanName, from: TeamBoard.range(span, store.day).start, who: store.partial ? picked : [], tries: tries)) {
+            await store.load(orgs: orgs, span: span, force: tries > 0 && store.problem != nil)
         }
-        .trackScreen("team_calls", o: orgID)
+        .trackScreen("team_calls", o: orgs.count == 1 ? orgs[0] : nil)
     }
 
     @ViewBuilder private func board(_ shown: [TeamBoard.Entry], _ picked: Set<String>, _ names: [String: String]) -> some View {
@@ -106,7 +113,8 @@ struct DayTeamView: View {
         }
     }
 
-    private var none: some View { Text(L("day.team.none")).font(t.homeText(15)).foregroundStyle(PN.C.text2).padding(.top, 8) }
+    private var none: some View { say(L("day.team.none")) }
+    private func say(_ s: String) -> some View { Text(s).font(t.homeText(15)).foregroundStyle(PN.C.text2).padding(.top, 8) }
 
     private func openDay(_ d: Date) { store.day = Calendar.current.startOfDay(for: d); spanName = TeamBoard.Span.day.rawValue }
 
@@ -114,9 +122,9 @@ struct DayTeamView: View {
 
     private var bar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { DayCallsSwitch(); dates; Spacer(minLength: 0); orgMenu; spans }
+            HStack(spacing: 12) { DayCallsSwitch(); dates; Spacer(minLength: 0); spans }
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) { DayCallsSwitch(); Spacer(minLength: 0); orgMenu; spans }
+                HStack(spacing: 12) { DayCallsSwitch(); Spacer(minLength: 0); spans }
                 dates
             }
         }
@@ -159,14 +167,6 @@ struct DayTeamView: View {
             // the formatter puts an en dash between the dates; this app writes a hyphen
             let days = TeamBoard.weekDays(store.day, TeamBoard.filter(store.entries, TeamBoard.picked(store.picked, among: store.people)))      // the days on the screen
             return f.string(from: days.first ?? r.start, to: days.last ?? r.start).replacingOccurrences(of: "\u{2013}", with: "-")
-        }
-    }
-
-    @ViewBuilder private var orgMenu: some View {
-        if store.orgs.count > 1 {
-            DayChipMenu(text: store.orgs.first { $0.id == orgID }?.name ?? "", label: L("org.team")) {
-                ForEach(store.orgs) { o in Button(o.name) { store.picked = []; org = o.id } }
-            }
         }
     }
 }

@@ -273,10 +273,11 @@ private struct DayTasks: View {
 
 /// The second button of a top row: a plate of the same height as the main one.
 struct DayQuietButtonStyle: ButtonStyle {
+    var height = DayBar.height
     @Environment(\.pnTheme) private var t
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text).lineLimit(1).fixedSize()
-            .padding(.horizontal, 16).frame(height: DayBar.height)
+            .padding(.horizontal, 16).frame(height: height)
             .background(PN.C.text.opacity(configuration.isPressed ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: t.radiusField)).contentShape(Rectangle())
     }
 }

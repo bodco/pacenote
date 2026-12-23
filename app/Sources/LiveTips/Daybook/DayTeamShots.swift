@@ -8,6 +8,10 @@ import SwiftUI
 enum DayTeamShots {
     /// The answers a colleague's page is drawn from while its pictures are taken.
     static var call: (call: Data, comments: Data, access: Data)?
+    /// The same for the author's own page.
+    static var own: (call: Data, comments: Data, access: Data)?
+    /// The window saves, and the server says that someone changed it meanwhile.
+    static var conflict = false
     /// "Who can open it" opens by itself for its picture.
     static var showAccess = false
 
@@ -64,6 +68,26 @@ enum DayTeamShots {
         return (json(o), json(["items": comments ? list : []]), json(access))
     }
 
+    /// The demo call of the past call page, with a lead's comment on a decision and one on the call.
+    private static func ownPage() -> (call: Data, comments: Data, access: Data) {
+        let iso = ISO8601DateFormatter(), at = Calendar.current.startOfDay(for: ShotDemo.now).addingTimeInterval(9.75 * 3600)
+        let o: [String: Any] = ["id": "own", "owner_id": "mike", "owner_name": "Mike Johnson", "access": ["level": "edit", "can_comment": true, "can_edit": true, "can_set": true],
+            "decisions": [["id": "d1", "rev": 1, "text": "The export screen goes to production on Tuesday."], ["id": "d2", "rev": 1, "text": "The CSV download and scheduled emails go through a change request, not into the pilot."]],
+            "tasks": [["id": "t1", "rev": 1, "text": "Send the test account list"], ["id": "t2", "rev": 1, "text": "Names of the 5 pilot users"]],
+            "risks": [["id": "r1", "rev": 1, "text": "If the API release slips, the pilot moves a week"]]]
+        func said(_ id: String, _ text: String, _ anchor: [String: Any], _ mins: Double) -> [String: Any] {
+            ["id": id, "author": ["id": "emily", "name": "Emily Ross"], "text": text, "visible_to": "author", "anchor": anchor, "mine": false, "created_at": iso.string(from: at.addingTimeInterval(mins * 60))]
+        }
+        return (json(o), json(["items": [said("c1", "Good that this did not slip into the pilot", ["kind": "decision", "ref": "d2"], 0),
+                                         said("c2", "Clear call. Next time agree the date of the next one before you hang up", ["kind": "call"], 4)]]), page(comments: true).access)
+    }
+
+    /// The author's own page. `open` shows the demo call with its notes.
+    static func addOwn(_ shot: (String, CGFloat, CGFloat, @escaping () -> Void) -> Void, open: @escaping () -> Void) {
+        shot("team-own", 1280, 1100) { own = ownPage(); open() }
+        shot("team-own-end", 1280, 860) { own = nil; open() }            // the same page without the server
+    }
+
     static func add(_ shot: (String, CGFloat, CGFloat, @escaping () -> Void) -> Void) {
         let d = UserDefaults.standard, nav = HomeNav.shared, store = DayTeamStore.shared
         func side(_ span: TeamBoard.Span, _ who: Set<String> = []) {
@@ -87,6 +111,10 @@ enum DayTeamShots {
         shot("team-access", 1280, 1000) { showAccess = true; open("0-0a", comments: true) }
         shot("team-call-narrow", 820, 1000) { showAccess = false; open("0-0n", comments: true) }
         shot("team-mine", 1280, 860) { d.set(false, forKey: "dayCallsTeam"); call = nil; nav.path = [.pastCalls] }
+        shot("team-empty", 1280, 860) { d.set(true, forKey: "dayCallsTeam"); d.set("day", forKey: "dayTeamSpan"); store.shotState(people: people, entries: []); nav.path = [.pastCalls] }
+        shot("team-error", 1280, 860) { store.shotState(people: people, entries: [], problem: L("team.err.network")) }
+        shot("team-conflict", 1280, 1000) { showAccess = true; conflict = true; open("0-0x", comments: true) }
+        shot("team-closed", 1280, 860) { showAccess = false; conflict = false; call = nil; nav.path = [.pastCalls] }
         shot("team-end", 1280, 860) { d.removeObject(forKey: "dayCallsTeam"); d.removeObject(forKey: "dayTeamSpan"); store.shotEnd() }
     }
 }

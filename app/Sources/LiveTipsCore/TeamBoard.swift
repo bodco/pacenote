@@ -100,8 +100,25 @@ public enum TeamBoard {
     /// ways (through the team and by name) is there once, as the team's. An event is left out when its person's call was
     /// recorded from it (the rule of the own day, DayPlan.recordings); a private call never takes the event's name.
     public static func merge(org: String, calls: [TeamCalls.Item], granted: [TeamCalls.Item] = [], events: [TeamCalendar.Shared], me: String) -> [Entry] {
+        merge([Answers(org: org, calls: calls, granted: granted, events: events)], me: me)
+    }
+
+    /// What one organization answered for a span.
+    public struct Answers {
+        public var org: String
+        public var calls: [TeamCalls.Item]
+        public var granted: [TeamCalls.Item]
+        public var events: [TeamCalendar.Shared]
+        public init(org: String, calls: [TeamCalls.Item], granted: [TeamCalls.Item] = [], events: [TeamCalendar.Shared] = []) {
+            self.org = org; self.calls = calls; self.granted = granted; self.events = events
+        }
+    }
+
+    /// Several organizations as one list. Who shares a calendar with two of them has each event once, and a call recorded
+    /// in one takes the place of the event that the other one shows.
+    public static func merge(_ all: [Answers], me: String) -> [Entry] {
         var out: [Entry] = [], seen = Set<String>()
-        for (items, byName) in [(calls, false), (granted, true)] {
+        for (org, items, byName) in all.map({ ($0.org, $0.calls, false) }) + all.map({ ($0.org, $0.granted, true) }) {
             for i in items where !TeamCalendar.isMine(i.ownerID, me: me) && !seen.contains(i.id) {
                 guard let s = i.start else { continue }
                 seen.insert(i.id)
@@ -112,12 +129,18 @@ public enum TeamBoard {
                 out.append(e)
             }
         }
-        let theirs = events.enumerated().filter { !TeamCalendar.isMine($0.element.ownerID, me: me) }
-        for (owner, evs) in Dictionary(grouping: theirs, by: \.element.ownerID) {
+        var shown = Set<String>()
+        let theirs = all.flatMap { a in a.events.map { (org: a.org, event: $0) } }.enumerated().filter { x in
+            let e = x.element.event
+            guard !TeamCalendar.isMine(e.ownerID, me: me) else { return false }
+            return all.count < 2 || shown.insert("\(e.ownerID)|\(e.start.timeIntervalSince1970)|\(e.end.timeIntervalSince1970)|\(e.title)").inserted
+        }
+        for (owner, evs) in Dictionary(grouping: theirs, by: \.element.event.ownerID) {
             let recs = out.filter { $0.ownerID == owner && $0.callID != nil }.map { DayPlan.Recording(file: $0.id, title: words($0.title), start: $0.start) }
-            let taken = DayPlan.recordings(recs, of: evs.map { (.init(id: "e:\($0.offset)", start: $0.element.start, end: $0.element.end), words($0.element.title)) })
-            for (n, x) in evs where taken["e:\(n)"] == nil {
-                var e = Entry(id: "e:\(n):" + x.id, callID: nil, orgID: org, ownerID: owner, ownerName: x.ownerName, title: x.title,
+            let taken = DayPlan.recordings(recs, of: evs.map { (.init(id: "e:\($0.offset)", start: $0.element.event.start, end: $0.element.event.end), words($0.element.event.title)) })
+            for (n, y) in evs where taken["e:\(n)"] == nil {
+                let x = y.event
+                var e = Entry(id: "e:\(n):" + x.id, callID: nil, orgID: y.org, ownerID: owner, ownerName: x.ownerName, title: x.title,
                               start: x.start, end: max(x.end, x.start.addingTimeInterval(60)))
                 e.attendees = x.attendees; e.link = x.link
                 out.append(e)
@@ -142,8 +165,8 @@ public enum TeamBoard {
 
     /// Whom the filter offers: the people the server lists, and whoever has a call here and is not on that list, by name.
     public static func people(_ list: [TeamCalls.Person], _ entries: [Entry], me: String) -> [Person] {
-        var out = list.filter { !TeamCalendar.isMine($0.id, me: me) }.map { Person(id: $0.id, name: $0.label) }
-        var seen = Set(out.map(\.id))
+        var seen = Set<String>()
+        var out = list.filter { !TeamCalendar.isMine($0.id, me: me) && seen.insert($0.id).inserted }.map { Person(id: $0.id, name: $0.label) }
         for e in entries where !e.ownerID.isEmpty && seen.insert(e.ownerID).inserted { out.append(Person(id: e.ownerID, name: e.ownerName)) }
         return out.sorted { a, b in
             let c = a.name.localizedCaseInsensitiveCompare(b.name)
@@ -186,6 +209,19 @@ public enum TeamBoard {
     }
 
     // MARK: loading
+
+    /// Whose team is shown: the organization chosen in the side menu; with "All organizations", or a choice that is not
+    /// mine any more, every one with a team side. Empty: the chosen one has none.
+    public static func orgs(chosen: String, mine: [String], team: [String]) -> [String] {
+        mine.contains(chosen) ? team.filter { $0 == chosen } : team
+    }
+
+    /// What to say when not every organization answered: the words alone when all say the same, else each with its name.
+    public static func problem(_ failed: [(org: String, text: String)], asked: Int) -> String? {
+        guard let first = failed.first else { return nil }
+        if failed.count == asked, failed.allSatisfy({ $0.text == first.text }) { return first.text }
+        return failed.map { $0.org.isEmpty ? $0.text : $0.org + ": " + $0.text }.joined(separator: "\n")
+    }
 
     /// The pages (of 100 calls) one span follows. With more the screen says so, and choosing people asks the server for theirs.
     public static let maxPages = 10

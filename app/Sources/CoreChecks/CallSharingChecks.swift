@@ -113,4 +113,18 @@ func callSharingChecks() {
     expect(offBody["team_level"] as? String == "none" && !((offBody["people"] as? [[String: Any]]) ?? []).contains { $0["user_id"] as? String == "g" }, "Sharing: taking the last tick away sends none for the team and no grant for the person")
     expect(S.commentsPath(org: "o 1", call: "c", comment: "9") == "/v1/calls/c/comments/9?org_id=o%201" && S.accessPath(org: "o", call: "c") == "/v1/calls/c/access?org_id=o"
            && S.itemPath(org: "o", call: "c") == "/v1/calls/c/items?org_id=o", "Sharing: the paths")
+
+    // the author's own page
+    var st = CallSync.State()
+    st.callID = "c"; st.orgID = "o"; st.ownerID = "AB-1"
+    func place(_ s: CallSync.State?, _ me: String = "ab1") -> S.Place? { S.place(s, me: me) { $0 == "o" } }
+    expect(place(st) == S.Place(org: "o", call: "c"), "Own page: a call on the server of an organization with sharing")
+    expect(place(nil) == nil && place(st, "x") == nil && place(st, "") == nil, "Own page: nothing without a state, for another account or signed out")
+    let without: [(inout CallSync.State) -> Void] = [{ $0.callID = "" }, { $0.removed = true }, { $0.deletedElsewhere = true }, { $0.orgID = "" }, { $0.orgID = "other" }]
+    expect(without.allSatisfy { f in var x = st; f(&x); return place(x) == nil }, "Own page: nothing for a call that is not on the server or without call_sharing")
+    func l(_ id: String, _ t: String, _ s: String = "") -> TeamCalls.Line { .init(id: id, text: t, status: s) }
+    let has: Set<String> = ["1", "2", "3", "4"]
+    expect(S.matched(["Send  the plan", "Only here", "call mike"], [l("1", "Call Mike"), l("2", "Send the plan")], items: has) == ["2", nil, "1"], "Own page: a row finds its item by the text, whatever the order")
+    expect(S.matched(["Ask", "Ask", "Ask"], [l("1", "Ask", "dropped"), l("2", "Ask"), l("3", "Ask")], items: has) == ["2", "3", "1"], "Own page: rows with the same text take different items, a dropped one last")
+    expect(S.matched(["Ask"], [l("tasks-0", "Ask")], items: has) == [nil], "Own page: an item without the server's id takes no comment")
 }

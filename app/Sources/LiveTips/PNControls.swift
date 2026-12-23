@@ -149,6 +149,16 @@ struct PNSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View { PNSwitchBody(configuration: configuration) }
 }
 
+/// The edge of a capsule as an area between two capsules (fill it with the even-odd rule).
+private struct PNCapsuleRing: Shape {
+    let width: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Capsule().path(in: r)
+        p.addPath(Capsule().path(in: r.insetBy(dx: width, dy: width)))
+        return p
+    }
+}
+
 private struct PNSwitchBody: View {
     let configuration: ToggleStyleConfiguration
     @Environment(\.pnTheme) private var t
@@ -162,9 +172,14 @@ private struct PNSwitchBody: View {
             LabeledContent {
                 Button { configuration.isOn.toggle() } label: {
                     ZStack(alignment: on ? .trailing : .leading) {
-                        RoundedRectangle(cornerRadius: round ? 10 : 0)
-                            .fill(on ? PN.C.accentFill : Color.clear)
-                            .overlay(RoundedRectangle(cornerRadius: round ? 10 : 0).strokeBorder(on ? PN.C.actEdge : PN.C.field, lineWidth: 1.5))
+                        if t.style == .daybook {      // a stroke along full round ends leaves square bits there, so the edge is a filled ring
+                            Capsule().fill(on ? PN.C.accentFill : Color.clear)
+                                .overlay(PNCapsuleRing(width: 1.5).fill(on ? PN.C.actEdge : PN.C.field, style: FillStyle(eoFill: true)))
+                        } else {
+                            RoundedRectangle(cornerRadius: round ? 10 : 0)
+                                .fill(on ? PN.C.accentFill : Color.clear)
+                                .overlay(RoundedRectangle(cornerRadius: round ? 10 : 0).strokeBorder(on ? PN.C.actEdge : PN.C.field, lineWidth: 1.5))
+                        }
                         RoundedRectangle(cornerRadius: round ? 6.5 : 0)
                             .fill(on ? PN.C.onAccent : PN.C.text3)
                             .frame(width: 13, height: 13).padding(.horizontal, 3.5)

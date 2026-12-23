@@ -2222,6 +2222,9 @@ notes are ready, a lock a private call, a dashed frame a call from the shared ca
 opens it to read, a click on a day of the month opens that day. When your organization's server has call sharing, you can comment
 on a colleague's call or on one of its items. The line under the field says who will see the comment before you send it, and
 Only I see it keeps it to you. Who can open it gives a person or the rest of the team the right to open, comment or edit.
+Your own call on the server has the same on its page: what your lead wrote stands under the item it is about or below the lists,
+you can answer there, and Who can open it is on the head. Team follows the organization chosen at the top of the side menu;
+All organizations shows the people of all your teams together.
 
 **Preparing a call** happens in the same window. **Quick** stands on the call's page next to the day: what matters today, what
 Pacenote reads (a click on a source opens its settings, a source without access says so, the plus adds one), and the project,
@@ -2238,6 +2241,15 @@ appear when the pointer is on the tip), **Speech** (your prepared speech, the te
 (with Prepare now, Correct context and the call's project), **Transcript** (with the speakers) and **Tasks**. Questions
 appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
 tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
+
+**The page of a past call** has the notes on the left and the conversation on the right, with the player at the bottom. A click on
+a time or a line plays it from there. A heading with an arrow opens that part in place: next steps, what was decided, what was
+discussed, the risks. The player stops when a call starts and works again after it.
+
+**Tasks** stand under Overdue, Today, This week, Later and No date, with one menu of filters. **Statistics** starts with three
+numbers and the minutes by day. **A series** has the next call on top and what is left open under it. In **Settings**, the new
+project window and the first launch an explanation is behind the "?" next to a name; texts about money, privacy and consent stay
+on the page.
 
 The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 

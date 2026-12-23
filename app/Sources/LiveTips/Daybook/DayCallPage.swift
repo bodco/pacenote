@@ -31,6 +31,8 @@ final class DayCallPlayer: ObservableObject {
     /// A call is recorded: nothing plays, a note only shows its words.
     @Published private(set) var hold = RecordingPlayback.Hold(callRunning: CallEngine.shared.isRunning)
     let clock = DayPlayClock()
+    /// The comments and "Who can open it" of this call. Apart from the player: only the views that show them are drawn again.
+    let share = DayCallShare()
     /// The lines on screen: the conversation follows the player only while the PM has not scrolled away from it.
     var visible = Set<Int>()
 
@@ -235,6 +237,7 @@ extension CallPageView {
         .clipShape(RoundedRectangle(cornerRadius: t.radiusCard))
         .padding(.vertical, 12).padding(.trailing, 12).padding(.leading, 4)
         .background(PN.C.surface2)
+        .background { DayOwnReader(file: file, share: player.share) }
         .environment(\.pageFlat, true).environment(\.pageWide, false).environment(\.pageDay, dayInside(o))
         .onAppear {
             if let k = record.flatMap({ DayModel.projectKey($0) }) { DayModel.shared.colour([k]) }
@@ -314,6 +317,7 @@ extension CallPageView {
             Button(L("page.fu.review")) { tab = "followup"; dayTalk = false }
                 .buttonStyle(DayHeroButtonStyle(main: true)).help(L("day.page.followup.help"))
             dayShare
+            DayAccessButton(share: player.share)
             // PB-130: only on the page of the call that can be continued (refreshed every 2 s)
             HStack(spacing: 0) {
                 TimelineView(.periodic(from: .now, by: 2)) { _ in
@@ -440,23 +444,25 @@ extension CallPageView {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         let steps = items.filter(\.mine) + items.filter { !$0.mine }
-        if !steps.isEmpty {
-            daySection(L("page.tab.nextSteps"), "tasks") { ForEach(steps) { c in dayStep(c) } }
-        } else if !lists.tasks.isEmpty {
-            daySection(L("page.tab.nextSteps"), "tasks") {
-                ForEach(Array(lists.tasks.enumerated()), id: \.offset) { _, k in
-                    let who = k.mine == true ? L("day.you") : k.owner
-                    dayRow(who.isEmpty ? k.text : L("day.step", ["who": who, "what": k.text]), k.t, hint: k.due)
+        DayOwnItems(share: player.share, tasks: steps.isEmpty ? lists.tasks.map(\.text) : steps.map(\.text), decisions: lists.decisionItems.map(\.text), risks: lists.riskItems.map(\.text)) { own in
+            if !steps.isEmpty {
+                daySection(L("page.tab.nextSteps"), "tasks") { ForEach(Array(steps.enumerated()), id: \.element.id) { n, c in dayStep(c, own("task", n)) } }
+            } else if !lists.tasks.isEmpty {
+                daySection(L("page.tab.nextSteps"), "tasks") {
+                    ForEach(Array(lists.tasks.enumerated()), id: \.offset) { n, k in
+                        let who = k.mine == true ? L("day.you") : k.owner
+                        dayRow(who.isEmpty ? k.text : L("day.step", ["who": who, "what": k.text]), k.t, hint: k.due, own: own("task", n))
+                    }
                 }
             }
-        }
-        dayItems(L("day.page.decided"), "decisions", lists.decisionItems)
-        dayItems(L("day.page.open"), "discussed", m.open)
-        dayItems(L("page.tab.risks"), "risks", lists.riskItems.map { i in
-            var i = i; if i.t.isEmpty { i.t = lists.riskTimes[i.text] ?? "" }; return i
-        })
-        if !m.isEmpty, lists.isEmpty, items.isEmpty, m.open.isEmpty {
-            Text(L("page.sum.nothingDecided")).font(t.homeText(14)).foregroundStyle(PN.C.text2)
+            dayItems(L("day.page.decided"), "decisions", lists.decisionItems) { own("decision", $0) }
+            dayItems(L("day.page.open"), "discussed", m.open)
+            dayItems(L("page.tab.risks"), "risks", lists.riskItems.map { i in
+                var i = i; if i.t.isEmpty { i.t = lists.riskTimes[i.text] ?? "" }; return i
+            }) { own("risk", $0) }
+            if !m.isEmpty, lists.isEmpty, items.isEmpty, m.open.isEmpty {
+                Text(L("page.sum.nothingDecided")).font(t.homeText(14)).foregroundStyle(PN.C.text2)
+            }
         }
         let more = dayPlaces(o).filter { !["decisions", "tasks", "risks"].contains($0.0) }
         ViewThatFits(in: .horizontal) {
@@ -493,26 +499,30 @@ extension CallPageView {
         }
     }
 
-    @ViewBuilder private func dayItems(_ title: String, _ place: String, _ list: [MeetingNotes.Item]) -> some View {
+    @ViewBuilder private func dayItems(_ title: String, _ place: String, _ list: [MeetingNotes.Item], own: @escaping (Int) -> DayOwnItem? = { _ in nil }) -> some View {
         if !list.isEmpty {
             daySection(title, place) {
-                ForEach(Array(list.enumerated()), id: \.offset) { _, it in dayRow(it.text, it.t, hint: it.by) }
+                ForEach(Array(list.enumerated()), id: \.offset) { n, it in dayRow(it.text, it.t, hint: it.by, own: own(n)) }
             }
         }
     }
 
-    private func dayRow(_ text: String, _ clock: String, hint: String = "") -> some View {
-        DayNoteRow(text: text, clock: clock, hint: hint, player: player, open: dayOpen) { EmptyView() }
+    private func dayRow(_ text: String, _ clock: String, hint: String = "", own: DayOwnItem? = nil) -> some View {
+        DayOwnRow(share: player.share, own: own) { comment in
+            DayNoteRow(text: text, clock: clock, hint: hint, comment: comment, player: player, open: dayOpen) { EmptyView() }
+        }
     }
 
-    private func dayStep(_ c: Commitment) -> some View {
+    private func dayStep(_ c: Commitment, _ own: DayOwnItem?) -> some View {
         let done = c.status == "done", late = !done && CommitmentRegister.isOverdue(c)
         let who = c.mine ? L("day.you") : c.owner.prefix(1).uppercased() + c.owner.dropFirst()
-        return DayNoteRow(text: L("day.step", ["who": who, "what": c.text]), clock: c.t, hint: c.due.isEmpty ? "" : Register.dueText(c.due),
-                          late: late ? Register.dueText(c.due) : "", done: done, player: player, open: dayOpen) {
-            Toggle("", isOn: Binding(get: { done }, set: { on in     // PB-17: a linked item ticks its HubSpot task
-                if !HubSpotTasks.shared.mark(c, on ? "done" : "reopen") { register.mark(c, on ? "done" : "reopen") } }))
-                .toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(L("reg.markDoneA11y", ["text": c.text]))
+        return DayOwnRow(share: player.share, own: own) { comment in
+            DayNoteRow(text: L("day.step", ["who": who, "what": c.text]), clock: c.t, hint: c.due.isEmpty ? "" : Register.dueText(c.due),
+                       late: late ? Register.dueText(c.due) : "", done: done, comment: comment, player: player, open: dayOpen) {
+                Toggle("", isOn: Binding(get: { done }, set: { on in     // PB-17: a linked item ticks its HubSpot task
+                    if !HubSpotTasks.shared.mark(c, on ? "done" : "reopen") { register.mark(c, on ? "done" : "reopen") } }))
+                    .toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(L("reg.markDoneA11y", ["text": c.text]))
+            }
         }
     }
 
@@ -583,6 +593,64 @@ extension CallPageView {
                 .font(t.homeText(15)).foregroundStyle(PN.C.text2).padding(13).frame(maxWidth: .infinity, alignment: .topLeading)
         } else {
             TranscriptView(file: file, at: nil, reloadToken: remoteLanded, day: player)
+        }
+    }
+}
+
+// MARK: what the team says about it
+
+/// Finds the call on the server and reads what is said there, apart from the page: the notes, the conversation and the
+/// player do not wait for it and are not read again. It asks once more when the call was synced meanwhile (its items are
+/// on the server now), and not at all while the organization has no call_sharing or the call is not on the server.
+private struct DayOwnReader: View {
+    let file: String
+    let share: DayCallShare
+    @ObservedObject private var acct = PacenoteAccount.shared
+    @ObservedObject private var sync = CallSyncService.shared
+    private struct Ask: Equatable { let place: CallSharing.Place?; let synced: Date? }
+
+    var body: some View {
+        let s = sync.cachedState(for: file), p = CallSharing.place(s, me: acct.me?.userID ?? "") { DayTeamStore.shares($0) }
+        Color.clear.task(id: Ask(place: p, synced: p == nil ? nil : s?.syncedAt)) { await share.startOwn(p) }
+    }
+}
+
+/// The server's item behind a row of the notes.
+struct DayOwnItem { let kind: String, id: String, threads: [CallSharing.Thread] }
+
+/// The lists of the notes, each row with its item on the server, and under them what is said about the call.
+private struct DayOwnItems<Lists: View>: View {
+    @ObservedObject var share: DayCallShare
+    let tasks: [String], decisions: [String], risks: [String]
+    @ViewBuilder let lists: (@escaping (String, Int) -> DayOwnItem?) -> Lists
+
+    var body: some View {
+        let d = share.comments == nil ? nil : share.own, has = share.info.items
+        let ids: [String: [String?]] = d.map { d in
+            ["task": CallSharing.matched(tasks, d.tasks, items: has), "decision": CallSharing.matched(decisions, d.decisions, items: has), "risk": CallSharing.matched(risks, d.risks, items: has)]
+        } ?? [:]
+        let placed = CallSharing.placed(CallSharing.threads(d == nil ? [] : share.comments ?? []), items: Set(ids.values.joined().compactMap { $0 }))
+        lists { kind, n in
+            guard let l = ids[kind], l.indices.contains(n), let id = l[n] else { return nil }
+            return DayOwnItem(kind: kind, id: id, threads: placed.at[id] ?? [])
+        }
+        if let d {
+            DayCallComments(share: share, threads: placed.rest, names: Dictionary((d.tasks + d.decisions + d.risks).map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a }))
+        }
+    }
+}
+
+/// A row with its comments under it. Without an item on the server it is the row alone.
+private struct DayOwnRow<Row: View>: View {
+    @ObservedObject var share: DayCallShare
+    let own: DayOwnItem?
+    @ViewBuilder let row: ((() -> Void)?) -> Row
+    @State private var writing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row(own != nil && share.canComment ? { writing = true } : nil)
+            if let o = own { DayItemThreads(share: share, kind: o.kind, id: o.id, threads: o.threads, writing: $writing) }
         }
     }
 }
@@ -707,6 +775,8 @@ struct DayNoteRow<Lead: View>: View {
     var hint = ""
     var late = ""
     var done = false
+    /// Writes a comment on it; nil where there are none.
+    var comment: (() -> Void)? = nil
     @ObservedObject var player: DayCallPlayer
     let open: (String) -> Void
     @ViewBuilder let lead: () -> Lead
@@ -728,6 +798,13 @@ struct DayNoteRow<Lead: View>: View {
                     Text(at).font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel(L("day.page.jumpText") + ", " + at)
+            }
+            if let comment {
+                // the sign stands over an empty text of the row, so the row is as high as without it
+                Text(" ").font(t.homeText(14)).frame(width: 24).accessibilityHidden(true).overlay {
+                    Button(action: comment) { Image(systemName: "text.bubble").font(.system(size: 13)).foregroundStyle(PN.C.text2).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help(L("day.team.c.write")).accessibilityLabel(L("day.team.c.write")).opacity(hover ? 1 : 0.35)
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)

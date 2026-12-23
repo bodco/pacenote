@@ -91,4 +91,22 @@ func teamBoardChecks() {
            "Team: a server that refuses a long calendar is asked for the hours near now, or not at all")
     expect([1, 2, 5, 11, 12, 21, 22, 25, 111].map { B.plural($0, lang: "uk") } == ["one", "few", "many", "many", "many", "one", "few", "many", "many"]
            && B.plural(21, lang: "en") == "many" && B.plural(1, lang: "en") == "one", "Team: the word after a number")
+
+    // the organization of the side menu
+    expect(B.orgs(chosen: "b", mine: ["p", "a", "b"], team: ["a", "b"]) == ["b"], "Team: the chosen organization alone")
+    expect(B.orgs(chosen: "", mine: ["p", "a", "b"], team: ["a", "b"]) == ["a", "b"], "Team: All organizations is every one with a team")
+    expect(B.orgs(chosen: "p", mine: ["p", "a", "b"], team: ["a", "b"]).isEmpty, "Team: one without a team shows no other one's people")
+    expect(B.orgs(chosen: "left", mine: ["p", "a"], team: ["a"]) == ["a"], "Team: a choice that is not mine any more is All organizations")
+
+    // several organizations as one team
+    func shared(_ org: String, _ who: String, _ s: Date, _ title: String) -> TeamCalendar.Shared { var e = event(who, s, title); e.orgID = org; return e }
+    let two = B.merge([.init(org: "o1", calls: [item("c1", "a", ten.addingTimeInterval(60), "Orbit weekly")], events: [shared("o1", "a", ten.addingTimeInterval(7200), "Vendor call")]),
+                       .init(org: "o2", calls: [item("c5", "b", ten, "Demo")], granted: [item("c1", "a", ten.addingTimeInterval(60), "Orbit weekly")],
+                             events: [shared("o2", "a", ten, "Orbit weekly"), shared("o2", "a", ten.addingTimeInterval(7200), "Vendor call"), shared("o2", "b", ten.addingTimeInterval(7200), "Vendor call")])], me: "me")
+    expect(two.compactMap(\.callID).sorted() == ["c1", "c5"] && two.first { $0.callID == "c5" }?.orgID == "o2", "Team: a call opens in its own organization")
+    expect(two.first { $0.callID == "c1" }.map { $0.orgID == "o1" && !$0.granted } == true, "Team: a call of my team stays the team's when another organization has it too")
+    expect(two.filter { $0.callID == nil }.map(\.ownerID).sorted() == ["a", "b"], "Team: an event shared with two organizations is there once, one recorded in the other is not")
+    expect(Set(two.map(\.id)).count == two.count, "Team: every row has its own id")
+    expect(B.problem([], asked: 2) == nil && B.problem([("Acme", "No connection"), ("Beta", "No connection")], asked: 2) == "No connection", "Team: the same trouble everywhere is said once")
+    expect(B.problem([("Acme", "Too fast")], asked: 2) == "Acme: Too fast" && B.problem([("Acme", "Too fast")], asked: 1) == "Too fast", "Team: trouble in one of several names it")
 }

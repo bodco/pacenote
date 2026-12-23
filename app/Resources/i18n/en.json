@@ -5707,6 +5707,7 @@
  "day.team.n.one": "{n} call",
  "day.team.n.few": "{n} calls",
  "day.team.n.many": "{n} calls",
+ "day.team.noTeam": "No team to show in {org}.",
  "day.team.again": "Try again",
  "day.team.partial": "Too many calls to show them all. Choose people or a shorter period.",
  "day.team.planned": "Not started yet",

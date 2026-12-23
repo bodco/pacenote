@@ -185,6 +185,8 @@ private struct DaySharedList: View {
 struct DayCallComments: View {
     @ObservedObject var share: DayCallShare
     let threads: [CallSharing.Thread]
+    /// The items the page has no row of its own for, by id.
+    var names: [String: String] = [:]
     @Environment(\.pnTheme) private var t
 
     var body: some View {
@@ -200,7 +202,7 @@ struct DayCallComments: View {
                 DayThreads(share: share, threads: threads) { a in
                     switch a {
                     case .moment(let s): return String(format: "%d:%02d", s / 60, s % 60)
-                    case .item: return L("day.team.c.gone")
+                    case .item(_, let id): return names[id] ?? L("day.team.c.gone")
                     case .call, .unknown: return ""
                     }
                 }

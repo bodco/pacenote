@@ -169,6 +169,38 @@ public enum CallSharing {
         return i
     }
 
+    // MARK: the author's own page
+
+    /// Where an own call is on the server.
+    public struct Place: Equatable {
+        public var org: String
+        public var call: String
+        public init(org: String, call: String) { self.org = org; self.call = call }
+    }
+
+    /// nil: the call is not on the server, is another account's, or its organization has no call_sharing. Then the page
+    /// shows nothing of it and asks for nothing.
+    public static func place(_ s: CallSync.State?, me: String, shares: (String) -> Bool) -> Place? {
+        guard let s, !s.callID.isEmpty, !s.removed, !s.deletedElsewhere, !s.orgID.isEmpty, !CallOwner.norm(me).isEmpty,
+              s.ownerID.isEmpty || CallOwner.same(s.ownerID, me), shares(s.orgID) else { return nil }
+        return Place(org: s.orgID, call: s.callID)
+    }
+
+    /// The server's item of each row of the own page, found by the text as the sync finds it (CallSync.itemKey). Two rows
+    /// with the same text take the items in their order, a dropped item goes last. nil: the server does not have the row.
+    public static func matched(_ rows: [String], _ lines: [TeamCalls.Line], items: Set<String>) -> [String?] {
+        func key(_ s: String) -> String { CallSync.itemKey(String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))) }
+        let known = lines.filter { items.contains($0.id) }
+        var free: [String: [String]] = [:]
+        for l in known.filter({ $0.status != "dropped" }) + known.filter({ $0.status == "dropped" }) { free[key(l.text), default: []].append(l.id) }
+        return rows.map { r in
+            let k = key(r)
+            guard let id = free[k]?.first else { return nil }
+            free[k]?.removeFirst()
+            return id
+        }
+    }
+
     // MARK: comments
 
     public enum Audience: String { case me, author, all }

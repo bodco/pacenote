@@ -26,6 +26,10 @@ final class DayCallShare: ObservableObject {
     private var demo = false
     /// The server said in the middle of the work that it has no sharing (503): the controls go, typed text stays.
     @Published private(set) var off = false
+    /// The author's own page: the call's items as the server has them, to find the item of a row.
+    @Published private(set) var own: TeamCalls.Detail?
+    /// Counts what was written here: a list that was asked for before that is not the newest any more.
+    private var writes = 0
 
     var canComment: Bool { !off && comments != nil && info.canComment }
     var canEdit: Bool { !off && info.canEdit && (demo || DayTeamStore.shares(org)) }
@@ -40,6 +44,22 @@ final class DayCallShare: ObservableObject {
         async let c: Void = loadComments()
         async let a: Void = loadAccess()
         _ = await (c, a)
+    }
+
+    /// The author's own page. The page is there already and does not wait: what the server has for the call comes on top of
+    /// it. nil hides it again, and what was typed stays for the same call. No answer leaves the page as it is.
+    func startOwn(_ p: CallSharing.Place?) async {
+        if ShotDemo.active { if let s = DayTeamShots.own { own = TeamCalls.detail(s.call); mine = true; shotState(s.call, comments: s.comments, access: s.access) }; return }
+        if p != CallSharing.Place(org: org, call: call), comments != nil || access != nil || own != nil {
+            info = .init(); comments = nil; access = nil; own = nil
+        }
+        guard let p else { return }
+        if p.call != call { drafts = [:]; trouble = [:] }
+        org = p.org; call = p.call
+        guard let r = await api("GET", "/v1/calls/" + p.call + "?" + TeamCalls.query([("org_id", p.org)])), r.1 == 200, !Task.isCancelled, p.call == call, p.org == org,
+              let d = TeamCalls.detail(r.0), let i = CallSharing.info(r.0), TeamCalendar.isMine(i.ownerID, me: PacenoteAccount.shared.me?.userID ?? "") else { return }
+        own = d; off = false
+        await start(org: p.org, call: p.call, data: r.0)
     }
 
     private func api(_ method: String, _ path: String, _ body: Data? = nil) async -> (Data, Int)? {
@@ -62,8 +82,11 @@ final class DayCallShare: ObservableObject {
     // MARK: comments
 
     func loadComments() async {
-        let k = "load"
-        guard let r = await api("GET", CallSharing.commentsPath(org: org, call: call)) else { comments = comments ?? []; trouble[k] = said(nil); return }
+        let k = "load", asked = call, n = writes
+        let got = await api("GET", CallSharing.commentsPath(org: org, call: call))
+        guard asked == call, !Task.isCancelled else { return }
+        if n != writes { await loadComments(); return }
+        guard let r = got else { comments = comments ?? []; trouble[k] = said(nil); return }
         if r.1 == 200, let c = CallSharing.comments(r.0) { comments = c; trouble[k] = nil }
         else if CallSharing.absent(r.1) { comments = nil }
         else { comments = comments ?? []; trouble[k] = said(r) }
@@ -94,6 +117,7 @@ final class DayCallShare: ObservableObject {
     }
 
     private func put(_ c: CallSharing.Comment) {
+        writes += 1
         var all = comments ?? []
         if let i = all.firstIndex(where: { $0.id == c.id }) { all[i] = c } else { all.append(c) }
         comments = all
@@ -110,6 +134,7 @@ final class DayCallShare: ObservableObject {
     func delete(_ c: CallSharing.Comment) async {
         let sent = await api("DELETE", CallSharing.commentsPath(org: org, call: call, comment: c.id))
         guard let r = sent, [200, 204, 404, 410].contains(r.1) else { trouble[c.id] = L("day.team.c.notDeleted") + " " + said(sent); return }
+        writes += 1
         comments?.removeAll { $0.id == c.id || $0.parentID == c.id }
     }
 
@@ -117,7 +142,8 @@ final class DayCallShare: ObservableObject {
 
     func loadAccess() async {
         guard info.canSet, !demo else { return }
-        guard let r = await api("GET", CallSharing.accessPath(org: org, call: call)) else { return }
+        let asked = call
+        guard let r = await api("GET", CallSharing.accessPath(org: org, call: call)), asked == call, !Task.isCancelled else { return }
         access = r.1 == 200 ? CallSharing.access(r.0) : nil
     }
 
@@ -125,6 +151,7 @@ final class DayCallShare: ObservableObject {
 
     /// On 409 nothing is written: what is set there now comes back, and the person decides again.
     func save(_ a: CallSharing.Access) async -> Saved {
+        if demo { return .changed(access ?? a) }
         guard let r = await api("PUT", CallSharing.accessPath(org: org, call: call), CallSharing.accessBody(a)) else { return .failed(said(nil)) }
         if r.1 == 200 || r.1 == 204 {
             if let n = CallSharing.access(r.0) { access = n } else { await loadAccess() }
@@ -364,13 +391,16 @@ struct DayAccessSheet: View {
                 }
                 Spacer(minLength: 12)
                 if saving { PNSpinner(size: 16) }
-                Button(L("common.cancel")) { dismiss() }.buttonStyle(.pnSecondary).keyboardShortcut(.cancelAction)
-                Button(L("common.save")) { Task { await save() } }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+                Button(L("common.cancel")) { dismiss() }.buttonStyle(DayQuietButtonStyle(height: DayChipLabel.height)).keyboardShortcut(.cancelAction)
+                Button(L("common.save")) { Task { await save() } }.buttonStyle(PNSolidButtonStyle(height: DayChipLabel.height)).keyboardShortcut(.defaultAction)
                     .disabled(saving || edit.map { e in share.access.map { !e.differs(from: $0) } ?? true } ?? true)
             }
         }
         .padding(22).frame(width: 600).background(PN.C.bg)
-        .task { await share.loadAccess() }
+        .task {
+            await share.loadAccess()
+            if ShotDemo.active, DayTeamShots.conflict { change { $0.tick("ann", .comment, true) }; await save() }
+        }
     }
 
     private func rows(_ a: CallSharing.Access) -> some View {
@@ -435,6 +465,24 @@ struct DayAccessSheet: View {
 
 // MARK: a line of the notes
 
+/// The comments of one item under its row, and the field for a new one.
+struct DayItemThreads: View {
+    @ObservedObject var share: DayCallShare
+    /// "task", "decision" or "risk"
+    let kind: String
+    let id: String
+    let threads: [CallSharing.Thread]
+    @Binding var writing: Bool
+
+    var body: some View {
+        DayThreads(share: share, threads: threads)
+        if writing || share.drafts[id] != nil {
+            DayCommentBox(share: share, place: id, anchor: .item(kind, id), focus: writing) { writing = false; share.drafts[id] = nil }.padding(.leading, 14).padding(.vertical, 4)
+                .onChange(of: threads) { a, b in if b.count > a.count { writing = false } }
+        }
+    }
+}
+
 /// A next step, a decision or a risk: its comments under it, and for an editor the change in place.
 struct DaySharedRow: View {
     @ObservedObject var share: DayCallShare
@@ -456,12 +504,8 @@ struct DaySharedRow: View {
         VStack(alignment: .leading, spacing: 4) {
             if let e = editing { editor(e) } else { row }
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.recText).padding(.horizontal, 14).fixedSize(horizontal: false, vertical: true) }
-            DayThreads(share: share, threads: threads)
-            if writing || share.drafts[line.id] != nil {
-                DayCommentBox(share: share, place: line.id, anchor: .item(kind, line.id), focus: writing) { writing = false; share.drafts[line.id] = nil }.padding(.leading, 14).padding(.vertical, 4)
-            }
+            DayItemThreads(share: share, kind: kind, id: line.id, threads: threads, writing: $writing)
         }
-        .onChange(of: threads) { a, b in if b.count > a.count { writing = false } }
     }
 
     private var row: some View {
