@@ -4,6 +4,7 @@
 // not show stands behind "..." and the quiet links under them.
 
 import AVFoundation
+import Combine
 import SwiftUI
 import LiveTipsCore
 
@@ -27,6 +28,8 @@ final class DayCallPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var rate: Float = 1
     @Published private(set) var video = false
+    /// A call is recorded: nothing plays, a note only shows its words.
+    @Published private(set) var hold = RecordingPlayback.Hold(callRunning: CallEngine.shared.isRunning)
     let clock = DayPlayClock()
     /// The lines on screen: the conversation follows the player only while the PM has not scrolled away from it.
     var visible = Set<Int>()
@@ -40,8 +43,37 @@ final class DayCallPlayer: ObservableObject {
     private var ended: NSObjectProtocol?
     private var wanted: String?          // a time asked for before the lines were read
     private var loadN = 0
+    private var heard = Set<AnyCancellable>()
 
     var hasRecording: Bool { !axis.parts.isEmpty }
+    /// A click on a line or on a note plays.
+    var plays: Bool { hasRecording && !hold.on }
+
+    init() {
+        let hub = NotificationCenter.default
+        // every start of a call goes through CallEngine.beginCommit, which posts this before the recorder runs
+        hub.publisher(for: CallEngine.callStarting).sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pause()
+                self?.hold.starting()
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.settle() } }       // the recorder could not start
+            }
+        }.store(in: &heard)
+        hub.publisher(for: CallEngine.callSaved).merge(with: hub.publisher(for: CallEngine.callEnded)).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.settle() }
+        }.store(in: &heard)
+    }
+
+    private func settle() { hold.settle(callRunning: CallEngine.shared.isRunning) }
+
+    // The conversations opened last: a page opened again has its lines with the first frame, before the files are read.
+    private static var kept: [(file: String, lines: CallSpeakers)] = []
+    static func known(_ file: String) -> CallSpeakers? { kept.first { $0.file == file }?.lines }
+    static func keep(_ s: CallSpeakers, _ file: String) {
+        kept.removeAll { $0.file == file }
+        if !s.lines.isEmpty { kept.insert((file, s), at: 0) }
+        if kept.count > 6 { kept.removeLast() }
+    }
 
     func setLines(_ t: [String]) {
         guard t != times else { return }
@@ -120,7 +152,8 @@ final class DayCallPlayer: ObservableObject {
         if p.part != part || player == nil { load(p.part) }
         clock.at = axis.parts[p.part].start + p.seconds
         player?.seek(to: CMTime(seconds: p.seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        if play { player?.rate = rate; playing = true }
+        guard play else { return }
+        if hold.allows(callRunning: CallEngine.shared.isRunning) { player?.rate = rate; playing = true } else { pause() }
     }
 
     /// The bar was moved: the line under the new place is the current one.
@@ -185,13 +218,12 @@ extension CallPageView {
                 dayBack
                 dayHead(o, proj).padding(.horizontal, 12)
                 if !wide { daySwitch.padding(.horizontal, 12).padding(.top, 12) }
-                HStack(alignment: .top, spacing: 20) {
-                    if wide || !dayTalk { dayLeft(o, agenda, proj, ws).frame(maxWidth: .infinity) }
-                    // the conversation stays loaded behind the notes: the times of the notes and the player read its lines
-                    if wide || dayTalk { dayRight.frame(maxWidth: .infinity) }
-                }
-                .background {
-                    if !wide && !dayTalk { dayRight.opacity(0).allowsHitTesting(false).accessibilityHidden(true) }
+                // both stay in place in a narrow window too: the notes and the player read the lines of the conversation, and
+                // the search and the place in it are kept
+                let sides = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 20)) : AnyLayout(ZStackLayout(alignment: .top))
+                sides {
+                    dayLeft(o, agenda, proj, ws).frame(maxWidth: .infinity).modifier(DaySide(shown: wide || !dayTalk))
+                    dayRight.frame(maxWidth: .infinity).modifier(DaySide(shown: wide || dayTalk))
                 }
                 .padding(.horizontal, 12).padding(.top, 14)
                 .frame(maxHeight: .infinity)
@@ -203,7 +235,7 @@ extension CallPageView {
         .clipShape(RoundedRectangle(cornerRadius: t.radiusCard))
         .padding(.vertical, 12).padding(.trailing, 12).padding(.leading, 4)
         .background(PN.C.surface2)
-        .environment(\.pageFlat, true).environment(\.pageWide, false)
+        .environment(\.pageFlat, true).environment(\.pageWide, false).environment(\.pageDay, dayInside(o))
         .onAppear {
             if let k = record.flatMap({ DayModel.projectKey($0) }) { DayModel.shared.colour([k]) }
             dayRecording()
@@ -213,6 +245,16 @@ extension CallPageView {
         .onChange(of: page.recordingOnDisk) { dayRecording() }
         .onChange(of: tab) { dayTranscriptAsked() }
         .onDisappear { player.stop() }
+    }
+
+    /// The name over an inner page.
+    private func dayPlace(_ o: CallOutcome) -> String {
+        tab == "followup" ? L("page.tab.followup") : dayPlaces(o).first { $0.0 == tab }?.1 ?? ""
+    }
+
+    private func dayInside(_ o: CallOutcome) -> PageDay {
+        let p = player
+        return PageDay(title: dayPlace(o), clock: { p.label($0) })
     }
 
     private func dayRecording() {
@@ -299,6 +341,7 @@ extension CallPageView {
             ForEach(dayPlaces(o), id: \.0) { k, name in Button(name) { tab = k; dayTalk = false } }
             Divider()
             Button(L("page.ask")) { MemoryWindow.show(project: proj?.root ?? folderRoot) }
+            if let r = record, let n = nth { Button(L("day.page.nth", ["nth": n])) { SeriesWindow.show(record: r) } }
             if record != nil { Button(L("page.seriesPick")) { if ModuleGate.allow("series") { seriesPicking = true } } }
             Divider()
             barMenu
@@ -349,14 +392,13 @@ extension CallPageView {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if tab != "summary", tab != "transcript" {
-                    let name = tab == "followup" ? L("page.tab.followup") : dayPlaces(o).first { $0.0 == tab }?.1 ?? ""
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         Button { tab = "summary" } label: {
                             Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold)).foregroundStyle(PN.C.text2)
-                                .frame(width: 28, height: 28).contentShape(Rectangle())
+                                .frame(width: 24, height: 28, alignment: .leading).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).help(L("day.page.summary")).accessibilityLabel(L("day.page.summary"))
-                        Text(name).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
+                        Text(dayPlace(o)).help(tab == "followup" ? L("followup.shortcut") : tab == "discussed" ? dayMadeBy : "").font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
                     }
                 }
                 dayNotices
@@ -369,12 +411,14 @@ extension CallPageView {
                 case "analysis":
                     CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in dayOpen(at) }
                 case "discussed": dayDiscussed(o, agenda)
-                case "details": statusLines(o).padding(.horizontal, -PageMetrics.side)
+                case "details": statusLines(o)
                 default: dayNotes(o)
                 }
             }
-            .padding(.horizontal, 4).padding(.bottom, 20).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 28).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollIndicators(.never)            // the lines end where the head and the player end
+        .mask(DayListEdge())
     }
 
     /// Said only when there is something to say: the server is down, the notes are older than the speakers, an action's answer.
@@ -408,7 +452,9 @@ extension CallPageView {
         }
         dayItems(L("day.page.decided"), "decisions", lists.decisionItems)
         dayItems(L("day.page.open"), "discussed", m.open)
-        dayItems(L("page.tab.risks"), "risks", lists.riskItems)
+        dayItems(L("page.tab.risks"), "risks", lists.riskItems.map { i in
+            var i = i; if i.t.isEmpty { i.t = lists.riskTimes[i.text] ?? "" }; return i
+        })
         if !m.isEmpty, lists.isEmpty, items.isEmpty, m.open.isEmpty {
             Text(L("page.sum.nothingDecided")).font(t.homeText(14)).foregroundStyle(PN.C.text2)
         }
@@ -470,30 +516,64 @@ extension CallPageView {
         }
     }
 
-    /// What was discussed: the recap, the topics and the questions of the notes, then the former Summary with the quotes.
+    /// What was discussed: the topics, each opens in place; then what else the notes keep. The short summary, the decisions
+    /// and the tasks are on the first screen and not said again.
     @ViewBuilder private func dayDiscussed(_ o: CallOutcome, _ agenda: [(text: String, state: String)]) -> some View {
-        if let m = page.meeting, !m.isEmpty {
-            if !m.topics.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(m.topics.enumerated()), id: \.offset) { _, tp in
-                        let told = tp.outcome.isEmpty ? tp.points.map { CallNotes.plain($0.text) }.joined(separator: " ") : tp.outcome.prefix(1).uppercased() + tp.outcome.dropFirst()
-                        dayRow("**" + CallNotes.plain(tp.title) + "**" + (told.isEmpty ? "" : "\n" + told), tp.t)
-                    }
-                }
-            }
-            summaryLeft(Self.untold(m))
-            if !m.threads.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("page.mn.threads")).font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text)
-                    ForEach(Array(m.threads.enumerated()), id: \.offset) { _, it in dayRow(it.text, it.t) }
-                }
-            }
+        let m = page.meeting ?? MeetingNotes.Notes(), topics = Self.dayTopics(m, page.topics)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(topics.enumerated()), id: \.offset) { i, tp in dayTopic(i, tp) }
+            // the story of the call and what the notes were not sure about, closed until asked for
+            if !m.recap.isEmpty { dayTopic(-1, DayTopic(title: L("page.mn.recap"), points: m.recap + [m.recapNote].filter { !$0.isEmpty })) }
+            if !m.unclear.isEmpty { dayTopic(-2, DayTopic(title: L("page.mn.unclear"), points: m.unclear.map(\.text))) }
+            if topics.isEmpty, m.recap.isEmpty { Text(L("home.noNotes")).font(t.homeText(14)).foregroundStyle(PN.C.text2) }
         }
-        summaryTab(o, agenda)
+        dayTold(L("page.mn.threads"), m.threads)
+        dayTold(L("page.mn.changed"), m.changed)
+        dayTold(nextCallLabel, page.nextCall.map { MeetingNotes.Item(text: $0) })
+        if !agenda.isEmpty { agendaSection(agenda) }
+        lines("open", L("day.page.open"), o.openQuestions) { saveLists(o, open: $0, section: "open") }
     }
 
-    /// Without the short summary (it stands on the first screen of the notes) and the topics (drawn here, with the page's times).
-    private static func untold(_ m: MeetingNotes.Notes) -> MeetingNotes.Notes { var n = m; n.tldr = ""; n.topics = []; return n }
+    @ViewBuilder private func dayTold(_ title: String, _ list: [MeetingNotes.Item]) -> some View {
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
+                ForEach(Array(list.enumerated()), id: \.offset) { _, it in dayRow(it.text, it.t) }
+            }
+        }
+    }
+
+    private func dayTopic(_ i: Int, _ tp: DayTopic) -> some View {
+        DayTopicRow(title: tp.title, told: tp.told, points: tp.points, quotes: tp.quotes, clock: tp.clock, shown: openQuotes.contains(i),
+                    player: player, open: dayOpen) { if openQuotes.contains(i) { openQuotes.remove(i) } else { openQuotes.insert(i) } }
+    }
+
+    struct DayTopic { var title = "", told = "", points: [String] = [], quotes: [String] = [], clock = "" }
+
+    /// One list out of the two that the notes keep: the topics with their outcome, and the same ones with the quotes. A topic
+    /// that only one of them has is kept.
+    private static func dayTopics(_ m: MeetingNotes.Notes, _ quoted: [CallNotes.Topic]) -> [DayTopic] {
+        func bare(_ s: String) -> String { CallNotes.plain(s).lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+        var rest = quoted
+        var out: [DayTopic] = m.topics.map { tp in
+            var d = DayTopic(title: tp.title, told: tp.outcome.prefix(1).uppercased() + tp.outcome.dropFirst(), points: tp.points.map(\.text), clock: tp.t)
+            if let k = rest.firstIndex(where: { bare($0.title) == bare(tp.title) }) {
+                let q = rest.remove(at: k), said = Set(([d.told] + d.points).map(bare))
+                d.points += q.body.filter { !said.contains(bare($0)) }
+                d.quotes = q.quotes
+                if d.clock.isEmpty { d.clock = q.time }
+            }
+            return d
+        }
+        out += rest.map { DayTopic(title: $0.title, points: $0.body, quotes: $0.quotes, clock: $0.time) }
+        for i in out.indices where out[i].told.isEmpty && !out[i].points.isEmpty { out[i].told = out[i].points.removeFirst() }
+        return out
+    }
+
+    private var dayMadeBy: String {
+        guard let via = page.meeting?.madeVia, !via.isEmpty else { return "" }
+        return L("page.mn.madeBy", ["route": AIRoute.name(via)])
+    }
 
     // MARK: right
 
@@ -504,6 +584,83 @@ extension CallPageView {
         } else {
             TranscriptView(file: file, at: nil, reloadToken: remoteLanded, day: player)
         }
+    }
+}
+
+/// One of the two sides of the page; in a narrow window the other one waits behind it.
+private struct DaySide: ViewModifier {
+    let shown: Bool
+    func body(content: Content) -> some View {
+        content.opacity(shown ? 1 : 0).allowsHitTesting(shown).disabled(!shown).accessibilityHidden(!shown)
+    }
+}
+
+/// A list ends softly over the player: no row is cut through its words.
+private struct DayListEdge: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
+        }
+    }
+}
+
+/// What was said on one topic: a click opens its points and the words of the people in place.
+struct DayTopicRow: View {
+    let title: String
+    var told = ""
+    var points: [String] = []
+    var quotes: [String] = []
+    var clock = ""
+    var hint = ""
+    let shown: Bool
+    @ObservedObject var player: DayCallPlayer
+    let open: (String) -> Void
+    let toggle: () -> Void
+    @State private var hover = false
+    @Environment(\.pnTheme) private var t
+
+    var body: some View {
+        let more = !points.isEmpty || !quotes.isEmpty, at = player.label(clock)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Button { if more { toggle() } } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(CallNotes.md(title)).font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if more {
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(PN.C.text2)
+                                .rotationEffect(.degrees(shown ? 90 : 0))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(!more).accessibilityAddTraits(shown ? .isSelected : [])
+                if !at.isEmpty {
+                    Button { open(clock) } label: {
+                        Text(at).font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(L(player.plays ? "day.page.jump" : "day.page.jumpText")).accessibilityLabel(L("day.page.jumpText") + ", " + at)
+                }
+            }
+            if !told.isEmpty { line(told, PN.C.text2) }
+            if shown {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(points.enumerated()), id: \.offset) { _, p in line(p, PN.C.text) }
+                    ForEach(Array(quotes.enumerated()), id: \.offset) { _, q in line(q, PN.C.text2).padding(.leading, 14) }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(hover && more ? PN.C.rule : PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+        .onHover { hover = $0 }
+        .help(hint)
+    }
+
+    private func line(_ s: String, _ ink: Color) -> some View {
+        Text(CallNotes.md(s)).font(t.homeText(14)).lineSpacing(2).foregroundStyle(ink).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -560,12 +717,12 @@ struct DayNoteRow<Lead: View>: View {
         let at = player.label(clock)
         let on = !at.isEmpty && player.line != nil && player.lineOf(clock) == player.line
         let ground: Color = on ? PN.C.accent.opacity(0.16) : hover && !at.isEmpty ? PN.C.rule : PN.C.surface2
-        let go: String = at.isEmpty ? "" : L(player.hasRecording ? "day.page.jump" : "day.page.jumpText")
+        let go: String = at.isEmpty ? "" : L(player.plays ? "day.page.jump" : "day.page.jumpText")
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             lead()
             Text(CallNotes.md(text)).font(t.homeText(14)).foregroundStyle(done ? PN.C.text2 : PN.C.text).strikethrough(done)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            if !late.isEmpty { Text(late).font(t.homeText(13)).foregroundStyle(PN.C.recText).lineLimit(1).fixedSize() }
+            if !late.isEmpty { Text(late).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).lineLimit(1).fixedSize() }
             if !at.isEmpty {
                 Button { open(clock) } label: {
                     Text(at).font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().contentShape(Rectangle())
@@ -596,7 +753,8 @@ struct DayPlayerBar: View {
                 Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 14)).foregroundStyle(PN.C.bg)
                     .frame(width: 36, height: 36).background(PN.C.accent, in: Circle()).contentShape(Circle())
             }
-            .buttonStyle(.plain).help(L(player.playing ? "day.page.pause" : "day.page.play"))
+            .buttonStyle(.plain).disabled(player.hold.on).opacity(player.hold.on ? 0.45 : 1)
+            .help(L(player.hold.on ? "day.page.held" : player.playing ? "day.page.pause" : "day.page.play"))
             .accessibilityLabel(L(player.playing ? "day.page.pause" : "day.page.play"))
             time(drag ?? clock.at)
             Slider(value: Binding(get: { min(total, drag ?? clock.at) }, set: { drag = $0 }), in: 0...total) { editing in
@@ -609,7 +767,8 @@ struct DayPlayerBar: View {
                     Image(systemName: "rectangle.on.rectangle").font(.system(size: 14)).foregroundStyle(PN.C.text)
                         .frame(width: 36, height: 36).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help(L("day.page.video")).accessibilityLabel(L("day.page.video"))
+                .buttonStyle(.plain).disabled(player.hold.on).opacity(player.hold.on ? 0.45 : 1)
+                .help(L(player.hold.on ? "day.page.held" : "day.page.video")).accessibilityLabel(L("day.page.video"))
             }
             Menu {
                 ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
@@ -644,22 +803,28 @@ extension TranscriptView {
                     .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
                     .accessibilityLabel(L("day.page.find")).help(L("page.transcript.local"))
                 if busy { PNSpinner(size: 16) }
-                if speakers.count > 1 {
+                let quiet = canEdit && !sp.voices        // the call keeps no voices: said by a dot and in the menu
+                if speakers.count > 1 || quiet {
                     Menu {
+                        if quiet { Text(L("transcript.spk.noVoicesShort")); Divider() }
                         Toggle(L("transcript.everyone"), isOn: Binding(get: { who == nil }, set: { _ in who = nil }))
                         ForEach(speakers, id: \.self) { k in Toggle(name(k), isOn: Binding(get: { who == k }, set: { who = $0 ? k : nil })) }
                     } label: {
                         Image(systemName: "person.2").font(.system(size: 14, weight: .medium)).foregroundStyle(who == nil ? PN.C.text2 : PN.C.accent)
                             .frame(width: 44, height: 44).background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+                            .overlay(alignment: .topTrailing) {
+                                if quiet { Circle().fill(PN.C.notreadyText).frame(width: 7, height: 7).padding(9).accessibilityHidden(true) }
+                            }
                             .contentShape(Rectangle())
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    .help(who.map { name($0) } ?? L("day.page.people")).accessibilityLabel(L("day.page.people"))
+                    .help([who.map { name($0) } ?? L("day.page.people"), quiet ? L("transcript.spk.noVoices") : ""].filter { !$0.isEmpty }.joined(separator: "\n"))
+                    .accessibilityLabel(L("day.page.people")).accessibilityHint(quiet ? L("transcript.spk.noVoices") : "")
                 }
             }
             notes.padding(.top, 8)
             if lines.isEmpty {
-                if loadedOnce { emptyState }
+                if loadedOnce { emptyState } else { PNSpinner(size: 18).padding(13) }
                 Spacer(minLength: 0)
             } else {
                 dayLines(day)
@@ -683,8 +848,9 @@ extension TranscriptView {
                         }
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.top, 8).padding(.bottom, 28)
             }
+            .mask(DayListEdge())
             .onChange(of: day.jump) { _, j in
                 guard let j else { return }
                 // a line hidden by the search or by the choice of a person is shown again
@@ -736,6 +902,6 @@ struct DayTalkLine<Name: View, M: View>: View {
         .onTapGesture { day.go(to: line.id) }
         .onHover { hover = $0 }
         .contextMenu { menu() }
-        .help(day.hasRecording ? L("day.page.jump") : "")
+        .help(day.plays ? L("day.page.jump") : "")
     }
 }

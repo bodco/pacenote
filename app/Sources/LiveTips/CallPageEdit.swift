@@ -303,6 +303,7 @@ struct EditableRow<Leading: View, Trailing: View>: View {
     @FocusState private var rowFocus: Bool
     @FocusState private var fieldFocus: Bool
     @Environment(\.pageFlat) private var flat       // 0.25 (R2): a row of a flat section (boards CT, SL)
+    @Environment(\.pageDay) private var day         // Daybook: the row is a plate, its actions stand over its end
     @Environment(\.pnTheme) private var t
 
     var body: some View {
@@ -317,7 +318,7 @@ struct EditableRow<Leading: View, Trailing: View>: View {
                     .accessibilityLabel(L("callEdit.edit"))
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(text).font(flat ? t.homeText(16) : PN.Font.body).foregroundStyle(done ? PN.C.text3 : PN.C.text).strikethrough(done)
+                    Text(text).font(day != nil ? t.homeText(14) : flat ? t.homeText(16) : PN.Font.body).foregroundStyle(done ? PN.C.text3 : PN.C.text).strikethrough(done)
                         .fixedSize(horizontal: false, vertical: true)
                     if !sub.isEmpty || !subTail.isEmpty {
                         (subTail.isEmpty ? Text(sub).foregroundColor(subColor)
@@ -329,29 +330,19 @@ struct EditableRow<Leading: View, Trailing: View>: View {
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { begin() }
                 .simultaneousGesture(TapGesture().onEnded { rowFocus = true })
-                HStack(spacing: 2) {
-                    ForEach(hoverActions) { a in icon(a) }
-                    icon(PageRowAction(title: L("callEdit.edit"), icon: "pencil", run: { _ in begin() }))
-                    if let c = copy { icon(PageRowAction(title: L("callEdit.copyText"), icon: "doc.on.doc", run: { _ in Self.copyText(c) })) }
-                    Menu { menuContent } label: { Image(systemName: "ellipsis") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .help(L("callEdit.more")).accessibilityLabel(L("callEdit.more"))
+                .overlay(alignment: .trailing) {
+                    if day != nil, hover || rowFocus { HStack(spacing: 6) { actions }.padding(4).background(PN.C.bg, in: RoundedRectangle(cornerRadius: t.radiusButton)) }
                 }
-                .foregroundStyle(PN.C.text3)
-                .opacity(hover || rowFocus ? 1 : 0)
-                if let hb = hoverButton {
-                    Button(hb.title) { trigger(hb) }.buttonStyle(.pnRow).disabled(!hb.enabled)
-                        .help(hb.enabled ? hb.title : (hb.note.isEmpty ? hb.title : hb.note))
-                        .opacity(hover || rowFocus ? 1 : 0).fixedSize()
-                }
+                if day == nil { actions }
                 trailing()
             }
         }
-        .padding(.vertical, flat ? 9 : 3).padding(.horizontal, flat ? 8 : 6)
-        .background(PNRoundRect(radius: t.corner(PN.Radius.s, .field))
+        .padding(.vertical, day != nil ? 10 : flat ? 9 : 3).padding(.horizontal, day != nil ? 14 : flat ? 8 : 6)
+        .background(day == nil ? nil : RoundedRectangle(cornerRadius: t.radiusField).fill(rowFocus && !editing ? PN.C.accent.opacity(0.16) : hover ? PN.C.rule : PN.C.surface2))
+        .background(day != nil ? nil : PNRoundRect(radius: t.corner(PN.Radius.s, .field))
             .fill(rowFocus && !editing ? PN.C.accent.opacity(0.10) : (hover ? PN.C.surface2.opacity(flat ? 1 : 0.6) : Color.clear)))
-        .overlay(alignment: .top) { if flat { Rectangle().fill(PN.C.rule).frame(height: 1) } }
-        .padding(.horizontal, flat ? -8 : 0)
+        .overlay(alignment: .top) { if flat && day == nil { Rectangle().fill(PN.C.rule).frame(height: 1) } }
+        .padding(.horizontal, flat && day == nil ? -8 : 0).padding(.bottom, day == nil ? 0 : 6)
         .focusable(!editing)
         .focused($rowFocus)
         .focusEffectDisabled()
@@ -359,6 +350,24 @@ struct EditableRow<Leading: View, Trailing: View>: View {
         .onHover { hover = $0 }
         .contextMenu { menuContent }
         .popover(isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } }), arrowEdge: .bottom) { promptView }
+    }
+
+    @ViewBuilder private var actions: some View {
+        HStack(spacing: 2) {
+            ForEach(hoverActions) { a in icon(a) }
+            icon(PageRowAction(title: L("callEdit.edit"), icon: "pencil", run: { _ in begin() }))
+            if let c = copy { icon(PageRowAction(title: L("callEdit.copyText"), icon: "doc.on.doc", run: { _ in Self.copyText(c) })) }
+            Menu { menuContent } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help(L("callEdit.more")).accessibilityLabel(L("callEdit.more"))
+        }
+        .foregroundStyle(PN.C.text3)
+        .opacity(hover || rowFocus ? 1 : 0)
+        if let hb = hoverButton {
+            Button(hb.title) { trigger(hb) }.buttonStyle(.pnRow).disabled(!hb.enabled)
+                .help(hb.enabled ? hb.title : (hb.note.isEmpty ? hb.title : hb.note))
+                .opacity(hover || rowFocus ? 1 : 0).fixedSize()
+        }
     }
 
     @ViewBuilder private func icon(_ a: PageRowAction) -> some View {

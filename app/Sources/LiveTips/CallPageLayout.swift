@@ -97,6 +97,18 @@ extension EnvironmentValues {
 }
 
 /// The head of a section (board SECROW + H2): a heavy rule over the name, a count, and links or buttons on the right.
+/// Daybook's page of a past call: its inner pages stand on quiet plates, without rules, frames and capitals. `title`: the
+/// name over the inner page (a section of the same name does not say it again). `clock`: a time of the notes as the page
+/// shows it, from the start of the call.
+struct PageDay: Sendable {
+    var title = ""
+    var clock: @MainActor @Sendable (String) -> String = { $0 }
+}
+private struct PageDayKey: EnvironmentKey { static let defaultValue: PageDay? = nil }
+extension EnvironmentValues {
+    var pageDay: PageDay? { get { self[PageDayKey.self] } set { self[PageDayKey.self] = newValue } }
+}
+
 struct PageSectionHead<Trailing: View>: View {
     let title: String
     var count: String = ""
@@ -104,8 +116,29 @@ struct PageSectionHead<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.pnTheme) private var t
     @Environment(\.pageInTint) private var inTint
+    @Environment(\.pageDay) private var day
 
     var body: some View {
+        if let day { quiet(told: title.caseInsensitiveCompare(day.title) == .orderedSame) } else { ruled }
+    }
+
+    /// Daybook: the name in plain letters; nothing when the page over it has said the same.
+    @ViewBuilder private func quiet(told: Bool) -> some View {
+        if !told || Trailing.self != EmptyView.self {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if !told {
+                    Text(title).font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                    if !count.isEmpty { Text(count).font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2) }
+                }
+                Spacer(minLength: 8)
+                trailing()
+            }
+            .padding(.bottom, 6)
+        }
+    }
+
+    private var ruled: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(title).pnSection().foregroundStyle(PN.C.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -125,18 +158,73 @@ extension PageSectionHead where Trailing == EmptyView {
 
 extension View {
     /// A row of a section: a thin rule over it (board ROW).
-    func pageRow(_ v: CGFloat = 9) -> some View {
-        self.padding(.vertical, v)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
-    }
+    func pageRow(_ v: CGFloat = 9) -> some View { modifier(PageRowFrame(v: v)) }
     /// The tinted block of the boards (For the next call, Next step): surface2 with a 3 pt line in the link colour on top.
-    func pageTint() -> some View {
-        self.environment(\.pageInTint, true)
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
+    func pageTint() -> some View { modifier(PageTintFrame()) }
+}
+
+private struct PageRowFrame: ViewModifier {
+    let v: CGFloat
+    @Environment(\.pageDay) private var day
+    func body(content: Content) -> some View {
+        content.padding(.vertical, day == nil ? v : min(v, 5))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PN.C.surface2)
-            .overlay(alignment: .top) { Rectangle().fill(PN.C.accent).frame(height: 3) }
+            .overlay(alignment: .top) { if day == nil { Rectangle().fill(PN.C.rule).frame(height: 1) } }
+    }
+}
+
+private struct PageTintFrame: ViewModifier {
+    @Environment(\.pageDay) private var day
+    @Environment(\.pnTheme) private var t
+    func body(content: Content) -> some View {
+        if day != nil {
+            content.environment(\.pageInTint, true).dayPlate()
+        } else {
+            content.environment(\.pageInTint, true)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PN.C.surface2)
+                .overlay(alignment: .top) { Rectangle().fill(PN.C.accent).frame(height: 3) }
+        }
+    }
+}
+
+/// The plate of a line in Daybook.
+private struct DayPlate: ViewModifier {
+    @Environment(\.pnTheme) private var t
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+    }
+}
+extension View { func dayPlate() -> some View { modifier(DayPlate()) } }
+
+/// The actions of a line in Daybook: in a row, on the next one when there is no room; no space without any.
+struct DayActionsRow: Layout {
+    var spacing: CGFloat = 14
+    var top: CGFloat = 8
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> (places: [CGPoint], size: CGSize) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var places: [CGPoint] = [], row: [Int] = []
+        var x: CGFloat = 0, y = top, widest: CGFloat = 0
+        func close() {          // the parts of a row stand on its middle
+            let h = row.map { sizes[$0].height }.max() ?? 0
+            for i in row { places[i].y = y + (h - sizes[i].height) / 2 }
+            y += h; row = []; x = 0
+        }
+        for (i, s) in sizes.enumerated() {
+            if x > 0, x + s.width > width { close(); y += 6 }
+            places.append(CGPoint(x: x, y: 0)); row.append(i)
+            x += s.width + spacing; widest = max(widest, x - spacing)
+        }
+        close()
+        return (places, widest == 0 ? .zero : CGSize(width: widest, height: y))
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        rows(proposal.width ?? .infinity, subviews).size
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (v, p) in zip(subviews, rows(b.width, subviews).places) { v.place(at: CGPoint(x: b.minX + p.x, y: b.minY + p.y), proposal: .unspecified) }
     }
 }
 
@@ -145,13 +233,18 @@ struct PageTimeLink: View {
     let time: String
     let run: () -> Void
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     var body: some View {
-        Button(action: run) {
-            Text(String(time.prefix(5))).font(t.homeMono(12, .semibold)).monospacedDigit().foregroundStyle(PN.C.accent)
-                .contentShape(Rectangle())
+        let shown = day.map { $0.clock(time) } ?? String(time.prefix(5))
+        if !shown.isEmpty {
+            Button(action: run) {
+                Text(shown).font(day == nil ? t.homeMono(12, .semibold) : t.homeText(13)).monospacedDigit()
+                    .foregroundStyle(day == nil ? PN.C.accent : PN.C.text2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("page.mn.jump")).accessibilityLabel(L("page.mn.jumpTo", ["time": shown]))
         }
-        .buttonStyle(.plain)
-        .help(L("page.mn.jump")).accessibilityLabel(L("page.mn.jumpTo", ["time": String(time.prefix(5))]))
     }
 }
 
@@ -164,10 +257,33 @@ struct PageStatusLine<Trailing: View>: View {
     var subLines = 1      // PB-308: the Organization line of a server project is longer than one line
     @ViewBuilder var trailing: () -> Trailing
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
 
     var body: some View {
+        if day != nil { quiet } else { ruled }
+    }
+
+    /// Daybook: what it is and how it stands on a plate, the actions under it.
+    private var quiet: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(key).font(t.homeText(14)).foregroundStyle(PN.C.text2).lineLimit(1).frame(width: 100, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(value).font(t.homeText(14)).foregroundStyle(kind == .notReady ? kind.text(t) : PN.C.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !sub.isEmpty {
+                    Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
+                }
+                if Trailing.self != EmptyView.self { DayActionsRow { trailing() } }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .dayPlate().padding(.bottom, 6)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var ruled: some View {
         let plate = kind.plate(t)
-        HStack(alignment: .center, spacing: 14) {
+        return HStack(alignment: .center, spacing: 14) {
             Text(t.caps ? key.uppercased() : key)
                 .font(t.homeMono(11, t.labelWeight)).tracking(t.style == .classic ? 0 : t.lblTrack * 11)
                 .foregroundStyle(PN.C.text3).lineLimit(1)
@@ -217,7 +333,14 @@ struct PageAddField: View {
     var height: CGFloat = 30
     let onSubmit: () -> Void
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     var body: some View {
+        if day != nil {
+            TextField("", text: $text, prompt: dayPrompt(placeholder)).labelsHidden().dayField().accessibilityLabel(placeholder).onSubmit(onSubmit)
+        } else { framed }
+    }
+
+    private var framed: some View {
         TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
             .font(t.homeText(14))

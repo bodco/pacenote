@@ -289,7 +289,7 @@ struct CallPageView: View {
     @State var dayTalk = false                    // Daybook, a narrow window: the conversation is on screen, not the notes
     @StateObject var player = DayCallPlayer()     // Daybook: the recording under the page and the place in the call
     @State private var allQuotes = false
-    @State private var openQuotes = Set<Int>()
+    @State var openQuotes = Set<Int>()       // Daybook: the topics that are open
 
     private var wide: Bool { width >= 860 }
 
@@ -417,7 +417,13 @@ struct CallPageView: View {
         let people = attendees
         let lang = page.followUpLanguage
         let langName = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US").localizedString(forLanguageCode: lang)?.capitalized ?? lang
-        PageColumns(side: 320) {
+        let written: [String] = [L("followup.from.notes"), L("page.tab.decisions") + " " + "\(decisions(o).count)",
+                                 L("followup.from.onYou") + " " + "\(items.filter { $0.mine && $0.status != "done" }.count)", L("followup.from.lang") + " " + langName]
+        if t.style == .daybook {
+            FollowUpView(file: file, page: true, to: people.first ?? "",
+                         copyTo: people.count > 1 ? L("followup.copyTo", ["people": people.dropFirst().joined(separator: ", ")]) : "",
+                         from: L("followup.from") + ": " + written.joined(separator: ", "))
+        } else { PageColumns(side: 320) {
             FollowUpView(file: file, page: true)
         } right: {
             VStack(alignment: .leading, spacing: 20) {
@@ -439,7 +445,7 @@ struct CallPageView: View {
                 }
                 Text(L("followup.shortcut")).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
-        }
+        } }
     }
 
     private func fromRow(_ k: String, _ v: String) -> some View {
@@ -469,12 +475,15 @@ struct CallPageView: View {
     }
 
     /// The bar's mono text: "Past call · 3rd in this series".
-    private var crumb: String {
-        guard let r = record else { return L("page.crumb.past") }
+    private var crumb: String { nth.map { L("page.crumb.pastNth", ["nth": $0]) } ?? L("page.crumb.past") }
+
+    /// "3rd": which call of its series this is; nil when it is the only one.
+    var nth: String? {
+        guard let r = record else { return nil }
         let s = Self.series(of: r).sorted { $0.start < $1.start }
-        guard s.count > 1, let i = s.firstIndex(where: { $0.file == r.file }) else { return L("page.crumb.past") }
+        guard s.count > 1, let i = s.firstIndex(where: { $0.file == r.file }) else { return nil }
         let f = NumberFormatter(); f.numberStyle = .ordinal; f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
-        return L("page.crumb.pastNth", ["nth": f.string(from: NSNumber(value: i + 1)) ?? "\(i + 1)"])
+        return f.string(from: NSNumber(value: i + 1)) ?? "\(i + 1)"
     }
 
     /// The people of the call from its calendar event: "Emily Carter, Mike Reed and you".
@@ -540,8 +549,8 @@ struct CallPageView: View {
             OutputLanguageBar(file: file, minutes: record?.minutes)     // PB-32 (FB2): only for a call with 2-3 languages
             PromptStampLine(transcript: file).padding(.top, 6)          // PB-8: which prompt wrote what (default or your additions)
         }
-        .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
-        .padding(.horizontal, PageMetrics.side).padding(.bottom, 16)
+        .overlay(alignment: .top) { if t.style != .daybook { Rectangle().fill(PN.C.rule).frame(height: 1) } }
+        .padding(.horizontal, t.style == .daybook ? 0 : PageMetrics.side).padding(.bottom, 16)
     }
 
     /// 0.8.7 (H5): where a card from this call goes: the project's folder, else the workspace's.
@@ -1221,7 +1230,7 @@ struct CallPageView: View {
     }
 
     /// "FOR THE NEXT CALL · WED 15:00" when the calendar has the next call of this series.
-    private var nextCallLabel: String {
+    var nextCallLabel: String {
         let key = EditLog.seriesKey(Self.title(file))
         let base = L("page.sum.next")
         guard let e = CalendarService.shared.events.first(where: { $0.start > ShotDemo.now && EditLog.seriesKey($0.title) == key }) else { return base }
@@ -1331,7 +1340,7 @@ struct CallPageView: View {
         sync.changed(section)
     }
 
-    private func saveLists(_ o: CallOutcome, decisions: [String]? = nil, owners: [String]? = nil, open: [String]? = nil, risks: [String]? = nil, section: String) {
+    func saveLists(_ o: CallOutcome, decisions: [String]? = nil, owners: [String]? = nil, open: [String]? = nil, risks: [String]? = nil, section: String) {
         CallPageEdit.save(file: file, decisions: decisions ?? o.decisions, open: open ?? o.openQuestions, risks: risks ?? o.risks, lists: [section],
                           owners: owners)
         changed(section)
@@ -1341,7 +1350,7 @@ struct CallPageView: View {
         }
     }
 
-    private var bullet: some View { Text("•").font(PN.Font.body).foregroundStyle(PN.C.text3) }
+    @ViewBuilder private var bullet: some View { if t.style != .daybook { Text("•").font(PN.Font.body).foregroundStyle(PN.C.text3) } }
 
     /// 2026-11-05 (redesign): every block opens with the same small uppercase label as "In short".
     private func heading(_ t: String, _ tail: String = "") -> some View {
@@ -1349,7 +1358,7 @@ struct CallPageView: View {
     }
 
     /// Decisions and open questions: a list of lines in the call picture.
-    @ViewBuilder private func lines(_ id: String, _ title: String, _ list: [String], cardRoot: String? = nil, set: @escaping ([String]) -> Void) -> some View {
+    @ViewBuilder func lines(_ id: String, _ title: String, _ list: [String], cardRoot: String? = nil, set: @escaping ([String]) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             heading(title)
             ForEach(Array(list.enumerated()), id: \.offset) { i, t in
@@ -1384,7 +1393,7 @@ struct CallPageView: View {
                     }
                     .padding(.top, 10).padding(.bottom, 2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
+                    .overlay(alignment: .top) { if t.style != .daybook { Rectangle().fill(PN.C.rule).frame(height: 1) } }
                 }
                 ForEach(list.filter { mine || $0.owner == who }) { c in commitmentRow(c, section: section) }
             }
@@ -1502,7 +1511,7 @@ struct CallPageView: View {
     }
 
     /// 0.8.7 (E3): the agenda; the state is a chip on the right, a click moves it on and saves a new agenda line.
-    @ViewBuilder private func agendaSection(_ agenda: [(text: String, state: String)]) -> some View {
+    @ViewBuilder func agendaSection(_ agenda: [(text: String, state: String)]) -> some View {
         let save: ([(text: String, state: String)]) -> Void = { items in
             page.saveAgenda(items) { changed("agenda") }
         }
@@ -2043,6 +2052,7 @@ struct TranscriptView: View {
     private func load() {
         let path = file
         let root = CallEngine.shared.appRoot
+        if day != nil, !loadedOnce, let known = DayCallPlayer.known(path) { sp = known; loadedOnce = true }     // on screen with the first frame
         BackgroundIO.workQueue.async {
             let finishing = CallTail.finishing(appRoot: root, file: path)      // PB-262: the tail still runs
             let md = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
@@ -2057,6 +2067,7 @@ struct TranscriptView: View {
                 MainActor.assumeIsolated {
                     sp = parsed
                     loadedOnce = true
+                    if day != nil { DayCallPlayer.keep(parsed, path) }
                     notesWritten = written
                     nothingReason = reason
                     tailFinishing = finishing
@@ -2141,6 +2152,8 @@ struct FollowUpView: View {
     let file: String
     /// 0.25 (R2, board CT row 5): the Follow-up tab of the call page, in the boards' look.
     var page = false
+    /// Daybook: who gets it ("Emily Clark"), who gets a copy, and what the draft was written from (a hint).
+    var to = "", copyTo = "", from = ""
     @ObservedObject var model: FollowUpModel
     @State private var instruction = ""
     @State private var offeredLanguage: String?
@@ -2148,12 +2161,15 @@ struct FollowUpView: View {
     @State private var confirmRewrite = false
     @State private var lessons = 0
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
 
-    init(file: String, page: Bool = false) { self.file = file; self.page = page; self.model = FollowUpModel.of(file) }
+    init(file: String, page: Bool = false, to: String = "", copyTo: String = "", from: String = "") {
+        self.file = file; self.page = page; self.to = to; self.copyTo = copyTo; self.from = from; self.model = FollowUpModel.of(file)
+    }
 
     var body: some View {
         Group {
-            if page { pageBody } else { panelBody }
+            if day != nil { dayBody } else if page { pageBody } else { panelBody }
         }
         .onAppear {
             BackgroundIO.workQueue.async {
@@ -2179,6 +2195,47 @@ struct FollowUpView: View {
             Button(L("common.cancel"), role: .cancel) {}
         }
         .onDisappear { model.logHandEdits() }
+    }
+
+    /// Daybook's page of a past call: who it goes to, the letter, what to change and one main button.
+    private var dayBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.busy {
+                HStack(spacing: 8) { PNSpinner(size: 16); Text(L("followup.writing")).font(t.homeText(14)).foregroundStyle(PN.C.text2) }
+            }
+            if !model.error.isEmpty { Text(model.error).font(t.homeText(14)).foregroundStyle(PN.C.recText).fixedSize(horizontal: false, vertical: true) }
+            if !model.body.isEmpty || !model.subject.isEmpty {
+                if !to.isEmpty { dayLine(L("followup.to")) { Text(to).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }.help(copyTo) }
+                dayLine(L("followup.subject")) {
+                    TextField("", text: $model.subject).labelsHidden().textFieldStyle(.plain).disabled(model.busy).accessibilityLabel(L("followup.subject"))
+                }
+                TextEditor(text: $model.body).font(t.homeText(15)).lineSpacing(3).foregroundStyle(PN.C.text).disabled(model.busy)
+                    .scrollContentBackground(.hidden).padding(.horizontal, 9).padding(.vertical, 11).frame(minHeight: 280)
+                    .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+                    .help(L("followup.note")).accessibilityLabel(L("followup.tabTitle"))
+                HStack(spacing: 8) {
+                    TextField("", text: $instruction, prompt: dayPrompt(L("after.instruct"))).labelsHidden().dayField()
+                        .onSubmit { model.revise(instruction); instruction = "" }.accessibilityLabel(L("after.instruct"))
+                        .help(lessons > 0 ? L("followup.uses", ["n": "\(lessons)"]) : "")
+                    Button(L("after.rewrite")) { model.revise(instruction); instruction = "" }.buttonStyle(.pnBar)
+                        .disabled(instruction.trimmingCharacters(in: .whitespaces).isEmpty || model.busy)
+                }
+                DayActionsRow(spacing: 8, top: 4) {
+                    Button(L("followup.copyFollowUp")) { model.copy() }.buttonStyle(PNSolidButtonStyle(height: 40)).disabled(model.body.isEmpty)
+                        .help(L("after.neverSends"))
+                    Button(L("after.openMail")) { model.openMail() }.buttonStyle(.pnBar).disabled(model.body.isEmpty).help(L("after.neverSends"))
+                    HomeLink(L("followup.again")) { confirmRewrite = true }.disabled(model.busy).padding(.horizontal, 6).frame(height: 40).help(from)
+                }
+            }
+        }
+    }
+
+    private func dayLine<V: View>(_ name: String, @ViewBuilder _ value: () -> V) -> some View {
+        HStack(spacing: 10) {
+            Text(name).font(t.homeText(14)).foregroundStyle(PN.C.text2).lineLimit(1).fixedSize()
+            value().font(t.homeText(15)).foregroundStyle(PN.C.text)
+        }
+        .padding(.horizontal, 14).frame(height: 40).background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
     }
 
     private var pageBody: some View {
@@ -2364,8 +2421,11 @@ struct PageIconTile: View {
     let color: Color
     @Environment(\.pageFlat) private var flat
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     var body: some View {
-        if flat {
+        if day != nil {
+            EmptyView()                 // Daybook: the page's name has said what the lines are
+        } else if flat {
             let risk = icon.contains("exclamation")
             let shape = RoundedRectangle(cornerRadius: t.statusSquare ? 0 : 11)
             Text(risk ? "!" : "✓").font(t.homeText(13, .heavy))

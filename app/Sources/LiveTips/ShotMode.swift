@@ -627,12 +627,16 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             HomeNav.shared.path = []
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if let f = kept?.file { HomeNav.shared.path = [.call(f)] } }
         }
+        // the page is on screen: its places are switched as a click does, without a new page
+        func place(_ tab: String) { NotificationCenter.default.post(name: .pnShotTab, object: tab) }
         shot("page", 1280, 860) { page("summary") }
-        shot("page-narrow", 820, 860) { page("summary") }
-        shot("page-narrow-talk", 820, 860) { page("transcript") }
-        shot("page-followup", 1280, 860) { page("followup") }
-        shot("page-details", 1280, 860) { page("details") }
-        shot("page-discussed", 1280, 860) { page("discussed") }
+        shot("page-followup", 1280, 860) { place("followup") }
+        shot("page-details", 1280, 860) { place("details") }
+        shot("page-discussed", 1280, 860) { place("discussed") }
+        shot("page-risks", 1280, 860) { place("risks") }
+        shot("page-narrow", 820, 860) { place("summary") }
+        shot("page-narrow-talk", 820, 860) { place("transcript") }
+        shot("page-again", 1280, 860) { page("discussed") }        // opened again: the conversation and the player are there at once
         steps.append { [unowned self] in
             if let k = kept {
                 try? FileManager.default.removeItem(atPath: RecordingFiles.metaPath(transcript: k.file))

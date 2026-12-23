@@ -226,12 +226,13 @@ struct HomeLink: View {
     var color: Color? = nil
     let run: () -> Void
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     init(_ title: String, size: CGFloat = 14, color: Color? = nil, run: @escaping () -> Void) {
         self.title = title; self.size = size; self.color = color; self.run = run
     }
     var body: some View {
         Button(action: run) {
-            Text(title).font(t.homeText(size, .semibold)).foregroundStyle(color ?? PN.C.accent).underline(t.style != .classic && t.style != .daybook)
+            Text(title).font(t.homeText(size, .semibold)).foregroundStyle(color ?? (day == nil ? PN.C.accent : PN.C.text2)).underline(t.style != .classic && t.style != .daybook)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -244,10 +245,24 @@ struct PNOutlineButtonStyle: ButtonStyle {
     var height: CGFloat = 32
     @Environment(\.isEnabled) private var enabled
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     func makeBody(configuration: Configuration) -> some View {
+        if day != nil { quiet(configuration) } else { framed(configuration) }
+    }
+
+    /// Daybook's page of a past call: a plate without a line; 40 pt next to a field, 32 pt in a row.
+    private func quiet(_ configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: t.radiusButton)
+        return configuration.label.font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text).lineLimit(1)
+            .padding(.horizontal, 14).frame(height: height < 32 ? 32 : 40)
+            .background(PN.C.rule.opacity(configuration.isPressed ? 0.7 : 1), in: shape).contentShape(shape)
+            .opacity(enabled ? 1 : 0.45)
+    }
+
+    private func framed(_ configuration: Configuration) -> some View {
         let big = height >= 44
         let shape = PNRoundRect(radius: t.corner((big ? 12 : 7), .button))
-        configuration.label
+        return configuration.label
             .font(big ? t.heroFont : t.buttonFont)
             .tracking(t.style == .classic ? 0 : t.bTrack * (big ? t.bigBtn : t.bSize))
             .textCase(t.caps ? .uppercase : nil)

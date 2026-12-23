@@ -37,4 +37,23 @@ func callAxisChecks() {
     expect(CallAxis(lines: []).line(from: 3) == nil && CallAxis(lines: ["x"]).line(from: 0) == nil, "Call axis: nothing to point to")
     expect(CallAxis.text(494) == "8:14" && CallAxis.text(3723) == "1:02:03", "Call axis: how a time reads")
     expect(CallAxis.text(-2) == "0:00", "Call axis: no time before the start")
+
+    // the player of a past call is silent while a call is recorded
+    var hold = RecordingPlayback.Hold()
+    expect(hold.allows(callRunning: false) && !hold.allows(callRunning: true), "Past call player: plays only when no call runs")
+    hold.starting()
+    expect(!hold.allows(callRunning: false), "Past call player: silent from the start of a call, before the recorder runs")
+    hold.settle(callRunning: true)
+    expect(hold.on, "Past call player: silent through the call")
+    hold.settle(callRunning: false)
+    expect(hold.allows(callRunning: false), "Past call player: plays again after the call, or when it could not start")
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let engine = (try? String(contentsOf: sources.appendingPathComponent("LiveTips/CallEngine.swift"), encoding: .utf8)) ?? ""
+    let told = engine.range(of: "post(name: CallEngine.callStarting"), runs = engine.range(of: "recorder = p\n")
+    expect(engine.components(separatedBy: "recorder = p\n").count == 2, "Past call player: a call's recorder starts in one place")
+    expect(told != nil && runs != nil && told!.lowerBound < runs!.lowerBound, "Past call player: told before the recorder starts")
+
+    let live: [[String: Any]] = [["kind": "situation", "risks": [["what": "The release slips", "t": "10:31:10"], ["what": "No owner"]]]]
+    let lists = CallLists.resolve(situations: live, notes: nil)
+    expect(lists.risks == ["The release slips", "No owner"] && lists.riskTimes == ["The release slips": "10:31:10"], "Call lists: a live risk keeps its time")
 }
