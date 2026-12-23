@@ -666,7 +666,13 @@ struct TeamCallPage: View {
     let callID: String
     @State var section: String
     @State var detail: TeamCalls.Detail?
+    /// PB-329: the notes read once into the owner's blocks when the call is loaded (never in `body`)
+    @State var notes = TeamCallNotes.Page()
+    @State var owner = ""
     @State var problem: String?
+    @State private var width: CGFloat = 1000
+    /// Shot mode only (PB-329): a fixed call shown with no request, and whose it is.
+    nonisolated(unsafe) static var shotDetail: (TeamCalls.Detail, String)?
     /// PB-15 A17: the analysis answer, read once when the Analysis tab is opened (a served read is a "Who viewed" line).
     @State private var analysisData: Data?
     @State private var analysisRules: CallAnalysisPresets.File?
@@ -688,10 +694,10 @@ struct TeamCallPage: View {
     /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
     private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
 
-    /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: an Analysis tab at `scores` and `evidence`
+    /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: the call analysis at `scores` and `evidence`.
+    /// PB-329: one Analysis tab (the call's numbers and its analysis); the participants are in the header.
     func sections(_ d: TeamCalls.Detail) -> [String] {
-        ["summary", "decisions", "tasks", "risks", "sheet", "people"] + (d.sales == nil ? [] : ["sales"])
-            + (TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate) ? ["analysis"] : [])
+        TeamCallNotes.tabs(d, notes, analysisAllowed: TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate))
     }
 
     /// The Sales method's criterion names by their run key ("method.<method>.<key>"), as on the person's own page.
@@ -720,8 +726,14 @@ struct TeamCallPage: View {
                     PNSegmented(selection: $section, options: sections(d).map { ($0, L("team.sec." + $0)) })
                         .labelsHidden().padding(.horizontal, 20).padding(.bottom, 8)
                     Divider()
-                    // a column to read: on a wide window a line of the notes ran across the whole screen
-                    ScrollView { content(d).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+                    ScrollView {
+                        content(d).frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                            .environment(\.pageFlat, true)
+                            .environment(\.pageWide, width >= 900)
+                    }
+                    .background(GeometryReader { g in
+                        Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w }
+                    })
                 }
             } else if let p = problem {
                 Text(p).font(PN.Font.body).foregroundStyle(PN.C.danger).padding(20)
@@ -737,7 +749,7 @@ struct TeamCallPage: View {
 
     /// PB-122 app-T16: list the call's files (metadata only, no "who viewed" row); with the server down say so.
     private func remoteList() async {
-        guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
+        guard Self.shotDetail == nil, let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
         let target = RemoteOpen.Target.colleague(projectID: project, callID: callID)
         remoteSession = RemoteOpen.newSession()          // a page shown again starts a new session (the old one was closed)
         remoteDown = false; remoteNote = nil
@@ -780,15 +792,41 @@ struct TeamCallPage: View {
     }
 
     func load() async {
-        if let s = DayTeamShots.call, ShotDemo.active { detail = TeamCalls.detail(s.call); share.shotState(s.call, comments: s.comments, access: s.access); return }
+        if let s = DayTeamShots.call, ShotDemo.active {
+            if let x = TeamCalls.detail(s.call) { show(x, owner: CallSharing.info(s.call)?.ownerName ?? "") }
+            share.shotState(s.call, comments: s.comments, access: s.access); return
+        }
+        if let s = Self.shotDetail { show(s.0, owner: s.1); return }
         do {
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + callID + "?" + TeamCalls.query([("org_id", orgID)]))
             if c == 200, let x = TeamCalls.detail(d) {
-                detail = x
+                // a person the call was opened to may not read the people list: the call itself names its author
+                let said = CallSharing.info(d)?.ownerName ?? ""
+                let name = said.isEmpty ? await ownerName(x.ownerID) : said
+                // PB-329: the notes are parsed once, off the main thread, before the page shows them
+                notes = await Task.detached { TeamCallNotes.page(x, owner: name) }.value
+                owner = name; detail = x
                 if t.style == .daybook { await share.start(org: orgID, call: callID, data: d) }
             } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
+        if let d = detail, !sections(d).contains(section) { section = "summary" }
         if section == "analysis" { await loadAnalysis() }
+    }
+
+    /// PB-329: the name of the person whose call it is. The call detail has only owner_id: the Team tab's people when
+    /// they are loaded, else the organization's people list once (a page opened from Home before the Team tab).
+    private func ownerName(_ id: String) async -> String {
+        guard !id.isEmpty else { return "" }
+        let known = TeamStore.shared.person(id)
+        if !known.isEmpty { return known }
+        guard let r = try? await PacenoteAccount.shared.api("GET", TeamCalls.peoplePath(org: orgID)), r.1 == 200,
+              let p = TeamCalls.people(r.0) else { return "" }
+        return p.people.first { $0.id == id }?.label ?? ""
+    }
+
+    private func show(_ x: TeamCalls.Detail, owner name: String) {
+        notes = TeamCallNotes.page(x, owner: name); owner = name; detail = x
+        if !sections(x).contains(section) { section = "summary" }
     }
 
     /// PB-15 A17: `GET /v1/calls/{id}/analysis`, once, only when the level allows it and the call is not private. Not
@@ -797,6 +835,7 @@ struct TeamCallPage: View {
         guard !analysisAsked, let d = detail, TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) else { return }
         analysisAsked = true
         defer { analysisDone = true }
+        if Self.shotDetail != nil { return }       // shot mode: no request
         if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
         sm.load()
         do {
@@ -805,6 +844,22 @@ struct TeamCallPage: View {
                 analysisProblem = L("team.err.server", ["text": PacenoteServer.problem(data, status: c)])
             }
         } catch { analysisProblem = L("team.err.network") }
+    }
+
+    /// PB-329: the one Analysis tab: the call's numbers (tips, Ask now, talk share, Sheet topics), then the call
+    /// analysis where the level allows it (PB-15 A17, read only when this tab is opened).
+    @ViewBuilder private func analysisTab(_ d: TeamCalls.Detail) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let a = d.analysis {
+                Text(L("team.analysis", ["tips": "\(a.tipsShown)", "useful": TeamCalls.percent(a.usefulShare), "asks": "\(a.askNow)",
+                                         "talk": TeamCalls.percent(a.talkMedian), "hit": "\(a.topicsHit)", "total": "\(a.topicsTotal)"]))
+                    .font(PN.Font.body).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            if TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate) {
+                if d.analysis != nil { Divider() }
+                analysis(d)
+            }
+        }
     }
 
     @ViewBuilder private func analysis(_ d: TeamCalls.Detail) -> some View {
@@ -823,13 +878,30 @@ struct TeamCallPage: View {
     private func head(_ d: TeamCalls.Detail) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(d.title ?? L("team.private")).font(PN.sys(18, .semibold)).foregroundStyle(PN.C.text)
+            // PB-329: whose call it is first, so the notes' "I" never reads as the lead; one length for the whole page
+            let who = owner.isEmpty ? L("team.someone") : owner
             HStack(spacing: 8) {
+                Text(L("team.page.whose", ["name": who])).foregroundStyle(PN.C.text2)
                 if let s = d.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
-                Text(TeamCalls.length(d.durationS))
+                if notes.minutes > 0 { Text(TeamCalls.length(d.durationS)) }     // the same rounded words as the list row
                 if !TeamCalls.kind(d.callType).isEmpty { Text(d.callType) }
                 Text(L("team.readonly"))
             }
             .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            if !(d.isPrivate && d.title == nil) {
+                let p = notes.people
+                if !p.isEmpty {
+                    Text([p.ours.isEmpty ? "" : L("team.page.ours", ["names": p.ours.joined(separator: ", ")]),
+                          p.theirs.isEmpty ? "" : L("team.page.theirs", ["names": p.theirs.joined(separator: ", ")]),
+                          p.other.isEmpty ? "" : L("team.page.people", ["names": p.other.joined(separator: ", ")])]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                if notes.notes != nil || !notes.rest.isEmpty {
+                    Text(L("team.page.voice", ["name": who])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             HStack(spacing: 8) {
                 if let u = d.recording {
                     Button(L("team.drive.rec")) {
@@ -860,37 +932,46 @@ struct TeamCallPage: View {
 
     @ViewBuilder func content(_ d: TeamCalls.Detail) -> some View {
         switch section {
-        case "decisions": lines(d.decisions)
-        case "tasks": lines(d.tasks)
-        case "risks": lines(d.risks)
+        case "decisions", "tasks", "risks": list(section)
+        case "discussed": CallNotesTextBlocks(blocks: notes.rest)
         case "sheet": sheet(d.sheet)
-        case "people": people(d)
         case "sales":
             if let c = d.sales { TeamSalesCard(card: c) } else { muted(L("team.none")) }
-        case "analysis": analysis(d)
-        default:
-            if d.summary.isEmpty { muted(L("team.none")) } else {
-                // the same notes view as the person's own call, not the file's raw Markdown
-                MarkdownBlocks(text: TeamCalls.readable(d.summary)).font(PN.Font.body).lineSpacing(3)
-            }
+        case "analysis": analysisTab(d)
+        default: summary()
         }
+    }
+
+    /// PB-329: the owner's Summary blocks, read only (no transcript, so the times are text): Decisions, Next steps,
+    /// Risks, Open questions, Questions during the call on the left; In short, Recap, Topics on the right. Notes without
+    /// Meeting notes are shown as formatted text.
+    @ViewBuilder private func summary() -> some View {
+        if let m = notes.notes {
+            PageColumns(side: 380) {
+                VStack(alignment: .leading, spacing: 26) { CallNotesListBlocks(m: m, lists: notes.lists, taskDone: notes.taskDone) }
+            } right: {
+                VStack(alignment: .leading, spacing: 26) {
+                    CallNotesSummaryBlocks(m: m, onTopics: notes.rest.isEmpty ? nil : { section = "discussed" })
+                }
+            }
+        } else if !notes.rest.isEmpty {
+            VStack(alignment: .leading, spacing: 26) {
+                if !notes.lists.isEmpty { CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone) }
+                CallNotesTextBlocks(blocks: notes.rest)
+            }
+        } else if !notes.lists.isEmpty {
+            CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone)
+        } else {
+            muted(L("team.none"))
+        }
+    }
+
+    /// One list of the page (the server's rows, else the notes'), in the owner's rows.
+    private func list(_ part: String) -> some View {
+        CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone, parts: [part], emptyText: L("team.none"))
     }
 
     private func muted(_ s: String) -> some View { Text(s).font(PN.Font.body).foregroundStyle(PN.C.text3) }
-
-    @ViewBuilder private func lines(_ l: [TeamCalls.Line]) -> some View {
-        if l.isEmpty { muted(L("team.none")) } else {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(l) { x in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(x.text).font(PN.Font.body).textSelection(.enabled)
-                        Text([x.who, x.due, x.status].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                    }
-                }
-            }
-        }
-    }
 
     @ViewBuilder private func sheet(_ data: Data?) -> some View {
         if let data, let s = try? MeetingSheetIO.decode(data) {
@@ -912,20 +993,6 @@ struct TeamCallPage: View {
         }
     }
 
-    private func people(_ d: TeamCalls.Detail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if d.participants.isEmpty { muted(L("team.none")) }
-            ForEach(Array(d.participants.enumerated()), id: \.offset) { _, p in
-                Text(p.name + (p.seconds > 0 ? " · " + TeamCalls.length(p.seconds) : "")).font(PN.Font.body)
-            }
-            if let a = d.analysis {
-                Divider()
-                Text(L("team.analysis", ["tips": "\(a.tipsShown)", "useful": TeamCalls.percent(a.usefulShare), "asks": "\(a.askNow)",
-                                         "talk": TeamCalls.percent(a.talkMedian), "hit": "\(a.topicsHit)", "total": "\(a.topicsTotal)"]))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
 }
 
 /// PB-113 (SX6): the scorecard of a colleague's sales call, read only: each criterion's score 0/1/2 (N/A when

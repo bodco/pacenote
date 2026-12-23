@@ -487,6 +487,8 @@ final class CallHistory: ObservableObject {
         var resumed: Int?
         /// 0.34.2: the Pacenote account the call belongs to; nil when it is not known (an older history.json, signed out)
         var owner: String?
+        /// The Google Meet code of the call's calendar event, for the Meet record days later; nil when there was none
+        var meetCode: String?
     }
 
     @Published private(set) var records: [Record] = []
@@ -553,7 +555,7 @@ final class CallHistory: ObservableObject {
 
     /// A call that has just ended.
     func recordEnd(file: String, title: String, project: String, lines: Int, cost: Double?,
-                   recordedSeconds: Double? = nil, resumed: Int? = nil) {
+                   recordedSeconds: Double? = nil, resumed: Int? = nil, meetCode: String? = nil) {
         guard !file.isEmpty else { return }
         existingPaths.insert(file)
         let start = Self.startFromName(file) ?? Date()
@@ -564,10 +566,11 @@ final class CallHistory: ObservableObject {
                 $0.title = title; $0.project = project; $0.lines = lines; $0.end = Date(); $0.costUSD = cost
                 if let r = recordedSeconds { $0.recordedSeconds = r; $0.resumed = resumed }     // PB-130: a continued call
                 if $0.owner == nil { $0.owner = owner }
+                if let c = meetCode { $0.meetCode = c }
             }
         } else {
             records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost,
-                                  recordedSeconds: recordedSeconds, resumed: resumed, owner: owner))
+                                  recordedSeconds: recordedSeconds, resumed: resumed, owner: owner, meetCode: meetCode))
             persist()
             rebuildVisible()
         }
@@ -735,14 +738,11 @@ final class CallHistory: ObservableObject {
 
     /// PB-122-int-G (BUG F): a call of a project on the server (M2, M3) or one whose file lies under <support>/workspace/
     /// stays in the history after its files were wiped (the server confirmed them); opening it reads the call from the server.
+    /// PB-328: the rule is CallHistoryPlaces.keepsWithoutFile (a workspace path is never dropped because of a mode).
     nonisolated static func keepsWithoutFile(_ r: Record, reg: ProjectRegistry, flagOn: Bool, workspaceRoot: String) -> Bool {
-        if let rel = WorkspaceService.relative(r.file, root: workspaceRoot) {
-            // PB-122-int-I: a workspace path of a project that is back on this Mac (M1) is a path nothing fills again
-            let folder = rel.split(separator: "/").first.map(String.init)
-            if let p = reg.projects.first(where: { WorkspaceService.projectID($0) == folder }), !CallSync.mode(of: p, flagOn: flagOn).onServer { return false }
-            return true
-        }
-        return reg.projects.contains { $0.name == r.project && CallSync.mode(of: $0, flagOn: flagOn).onServer }
+        CallHistoryPlaces.keepsWithoutFile(r.file, project: r.project,
+                                           places: reg.projects.map { ($0.name, CallSync.mode(of: $0, flagOn: flagOn)) },
+                                           workspaceRoot: workspaceRoot)
     }
 
     /// PB-122-int-I (BUG M): the moves that bring the records' paths to where the project's files are now (off the main thread).
@@ -754,7 +754,7 @@ final class CallHistory: ObservableObject {
                                        exists: { fm.fileExists(atPath: $0) })
     }
 
-    private nonisolated static func scanDisk(records snapshot: [Record], reg: ProjectRegistry) -> (added: [Record], existing: Set<String>, renames: [(file: String, title: String)]) {
+    private nonisolated static func scanDisk(records snapshot: [Record], reg: ProjectRegistry) -> (added: [Record], existing: Set<String>, renames: [(file: String, title: String)], kept: Int) {
         var roots: [(String, String)] = reg.projects.filter { $0.status != "archived" }.map { ($0.root, $0.name) }
         roots += reg.workspaces.map { ($0.root, $0.name) }
         let fm = FileManager.default
@@ -762,8 +762,13 @@ final class CallHistory: ObservableObject {
         var existing = Set<String>()
         let flagOn = SX3Flag.on(AppConfig.load(from: AppPaths.config))
         let workspaceRoot = WorkspaceService.root(support: AppPaths.support.path)
-        for r in snapshot where fm.fileExists(atPath: r.file) || keepsWithoutFile(r, reg: reg, flagOn: flagOn, workspaceRoot: workspaceRoot) {
-            existing.insert(r.file)
+        var kept = 0         // PB-328: calls listed from their server copy (the worker wiped the files here)
+        for r in snapshot {
+            if fm.fileExists(atPath: r.file) { existing.insert(r.file) }
+            else if keepsWithoutFile(r, reg: reg, flagOn: flagOn, workspaceRoot: workspaceRoot) {
+                existing.insert(r.file)
+                if !r.hidden { kept += 1 }
+            }
         }
         var added: [Record] = []
         let now = ShotDemo.now
@@ -797,10 +802,19 @@ final class CallHistory: ObservableObject {
                 renames.append((r.file, t))
             }
         }
-        return (added, existing, renames)
+        return (added, existing, renames, kept)
     }
 
-    private func applyScanResult(added: [Record], existing: Set<String>, renames: [(file: String, title: String)]) {
+    /// PB-328: the last count logged of calls listed without local files (-1: none logged yet in this run).
+    private var keptLogged = -1
+
+    private func applyScanResult(added: [Record], existing: Set<String>, renames: [(file: String, title: String)], kept: Int = 0) {
+        // PB-328: the worker wipes a call's files once the server confirmed every one (sx3 upload_pending); the history
+        // says how many calls it now lists from the server copy. Counts only, never a title.
+        if kept != keptLogged {
+            AppLog.app("history: \(kept) call(s) listed from the server copy (files wiped on this Mac)" + (keptLogged >= 0 ? ", was \(keptLogged)" : ""))
+            keptLogged = kept
+        }
         var changed = false
         var known = Set(records.map(\.file))
         for r in added where !known.contains(r.file) {
@@ -843,7 +857,7 @@ final class CallHistory: ObservableObject {
                 MainActor.assumeIsolated {
                     self.scanning = false
                     if !moves.isEmpty { self.relocate(moves) }
-                    self.applyScanResult(added: result.added, existing: result.existing, renames: result.renames)
+                    self.applyScanResult(added: result.added, existing: result.existing, renames: result.renames, kept: result.kept)
                     if self.scanAgain { self.scanAgain = false; self.scan() }
                 }
             }
@@ -854,7 +868,7 @@ final class CallHistory: ObservableObject {
     func scanSync() {
         let reg = ProjectRegistry.load(from: AppPaths.projects)
         let result = Self.scanDisk(records: records, reg: reg)
-        applyScanResult(added: result.added, existing: result.existing, renames: result.renames)
+        applyScanResult(added: result.added, existing: result.existing, renames: result.renames, kept: result.kept)
     }
 }
 

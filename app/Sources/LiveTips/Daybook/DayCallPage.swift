@@ -428,6 +428,7 @@ extension CallPageView {
     /// Said only when there is something to say: the server is down, the notes are older than the speakers, an action's answer.
     @ViewBuilder private var dayNotices: some View {
         if remoteDown { Text(L("storage.serverDown")).font(t.homeText(14)).foregroundStyle(PN.C.recText).fixedSize(horizontal: false, vertical: true) }
+        meetQuestion
         ForEach([note, meetNote, makeNote].filter { !$0.isEmpty }, id: \.self) { s in
             Text(s).font(t.homeText(14)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
         }

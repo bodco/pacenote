@@ -98,7 +98,7 @@ enum MainThreadIOBaseline {
         "GoogleClientConfig.load", "GoogleDriveCopy.existing", "GoogleDriveCopy.sweep", "GooglePickerConfig.load",
         "GoogleService.readLinks", "LivePrep.prepFinished",
         "LocalAIService.apply", "LocalAIService.start", "LocalAIService.writeCoreConfig",
-        "LocalAIService.writeLauncher", "LogFile.append", "MeetAfterCall.apply", "MeetingLauncher.readEnvironment",
+        "LocalAIService.writeLauncher", "LogFile.append", "MeetingLauncher.readEnvironment",
         "MeetingSheetIO.save", "NotionCallLinks.all", "NotionTargets.configText", "NotionTargets.projectArgs",
         "PrepBench.tick", "PrepRunner.claudeVersionProblem", "PrepRunner.contextManifest", "PrepRunner.keepRun",
         "PrepRunner.ledger", "PrepRunner.salesPrompt", "PrepRunner.skillDir", "PrepRunner.start",
@@ -129,7 +129,7 @@ enum MainThreadIOBaseline {
     /// (clicks of the side menu), ten of the past call's page (`CallPageView.day*`: nine clicks and a save while the
     /// Sales section is edited), `FollowUpView.dayBody` (Rewrite), and `SettingsView.dayBody` and
     /// `ProjectWizardView.dayBody`, which call the panes of the older bodies (see `daybookSettings`).
-    static let maxRoots = 318
+    static let maxRoots = 314
 
     /// 2026-12-23: old code of Settings and the project wizard that the guard sees for the first time, because their
     /// Daybook bodies are in the `Daybook/` surface. Clicks: the usage preview, Show log, Add sample, Import configs, Scan,

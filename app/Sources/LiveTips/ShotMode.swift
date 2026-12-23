@@ -157,6 +157,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "r2" { if lang == "en" || (env["LT_R2_UK"] == "1" && theme == "light") { r2(theme, uk: lang == "uk") }; continue }   // 0.25 (R2): the call pages by the boards CP, CT, UP, UT, SL
             if env["LT_SHOTS_ONLY"] == "pb278" { if lang == "en" { pb278(theme) }; continue }   // PB-278: Home of Prod (no label) and Dev (label), both in one run
             if env["LT_SHOTS_ONLY"] == "pb163" { pb163(theme, uk: lang == "uk"); continue }   // PB-163: Missed calls and the prep failure reason
+            if env["LT_SHOTS_ONLY"] == "pb329" { pb329(theme, uk: lang == "uk"); continue }   // PB-329: the lead's page of a team call
             if env["LT_SHOTS_ONLY"] == "redesign" { if lang == "en" || theme == "light" { redesignShots(theme, uk: lang == "uk") }; continue }   // redesign 0.23.0: every style   // 0.10.0: co-driver cards for the site
             if !tipsOnly {
             steps.append { [unowned self] in self.splash(theme) }
@@ -988,6 +989,84 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if let win = HomeWindow.window { capture(win, name) }
             next()
         }
+    }
+
+    /// PB-329: the lead's read-only page of a colleague's call, from a fixed server answer (no request): the Summary
+    /// blocks, What was discussed, Decisions, Tasks and Analysis of a call with Meeting notes, and the Summary of older
+    /// notes without them (formatted text). Files: pb329-<tab>-<theme>[-uk].png and pb329-old-summary-<theme>[-uk].png.
+    func pb329(_ theme: String, uk: Bool) {
+        let tt = theme + (uk ? "-uk" : "")
+        let notes = """
+        # Call notes: Orbit weekly with the client
+        **Date and time:** 2026-12-22, 10:00:05 - 10:09:04 (length 9 min)
+        **Participants:** ours: Mike Johnson, Sarah Lee; theirs: Emily Clark, David Kim
+
+        ## Meeting notes
+
+        ### TL;DR
+        The pilot starts on January 12 with five users from the reporting team; the security checklist is the open item.
+
+        ### Decisions
+        - [10:03:10] **Emily Clark**: Start the pilot with the reporting team
+
+        ### Action items
+        - [10:05:00] **I**: Send the test account list (due: 2026-12-26)
+        - [10:06:20] **Emily Clark**: Share the security checklist (due: 2026-12-29)
+
+        ### Open questions
+        - [10:07:00] Who signs off the security review on the client side
+
+        ### Risks
+        - [10:08:00] Only one QA engineer covers the pilot week
+
+        ### Questions during the call
+        - [10:04:00] What did we promise last week? Answer: the export screen by Tuesday.
+
+        ### Topics
+        #### Pilot scope [10:02:00]
+        **Outcome:** Five users from the reporting team, staging first.
+        - [10:02:30] Emily asked for a CSV download.
+
+        ## Summary
+        - The team agreed the pilot scope and the start date.
+        - [10:06:00] Mike sends the test accounts before the holidays.
+
+        ## Facts and numbers
+        1. 42 hours left in the pilot budget
+        """
+        let old = """
+        # Call notes: Orbit weekly with the client
+        **Participants:** Mike Johnson, Emily Clark
+
+        ## Summary
+        - [10:01:00] The team agreed the pilot scope.
+        - David sends the test accounts by Friday.
+
+        ### Promises
+        * **Emily Clark**: send the security checklist [10:06:00]
+        """
+        func detail(_ body: String) -> TeamCalls.Detail? {
+            TeamCalls.detail((try? JSONSerialization.data(withJSONObject: [
+                "id": "pb329-call", "owner_id": "u-mike", "title": "Orbit weekly with the client", "duration_s": 539,
+                "started_at": "2026-12-22T08:00:05Z", "call_type": "client", "summary": ["body_md": body],
+                "analysis": ["tips_shown": 6, "tips_rated_useful": 3, "tips_not_useful": 1, "ask_now_count": 1, "talk_ratio_me": 0.42,
+                             "sheet_topics_hit": 3, "sheet_topics_total": 4]] as [String: Any])) ?? Data())
+        }
+        // the page is closed between shots, so each opens fresh (its tab and notes are the page's own state)
+        let close: () -> Void = { [unowned self] in HomeNav.shared.path = []; self.next(after: 0.5) }
+        for tab in ["summary", "discussed", "decisions", "tasks", "analysis"] {
+            steps.append(close)
+            steps.append { [unowned self] in
+                TeamCallPage.shotDetail = detail(notes).map { ($0, "Mike Johnson") }
+                self.r4Route(.teamCall("pb329-org", "pb329-call", tab), "pb329-\(tab)-\(tt)")
+            }
+        }
+        steps.append(close)
+        steps.append { [unowned self] in
+            TeamCallPage.shotDetail = detail(old).map { ($0, "Mike Johnson") }
+            self.r4Route(.teamCall("pb329-org", "pb329-call", "summary"), "pb329-old-summary-\(tt)")
+        }
+        steps.append { [unowned self] in TeamCallPage.shotDetail = nil; HomeNav.shared.path = []; self.next() }
     }
 
     static func r2Stem(_ f: String) -> String { f.hasSuffix(".md") ? String(f.dropLast(3)) : f }

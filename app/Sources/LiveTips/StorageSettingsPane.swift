@@ -34,6 +34,8 @@ struct StorageSettingsPane: View {
     @State private var accountDefault: StorageMode
     @State private var plan: StorageApplyAllPlan?
     @State private var askDeleteVoices = false
+    /// PB-331: projects that wait for the person's choice of mode, or whose last move stopped.
+    @State private var waiting: [StorageWaitRow] = []
     @ObservedObject private var pending = WorkspacePending.shared     // PB-122-int-C: "Waiting for the server: N"
 
     init(model: SettingsModel, preview: StorageSettingsData? = nil, onRetryFlagged: (() -> Void)? = nil) {
@@ -63,6 +65,21 @@ struct StorageSettingsPane: View {
                     if !projects.isEmpty {
                         Button(L("storage.allSame")) { askAll() }.buttonStyle(.pnSecondary)
                             .disabled(!StorageApplyAllPlan.make(target: accountDefault, projects: projects).needsDialog)
+                    }
+                }
+            }
+            if !waiting.isEmpty {
+                // PB-331: the one prompt for a move that waits for the person (or stopped), one button per project
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("storage.wait.title")).font(PN.sys(13, .semibold))
+                        ForEach(waiting, id: \.slug) { r in
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(Self.waitText(r)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Button(L(r.buttonKey)) { review(r) }.buttonStyle(.pnSecondary).fixedSize()
+                            }
+                        }
                     }
                 }
             }
@@ -131,10 +148,13 @@ struct StorageSettingsPane: View {
         .task {
             if preview == nil {
                 if let d = StorageFirstRunWindow.savedDefault { accountDefault = d }      // the default kept on this Mac (app-T4)
+                loadWaiting()
                 await load()
             }
         }
-        .onChange(of: model.registry.projects) { _, _ in if preview == nil { data.projects = Self.rows(model) } }
+        .onChange(of: model.registry.projects) { _, _ in if preview == nil { data.projects = Self.rows(model); loadWaiting() } }
+        .onReceive(NotificationCenter.default.publisher(for: StorageServerSyncService.requestsChanged)) { _ in loadWaiting() }
+        .onReceive(NotificationCenter.default.publisher(for: StorageSwitchWindow.changed)) { _ in loadWaiting() }
         .alert(L("storage.allSame"), isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }), presenting: plan) { p in
             Button(L("common.continue")) { keep(p.decision); plan = nil }
             Button(L("common.cancel"), role: .cancel) { plan = nil }
@@ -147,6 +167,27 @@ struct StorageSettingsPane: View {
         } message: {
             Text(L("storage.voices.sub", ["size": data.voiceBytes.map(Self.size) ?? "-"]))
         }
+    }
+
+    /// PB-331: the line of one waiting project: the mode the server keeps it in, or where the last move stopped (the step
+    /// and the engine's code, never a file name).
+    static func waitText(_ r: StorageWaitRow) -> String {
+        let mode = StorageModeText.name(r.target)
+        guard let f = r.failure else { return L("storage.wait.line", ["project": r.name, "mode": mode]) }
+        return L("storage.failed.line", ["project": r.name, "mode": mode, "step": L(f.textKey), "code": f.reason])
+    }
+
+    /// The account's requests and the failed moves, read again after each pass and each switch.
+    private func loadWaiting() {
+        guard preview == nil else { return }
+        waiting = StorageWaitRow.rows(projects: model.registry.projects, requests: StorageServerSyncService.requests,
+                                      failures: StorageSwitchWindow.failures)
+    }
+
+    /// Review the move or Try again: the switch window opens on it; nothing runs before the person confirms there.
+    private func review(_ r: StorageWaitRow) {
+        guard preview == nil, let p = model.registry.project(slug: r.slug) else { return }
+        StorageSwitchWindow.open(project: p, target: r.target)
     }
 
     /// The default is kept on this Mac until the server keeps it (app-T4 key); no project changes.

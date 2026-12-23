@@ -117,14 +117,29 @@ public enum WorkspaceService {
 
     // MARK: the manifest, as the core reports it
 
+    /// PB-332: what the last upload pass learned about a pending file (the core's `upload` note, `Workspace.note_upload`):
+    /// codes and ids only, never a path, a title or content.
+    public struct Upload: Equatable {
+        public var kind: String?
+        public var callID: String?
+        /// nil = the file waits; a code in `notSentReasons` = it must not go up; any other code = it keeps failing.
+        public var reason: String?
+        public var retryAt: Double?
+        public var tries = 0
+        public init(kind: String? = nil, callID: String? = nil, reason: String? = nil, retryAt: Double? = nil, tries: Int = 0) {
+            self.kind = kind; self.callID = callID; self.reason = reason; self.retryAt = retryAt; self.tries = tries
+        }
+    }
+
     public struct Entry: Equatable {
         public var state: String
         public var call: String?
         public var preparedAt: Double?
         /// PB-122-int-C: when the entry last changed state (a file pending again after a rewrite is new from then).
         public var updatedAt: Double?
-        public init(state: String, call: String? = nil, preparedAt: Double? = nil, updatedAt: Double? = nil) {
-            self.state = state; self.call = call; self.preparedAt = preparedAt; self.updatedAt = updatedAt
+        public var upload: Upload?
+        public init(state: String, call: String? = nil, preparedAt: Double? = nil, updatedAt: Double? = nil, upload: Upload? = nil) {
+            self.state = state; self.call = call; self.preparedAt = preparedAt; self.updatedAt = updatedAt; self.upload = upload
         }
     }
 
@@ -148,9 +163,15 @@ public enum WorkspaceService {
             error = o["error"] as? String
             for (k, v) in (o["entries"] as? [String: Any]) ?? [:] {
                 guard let e = v as? [String: Any] else { continue }
+                let up = (e["upload"] as? [String: Any]).map { u in
+                    Upload(kind: (u["kind"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                           callID: (u["call_id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                           reason: (u["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                           retryAt: (u["retry_at"] as? NSNumber)?.doubleValue, tries: (u["tries"] as? NSNumber)?.intValue ?? 0)
+                }
                 entries[k] = Entry(state: (e["state"] as? String) ?? "", call: e["call"] as? String,
                                    preparedAt: (e["prepared_at"] as? NSNumber)?.doubleValue,
-                                   updatedAt: (e["updated_at"] as? NSNumber)?.doubleValue)
+                                   updatedAt: (e["updated_at"] as? NSNumber)?.doubleValue, upload: up)
             }
         }
     }
@@ -197,6 +218,8 @@ try:
                 ws.mark_pending(rel)
                 reclaimed.append(rel)
         out = {"reclaimed": reclaimed}
+        if hasattr(ws, "clear_stale_holds"):
+            out["cleared"] = ws.clear_stale_holds()      # PB-332: a held missing file that is there now waits again
     elif op == "wipe_call":
         out = ws.wipe_call(req["call"])
     elif op == "wipe_app_start":
@@ -323,15 +346,84 @@ print(json.dumps(out))
     /// D6: a pass every this many seconds while anything waits.
     public static let uploadEvery: TimeInterval = 300
 
-    /// The workspace folders (`projectID`) that hold a pending file: the projects an upload pass asks for.
-    public static func pendingFolders(_ entries: [String: Entry]) -> [String] {
-        Array(Set(waitingEntries(entries).compactMap { k, _ in k.split(separator: "/").first.map(String.init) })).sorted()
+    /// The workspace folders (`projectID`) that hold a waiting file, or (PB-332) a not synced file whose retry is due:
+    /// the projects an upload pass asks for. A folder with only files that must not go up is never asked for.
+    public static func pendingFolders(_ entries: [String: Entry], now: Double = Date().timeIntervalSince1970) -> [String] {
+        let due = notSyncedEntries(entries).filter { _, e in (e.upload?.retryAt).map { $0 <= now } ?? false }
+        let keys = Array(waitingEntries(entries).keys) + Array(due.keys)
+        return Array(Set(keys.compactMap { $0.split(separator: "/").first.map(String.init) })).sorted()
     }
 
-    /// The entries that wait for the server: pending, and not a voice print (one registered by an earlier build stays
-    /// pending forever, as the worker's `pending_summary` it is never counted). Every count of D6 and D7 uses this.
-    public static func waitingEntries(_ entries: [String: Entry]) -> [String: Entry] {
-        entries.filter { $0.value.state == "pending" && !isVoicePrint($0.key) }
+    /// The entries that wait for the server: pending, not a file that never leaves the Mac (a voice print, a writer's lock
+    /// in a call's `.work/`), not held by the last pass (PB-332: the core's `upload` note has a reason), and in the folder
+    /// of a project kept on the server (`serverFolders`, when the app knows them). The same rule as the worker's
+    /// `pending_summary` (`livetips_m0.sx3.workspace.is_waiting`). Every count of D6 and D7 uses this.
+    public static func waitingEntries(_ entries: [String: Entry], serverFolders: Set<String>? = WorkspaceService.serverFolders) -> [String: Entry] {
+        entries.filter { counted($0.key, $0.value, serverFolders) && $0.value.upload?.reason == nil }
+    }
+
+    /// PB-332: the reasons of a file that must not go up: it is never counted, neither waiting nor not synced.
+    /// `not_in_archive`: a file in a call's `.work/` that is not Pacenote's stays on this Mac like a voice print.
+    public static let notSentReasons: Set<String> = ["never_sent", "no_call_folder", "link", "missing", "not_in_archive"]
+
+    /// PB-332: pending files the last pass held because they keep failing (a reason not in `notSentReasons`). They back
+    /// off up to an hour (`retryAt`) and show as not synced, with the reason.
+    public static func notSyncedEntries(_ entries: [String: Entry], serverFolders: Set<String>? = WorkspaceService.serverFolders) -> [String: Entry] {
+        entries.filter { k, e in counted(k, e, serverFolders) && e.upload?.reason.map { !notSentReasons.contains($0) } == true }
+    }
+
+    /// PB-332: when the next pass is due for a file that backs off; nil when none does.
+    public static func nextRetry(_ entries: [String: Entry], serverFolders: Set<String>? = WorkspaceService.serverFolders) -> Double? {
+        notSyncedEntries(entries, serverFolders: serverFolders).values.compactMap { $0.upload?.retryAt }.min()
+    }
+
+    private static func counted(_ key: String, _ e: Entry, _ folders: Set<String>?) -> Bool {
+        guard e.state == "pending", !isVoicePrint(key), !isWorkLock(key) else { return false }
+        guard let folders else { return true }
+        return key.split(separator: "/").first.map { folders.contains(String($0)) } ?? false
+    }
+
+    /// The core's `is_work_lock` on the project path (the key without its project folder): a `.lock` file under a
+    /// `.work/` that is inside a folder of the project, never at its root.
+    public static func isWorkLock(_ key: String) -> Bool {
+        let parts = key.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+        guard let name = parts.last, name.lowercased().hasSuffix(".lock") else { return false }
+        let dirs = parts.dropLast().map { $0.lowercased() }
+        guard let i = dirs.firstIndex(of: CallLayout.workDir.lowercased()) else { return false }
+        return i > 0
+    }
+
+    /// PB-332: the workspace folders of the projects kept on the server, set by the upload pass from the registry. A
+    /// folder of a local project or of a project this account does not have is never counted (no pass ever asks for it).
+    /// nil = not known yet: every folder counts.
+    public static var serverFolders: Set<String>? {
+        get { foldersLock.lock(); defer { foldersLock.unlock() }; return _serverFolders }
+        set { foldersLock.lock(); _serverFolders = newValue; foldersLock.unlock() }
+    }
+    nonisolated(unsafe) private static var _serverFolders: Set<String>?
+    private static let foldersLock = NSLock()
+
+    /// PB-332: the items of one project folder for the upload pass's log line: kind, call id (or none: the project of
+    /// the line) and reason code, with the wait left for a file that backs off. Never a path, a title or content: every
+    /// value is a code of letters, digits, `-` and `_`.
+    public static func waitingItems(_ entries: [String: Entry], folder: String, now: Double, limit: Int = 12) -> String {
+        let mine = entries.filter { k, e in k.hasPrefix(folder + "/") && counted(k, e, nil) && (e.upload?.reason.map { !notSentReasons.contains($0) } ?? true) }
+        func code(_ s: String?) -> String? {
+            guard let s, !s.isEmpty, s.count <= 80, s.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+            return s
+        }
+        let items = mine.sorted { $0.key < $1.key }.map { _, e -> String in
+            let u = e.upload
+            let kind: String = code(u?.kind) ?? "file"
+            let owner: String = code(u?.callID).map { "call=" + $0 } ?? "project"
+            let reason: String = code(u?.reason) ?? "queued"
+            var s = kind + " " + owner + " " + reason
+            if let at = u?.retryAt, at > now { s += " retry_in=\(Int((at - now).rounded()))s" }
+            return s
+        }
+        guard !items.isEmpty else { return "" }
+        let shown = items.prefix(limit).joined(separator: ", ")
+        return "[" + shown + (items.count > limit ? ", +\(items.count - limit)" : "") + "]"
     }
 
     /// The calls whose every file is confirmed (none pending, none in an unknown state, at least one confirmed): the
@@ -379,13 +471,16 @@ print(json.dumps(out))
     }
 
     /// Settings > Storage: always a line, "Waiting for the server: 0" included.
+    /// PB-332: the not synced files are on this Mac only too, so they are in this count (Home names them apart).
     public static func pendingLine(_ w: Waiting) -> (key: String, args: [String: String]) {
-        w.files == 0 ? ("storage.pending.zero", [:]) : ("storage.pending.now", ["n": String(w.files)])
+        let n = w.files + w.notSynced
+        return n == 0 ? ("storage.pending.zero", [:]) : ("storage.pending.now", ["n": String(n)])
     }
 
-    /// The pending files of one call (the call page's line in M2 and M3).
+    /// The pending files of one call (the call page's line in M2 and M3): waiting or not synced (PB-332), so a call
+    /// whose files keep failing never reads as on the server.
     public static func pendingFiles(of call: String, _ entries: [String: Entry]) -> Int {
-        waitingEntries(entries).values.filter { $0.call == call }.count
+        waitingEntries(entries).values.filter { $0.call == call }.count + notSyncedEntries(entries).values.filter { $0.call == call }.count
     }
 
     /// The call key the manifest stores: the transcript's workspace path. nil = the call is not in the workspace (M1).
@@ -426,13 +521,26 @@ print(json.dumps(out))
         public var calls = 0
         /// When the oldest waiting file was first marked (seconds since 1970); nil when none waits.
         public var oldest: Double?
-        public init(files: Int = 0, calls: Int = 0, oldest: Double? = nil) { self.files = files; self.calls = calls; self.oldest = oldest }
+        /// PB-332: files that keep failing (held, backing off); not part of `files`.
+        public var notSynced = 0
+        public init(files: Int = 0, calls: Int = 0, oldest: Double? = nil, notSynced: Int = 0) {
+            self.files = files; self.calls = calls; self.oldest = oldest; self.notSynced = notSynced
+        }
     }
 
     public static func waiting(_ entries: [String: Entry]) -> Waiting {
         let pending = waitingEntries(entries).map(\.value)
         let calls = Set(pending.compactMap(\.call))
-        return Waiting(files: pending.count, calls: calls.count, oldest: pending.compactMap(\.preparedAt).min())
+        return Waiting(files: pending.count, calls: calls.count, oldest: pending.compactMap(\.preparedAt).min(),
+                       notSynced: notSyncedEntries(entries).count)
+    }
+
+    /// PB-332: the line "Not synced: N" with the reason of the first such file, for the Home banner. nil when none.
+    public static func notSyncedLine(_ entries: [String: Entry]) -> (key: String, args: [String: String], reasonKey: String)? {
+        let held = notSyncedEntries(entries)
+        guard let first = held.sorted(by: { $0.key < $1.key }).first, let r = first.value.upload?.reason else { return nil }
+        let known: Set<String> = ["call_not_synced", "flagged", "voices_not_saved"]
+        return ("storage.notSynced.now", ["n": String(held.count)], "storage.notSynced.reason." + (known.contains(r) ? r : "other"))
     }
 
     /// Spec 4.3: "N files of M calls are waiting for the server", once a file has waited 24 hours. Key and arguments.

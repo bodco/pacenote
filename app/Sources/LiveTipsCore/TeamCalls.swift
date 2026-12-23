@@ -194,28 +194,10 @@ public enum TeamCalls {
         return (items.compactMap(item), o["next_cursor"] as? String)
     }
 
-    /// The title a row shows: someone else's private call has none (D47.3).
-    /// The colleague's notes as text to read: without the notes file's own head (the title, date and people are above the
-    /// text already) and with the time of a line after it, short: "- [14:05:16] Mike: x" is "- Mike: x (14:05)".
-    public static func readable(_ notes: String) -> String {
-        var l = notes.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-        func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
-        l = Array(l.drop(while: blank))
-        if l.first?.hasPrefix("# ") == true {
-            let next = l.dropFirst().firstIndex { $0.hasPrefix("## ") || $0.hasPrefix("### ") }
-            l = Array(l.dropFirst(next ?? 1))
-            // "## Meeting notes" only holds the "###" sections; alone above them it says nothing
-            if l.first?.hasPrefix("## ") == true, l.dropFirst().first(where: { !blank($0) })?.hasPrefix("### ") == true { l.removeFirst() }
-        }
-        l = Array(l.drop(while: blank))
-        return l.map { s in
-            s.replacingOccurrences(of: "^(\\s*[-*] )\\[(\\d{1,2}:\\d{2})(?::\\d{2})?\\]\\s*(.*\\S)\\s*$", with: "$1$3 ($2)", options: .regularExpression)
-        }.joined(separator: "\n")
-    }
-
     /// The kind of call for a row: nothing for "auto", which only means that nobody chose one.
     public static func kind(_ type: String) -> String { type == "auto" ? "" : type }
 
+    /// The title a row shows: someone else's private call has none (D47.3).
     public static func title(_ i: Item, privateLabel: String, untitled: String) -> String {
         if i.isPrivate && (i.title ?? "").isEmpty { return privateLabel }
         return (i.title ?? "").isEmpty ? untitled : i.title!
@@ -475,9 +457,11 @@ public enum TeamCalls {
         public var recording: URL?
         public var transcript: URL?
         public var sales: SalesScore.Card? = nil      // PB-113 (SX6): the scorecard of a sales call
+        /// PB-329: whose call it is (the server's owner_id; the name comes from the Team tab's people list)
+        public var ownerID = ""
 
         public static func == (a: Detail, b: Detail) -> Bool {
-            a.id == b.id && a.title == b.title && a.summary == b.summary && a.decisions == b.decisions && a.tasks == b.tasks
+            a.id == b.id && a.ownerID == b.ownerID && a.title == b.title && a.summary == b.summary && a.decisions == b.decisions && a.tasks == b.tasks
                 && a.risks == b.risks && a.sheet == b.sheet && a.recording == b.recording && a.transcript == b.transcript
                 && a.sales == b.sales
         }
@@ -523,7 +507,7 @@ public enum TeamCalls {
                           (($0["display_name"] as? String) ?? "", ($0["speaker_seconds"] as? Int) ?? 0, ($0["is_internal"] as? Bool) == true)
                       },
                       analysis: an, sheet: sheet, recording: driveURL(rec?["web_view_link"]), transcript: driveURL(tr?["web_view_link"]),
-                      sales: (o["sales"] as? [String: Any]).flatMap(SalesScore.fromTeam))
+                      sales: (o["sales"] as? [String: Any]).flatMap(SalesScore.fromTeam), ownerID: (o["owner_id"] as? String) ?? "")
     }
 
     // MARK: sales (PB-113, SX6)
@@ -570,9 +554,10 @@ public enum TeamCalls {
     /// 1.5 -> "1.5", 2.0 -> "2".
     public static func hours(_ v: Double) -> String { v == v.rounded() ? "\(Int(v))" : String(format: "%.1f", v) }
 
-    /// 1800 -> "30 min", 5400 -> "1 h 30 min".
+    /// 1800 -> "30 min", 5400 -> "1 h 30 min". PB-329: to the nearest minute (539 s is 9 min, as on the owner's call
+    /// page and in the notes header), so the lead's list and page never say 8 where the call says 9.
     public static func length(_ s: Int) -> String {
-        let m = s / 60, h = m / 60, r = m % 60
+        let m = TeamCallNotes.minutes(s), h = m / 60, r = m % 60
         return h == 0 ? "\(r) min" : (r == 0 ? "\(h) h" : "\(h) h \(r) min")
     }
 }

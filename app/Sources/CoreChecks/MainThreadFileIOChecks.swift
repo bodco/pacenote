@@ -254,7 +254,8 @@ func mainThreadFileIOPB164() {
             }
             let bgTriggers = ["BackgroundIO.pollQueue.async", "BackgroundIO.workQueue.async",
                               "BackgroundIO.sheetQueue.async", "BackgroundIO.registerQueue.async",
-                              "ioQueue.async", "scanQueue.async", "Task.detached", "DispatchQueue.global("]
+                              "ioQueue.async", "scanQueue.async", "Task.detached", "DispatchQueue.global(",
+                              "checkQueue.async"]     // PB-333: MeetingEndWatch's own queue
             for trigger in bgTriggers {
                 while let r = cleaned.range(of: trigger) {
                     guard let braceStart = cleaned[r.upperBound...].firstIndex(of: "{") else { break }
@@ -415,6 +416,84 @@ func mainThreadFileIOPB164() {
         let startCode = extractMainThreadCode(in: pSrc, from: "func startAfterCallRefresh()")
         expect(startCode.contains("PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed)"),
                "PB-164 r2: the after-call timer checks the window is still open")
+
+        // PB-333 (tester 0.34.2: ~0.3 s main-thread stalls every 1 to 2 s in the tips window, most after the call ended)
+        // 1) MeetingEndWatch: the 2 s tick reads no file and asks CoreAudio nothing on the main thread
+        let mew = readSource("MeetingEndWatch.swift")
+        let mewTick = extractMainThreadCode(in: mew, from: "    func tick() {")
+        for bad in ["EngineStatus.load(", "micHolders(", "proc_pidpath(", "AudioObjectGetPropertyData("] {
+            expect(!mewTick.contains(bad), "PB-333: MeetingEndWatch.tick must not call '\(bad)' on the main thread")
+        }
+        expect(mew.contains("checkQueue.async") && mewTick.contains("checkInFlight"),
+               "PB-333: MeetingEndWatch checks on its own queue, one at a time")
+        expect(mewTick.contains("CallLiveState.polledStatusState"), "PB-333: with no call the tick reads only memory (the polled status)")
+        let mewApply = extractMainThreadCode(in: mew, from: "func apply(status st: EngineStatus")
+        expect(!mewApply.contains("micHolders(") && !mewApply.contains("EngineStatus.load("), "PB-333: the decision on main reads nothing")
+        let manual = extractMainThreadCode(in: mew, from: "func noteManualEnd()")
+        expect(!manual.contains("micHolders("), "PB-333: End call by hand logs the last holders, no CoreAudio call on main")
+
+        // 2) a finished call's window stops its periodic work: fast while something moves, slow when quiet, off at 21 min
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 0, sinceChange: 0) == .fast, "PB-333: a fresh after-call run is fast")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 300, sinceChange: 30) == .fast, "PB-333: fast while the feeds move")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 300, sinceChange: 120) == .slow, "PB-333: slow after 2 quiet minutes")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 21 * 60, sinceChange: 120) == .stop,
+               "PB-333: the after-call refresh stops when quiet 21 min after it started (Meet's last try is at 20 min)")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 30 * 60, sinceChange: 5) == .fast,
+               "PB-333 r1: a tail still arriving after 21 min keeps the refresh running")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 20 * 60 + 10, sinceChange: 600) == .slow,
+               "PB-333: Meet's 20 minute names still reach an open window")
+        expect((1...4).allSatisfy { !PrompterTickPolicy.afterCallTickRuns(.slow, tick: $0) } && PrompterTickPolicy.afterCallTickRuns(.slow, tick: 5),
+               "PB-333: the slow phase runs every 10 s, on the screen refresh's tick")
+        expect(!PrompterTickPolicy.afterCallTickRuns(.stop, tick: 5) && PrompterTickPolicy.afterCallTickRuns(.fast, tick: 3),
+               "PB-333: stop runs nothing, fast runs every tick")
+        let afterTickCode = extractMainThreadCode(in: pSrc, from: "@objc func afterTick()")
+        expect(afterTickCode.contains("PrompterTickPolicy.afterCallPhase(") && afterTickCode.contains("phase == .stop")
+               && afterTickCode.contains("afterTicker?.invalidate(); afterTicker = nil"),
+               "PB-333: the after-call timer ends itself by the phase")
+        let keyCode = extractMainThreadCode(in: pSrc, from: "func windowDidBecomeKey(")
+        expect(keyCode.contains("startAfterCallRefresh()") && keyCode.contains("afterTicker == nil"),
+               "PB-333: coming back to a stopped window runs the refresh again")
+
+        // 3) the refresh reads, decodes and sends only on a change
+        func pb333Section(_ src: String, from: String, to: String) -> String {
+            guard let f = src.range(of: from), let t = src.range(of: to, range: f.upperBound..<src.endIndex) else {
+                expect(false, "PB-333 guard: could not locate '\(from)'")
+                return ""
+            }
+            return String(src[f.lowerBound..<t.lowerBound])
+        }
+        let drainRaw = pb333Section(pSrc, from: "func drainAfterCall()", to: "func pushRecording()")
+        expect(drainRaw.contains("FileStamp.of(path: statusFile)") && drainRaw.contains("stamp != prevStamp"),
+               "PB-333: the drain reads status.json only when its stamp changed")
+        expect(drainRaw.contains("ActionTrail.span(\"tips_window.after_drain\")"), "PB-333: the drain's main-thread half is timed")
+        let afterSrc = pb333Section(readSource("AfterCall.swift"), from: "func pushAfter()", to: "func handleAfter(")
+        expect(afterSrc.contains("js != self.lastAfterJS") && afterSrc.contains("ActionTrail.span(\"tips_window.after_state\")"),
+               "PB-333: the after-call screen is timed and sent to the web view only when it changed")
+        expect(readSource("BackgroundStores.swift").contains("ActionTrail.span(\"live_status.publish\")"),
+               "PB-333: the status poll's publish on main is timed")
+        let tailDone = pb333Section(pSrc, from: "func showTailDone(", to: "\n    }\n")
+        expect(tailDone.contains("if afterTicker == nil && !windowClosed { startAfterCallRefresh() }"),
+               "PB-333 r1: the finished tail runs a stopped after-call refresh again")
+
+        // 4) PB-333 r1, the cause named from the code: the 2 s status poll (10 s on battery) set every @Published value of
+        // LiveStatusStore each time, equal or not; each set is an objectWillChange, so Home (kept after it closes), Up next
+        // and Transcribe could be rebuilt by SwiftUI every poll, outside every timed step. Every set is change-only now.
+        let publish = pb333Section(readSource("BackgroundStores.swift"), from: "ActionTrail.span(\"live_status.publish\")",
+                                   to: "completion?(cfg, reg, st, live, month)")
+        let published = ["status", "isLive", "monthSpent", "engineProblems", "mirrorStatus", "mirrorMode",
+                         "mirrorNeedsAttention", "prepEstimateSeconds", "economyOn", "micMutedFile", "liveHasBrief",
+                         "resumable", "resumableFileExists", "rebuilds", "restoredNotionCall", "briefExists"]
+        for line in publish.split(separator: "\n") {
+            for name in published where line.contains("self.\(name) = ") || (line.contains("self.\(name)[") && line.contains("] = ")) {
+                expect(line.contains("if ") && (line.contains("!=") || line.contains("changed(")),
+                       "PB-333 r1: LiveStatusStore sets \(name) only when it changed: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        expect(publish.contains("changed(newStamps.status, prevStamps?.status)") && publish.contains("self.stamps = newStamps"),
+               "PB-333 r1: status, resumable and rebuilds are published when their file's stamp changed")
+        let stampsAt = pb333Section(readSource("BackgroundStores.swift"), from: "let newStamps = LiveStatusStamps(",
+                                    to: "let st = EngineStatus.load(path: statusPath)")
+        expect(!stampsAt.isEmpty, "PB-333 r1: the stamps are taken before the status is read (a write during the read is seen next poll)")
 
         // Blocker 2: autoAssign waits for the first background read of the AI lookups
         var gate = PrimeGate<Int>()
@@ -608,7 +687,7 @@ func mainThreadFileIOPB164() {
            let status = bgSrc.range(of: "self.status = st"), let done = bgSrc.range(of: "completion?(cfg, reg, st, live, month)") {
             expect(g.upperBound < routes.lowerBound && g.upperBound < status.lowerBound && g.upperBound < done.lowerBound,
                    "PB-164 r6: a stale poll publishes nothing and does not call its completion")
-            expect(bgSrc.contains("ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { return }"),
+            expect(bgSrc.contains("ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { span.end(); return }"),
                    "PB-164 r6: a registry saved during the poll drops it too")
         } else { expect(false, "PB-164 r6: the poll checks the config and registry generations before publishing") }
         // the sync's server requests ask again after the token, also before the retry after 401

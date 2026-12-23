@@ -1,15 +1,13 @@
 //! One authorized step of a core module against the Pacenote server (the team and server rows: E7 Team tab, G4
 //! organizations, G5 team calendar, H20 calendar upload). The core module reads `{op, session, ...}` on stdin and
-//! answers one JSON object (`livetips_m0.server_step`); the saved session goes to it over stdin only and the
-//! turned-over session it answers is saved again in Credential Manager (`account::outcome`), as `sync.rs` does. The
+//! answers one JSON object (`livetips_m0.server_step`); it asks for its access token over stdin (`session.rs`). The
 //! page never sends or gets a session. Windows Hello's lock (G2) holds every step until it is opened.
 
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::account;
+use crate::session;
 
 /// The core modules a page may reach, with the steps each one takes.
 pub const MODULES: &[(&str, &[&str])] = &[
@@ -42,12 +40,12 @@ pub fn command(python: &Path, core: &Path, data: &Path, module: &str, api: &str,
 }
 
 /// The core's stdin: the page's fields without any `session` it sent, then the saved session and the step's name.
-pub fn request(op: &str, args: &Value, session: Option<&str>) -> Value {
+pub fn request(op: &str, args: &Value, session: Option<&Value>) -> Value {
     let mut r = args.as_object().cloned().unwrap_or_default();
     r.remove("session");
     r.insert("op".into(), json!(op));
-    if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
-        r.insert("session".into(), s);
+    if let Some(s) = session {
+        r.insert("session".into(), s.clone());
     }
     Value::Object(r)
 }
@@ -99,32 +97,11 @@ fn run_step(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, v
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked" }));
     }
-    let target = account::session_target(&line.credential_target);
-    #[cfg(windows)]
-    let saved = crate::secret::get(&target)?;
-    #[cfg(not(windows))]
-    let saved: Option<String> = None;
-    let req = request(op, args, saved.as_deref());
-    let mut child = command(python, core, data, module, &line.api, version).spawn().map_err(|e| format!("server: {e}"))?;
-    let _ = crate::job::adopt(&child);
-    if let Some(mut i) = child.stdin.take() {
-        i.write_all(req.to_string().as_bytes()).map_err(|e| format!("server: {e}"))?;
-    }
-    let out = child.wait_with_output().map_err(|e| format!("server: {e}"))?;
-    let answer: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
-        let err = String::from_utf8_lossy(&out.stderr);
-        format!("server: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
-    })?;
-    let (keep, page_answer) = account::outcome(answer);
-    #[cfg(windows)]
-    match keep {
-        account::Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
-        account::Keep::Forget => crate::secret::delete(&target)?,
-        account::Keep::Leave => {}
-    }
-    #[cfg(not(windows))]
-    let _ = (keep, target);
-    Ok(page_answer)
+    let ctx = session::Ctx { python, core, data, line, version };
+    let (mut step, saved) = session::begin(line)?;
+    let req = request(op, args, saved.as_ref());
+    let answer = session::run(&ctx, "server", command(python, core, data, module, &line.api, version), &req, &mut step, |_| {})?;
+    Ok(session::settle(line, &step, answer))
 }
 
 fn host_of(u: &str) -> Option<String> {
@@ -201,8 +178,8 @@ mod tests {
 
     #[test]
     fn a_session_the_page_sends_is_never_trusted() {
-        let r = request("orgs", &json!({"session": {"refresh_token": "page"}, "org": "a"}), Some(r#"{"refresh_token":"saved"}"#));
-        assert_eq!(r["session"]["refresh_token"], json!("saved"));
+        let r = request("orgs", &json!({"session": {"refresh_token": "page"}, "org": "a"}), Some(&json!({"email": "mike@example.com"})));
+        assert_eq!(r["session"], json!({"email": "mike@example.com"}));
         assert_eq!(r["op"], json!("orgs"));
         let r = request("orgs", &json!({"session": {"refresh_token": "page"}}), None);
         assert!(r.get("session").is_none());

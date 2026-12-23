@@ -1,14 +1,12 @@
 //! W15 (parity C10): a call's copy on the Pacenote server, through the core's `livetips_m0.call_sync` (the Mac's
-//! CallSyncService rules). The saved session goes to the core over stdin only, and the turned-over session it answers
-//! is saved again in Credential Manager (`account::outcome`), as for the account itself. Nothing is sent unless the
+//! CallSyncService rules). The core asks for its access token over stdin (`session.rs`). Nothing is sent unless the
 //! call's project has "Sync to Pacenote server" on (`serverSync` in projects.json, off by default) and the PM is
 //! signed in: the core checks both before any request.
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::account;
+use crate::session;
 
 /// The call page's steps: the line (status), Sync now (sync), Don't sync this call (skip), allow it again (allow),
 /// Delete from server (remove).
@@ -37,17 +35,17 @@ pub fn command(python: &Path, core: &Path, data: &Path, op: &str, md: Option<&Pa
 }
 
 /// What the core reads on stdin: the saved session (sync and remove only) and this computer's name.
-pub fn request(op: &str, session: Option<&str>, device_name: &str) -> Value {
+pub fn request(op: &str, session: Option<&Value>, device_name: &str) -> Value {
     let mut r = json!({ "device_name": device_name });
     if op == "sync" || op == "remove" {
-        if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
-            r["session"] = s;
+        if let Some(s) = session {
+            r["session"] = s.clone();
         }
     }
     r
 }
 
-/// Runs one step and applies the session the core answers (saved, forgotten or left); the page never gets it.
+/// Runs one step; the page never gets the session.
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, md: &Path, slug: Option<&str>) -> Result<Value, String> {
     if !OPS.contains(&op) {
         return Err(format!("unknown sync step {op}"));
@@ -55,33 +53,13 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     if (op == "sync" || op == "remove") && crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked", "status": { "kind": "waiting" } }));
     }
-    let target = account::session_target(&line.credential_target);
-    #[cfg(windows)]
-    let saved = if op == "sync" || op == "remove" { crate::secret::get(&target)? } else { None };
-    #[cfg(not(windows))]
-    let saved: Option<String> = None;
+    let ctx = session::Ctx { python, core, data, line, version };
+    let (mut step, saved) = session::begin(line)?;
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let req = request(op, saved.as_deref(), &name);
-    let mut child = command(python, core, data, op, Some(md), slug, &line.api, version).spawn().map_err(|e| format!("sync: {e}"))?;
-    let _ = crate::job::adopt(&child);
-    if let Some(mut i) = child.stdin.take() {
-        i.write_all(req.to_string().as_bytes()).map_err(|e| format!("sync: {e}"))?;
-    }
-    let out = child.wait_with_output().map_err(|e| format!("sync: {e}"))?;
-    let answer: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
-        let err = String::from_utf8_lossy(&out.stderr);
-        format!("sync: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
-    })?;
-    let (keep, page_answer) = account::outcome(answer);
-    #[cfg(windows)]
-    match keep {
-        account::Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
-        account::Keep::Forget => crate::secret::delete(&target)?,
-        account::Keep::Leave => {}
-    }
-    #[cfg(not(windows))]
-    let _ = (keep, target);
-    Ok(page_answer)
+    let req = request(op, saved.as_ref(), &name);
+    let cmd = command(python, core, data, op, Some(md), slug, &line.api, version);
+    let answer = session::run(&ctx, "sync", cmd, &req, &mut step, |_| {})?;
+    Ok(session::settle(line, &step, answer))
 }
 
 /// The project's "Sync to Pacenote server": `on` None reads it, Some sets it (`call_sync project`).
@@ -110,12 +88,11 @@ mod tests {
 
     #[test]
     fn only_sync_and_remove_carry_the_saved_session() {
-        let s = r#"{"refresh_token":"pnr_1"}"#;
-        assert_eq!(request("sync", Some(s), "MIKE-PC")["session"]["refresh_token"], "pnr_1");
-        assert_eq!(request("remove", Some(s), "MIKE-PC")["session"]["refresh_token"], "pnr_1");
+        let s = &json!({ "email": "mike@example.com" });
+        assert_eq!(&request("sync", Some(s), "MIKE-PC")["session"], s);
+        assert_eq!(&request("remove", Some(s), "MIKE-PC")["session"], s);
         assert!(request("status", Some(s), "MIKE-PC").get("session").is_none());
         assert!(request("skip", Some(s), "").get("session").is_none());
-        assert!(request("sync", Some("not json"), "").get("session").is_none());
         assert_eq!(request("sync", None, "MIKE-PC")["device_name"], "MIKE-PC");
     }
 

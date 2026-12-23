@@ -79,5 +79,7 @@ describe("a colleague's notes", () => {
     expect(readable(notes)).toBe("### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- Emily: option 2 (14:05)\n- Mike: no time here");
     expect(readable("Plain words\n## Next")).toBe("Plain words\n## Next");
     expect(readable("# Only a title")).toBe("");
+    expect(readable(notes + '\n\n### Evidence\n{"list": "decisions", "n": 1}\n\n## Summary\nWords\n\nCoverage: transcript 10:00-10:09.'))
+      .toBe(readable(notes) + "\n\n## Summary\nWords");
   });
 });

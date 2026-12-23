@@ -686,6 +686,13 @@ from these names. Every other unnamed voice offers the participants as one-click
 without an event, asks nothing. If you close Pacenote before the 20 minutes, the call page's Google Meet record reads
 it on a click and opens the file.
 
+Another meeting's record never names your voices. Pacenote keeps the event's meeting code with the call when it ends;
+for an older call the call page looks the code up in your Google calendars of that day (the event with the call's
+title, else the only event at that time). Without a code it takes a Meet record only when it is the only one around the
+call, started within 10 minutes of it and overlaps it. Otherwise the call page asks "Which meeting was it?" with up to
+6 meetings, their time and participants, and None of these; nothing is saved before you choose, and the reading after
+End call saves nothing in that case.
+
 ## Notion
 
 Settings > Notion > Connect with Notion opens Notion's consent page in your default browser, through the Pacenote

@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Markdown } from "./markdown";
+import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { screenView } from "./screenview";
 import type { T } from "./i18n";
@@ -261,7 +262,8 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   );
 }
 
-/** A colleague's notes as text to read (TeamCalls.readable): without the file's own head, the time after the line. */
+/** A colleague's notes as text to read (TeamCalls.readable): without the file's own head, the
+ *  code's own data ("### Evidence") and the coverage line; the time after the line. */
 export function readable(notes: string): string {
   const blank = (s: string) => !s.trim();
   let l = notes.replace(/\r\n/g, "\n").split("\n");
@@ -272,6 +274,12 @@ export function readable(notes: string): string {
     l = l.slice(next > 0 ? next : 1);
     if (l[0]?.startsWith("## ") && l.slice(1).find((s) => !blank(s))?.startsWith("### ")) l = l.slice(1);
   }
+  let code = false;
+  l = l.filter((s) => {
+    if (/^#{1,6}\s/.test(s)) code = /^###\s+evidence/i.test(s);
+    return !code && !s.startsWith("Coverage: ");
+  });
+  while (l.length && blank(l[l.length - 1] ?? "")) l.pop();
   trim();
   return l.map((s) => s.replace(/^(\s*[-*] )\[(\d{1,2}:\d{2})(?::\d{2})?\]\s*(.*\S)\s*$/, "$1$3 ($2)")).join("\n");
 }
@@ -328,6 +336,8 @@ export function ViewsCard({ t, lang }: { t: T; lang: string }) {
   const [rows, setRows] = useState<{ call_id: string; title: string; viewer: string; at: string | null; reason_key: string | null }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
+  const account = useAccountChanges();
+  useEffect(() => { setRows(null); setErr(null); setSignedOut(false); }, [account]);
   const show = () => step<{ views: typeof rows }>("views").then(
     (a) => (a.ok ? setRows(a.views ?? []) : a.signed_in === false ? setSignedOut(true) : setErr(errorText(t, a))),
     (e) => setErr(String(e)));

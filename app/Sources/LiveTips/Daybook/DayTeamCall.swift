@@ -1,6 +1,7 @@
 // A colleague's call in the style Daybook, for the lead or a person it was opened to: the coloured head of the own call page,
 // the next steps, decisions and risks with their comments, the notes next to them. The loading and the sections are
-// TeamCallPage's (TeamTab.swift); the sheet, people, sales and analysis stand behind "...".
+// TeamCallPage's (TeamTab.swift) and the notes are its blocks (CallNotesBlocks.swift); the sheet, sales and analysis
+// stand behind "...".
 
 import LiveTipsCore
 import SwiftUI
@@ -11,7 +12,7 @@ extension TeamCallPage {
 
     /// The sections that are not on the first screen, only those with something in them.
     private func places(_ d: TeamCalls.Detail) -> [String] {
-        (d.sheet == nil || granted ? [] : ["sheet"]) + (d.participants.isEmpty && d.analysis == nil ? [] : ["people"]) + (d.sales == nil ? [] : ["sales"])
+        (d.sheet == nil || granted ? [] : ["sheet"]) + (d.sales == nil ? [] : ["sales"])
             + (sections(d).contains("analysis") && !granted ? ["analysis"] : [])
     }
 
@@ -28,7 +29,7 @@ extension TeamCallPage {
                     } else if places(d).contains(section) {
                         place(d)
                     } else {
-                        notes(d, wide: g.size.width >= 760)
+                        dayNotes(d, wide: g.size.width >= 760)
                     }
                 } else if let p = problem {
                     HStack(spacing: 12) {
@@ -64,13 +65,14 @@ extension TeamCallPage {
     private func dayTeamHead(_ d: TeamCalls.Detail) -> some View {
         let fill = DayInk.fill(d.isPrivate ? nil : DayTeamStore.shared.colour(share.info.projectName), t)
         let hours = d.start.map { L("day.page.to", ["from": HomeView.hhmm($0), "till": HomeView.hhmm($0.addingTimeInterval(Double(d.durationS)))]) } ?? ""
-        let mins = L("call.page.minutes", ["n": "\(max(1, d.durationS / 60))"])
-        let when = [share.info.ownerName, d.start.map(PastCallsView.dayName) ?? "", hours, mins].filter { !$0.isEmpty }.joined(separator: " · ")
+        let mins = L("call.page.minutes", ["n": "\(max(1, notes.minutes))"])
+        let who = share.info.ownerName.isEmpty ? owner : share.info.ownerName, p = notes.people
+        let when = [who, d.start.map(PastCallsView.dayName) ?? "", hours, mins].filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L("team.readonly"))
+                Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L("team.readonly") + (who.isEmpty ? "" : "\n" + L("team.page.voice", ["name": who])))
                 Spacer(minLength: 0)
-                DayPeople(names: d.participants.map(\.name), ground: fill)
+                DayPeople(names: d.isPrivate && d.title == nil ? [] : p.ours + p.theirs + p.other, ground: fill)
             }
             .frame(minHeight: 32)
             Text(d.title.map { $0.isEmpty ? L("team.untitled") : $0 } ?? L("team.private")).font(t.homeDisplay(28, .bold)).tracking(-0.5).lineLimit(2).textSelection(.enabled)
@@ -130,11 +132,16 @@ extension TeamCallPage {
         }
     }
 
-    private func notes(_ d: TeamCalls.Detail, wide: Bool) -> some View {
+    private func dayNotes(_ d: TeamCalls.Detail, wide: Bool) -> some View {
         let tasks = share.shown(d.tasks, "task"), decisions = share.shown(d.decisions, "decision"), risks = share.shown(d.risks, "risk")
-        let lists = !(tasks.isEmpty && decisions.isEmpty && risks.isEmpty) || share.comments != nil || share.canEdit, text = TeamCalls.readable(d.summary)
+        let lists = !(tasks.isEmpty && decisions.isEmpty && risks.isEmpty) || share.comments != nil || share.canEdit
         let threads = CallSharing.placed(CallSharing.threads(share.comments ?? []), items: Set((tasks + decisions + risks).map(\.id)))
-        let layout = wide && lists && !text.isEmpty ? AnyLayout(HStackLayout(alignment: .top, spacing: 28)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
+        // what only the notes have: a list the server has no rows of, the open questions and the questions of the call
+        let l = notes.lists, m = notes.notes
+        let parts = Set((tasks.isEmpty && !l.tasks.isEmpty ? ["tasks"] : []) + (decisions.isEmpty && !l.decisionItems.isEmpty ? ["decisions"] : [])
+            + (risks.isEmpty && !l.riskItems.isEmpty ? ["risks"] : []) + (m?.open.isEmpty == false ? ["open"] : []) + (m?.threads.isEmpty == false ? ["threads"] : []))
+        let text = m != nil || !parts.isEmpty || !notes.rest.isEmpty
+        let layout = wide && lists && text ? AnyLayout(HStackLayout(alignment: .top, spacing: 28)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
         return ScrollView {
             layout {
                 if lists {
@@ -146,9 +153,14 @@ extension TeamCallPage {
                     }
                     .frame(maxWidth: wide ? .infinity : 760, alignment: .topLeading)
                 }
-                if !text.isEmpty {
-                    MarkdownBlocks(text: text).font(t.homeText(15)).lineSpacing(3).foregroundStyle(PN.C.text).textSelection(.enabled)
-                        .frame(maxWidth: 760, alignment: .topLeading)
+                if text {
+                    VStack(alignment: .leading, spacing: 26) {
+                        if let m { CallNotesSummaryBlocks(m: m) }
+                        if !parts.isEmpty { CallNotesListBlocks(m: m, lists: l, taskDone: notes.taskDone, parts: parts) }
+                        if !notes.rest.isEmpty { CallNotesTextBlocks(blocks: notes.rest) }
+                    }
+                    .environment(\.pageFlat, true).environment(\.pageDay, PageDay())
+                    .frame(maxWidth: 760, alignment: .topLeading)
                 } else if !lists {
                     Text(L("team.none")).font(t.homeText(15)).foregroundStyle(PN.C.text2)
                 }

@@ -6223,11 +6223,6 @@ func l10nThreads() {
 // 0.20.0 (B9, server 0.12.0, D47): the team's calls. Series key, who gets the tab, periods, paths, answers.
 func teamCallsB9() {
     typealias T = TeamCalls
-    let notes = "# Call notes: orbit weekly\nDate and time: 2026-12-22\nParticipants: theirs: Emily\n\n## Meeting notes\n\n### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- [14:05:16] Emily: option 2\n- Mike: no time here"
-    expect(T.readable(notes) == "### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- Emily: option 2 (14:05)\n- Mike: no time here",
-           "team: a colleague's notes are shown without the file's head, the time after the line")
-    expect(T.readable("Plain words\n## Next") == "Plain words\n## Next", "team: notes without a head stay as they are")
-    expect(T.readable("# Only a title") == "" && T.readable("") == "", "team: only a head is nothing to read")
     expect(T.kind("auto").isEmpty && T.kind("Sales") == "Sales", "team: a call nobody gave a kind has none on the row")
     let salt = Data(repeating: 7, count: 32)
     let k1 = T.seriesKey(salt: salt, userID: "U-1", project: "orbit", title: "PM Stand-Up")
@@ -7777,7 +7772,17 @@ func callFolders() {
     expect(L.migrate(live: live, now: Date(timeIntervalSinceNow: 7200), dryRun: true).isEmpty, "folders: dry run after the move reports nothing")
     fm.createFile(atPath: live + "/" + k + ".tips.jsonl", contents: Data("late".utf8), attributes: [.modificationDate: old])
     let c = L.migrate(live: live)
-    expect(c.conflicts.count == 1 && fm.fileExists(atPath: live + "/" + k + ".tips.jsonl"), "folders: conflict leaves the file")
+    // PB-349: a taken name gets a suffix and moves; nothing overwritten, nothing left to retry at the next start
+    let tw = dir + "/.work/" + k + ".tips.jsonl"
+    expect(c.conflicts.isEmpty && c.renamed.count == 1 && c.moved.count == 1 && c.renamed[0].from == live + "/" + k + ".tips.jsonl", "PB-349: conflict is renamed, not left \(c.conflicts) \(c.renamed)")
+    expect(!fm.fileExists(atPath: live + "/" + k + ".tips.jsonl") && fm.fileExists(atPath: tw + ".conflict-2"), "PB-349: late file moved with a suffix")
+    expect((try? String(contentsOfFile: tw, encoding: .utf8)) == "x" && (try? String(contentsOfFile: tw + ".conflict-2", encoding: .utf8)) == "late", "PB-349: both contents kept")
+    expect(L.migrate(live: live, now: Date(timeIntervalSinceNow: 7200)).isEmpty, "PB-349: the next start has nothing to retry")
+    fm.createFile(atPath: live + "/" + k + ".tips.jsonl", contents: Data("later".utf8), attributes: [.modificationDate: old])
+    let c3 = L.migrate(live: live)
+    expect(c3.renamed.count == 1 && fm.fileExists(atPath: tw + ".conflict-3") && fm.fileExists(atPath: tw + ".conflict-2"), "PB-349: next free suffix")
+    let d1 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(L.logDue(last: nil, now: d1) && !L.logDue(last: L.logDay(d1), now: d1.addingTimeInterval(60)) && L.logDue(last: L.logDay(d1), now: d1.addingTimeInterval(3 * 86400)), "PB-349: the line is due once a day")
     let listed = L.files(live: live).map { ($0 as NSString).lastPathComponent }
     expect(listed.contains(k + ".md") && listed.contains("2026-11-19-0900-standup.app.md") && !listed.contains(k + ".sync.json"), "folders: files() lists both layouts, no service files")
     try? fm.removeItem(atPath: (live as NSString).deletingLastPathComponent)
@@ -7908,6 +7913,8 @@ meetingRecap0261()
 meetingThreadsB4()
 callFolders()
 callFoldersB4()
+meetRecordStem()
+meetPick()
 callSpeakersB2()
 
 /// 0.26.2 (speakers on the call page, B3): Rewrite notes.
@@ -9612,6 +9619,7 @@ await callDeleteGateCRMPB6()
 await callDeleteHubSpotPlacePB6()
 await callDeleteServerPlacePB6()
 callOwnerChecks0342()
+pb328Checks()          // PB-328: a member's own wiped call of an organization project stays listed
 await callDeleteExtrasRunPB6()
 callDeleteSheetPB6()
 calendarEmptyPB209()
@@ -9630,6 +9638,7 @@ helperProbeQAPB216()
 prepFailurePB192()
 peopleEditsPB314()
 participantsLinePB319()
+teamCallPagePB329()
 copyDiagnosticsPlacesPB243()
 await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 appsCryptoPB162()
@@ -9639,6 +9648,7 @@ appsRoutesPB162()
 sheetSyncPB270()
 heardSuggestionsPB255()
 batteryModePB274()
+telemetryQueuePB338()
 notionConnectFlowPB297()
 l10nThreads()
 print("core checks: \(passed) passed, \(failures) failed")

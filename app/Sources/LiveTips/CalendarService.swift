@@ -308,6 +308,15 @@ final class CalendarService: ObservableObject {
         return String(text[r])
     }
 
+    /// The Meet code of a past call from the calendars of its day (`events` holds only the last 3 h).
+    func meetCode(title: String, start: Date, end: Date) async -> String? {
+        let from = start.addingTimeInterval(-1800), to = start.addingTimeInterval(1800)
+        let use = calendars.filter { !excluded.contains($0.calendarIdentifier) }
+        let ek = access == .granted && !use.isEmpty ? fetch(from: from, to: to, calendars: use) : []
+        let all = Self.dedup(Self.merge(ek: ek, google: await GoogleService.shared.fetch(from: from, to: to)))
+        return MeetPick.code(all.map { MeetPick.Event(title: $0.title, start: $0.start, end: $0.end, code: $0.meetCode) }, title: title, start: start, end: end)
+    }
+
     func event(_ id: String) -> CalEvent? { events.first { $0.id == id } ?? events.first { $0.copies.contains(id) } }
 
     static func openInternetAccounts() {

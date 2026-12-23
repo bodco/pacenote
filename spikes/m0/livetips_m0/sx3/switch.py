@@ -159,7 +159,8 @@ class Switcher:
                  unpack: Optional[Callable[[Any, Any], Iterable[Tuple[str, bytes]]]] = None,
                  pending_here: Optional[Callable[[], Any]] = None,
                  restore_graph: Optional[Callable[[str], Any]] = None,
-                 aside_dir=None, tmp_dir=None, events: Optional[Callable[..., None]] = None):
+                 aside_dir=None, tmp_dir=None, events: Optional[Callable[..., None]] = None,
+                 before_object: Optional[Callable[[], bool]] = None):
         self.project_id = project_id
         self.root = Path(root)
         self.state = state
@@ -176,6 +177,10 @@ class Switcher:
         self.restore_graph = restore_graph
         self.aside_dir = Path(aside_dir) if aside_dir is not None else None
         self._events = events
+        # PB-279: called before each object is downloaded and before each local file is removed (never inside one). It
+        # may block while a pause (call, battery, metered network) lasts and returns True if it waited; it raises to
+        # end the run (a stop), which leaves the switch resumable like a kill
+        self.before_object = before_object
         # fragments of a download: a host folder on the same disk but outside the project (a decrypted half recording
         # must not sit where the own-file watcher or a cloud sync can see it); the reserved folder under the project
         # is only the fallback, and the inventory and the watcher must then skip it
@@ -386,9 +391,14 @@ class Switcher:
             self._complete.add(oid)
         return out
 
+    def _gate(self) -> bool:
+        """PB-279: True if the host held the run back (a pause) before the next object."""
+        return bool(self.before_object()) if self.before_object is not None else False
+
     def _land_all(self, objs: List[Any], *, keep_both: bool, res: SwitchResult) -> List[Tuple[str, str, str]]:
         landed: List[Tuple[str, str, str]] = []
         for o in sorted(objs, key=lambda x: str(_attr(x, "rel"))):
+            self._gate()
             landed += self._land(o, keep_both=keep_both, res=res)
         return landed
 
@@ -617,7 +627,18 @@ class Switcher:
         if any(v == WAITING for v in res.kept.values()):
             res.status, res.reason = "waiting", WAITING
             return res
+        recheck, stale = False, False                            # after a pause the facts above may be hours old
         for rel, seen in doomed:
+            if self._gate():                                     # PB-279: held back by a pause, then released
+                recheck = True
+                objs, origins = self._mine(), self._origins()
+                stale = objs is None or origins is None
+                confirmed = {} if stale else {_attr(o, "object_id"): _attr(o, "hmac_plain") for o in objs
+                                              if _attr(o, "confirmed") is True}
+            if recheck and (stale or self._kept_after_pause(rel, origins, confirmed, res)):
+                res.kept[rel] = "changed_since_check"            # not proven now: look again next run, remove nothing
+                hard = True
+                continue
             if seen is None or _stamp(self.root / rel) != seen:
                 res.kept[rel] = "changed_since_check"            # edited after the check: look again next run
                 hard = True
@@ -643,6 +664,12 @@ class Switcher:
         self._set_sw(phase=PH_DONE)
         res.status = "done"
         return res
+
+    def _kept_after_pause(self, rel: str, origins: Dict[str, Any], confirmed: Dict[Any, Any], res: SwitchResult) -> bool:
+        """The same look as before the pause, on fresh server facts. A file saved aside before the pause differs from
+        the server's bytes by design: it stays removable (the stamp check still guards it)."""
+        why = self._why_kept(rel, self.state.entries().get(rel) or {}, self.root / rel, origins, confirmed)
+        return why is not None and not (why == "changed" and rel in res.aside)
 
     def _forget(self, rel: str) -> None:
         with self.state.txn() as doc:
