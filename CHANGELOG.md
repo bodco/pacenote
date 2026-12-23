@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory: large data files no longer slow it down for days.** A table or data export (.csv, .tsv, .json, .jsonl, .xlsx, .log, .txt) is kept up to 200 000 characters and any other file up to 2 000 000: the header and first rows stay searchable and the file stays known, the rest is never read. Transcripts, notes, decisions and tasks are never cut. A store built before this heals by itself in small steps inside the pass budget, keeps every passage a fact quotes, and is then compacted once while no call is on, so the file on disk gets smaller; `logs/evidence.log` shows the counts and sizes, no file names (PB-359).
+
 ## 0.35.1 (2026-12-24)
 
 - **Diagnostics: the Mac's hardware and a performance log during calls.** The export's versions.txt now names the Mac (model, chip, memory, cores, Low Power Mode). During a call logs/perf.jsonl gets a line every 5 seconds with CPU and memory per part of Pacenote, the load, power source, thermal state and memory pressure (numbers and fixed part names only, never a process name or a path), End call writes the call's average energy to app.log, and an unresponsive stretch over 30 seconds logs the top frames of the main thread once. Windows follows in a later card (PB-344).

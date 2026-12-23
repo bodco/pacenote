@@ -1695,6 +1695,22 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   does not wait for a pass. The write-ahead log is checkpointed between files and groups of vectors (and kept under
   64 MB once it restarts) instead of growing to 1 GB. On the Mac `logs/evidence.log` gets a start line, at most one
   progress line a minute (phase, n of N, CPU seconds, budget left) and an end line with the reason; no file names.
+- **A data file is kept only up to a limit (PB-359).** A project with large data exports (an 11 GB store, 96% of its
+  text from .csv files) was chunked and indexed like documents and one pass ran for days. Now project memory keeps a
+  table or data file (.csv, .tsv, .json, .jsonl, .xlsx, .xls, .log, .txt) up to 200 000 characters and any other file of
+  the project folder (prose) up to 2 000 000 (`rules/index.yaml > evidence_sources`). It keeps the header and the
+  first rows, ends at a line end and reads no more of a text file than that; the source still counts as known (its
+  row says `cut: first N characters of a M-byte file`), so search and the preparation find what was kept. Transcripts,
+  notes, briefs, Meeting Sheets, decisions, the commitments register and the Tracker are never cut. An unchanged file
+  is not read again; rows added after the limit do not make a new revision. A store written before the limit heals
+  by itself: each pass shortens the stored text of the files over the limit in small steps inside its budget, stops
+  for a call within a few seconds and goes on next time, and keeps every passage a fact or a name of project memory
+  quotes. Then the full-text index is merged in small steps, and once more than half of the file is free it is
+  compacted once with SQLite VACUUM, only while no call is on and only with free disk for twice the live data (else
+  it waits and `logs/evidence.log` says so in one line). Readers never wait for it; another writer waits for the copy
+  of the live data (seconds for a few hundred MB), and a crash at any moment leaves a working store. `logs/evidence.log`
+  says how many files were cut and the sizes before and after, without file names. Not cut on read: .xlsx, .pdf, .docx
+  and .pptx are parsed whole by their reader first (an .xlsx at most 2000 rows a sheet) and cut after it.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
