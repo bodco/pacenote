@@ -638,6 +638,8 @@
     if (this.sysState()) return null;      // the system state screen says it (P8), not the status line
     if (rec && s.asr_lag_s != null && s.asr_lag_s > 4) return { text: tr('asrBehind', { n: s.asr_lag_s }), level: 'warn' };
     if (rec && s.listener_age_s != null && s.listener_age_s > 75) return { text: tr('engineDeaf'), level: 'warn' };
+    // PB-337: no way translates the lines written in another language (last, never hides a warning above)
+    if (rec && s.translate_off === true) return { text: tr('translateOff'), level: 'info' };
     return null;
   };
 

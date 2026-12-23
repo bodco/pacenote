@@ -4742,9 +4742,13 @@ Since PB-145 stage 2 the notes after a call add one line saying which AI wrote t
 periodic refresh while their window is hidden, minimized, covered or on another Space, and catch up once when you see
 them again; on battery they refresh 5 times less often. The menu bar's 2 second check runs every 10 seconds on battery
 while its panel is closed and no call is live, starting or ending (a call started from elsewhere may take up to 10
-seconds to show in the menu bar). On battery a call asks the local model for a translation once: when the model is not
-installed it is not asked again during that call ("translate: local: model not found, not asked again this call
-(battery)" in the recorder log), the configured AI route still translates. A stall line names the periodic task
+seconds to show in the menu bar). A call asks the local model for a translation once (on power too since PB-337, before it was once a minute): when the model is not
+installed it is not asked again during that call ("translate: local: model not found, not asked again this call"
+in the recorder log, with "(battery)" on battery; a new call asks again), the configured AI route still translates. A
+route that exits with an error logs a code from the engine (for example `exit 1 (request_failed)`, never the text), a
+project that allows only the model on this Mac never reaches an API, and when no way translates, the status line says
+once "Live translation is unavailable: lines stay in the language heard" (`translate_off` in `status.json`; it clears
+at the next translated line). A stall line names the periodic task
 that ran ("last action tick.meeting_sheet 480 ms"; every repeating timer of the app has a name, for example
 `tick.call_status` or `tick.tips_feed`), and each of them is an os_signpost interval (subsystem
 `pacenote`, category `ticks`) in Instruments. `call_ended` adds `on_battery` (most of the call on battery) and
