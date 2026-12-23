@@ -12,10 +12,10 @@ struct TranscriptionSettingsPane: View {
     @AppStorage(SettingsSearch.advancedKey("transcription")) private var adv = "0"      // 0.25 (R5)
     @State private var suggestions: [HeardSuggestion] = []      // PB-255: loaded here, the section is empty without them
 
-    /// The languages new calls start with ("" = Ukrainian, as before 0.25); a project whose client speaks English
+    /// The languages new calls start with ("" = Ukrainian and English); a project whose client speaks English
     /// still starts in English, and Start call can change it for any call.
     private var callLanguages: Binding<[String]> {
-        Binding(get: { (model.config.callLanguage.isEmpty ? "uk" : model.config.callLanguage).split(separator: "+").map(String.init) },
+        Binding(get: { TranscribeLanguages.defaults(settings: model.config.callLanguage) },
                 set: { model.config.callLanguage = Array($0.prefix(5)).joined(separator: "+") })
     }
 
@@ -26,9 +26,7 @@ struct TranscriptionSettingsPane: View {
             Section {
                 LabeledContent(L("tr.lang.row")) { LanguageMenu(codes: callLanguages).fixedSize() }
                     .settingsAnchor("tr.lang")
-            } header: { Text(L("tr.lang.head")) } footer: {
-                Text(L("tr.lang.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            } header: { DaySetHead(L("tr.lang.head"), note: L("tr.lang.footer")) } footer: { DaySetFoot(L("tr.lang.footer")) }
             SettingsAdvancedHeader("transcription", summary: L("adv.sum.transcription"))
             if adv == "1" {
             Section {
@@ -51,9 +49,7 @@ struct TranscriptionSettingsPane: View {
                     } label: { Label(L("dict.add"), systemImage: "plus") }
                     Spacer()
                 }
-            } header: { Text(L("dict.head")).settingsAnchor("tr.dict") } footer: {
-                Text(L("dict.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            } header: { DaySetHead(L("dict.head"), note: L("dict.footer")).settingsAnchor("tr.dict") } footer: { DaySetFoot(L("dict.footer")) }
             .onChange(of: model.config.dictionary) { LocalAIService.shared.writeCoreConfig(); reloadSuggestions() }
             if !suggestions.isEmpty { HeardSuggestionsSection(model: model, rows: suggestions, reload: reloadSuggestions) }
             SpeakersSection(model: model)
@@ -98,9 +94,7 @@ private struct HeardSuggestionsSection: View {
                     }
                 }
             }
-        } header: { Text(L("dict.sugg.head")) } footer: {
-            Text(L("dict.sugg.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("dict.sugg.head"), note: L("dict.sugg.footer")) } footer: { DaySetFoot(L("dict.sugg.footer")) }
     }
 }
 
@@ -113,10 +107,10 @@ private struct DictionaryRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("", text: $entry.word, prompt: Text(L("dict.word.placeholder")))
+            TextField("", text: $entry.word, prompt: setPrompt(L("dict.word.placeholder")))
                 .frame(width: 170)
                 .accessibilityLabel(L("dict.col.word"))
-            TextField("", text: $heard, prompt: Text(L("dict.heard.placeholder")))
+            TextField("", text: $heard, prompt: setPrompt(L("dict.heard.placeholder")))
                 .onChange(of: heard) { entry.heard = DictionaryEntry.split(heard) }
                 .accessibilityLabel(L("dict.col.heard"))
             Button(role: .destructive, action: remove) {

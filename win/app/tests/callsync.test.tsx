@@ -27,6 +27,17 @@ describe("the Server line", () => {
     expect(screen.queryByTestId("server-sync")).toBeNull();
   });
 
+  it("tells the call page where the call is on the server, and nothing when it is not there", async () => {
+    const at = vi.fn();
+    answers.pn_call_sync = { ok: true, status: { kind: "synced" }, syncs: true, can_delete: true, state: { callID: "c-1", orgID: "org-a" } };
+    render(<ServerSyncRow t={t} lang="en" id="a.app.md" report={report} onServer={at} />);
+    await waitFor(() => expect(at).toHaveBeenCalledWith({ id: "c-1", org: "org-a" }));
+    cleanup();
+    answers.pn_call_sync = { ok: true, status: { kind: "deletedElsewhere" }, syncs: true, can_delete: false, state: { callID: "c-1", orgID: "org-a" } };
+    render(<ServerSyncRow t={t} lang="en" id="a.app.md" report={report} onServer={at} />);
+    await waitFor(() => expect(at).toHaveBeenLastCalledWith(null));
+  });
+
   it("says waiting with Sync now, then synced with Don't sync this call", async () => {
     answers.pn_call_sync = (a: unknown) => (a as { op: string }).op === "status"
       ? { ok: true, status: { kind: "waiting" }, syncs: true }

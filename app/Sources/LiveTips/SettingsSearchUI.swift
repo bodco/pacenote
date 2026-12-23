@@ -63,12 +63,13 @@ extension SettingsModel {
 struct SettingsAnchor: ViewModifier {
     let id: String
     @ObservedObject var model = SettingsWindow.model
+    @Environment(\.pnTheme) private var t
     func body(content: Content) -> some View {
         content
             .id(id)
             .background(
                 RoundedRectangle(cornerRadius: PN.r(6))
-                    .fill(Color.yellow.opacity(model.highlight == id ? 0.28 : 0))
+                    .fill((t.style == .daybook ? PN.C.accent : Color.yellow).opacity(model.highlight == id ? 0.28 : 0))
                     .padding(-4)
                     .animation(.easeOut(duration: 0.3), value: model.highlight)
             )
@@ -83,10 +84,12 @@ extension View {
 struct SettingsSearchField: View {
     @ObservedObject var model: SettingsModel
     @FocusState private var focused: Bool
+    @Environment(\.pnTheme) private var t
     var body: some View {
+        let day = t.style == .daybook
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").font(PN.sys(12)).foregroundStyle(PN.C.text3)
-            TextField("", text: $model.search, prompt: Text(L("search.placeholder")))
+            TextField("", text: $model.search, prompt: dayNoPrompt(L("search.placeholder"))).modifier(DaySetEmptyHint(text: L("search.placeholder"), empty: model.search.isEmpty, side: .leading))
                 .textFieldStyle(.plain).focused($focused)
                 .onSubmit { if let e = model.searchResults.first { model.jump(e) } }
                 .onExitCommand { model.search = "" }
@@ -95,9 +98,9 @@ struct SettingsSearchField: View {
                     .buttonStyle(.plain).accessibilityLabel(L("search.clear"))
             }
         }
-        .padding(.horizontal, 7).frame(height: 26)
-        .background(RoundedRectangle(cornerRadius: PN.r(7)).fill(Color(nsColor: .textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: PN.r(7)).stroke(Color.secondary.opacity(focused ? 0.5 : 0.2)))
+        .padding(.horizontal, day ? 10 : 7).frame(height: day ? 36 : 26)
+        .background(RoundedRectangle(cornerRadius: day ? t.radiusField : PN.r(7)).fill(day ? PN.C.bg : Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: day ? t.radiusField : PN.r(7)).stroke(Color.secondary.opacity(focused ? 0.5 : day ? 0 : 0.2)))
         .background(Button("") { focused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).frame(width: 0, height: 0))
         .padding(.bottom, 6)
     }
@@ -142,11 +145,15 @@ struct SettingsSegments: View {
     /// "gen.group." reads gen.group.<g> and gen.group.sub.<g>
     let prefix: String
     var caption = true
+    @Environment(\.pnTheme) private var t
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            PNTabs(selection: $selection, options: groups.map { ($0, L(prefix + $0)) })
-            .labelsHidden().fixedSize()
-            if caption { Text(L(prefix + "sub." + selection)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+            HStack(spacing: 6) {
+                PNTabs(selection: $selection, options: groups.map { ($0, L(prefix + $0)) })
+                .labelsHidden().fixedSize()
+                if caption { DaySetHint(L(prefix + "sub." + selection)) }
+            }
+            if caption && t.style != .daybook { Text(L(prefix + "sub." + selection)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { if !groups.contains(selection) { selection = groups[0] } }
@@ -159,18 +166,10 @@ struct ConsentSection: View {
     var body: some View {
         Section {
             Toggle(isOn: $model.config.consentSay) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("set.playAnAudioConsent"))
-                    Text(L("set.whenARecordingStarts"))
-                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
+                DaySetLabel(L("set.playAnAudioConsent"), L("set.whenARecordingStarts"), fixed: false, keep: true)
             }
             Toggle(isOn: $model.config.consentChat) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("set.copyAConsentMessage"))
-                    Text(L("set.whenARecordingStarts2"))
-                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
+                DaySetLabel(L("set.copyAConsentMessage"), L("set.whenARecordingStarts2"), fixed: false)
             }
             if model.config.consentSay || model.config.consentChat {
                 TextField("English", text: $model.config.consentTextEN, axis: .vertical).lineLimit(2...4)
@@ -180,7 +179,7 @@ struct ConsentSection: View {
                 TextField("English", text: $model.config.consentRecTextEN, axis: .vertical).lineLimit(2...4)
                 TextField("Українська", text: $model.config.consentRecTextUK, axis: .vertical).lineLimit(2...4)
             }
-        } header: { Text(L("set.recordingConsent")).settingsAnchor("rec.consent") } footer: {
+        } header: { DaySetHead(L("set.recordingConsent")).settingsAnchor("rec.consent") } footer: {
             Text(L("set.offByDefaultThe"))
                 .font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
@@ -189,7 +188,7 @@ struct ConsentSection: View {
 
 /// 0.15.0 (D2): one line under a project's name in Settings > Projects: Notion, Sales, cards, what is off.
 enum ProjectMeta {
-    @MainActor static func line(_ p: Project, model: SettingsModel) -> String {
+    @MainActor static func line(_ p: Project, model: SettingsModel, cards n: Int) -> String {
         var parts: [String] = []
         if p.sample { parts.append(L("proj.meta.sample")) }            // 0.17.0 (5.1)
         if p.status == "archived" { parts.append(L("proj.meta.off")) }
@@ -200,7 +199,7 @@ enum ProjectMeta {
             let m = SalesMethods.shared.methods.first { $0.key == p.salesMethod }?.name ?? p.salesMethod
             parts.append(m.isEmpty ? L("proj.sales") : L("proj.meta.sales", ["method": m]))
         }
-        if !p.root.isEmpty { let n = AnswerCards.count(root: p.root); if n > 0 { parts.append(L("proj.meta.cards", ["n": "\(n)"])) } }
+        if !p.root.isEmpty { if n > 0 { parts.append(L("proj.meta.cards", ["n": "\(n)"])) } }
         if !p.apiAllowed { parts.append(L("proj.meta.aiOff")) }
         if p.serverSync { parts.append(L("proj.meta.sync")) }
         if p.linkedToOrgProject { parts.append(p.orgProjectName.isEmpty ? L("proj.org.head") : p.orgProjectName) }   // 0.17.0 (D38)
@@ -215,6 +214,7 @@ struct ProjectSettingsPage: View {
     let slug: String
     @ObservedObject private var account = PacenoteAccount.shared
     @State private var removing = false          // 0.17.0 (Bohdan 16.11): Remove asks first; the folder stays by default
+    @Environment(\.pnTheme) private var t
     var body: some View {
         if let p = model.registry.project(slug: slug) {      // PB-196: every binding below goes by slug, never by index
             VStack(alignment: .leading, spacing: 0) {
@@ -225,7 +225,7 @@ struct ProjectSettingsPage: View {
                 .help(L("nav.back.help"))
                 .padding(.horizontal, 20).padding(.top, 8)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(p.name).font(PN.sys(20, .semibold))
+                    Text(p.name).font(t.style == .daybook ? t.homeText(24, .semibold) : PN.sys(20, .semibold))
                     Text(p.root.isEmpty ? L("set.noFolder") : p.root).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                         .lineLimit(1).truncationMode(.middle)
                     if ProjectRegistry.folderMissing(p) {         // PB-196: the folder was removed in Finder
@@ -255,8 +255,10 @@ struct ProjectSettingsPage: View {
                             .help(L("proj.sales.help")).settingsAnchor("pr.sales")
                         if p.salesEnabled { SalesMethodPicker(selection: model.projectBinding(slug, \.salesMethod, "")) }
                         LabeledContent(L("search.cards")) {
-                            Button(L("proj.cards", ["n": "\(AnswerCards.count(root: p.root))"])) { AnswerCards.show(project: p) }
-                                .disabled(p.root.isEmpty)
+                            DiskValue(key: p.root, empty: 0, read: AnswerCards.count(root:)) { n in
+                                Button(L("proj.cards", ["n": "\(n)"])) { AnswerCards.show(project: p) }
+                                    .disabled(p.root.isEmpty)
+                            }
                         }
                         .help(L("proj.cards.help")).settingsAnchor("pr.cards")
                     }
@@ -299,7 +301,7 @@ struct ProjectSettingsPage: View {
                             Text(L("sync.mode.always")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                                 .settingsAnchor("pr.sync")
                         }
-                    } header: { Text(L("proj.leaves")) }
+                    } header: { DaySetHead(L("proj.leaves")) }
                     Section {
                         HStack {
                             Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p.root)]) }

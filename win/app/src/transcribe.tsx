@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
-import { LANGS } from "./i18n";
+import { LanguagePicker } from "./calllangview";
 import { LinkDownloader, type LinkDl } from "./linkdl";
 import { optional } from "./optional";
 import { allow } from "./gate";
@@ -39,7 +39,8 @@ export function TranscribeCard({ c, open }: { c: Ctx; open: (id: string) => void
   const [link, setLink] = useState("");
   const [dl, setDl] = useState<LinkDl | null>(null);
   const [title, setTitle] = useState("");
-  const [langs, setLangs] = useState<string[]>(["uk", "en"]);
+  const [own, setLangs] = useState<string[] | null>(null);
+  const langs = own ?? c.langs; // the call languages until others are picked here (PB-173)
   const [people, setPeople] = useState(0);
   const [st, setSt] = useState<State>({ phase: "input" });
   const [last, setLast] = useState<Line | null>(null);
@@ -75,7 +76,6 @@ export function TranscribeCard({ c, open }: { c: Ctx; open: (id: string) => void
       (e) => setSt({ phase: "failed", error: String(e) }),
     );
   };
-  const toggle = (l: string) => setLangs((x) => (x.includes(l) ? x.filter((y) => y !== l) : [...x, l]));
   const src = file ? "" : linkSource(link);
   const name = file ? file.split(/[\\/]/).pop() : null;
   return (
@@ -114,12 +114,9 @@ export function TranscribeCard({ c, open }: { c: Ctx; open: (id: string) => void
           {(file || src) && (
             <>
               <label>{t("tr.title")} <input value={title} maxLength={200} placeholder={src ? t("w15.tr.linkTitle") : undefined} onChange={(e) => setTitle(e.target.value)} /></label>
-              <fieldset className="row">
-                <legend>{t("tr.language")}</legend>
-                {LANGS.map((l) => (
-                  <label key={l}><input type="checkbox" checked={langs.includes(l)} onChange={() => toggle(l)} /> {t(`lang.speak.${l}`)}</label>
-                ))}
-              </fieldset>
+              <div className="cl-field"><span>{t("tr.language")}</span>
+                <LanguagePicker t={t} ui={c.lang} label={t("tr.language")} testId="tr-lang" codes={langs} on={setLangs} />
+              </div>
               <label>{t("tr.peopleSpeaking")}{" "}
                 <select value={people} onChange={(e) => setPeople(Number(e.target.value))}>
                   <option value={0}>{t("tr.findOut")}</option>

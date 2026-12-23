@@ -205,7 +205,7 @@ struct NotionDBSearchPopover: View {
         let state = NotionDestinationOffer.emptyState(dest.offerItems)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                TextField("", text: $q, prompt: Text(L("ntset.searchDb"))).textFieldStyle(.roundedBorder).focused($focus)
+                TextField("", text: $q, prompt: setPrompt(L("ntset.searchDb"))).textFieldStyle(.roundedBorder).focused($focus)
                 if dest.busy { PNSpinner(size: 16) }
                 Button { dest.find() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.pnTertiary).disabled(dest.busy).help(L("ntset.refreshList")).accessibilityLabel(L("ntset.refreshList"))
@@ -370,10 +370,7 @@ struct NotionDBRow: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("ntset.db." + kind))
-                Text(L("ntset.db." + kind + ".sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            DaySetLabel(L("ntset.db." + kind), L("ntset.db." + kind + ".sub"), fixed: false)
         }
         .onAppear { schema.load(id.wrappedValue) }
         .onChange(of: id.wrappedValue) { schema.load(id.wrappedValue) }
@@ -433,6 +430,7 @@ struct NotionValuePicker: View {
     @ObservedObject var model: SettingsModel
     var workspace = false              // 0.8.8: a workspace card: the meetings database's Workspace property
     @ObservedObject var schema = NotionSchema.shared
+    @Environment(\.pnTheme) private var t
 
     private var ds: String { model.config.notionMeetingsDB }
     private var prop: NotionSchema.Prop? {
@@ -496,8 +494,9 @@ struct NotionValuePicker: View {
                 .onAppear { if p.type == "relation" { schema.loadPages(p.relationDS) } }
             } else {
                 // no project property known yet: the value as text, never an id
-                TextField("", text: Binding(get: { values.map(label).joined(separator: ", ") }, set: { value = $0 }), prompt: Text(fallback))
-                    .textFieldStyle(.roundedBorder).controlSize(.small).frame(width: 140)
+                let field = TextField("", text: Binding(get: { values.map(label).joined(separator: ", ") }, set: { value = $0 }), prompt: setPrompt(fallback))
+                DaySetRowField(field: AnyView(field)) { field.textFieldStyle(.roundedBorder).controlSize(.small) }
+                    .frame(width: t.style == .daybook ? 220 : 140)
                     .disabled(values.contains { NotionTargets.isPageId($0) })
             }
         }

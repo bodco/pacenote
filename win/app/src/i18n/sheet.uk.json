@@ -142,6 +142,7 @@
   "projects.wiz.client": "Клієнт",
   "projects.wiz.goal": "Мета",
   "projects.wiz.language": "Мова дзвінків",
+  "projects.wiz.clientLanguage": "Мова клієнта",
   "projects.wiz.glossary": "Слова й імена, які ШІ має знати",
   "projects.wiz.links": "Посилання (по одному в рядку)",
   "projects.wiz.finish": "Створити проєкт",

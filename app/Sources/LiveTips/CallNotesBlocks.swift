@@ -162,6 +162,7 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
     var taskFooter: ((Int) -> AnyView)? = nil
     @ViewBuilder var ownTasks: () -> OwnTasks
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
 
     var body: some View {
         let open = parts.contains("open") ? (m?.open ?? []) : [], threads = parts.contains("threads") ? (m?.threads ?? []) : []
@@ -188,7 +189,7 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
                     let done = i < taskDone.count && taskDone[i]
                     CallNotesOwnerLine(main: Text(tk.text).font(t.homeText(16)).strikethrough(done),
                                        owner: tk.mine == true ? L("page.owner.you") : CallNotesOwnerLine<Text, EmptyView>.name(tk.owner)) {
-                        Text(done ? L("page.tasks.doneWord") : tk.due.isEmpty ? L("page.tasks.noDate") : tk.due)
+                        Text(done ? L("page.tasks.doneWord") : tk.due.isEmpty ? L("page.tasks.noDate") : day == nil ? tk.due : Register.dueText(tk.due))
                             .font(t.homeMono(12)).foregroundStyle(PN.C.text3).lineLimit(1).fixedSize()
                     }
                     if let taskFooter { taskFooter(i) }

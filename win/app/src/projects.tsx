@@ -5,6 +5,7 @@ import { ProjectOrgSection } from "./orgs";
 import { ProjectStorage } from "./storage";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
+import { ProjectLangFields, ProjectLanguages } from "./calllangview";
 import { projectsCall, useProjects, type Projects } from "./sheet";
 
 const STEPS = ["name", "folder", "card", "sources"] as const;
@@ -18,7 +19,7 @@ export function ProjectWizard({ c, onDone, onCancel }: { c: Ctx; onDone: (slug: 
   const { t } = c;
   const [step, setStep] = useState(0);
   const [d, setD] = useState<Draft>({ name: "", folderMode: "new", existing: "", about: "", client: "", goal: "",
-    language: c.meLang, clientLanguage: "", glossary: "", links: "" });
+    language: "uk+en", clientLanguage: "", glossary: "", links: "" });
   const [parent, setParent] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -66,11 +67,7 @@ export function ProjectWizard({ c, onDone, onCancel }: { c: Ctx; onDone: (slug: 
           <label>{t("projects.wiz.about")}<textarea rows={2} value={d.about} onChange={(e) => set("about", e.target.value)} /></label>
           <label>{t("projects.wiz.client")}<input value={d.client} onChange={(e) => set("client", e.target.value)} /></label>
           <label>{t("projects.wiz.goal")}<input value={d.goal} onChange={(e) => set("goal", e.target.value)} /></label>
-          <label>{t("projects.wiz.language")}
-            <select value={d.language} onChange={(e) => set("language", e.target.value)}>
-              <option value="en">English</option><option value="uk">Українська</option>
-            </select>
-          </label>
+          <ProjectLangFields t={t} ui={c.lang} language={d.language} client={d.clientLanguage} set={set} />
           <label>{t("projects.wiz.glossary")}<input value={d.glossary} placeholder="SLA, kickoff" onChange={(e) => set("glossary", e.target.value)} /></label>
         </div>
       )}
@@ -150,6 +147,7 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
               ) : (
                 <button type="button" className="link" disabled={c.inCall} onClick={() => setConfirm(x.slug)}>{t("projects.remove")}</button>
               )}
+              <ProjectLanguages c={c} project={x} />
               <button type="button" className="link" aria-expanded={org === x.slug} onClick={() => setOrg(org === x.slug ? null : x.slug)}>
                 {t("proj.org.head")}
               </button>

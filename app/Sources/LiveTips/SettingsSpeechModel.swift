@@ -58,9 +58,7 @@ struct SpeechModelSection: View {
                     .buttonStyle(.pnSecondary).disabled(duringCall || setup.busy)
                 }
             }
-        } header: { Text(L("cmp.speech.title")).settingsAnchor("comp.speech") } footer: {
-            Text(L("cmp.speech.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-        }
+        } header: { DaySetHead(L("cmp.speech.title"), note: L("cmp.speech.foot")).settingsAnchor("comp.speech") } footer: { DaySetFoot(L("cmp.speech.foot"), fixed: false) }
         .onAppear { reload() }
     }
 

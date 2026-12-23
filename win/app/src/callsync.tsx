@@ -8,7 +8,9 @@ import type { T } from "./i18n";
 import { optional } from "./optional";
 
 export type SyncStatus = { kind: string; at?: string | number; error?: string };
-type SyncView = { ok?: boolean; status?: SyncStatus; syncs?: boolean; error?: string };
+type SyncView = { ok?: boolean; status?: SyncStatus; syncs?: boolean; error?: string; can_delete?: boolean; state?: { callID?: string; orgID?: string } | null };
+/** Where the call is on the server; null when it is not there (never sent, removed, deleted elsewhere). */
+export type OnServer = { id: string; org: string } | null;
 
 /** The line's text, as ServerSyncRow.text; `lang` picks the time's format. */
 export function syncText(t: T, s: SyncStatus, lang: string): string {
@@ -29,7 +31,7 @@ export function syncText(t: T, s: SyncStatus, lang: string): string {
   }
 }
 
-export function ServerSyncRow({ t, lang, id, report }: { t: T; lang: string; id: string; report: (what: string, e: unknown) => void }) {
+export function ServerSyncRow({ t, lang, id, report, onServer }: { t: T; lang: string; id: string; report: (what: string, e: unknown) => void; onServer?: (s: OnServer) => void }) {
   const [syncs, setSyncs] = useState(false);
   const [s, setS] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,6 +42,10 @@ export function ServerSyncRow({ t, lang, id, report }: { t: T; lang: string; id:
         setBusy(false);
         if (!r.available) return;
         if (typeof r.value.syncs === "boolean") setSyncs(r.value.syncs);
+        if (op === "status") {
+          const s = r.value.can_delete ? r.value.state : null;
+          onServer?.(s?.callID && s.orgID ? { id: s.callID, org: s.orgID } : null);
+        }
         const st = r.value.status ?? { kind: "waiting" };
         setS(r.value.error === "not_signed_in" ? { kind: "failed", error: "not_signed_in" } : st);
       },

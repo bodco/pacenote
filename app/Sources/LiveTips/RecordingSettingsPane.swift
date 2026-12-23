@@ -28,17 +28,14 @@ struct RecordingSettingsPane: View {
         Form {
             Section {
                 Toggle(isOn: r.auto) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("rec.set.auto"))
-                        Text(L("rec.set.auto.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("rec.set.auto"), L("rec.set.auto.sub"))
                 }
                 Picker(L("rec.set.kind"), selection: r.kind) {
                     Text(L("rec.kind.audio")).tag("audio")
                     Text(L("rec.kind.video")).tag("video")
                 }
                 Toggle(L("rec.set.mic"), isOn: r.mic)
-            } header: { Text(L("rec.set.what")).settingsAnchor("rec.what") } footer: {
+            } header: { DaySetHead(L("rec.set.what")).settingsAnchor("rec.what") } footer: {
                 Text(L("rec.set.where")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
 
@@ -63,7 +60,7 @@ struct RecordingSettingsPane: View {
                         }
                     }
                 }
-            } header: { Text(L("rec.set.privacy")).settingsAnchor("rec.privacy") }
+            } header: { DaySetHead(L("rec.set.privacy")).settingsAnchor("rec.privacy") }
             }
             SettingsAdvancedHeader("recording", summary: L("adv.sum.recording"))
             if adv == "1" {
@@ -82,15 +79,15 @@ struct RecordingSettingsPane: View {
                                 Text(L("rec.display.gone")).tag(model.config.recording.display)
                             }
                         }
-                        Text(L("rec.set.display.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                        DaySetFoot(L("rec.set.display.sub"))
                     } else {
                         Picker(L("rec.set.windowPick"), selection: r.windowPick) {
                             Text(L("rec.windowPick.ask")).tag("ask")
                             Text(L("rec.windowPick.auto")).tag("auto")
                         }
-                        Text(L("rec.set.window.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                        DaySetFoot(L("rec.set.window.sub"))
                     }
-                } header: { Text(L("rec.set.picture")).settingsAnchor("rec.picture") }
+                } header: { DaySetHead(L("rec.set.picture"), note: L(model.config.recording.source == "display" ? "rec.set.display.sub" : "rec.set.window.sub")).settingsAnchor("rec.picture") }
 
                 Section {
                     Picker(L("rec.set.quality"), selection: r.quality) {
@@ -102,7 +99,7 @@ struct RecordingSettingsPane: View {
                         Text(L("rec.codec.h264")).tag("h264")
                         Text(L("rec.codec.hevc")).tag("hevc")
                     }
-                } header: { Text(L("rec.set.qualityHead")).settingsAnchor("rec.quality") }
+                } header: { DaySetHead(L("rec.set.qualityHead")).settingsAnchor("rec.quality") }
             } else {
                 Section {
                     Text(L("rec.set.audioSize", ["mb": Self.size(RecordingPreset.audioMBPerHour)]))
@@ -129,7 +126,7 @@ struct RecordingSettingsPane: View {
                     if let a = driveAccount { folderRow(a) }
                     transcriptRow
                 }
-            } header: { Text("Google Drive").settingsAnchor("rec.drive") } footer: {
+            } header: { DaySetHead("Google Drive").settingsAnchor("rec.drive") } footer: {
                 Text(L("rec.set.drive.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
 
@@ -153,7 +150,7 @@ struct RecordingSettingsPane: View {
                         }
                     }
                 }
-            } header: { Text(L("rec.set.privacy")).settingsAnchor("rec.privacy") }
+            } header: { DaySetHead(L("rec.set.privacy")).settingsAnchor("rec.privacy") }
             }
             ConsentSection(model: model)
             }

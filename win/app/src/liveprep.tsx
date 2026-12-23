@@ -29,7 +29,7 @@ export function LivePrep({ c }: { c: Ctx }) {
     setBusy(true);
     setFailed(null);
     setStep(null);
-    const args: Record<string, unknown> = { title, languages: [c.meLang], context: "", live: true, mode: "quick" };
+    const args: Record<string, unknown> = { title, languages: c.langs, context: "", live: true, mode: "quick" };
     if (base) args.base = base;
     if (correction.trim()) args.correction = correction.trim();
     action(base ? "prepare_again" : "prepare", "home"); // G7: Prepare now or again during the call

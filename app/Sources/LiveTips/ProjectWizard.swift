@@ -79,9 +79,17 @@ final class ProjectWizardModel: ObservableObject {
         if isTeam && orgMode == .join { return !orgProjectID.isEmpty }
         return !ProjectWizardCore.folderName(name).isEmpty
     }
+    /// Whether `folderPath` has a value, without asking the disk (the view asks it while it draws).
+    var folderChosen: Bool {
+        folderMode == .existing ? !existing.isEmpty : !ProjectWizardCore.newFolder(parent: parent, name: name, exists: { _ in false }).isEmpty
+    }
     var folderPath: String {
         folderMode == .existing ? existing
-            : ProjectWizardCore.newFolder(parent: parent, name: name, exists: { FileManager.default.fileExists(atPath: $0) })
+            : Self.newFolder([parent, name])
+    }
+    /// The folder a new project gets, from its parent and name: the first free name on the disk.
+    nonisolated static func newFolder(_ k: [String]) -> String {
+        ProjectWizardCore.newFolder(parent: k[0], name: k[1], exists: { FileManager.default.fileExists(atPath: $0) })
     }
 
     func next() {
@@ -184,6 +192,7 @@ final class ProjectWizardModel: ObservableObject {
 struct ProjectWizardView: View {
     @StateObject var m: ProjectWizardModel
     @ObservedObject private var acct = PacenoteAccount.shared
+    @Environment(\.pnTheme) var t
     var done: (String?) -> Void
 
     init(settings: SettingsModel, orgID: String = "", done: @escaping (String?) -> Void) {
@@ -195,6 +204,8 @@ struct ProjectWizardView: View {
 
     var body: some View {
         Group {
+        Group {
+        if t.style == .daybook { dayBody } else {      // Daybook/DaySettings.swift
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(L("wiz.title")).font(PN.sys(.headline, 13, .semibold))
@@ -225,23 +236,28 @@ struct ProjectWizardView: View {
                         .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(m.busy || !m.nameOK)
                 } else {
                     Button(L("common.continue")) { m.next() }
-                        .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(!m.nameOK || (m.step == .folder && m.folderPath.isEmpty))
+                        .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(!m.nameOK || (m.step == .folder && !m.folderChosen))
                 }
             }
         }
         .padding(20).frame(width: 520, height: m.sx3 ? 640 : 470)
+        }
+        }
         .task { for o in m.teamOrgs where o.orgProjects { await acct.loadOrgProjects(o.id) } }
     }
         .trackScreen("project_wizard", sub: "\(m.step)")
     }
 
-    private func caption(_ s: String) -> some View {
-        Text(s).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+    /// `hint`: an explanation, not a state; Daybook has it behind the "?" of the step.
+    @ViewBuilder private func caption(_ s: String, hint: Bool = false) -> some View {
+        if !(hint && t.style == .daybook) {
+            Text(s).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder var nameStep: some View {
         if !(m.isTeam && m.orgMode == .join) {
-            TextField(L("wiz.name"), text: $m.name, prompt: Text(L("wiz.name.prompt"))).textFieldStyle(.roundedBorder)
+            TextField(L("wiz.name"), text: $m.name, prompt: dayNoPrompt(L("wiz.name.prompt"))).modifier(DaySetEmptyHint(text: L("wiz.name.prompt"), empty: m.name.isEmpty, side: .leading)).modifier(DaySetField())
         }
         if !m.teamOrgs.isEmpty, let me = acct.me {
             Picker(L("wiz.where"), selection: $m.orgID) {
@@ -262,14 +278,14 @@ struct ProjectWizardView: View {
                             ForEach(acct.orgProjects[o.id] ?? []) { op in Text(op.name).tag(op.id) }
                         }
                         .pickerStyle(.radioGroup).labelsHidden().padding(.leading, 120)
-                        TextField(L("wiz.name"), text: $m.name, prompt: Text(L("wiz.name.same"))).textFieldStyle(.roundedBorder)
+                        TextField(L("wiz.name"), text: $m.name, prompt: dayNoPrompt(L("wiz.name.same"))).modifier(DaySetEmptyHint(text: L("wiz.name.same"), empty: m.name.isEmpty, side: .leading)).modifier(DaySetField())
                     }
                     caption(L(m.orgMode == .none ? "wiz.orgProject.noneSub" : "proj.org.linkedSub"))
                 } else {
                     caption(L("wiz.orgProject.planSub", ["org": o.name]))
                 }
             } else {
-                caption(L("wiz.where.sub"))
+                caption(L("wiz.where.sub"), hint: true)
             }
         }
     }
@@ -287,7 +303,9 @@ struct ProjectWizardView: View {
                 }
                 .pickerStyle(.menu)
             }
-            caption(m.folderPath.isEmpty ? L("set.setTheWorkFolder") : m.folderPath.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+            DiskValue(key: [m.parent, m.name], empty: "", read: ProjectWizardModel.newFolder) { path in
+                caption(path.isEmpty ? L("set.setTheWorkFolder") : path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+            }
         } else {
             HStack {
                 Text(m.existing.isEmpty ? L("onboarding.folder.none") : m.existing.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
@@ -296,7 +314,7 @@ struct ProjectWizardView: View {
                 Button(L("onboarding.folder.choose")) { m.chooseExisting() }.buttonStyle(.pnSecondary)
             }
         }
-        caption(L("wiz.folder.sub"))
+        caption(L("wiz.folder.sub"), hint: true)
         if m.sx3 && m.folderMode == .new {
             Text(L("storage.title")).font(PN.sys(13, .semibold)).padding(.top, 6)
             StorageModePicker(offered: StorageWizardDefault.offered(policy: m.storagePolicy), suggested: nil, selection: $m.storageMode,
@@ -307,15 +325,15 @@ struct ProjectWizardView: View {
 
     @ViewBuilder var cardStep: some View {
         if m.isTeam && m.orgMode == .join { caption(L("wiz.card.shared")) }
-        TextField(L("wiz.card.about"), text: $m.about, prompt: Text(L("wiz.card.aboutPrompt")), axis: .vertical)
+        TextField(L("wiz.card.about"), text: $m.about, prompt: setPrompt(L("wiz.card.aboutPrompt")), axis: .vertical)
             .lineLimit(3...5).textFieldStyle(.roundedBorder)
-        TextField(L("wiz.card.client"), text: $m.client, prompt: Text(L("wiz.card.clientPrompt"))).textFieldStyle(.roundedBorder)
-        TextField(L("wiz.card.goal"), text: $m.goal, prompt: Text(L("wiz.card.goalPrompt"))).textFieldStyle(.roundedBorder)
+        TextField(L("wiz.card.client"), text: $m.client, prompt: setPrompt(L("wiz.card.clientPrompt"))).textFieldStyle(.roundedBorder)
+        TextField(L("wiz.card.goal"), text: $m.goal, prompt: setPrompt(L("wiz.card.goalPrompt"))).textFieldStyle(.roundedBorder)
         HStack {
             Picker(L("wiz.card.lang"), selection: $m.language) { langs }
             Picker(L("wiz.card.clientLang"), selection: $m.clientLanguage) { Text(L("wiz.card.same")).tag(""); langs }
         }
-        TextField(L("wiz.card.glossary"), text: $m.glossary, prompt: Text(L("wiz.card.glossaryPrompt"))).textFieldStyle(.roundedBorder)
+        TextField(L("wiz.card.glossary"), text: $m.glossary, prompt: setPrompt(L("wiz.card.glossaryPrompt"))).textFieldStyle(.roundedBorder)
         caption(L("wiz.card.sub"))
     }
 
@@ -324,11 +342,11 @@ struct ProjectWizardView: View {
     }
 
     @ViewBuilder var sourcesStep: some View {
-        TextField(L("wiz.sources.links"), text: $m.linksText, prompt: Text("https://drive.google.com/drive/folders/...\nhttps://www.notion.so/..."), axis: .vertical)
-            .lineLimit(4...7).textFieldStyle(.roundedBorder)
+        TextField(L("wiz.sources.links"), text: $m.linksText, prompt: setPrompt("https://drive.google.com/drive/folders/...\nhttps://www.notion.so/..."), axis: .vertical)
+            .lineLimit(4...7).modifier(DaySetField(top: true))
         let ls = ProjectWizardCore.links(m.linksText)
         if !ls.isEmpty { caption(L("wiz.sources.found", ["n": "\(ls.count)"])) }
-        caption(L("wiz.sources.sub"))
+        caption(L("wiz.sources.sub"), hint: true)
     }
 
     @ViewBuilder var peopleStep: some View {
@@ -347,7 +365,7 @@ struct ProjectWizardView: View {
             }
             .frame(maxHeight: 220)
         }
-        caption(L("wiz.people.sub"))
+        caption(L("wiz.people.sub"), hint: true)
     }
 }
 
@@ -422,15 +440,15 @@ struct ProjectCardSection: View {
             TextField(L("wiz.card.about"), text: field(\.about), axis: .vertical).lineLimit(1...5)
             TextField(L("wiz.card.client"), text: field(\.client))
             TextField(L("wiz.card.goal"), text: field(\.goal))
-            TextField(L("wiz.card.glossary"), text: $glossary, prompt: Text(L("wiz.card.glossaryPrompt")))
-            TextField(L("proj.card.links"), text: $links, prompt: Text(L("proj.card.linksPrompt")), axis: .vertical).lineLimit(1...5)
+            TextField(L("wiz.card.glossary"), text: $glossary, prompt: dayNoPrompt(L("wiz.card.glossaryPrompt"))).modifier(DaySetEmptyHint(text: L("wiz.card.glossaryPrompt"), empty: glossary.isEmpty, side: .trailing))
+            TextField(L("proj.card.links"), text: $links, prompt: dayNoPrompt(L("proj.card.linksPrompt")), axis: .vertical).lineLimit(1...5).modifier(DaySetEmptyHint(text: L("proj.card.linksPrompt"), empty: links.isEmpty, side: .trailing))
             if !p.people.isEmpty {
                 LabeledContent(L("proj.card.people")) {
                     Text(p.people.map { $0.name + ($0.role.isEmpty ? "" : " (" + $0.role + ")") }.joined(separator: ", "))
                         .foregroundStyle(PN.C.text2).multilineTextAlignment(.trailing)
                 }
             }
-        } header: { Text(L("proj.card.head")).settingsAnchor("pr.card") }
+        } header: { DaySetHead(L("proj.card.head")).settingsAnchor("pr.card") }
         .onAppear { glossary = p.glossary.joined(separator: ", "); links = p.links.joined(separator: "\n") }
         .onChange(of: glossary) { _ = model.registry.update(slug: slug) { $0.glossary = ProjectWizardCore.glossary(glossary) } }
         .onChange(of: links) { _ = model.registry.update(slug: slug) { $0.links = ProjectWizardCore.links(links) } }

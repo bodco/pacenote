@@ -184,7 +184,7 @@ def test_the_volya_half_is_built_from_the_volya_components_and_tokens():
 
 def test_four_styles_light_and_dark():
     theme = (ROOT / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme.swift").read_text(encoding="utf-8")
-    assert "case classic, roadbook, broadsheet, volya" in theme
+    assert "case classic, roadbook, broadsheet, volya, daybook" in theme
     # the board half serves every style but Volya, Classic included (one layout per style family, as R2 and R3)
     layout = code("ServiceLayout.swift")
     assert ".classic" not in layout.replace("PrepFieldLabel", "")
@@ -221,7 +221,9 @@ def test_the_failed_parts_block_only_in_the_service_windows():
 # Fix round 7 (owner 04.12), merged with PB-207 on 15.12: the required heading takes the existing Settings > Components
 # heading once every part is installed (PB-207's size and minutes heading before that); no new text, an existing key
 # reused.
-REUSED = {"ComponentsChecklist.swift": {"cmp.required"}}
+# Daybook (23.12): the small print of the tools step also stands behind the "?" of the title; the text itself is the
+# existing key of OnboardingTools.swift.
+REUSED = {"ComponentsChecklist.swift": {"cmp.required"}, "Onboarding.swift": {"onb.tools.foot"}}
 
 
 def test_the_same_texts():
@@ -396,7 +398,7 @@ def test_required_heading_follows_the_state():
     assert "anyPending: states.contains { [.installing, .waiting, .checking].contains($0) }" in head
     assert "ServiceLayoutRules.requiredHeadKey(busy: setup.busy, anyFailed: states.contains(.failed)," in head
     assert 'L("cl.req.head2", ["size":' in head and '"min": ComponentCatalog.installMinutes' in head
-    assert "Text(requiredHead).pnLabel()" in cl and 'L("cl.req.head")' not in cl
+    assert "Text(daySentence(requiredHead)).pnLabel()" in cl and 'L("cl.req.head")' not in cl
     core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text(encoding="utf-8")
     assert 'busy || anyFailed || anyPending ? "cl.req.head2" : "cmp.required"' in core
     for k in ("cl.req.head2", "cmp.required"):

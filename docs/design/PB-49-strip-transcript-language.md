@@ -194,6 +194,9 @@ window's focus; the tips window is a floating panel during a live call, so the i
 
 ### 4.3 What the menu lists
 
+> Replaced on 23.12 (owner): the menu has every language with a search, several ticked at once (up to 5) with a main
+> one, and a start line "This call is in English". The user text is in `docs/en/live-tips.md`. Kept below as history.
+
 ```
  Call language                         (heading, not an item)
  ◉ Ukrainian

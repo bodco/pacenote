@@ -145,7 +145,7 @@ struct PrepLink: View {
     @Environment(\.pnTheme) private var t
     var body: some View {
         Button(action: action) {
-            Text(text).font(t.homeText(13, .semibold)).underline().foregroundStyle(PN.C.text)
+            Text(text).font(t.homeText(13, .semibold)).underline(t.style != .daybook).foregroundStyle(t.style == .daybook ? PN.C.accent : PN.C.text)
         }
         .buttonStyle(.plain)
     }

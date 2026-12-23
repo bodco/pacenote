@@ -39,6 +39,7 @@ struct AheadCall: Identifiable {
     /// The Up next call behind a row; for a calendar event one is made (set up like the last call of its series).
     @MainActor func setup() -> StartCallModel {
         if let m = model { return m }
+        if let e = event, let m = UpNext.shared.items.first(where: { e.has($0.calEventID) }) { return m }    // saved since the list was made
         let m = StartCallModel()
         if let e = event { m.applyEvent(e) }
         return m
@@ -236,6 +237,7 @@ struct MenuBarPanel: View {
                     }
                 }
                 .padding(.top, 8)
+                CallLanguageRow(ahead: n.ahead).padding(.top, 6)
             }
         } else {
             card {

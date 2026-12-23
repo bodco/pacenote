@@ -17,7 +17,7 @@ pub const STOP_GRACE: Duration = Duration::from_secs(180);
 #[serde(rename_all = "camelCase")]
 pub struct StartArgs {
     pub title: String,
-    /// The language the person speaks ("en", "uk"); the call's languages are this plus `other_langs`.
+    /// The call's main language, the person's own ("en", "yue"); the call's languages are this plus `other_langs`.
     pub me_lang: String,
     #[serde(default)]
     pub other_langs: Vec<String>,
@@ -100,10 +100,11 @@ pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String>
     let me = lang(&a.me_lang).ok_or("Choose your language")?;
     let mut langs = vec![me.clone()];
     for l in a.other_langs.iter().filter_map(|l| lang(l)) {
-        if !langs.contains(&l) {
+        if !langs.contains(&l) && langs.len() < crate::calllang::MAX {
             langs.push(l);
         }
     }
+    let me_langs = crate::calllang::me_langs(&langs);
     let mic = match a.mic_device.as_deref() {
         Some("builtin") => "builtin".to_string(),
         Some(d) if d.starts_with("uid:") && d.len() > 4 => d.to_string(),
@@ -115,6 +116,7 @@ pub fn start_request(a: &StartArgs, project_dir: &Path) -> Result<Value, String>
         "title": title.chars().take(200).collect::<String>(),
         "me_lang": me,
         "langs": langs,
+        "me_langs": me_langs,
         "mic_device": mic,
         "prompter": false,
         "stem_suffix": ".app",
@@ -308,6 +310,9 @@ mod tests {
         assert_eq!(r["title"], "Weekly sync with Northwind");
         assert_eq!(r["langs"], json!(["en", "uk"]));
         assert_eq!(r["me_lang"], "en");
+        assert_eq!(r["me_langs"], json!(["en", "uk"]), "the microphone switches between Ukrainian and English");
+        let r2 = start_request(&args("Call", "pl", &["de", "yue", "fr", "es", "it"]), Path::new("C:/calls")).unwrap();
+        assert_eq!((r2["langs"].clone(), r2["me_langs"].clone()), (json!(["pl", "de", "yue", "fr", "es"]), json!(["pl"])));
         assert_eq!(r["prompter"], false);
         assert_eq!(r["stem_suffix"], ".app");
         assert_eq!(r["mic_device"], "default");

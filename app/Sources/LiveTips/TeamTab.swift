@@ -459,7 +459,7 @@ struct TeamCallRow: View {
                     if let s = item.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
                     if item.durationS > 0 { Text(TeamCalls.length(item.durationS)) }     // PB-122 app-T11: a search hit has no length
                     if !item.projectName.isEmpty { Text(item.projectName).lineLimit(1) }
-                    if !item.callType.isEmpty { Text(item.callType) }
+                    if !TeamCalls.kind(item.callType).isEmpty { Text(item.callType) }
                 }
                 .font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
@@ -665,14 +665,14 @@ struct TeamCallPage: View {
     let orgID: String
     let callID: String
     @State var section: String
-    @State private var detail: TeamCalls.Detail?
+    @State var detail: TeamCalls.Detail?
     /// PB-329: the notes read once into the owner's blocks when the call is loaded (never in `body`)
-    @State private var notes = TeamCallNotes.Page()
+    @State var notes = TeamCallNotes.Page()
     /// PB-330: the server id of each task row of `notes.lists.tasks` (nil: no real id, no Comment)
     @State private var taskIDs: [String?] = []
-    @ObservedObject private var lead = LeadItemsStore.shared
-    @State private var owner = ""
-    @State private var problem: String?
+    @ObservedObject var lead = LeadItemsStore.shared
+    @State var owner = ""
+    @State var problem: String?
     @State private var width: CGFloat = 1000
     /// Shot mode only (PB-329): a fixed call shown with no request, and whose it is.
     nonisolated(unsafe) static var shotDetail: (TeamCalls.Detail, String)?
@@ -685,17 +685,21 @@ struct TeamCallPage: View {
     @ObservedObject private var sm = SalesMethods.shared
     // PB-122 app-T16: the call's files on the server, downloaded only when opened and wiped when the page closes
     @State private var remoteSession = RemoteOpen.newSession()
-    @State private var remotePicks: [RemoteOpen.Pick] = []
+    @State var remotePicks: [RemoteOpen.Pick] = []
     @State private var remoteFiles: [String: String] = [:]
-    @State private var remoteNote: String?
-    @State private var remoteDown = false
+    @State var remoteNote: String?
+    @State var remoteDown = false
+    // the style Daybook (Daybook/DayTeamCall.swift): comments, who can open it, edits
+    @StateObject var share = DayCallShare()
+    @ObservedObject var nav = HomeNav.shared
+    @Environment(\.pnTheme) var t
 
     /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
     private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
 
     /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: the call analysis at `scores` and `evidence`.
     /// PB-329: one Analysis tab (the call's numbers and its analysis); the participants are in the header.
-    private func sections(_ d: TeamCalls.Detail) -> [String] {
+    func sections(_ d: TeamCalls.Detail) -> [String] {
         TeamCallNotes.tabs(d, notes, analysisAllowed: TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate))
     }
 
@@ -707,6 +711,14 @@ struct TeamCallPage: View {
     }
 
     var body: some View {
+        Group { if t.style == .daybook { dayTeamPage } else { page } }
+        .task { await load(); await remoteList() }
+        .onDisappear { remoteClose() }
+        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
+        .trackScreen("team_call_page", sub: section, o: orgID)
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let d = detail {
                 head(d).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
@@ -736,10 +748,6 @@ struct TeamCallPage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
-        .task { await load(); await remoteList() }
-        .onDisappear { remoteClose() }
-        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
-        .trackScreen("team_call_page", sub: section, o: orgID)
     }
 
     /// PB-122 app-T16: list the call's files (metadata only, no "who viewed" row); with the server down say so.
@@ -757,7 +765,7 @@ struct TeamCallPage: View {
     }
 
     /// Opening one file downloads it into the workspace (purpose open: the owner sees it in "Who viewed my calls").
-    private func remoteOpen(_ pick: RemoteOpen.Pick) {
+    func remoteOpen(_ pick: RemoteOpen.Pick) {
         if let f = remoteFiles[pick.id] { openOpened(f, kind: pick.item.kind); return }
         guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
         let session = remoteSession
@@ -786,16 +794,23 @@ struct TeamCallPage: View {
         remoteFiles = [:]
     }
 
-    private func load() async {
+    func load() async {
+        if let s = DayTeamShots.call, ShotDemo.active {
+            if let x = TeamCalls.detail(s.call) { show(x, owner: CallSharing.info(s.call)?.ownerName ?? "") }
+            share.shotState(s.call, comments: s.comments, access: s.access); return
+        }
         if let s = Self.shotDetail { show(s.0, owner: s.1); return }
         do {
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + callID + "?" + TeamCalls.query([("org_id", orgID)]))
             if c == 200, let x = TeamCalls.detail(d) {
-                let name = await ownerName(x.ownerID)
+                // a person the call was opened to may not read the people list: the call itself names its author
+                let said = CallSharing.info(d)?.ownerName ?? ""
+                let name = said.isEmpty ? await ownerName(x.ownerID) : said
                 // PB-329: the notes are parsed once, off the main thread, before the page shows them
                 notes = await Task.detached { TeamCallNotes.page(x, owner: name) }.value
                 taskIDs = LeadItems.taskIDs(x)
                 owner = name; detail = x
+                if t.style == .daybook { await share.start(org: orgID, call: callID, data: d) }
             } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
         if let d = detail, !sections(d).contains(section) { section = "summary" }
@@ -806,7 +821,7 @@ struct TeamCallPage: View {
 
     /// PB-330: the lead's tasks and Add task at the end of the tasks block (nil: the server offers nothing here). Items
     /// added before the right was switched off stay visible.
-    private var leadTasks: AnyView? {
+    var leadTasks: AnyView? {
         guard let l = lead.list(callID), l.enabled || !l.items.isEmpty else { return nil }
         return AnyView(LeadTasksLeadView(call: callID, org: orgID))
     }
@@ -889,7 +904,7 @@ struct TeamCallPage: View {
                 Text(L("team.page.whose", ["name": who])).foregroundStyle(PN.C.text2)
                 if let s = d.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
                 if notes.minutes > 0 { Text(TeamCalls.length(d.durationS)) }     // the same rounded words as the list row
-                if !d.callType.isEmpty { Text(d.callType) }
+                if !TeamCalls.kind(d.callType).isEmpty { Text(d.callType) }
                 // PB-330: honest when the lead may add tasks and comments (the rest stays read only)
                 Text(L(lead.list(callID)?.offersAdd == true ? "lead.readonlyExceptTasks" : "team.readonly"))
             }
@@ -936,7 +951,7 @@ struct TeamCallPage: View {
         }
     }
 
-    @ViewBuilder private func content(_ d: TeamCalls.Detail) -> some View {
+    @ViewBuilder func content(_ d: TeamCalls.Detail) -> some View {
         switch section {
         case "decisions", "tasks", "risks": list(section)
         case "discussed": CallNotesTextBlocks(blocks: notes.rest)

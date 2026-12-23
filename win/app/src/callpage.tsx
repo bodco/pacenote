@@ -16,7 +16,8 @@ import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
 import { MovePanel } from "./callmove";
-import { ServerSyncRow } from "./callsync";
+import { ServerSyncRow, type OnServer } from "./callsync";
+import { OwnSharing } from "./callshare";
 import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
@@ -190,6 +191,7 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
+  const [server, setServer] = useState<OnServer>(null);
   const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), []);
@@ -236,8 +238,10 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
               decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
             <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
             {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
-            {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />}
+            {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
+              onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
+            {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
           </>
         )}
         {needsPage(tab) && state === "loading" && <p className="muted" aria-live="polite">{t("callpage.loading")}</p>}

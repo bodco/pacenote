@@ -10,6 +10,7 @@ struct RecordingRow: View {
     @ObservedObject private var drive = DriveRecordings.shared
     @ObservedObject private var rec = CallRecorder.shared
     @State private var tick = 0
+    @Environment(\.pageDay) private var day
 
     init(file: String) {
         self.file = file
@@ -33,6 +34,7 @@ struct RecordingRow: View {
                            value: problem.map { _ in L("rec.line.notUploaded") } ?? summary(meta),
                            sub: problem ?? (drive.progress[file] ?? "")) {
                 PageLineLink(L("rec.page.play")) {
+                    if day != nil, CallEngine.shared.isRunning { return }      // Daybook: no recording is heard in a call
                     // PB-122-int-H (BUG J): played inside Pacenote (AVPlayer), never by the default app: Music kept a copy of it
                     let candidates = paths
                     BackgroundIO.workQueue.async {

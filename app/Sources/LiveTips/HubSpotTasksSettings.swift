@@ -65,9 +65,7 @@ struct HubSpotTasksSection: View {
                 }
                 if !loadErr.isEmpty { Text(loadErr).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
             }
-        } header: { Text(L("htask.title")).settingsAnchor("int.hubspot.tasks") } footer: {
-            Text(L("htask.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("htask.title")).settingsAnchor("int.hubspot.tasks") } footer: { DaySetFoot(L("htask.footer"), keep: true) }
         .onAppear { load() }
         .onChange(of: model.config.crm.tasks) { store.refresh() }    // the live check follows every change
     }
@@ -197,9 +195,7 @@ struct HubSpotSafeModeSection: View {
                 }
             }
             if !store.line.isEmpty { Text(store.line).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2) }
-        } header: { Text(L("hsafe.title")) } footer: {
-            Text(L("hsafe.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("hsafe.title")) } footer: { DaySetFoot(L("hsafe.footer"), keep: true) }
         .onAppear { store.reload() }
     }
 }

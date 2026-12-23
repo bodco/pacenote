@@ -29,12 +29,12 @@ public enum CallLanguageDefaults {
     }
 
     /// The language of a new call when the PM did not pick one: what was last picked in the tips window for this
-    /// project, else the Settings languages (Ukrainian when not set). An English client puts English first and keeps the
+    /// project, else the Settings languages (Ukrainian and English when not set). An English client puts English first and keeps the
     /// other Settings languages, so a Ukrainian line is still heard as Ukrainian.
     public static func start(remembered: String?, settings: String, englishClient: Bool) -> String {
         if let r = clean(remembered) { return r }
         var own = codes(settings)
-        if own.isEmpty { own = ["uk"] }
+        if own.isEmpty { own = TranscribeLanguages.fallback }
         if englishClient { own = ["en"] + own.filter { $0 != "en" } }
         return own.prefix(TranscribeLanguages.maxLanguages).joined(separator: "+")
     }

@@ -10,6 +10,8 @@ import w15En from "../src/i18n/w15.en.json";
 import sheetEn from "../src/i18n/sheet.en.json";
 import modesEn from "../src/i18n/modes.en.json";
 import aiEn from "../src/i18n/ai.en.json";
+import shareEn from "../src/i18n/share.en.json";
+import shareUk from "../src/i18n/share.uk.json";
 
 const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -24,6 +26,11 @@ describe("interface strings", () => {
       expect(en[k].trim(), k).not.toBe("");
       expect(uk[k].trim(), k).not.toBe("");
     }
+  });
+
+  it("the team calls words have the same keys and {placeholders} in both languages", () => {
+    expect(Object.keys(shareUk)).toEqual(Object.keys(shareEn));
+    for (const k of Object.keys(shareEn) as (keyof typeof shareEn)[]) expect(vars(shareUk[k]), k).toEqual(vars(shareEn[k]));
   });
 
   it("has no em dash in the strings or in the sources of the window", () => {
@@ -52,7 +59,7 @@ describe("interface strings", () => {
     for (const f of readdirSync(dir).filter((f) => /\.tsx?$/.test(f))) {
       for (const m of readFileSync(join(dir, f), "utf8").matchAll(/\bt\(\s*"([\w.]+)"/g)) used.add(m[1] as string);
     }
-    const known = new Set([...Object.keys(en), ...Object.keys(accountEn), ...Object.keys(sheetEn), ...Object.keys(modesEn), ...Object.keys(w15En), ...Object.keys(aiEn), ...shared]);
+    const known = new Set([...Object.keys(en), ...Object.keys(accountEn), ...Object.keys(sheetEn), ...Object.keys(modesEn), ...Object.keys(w15En), ...Object.keys(aiEn), ...Object.keys(shareEn), ...shared]);
     expect([...used].filter((k) => !known.has(k))).toEqual([]);
   });
 

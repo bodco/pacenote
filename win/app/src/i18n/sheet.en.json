@@ -142,6 +142,7 @@
   "projects.wiz.client": "Client",
   "projects.wiz.goal": "Goal",
   "projects.wiz.language": "Language of the calls",
+  "projects.wiz.clientLanguage": "Client's language",
   "projects.wiz.glossary": "Words and names the AI should know",
   "projects.wiz.links": "Links (one per line)",
   "projects.wiz.finish": "Create project",

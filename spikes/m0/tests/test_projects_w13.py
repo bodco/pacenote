@@ -89,3 +89,25 @@ def test_cli_answers_json(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"projects": [], "current": ""}
     assert P.main(["use", "--support", str(tmp_path), "--slug", "x"]) == 1
     assert json.loads(capsys.readouterr().out)["error"] == "projects.err.gone"
+
+
+def test_the_call_languages_of_a_project(tmp_path, capsys):
+    """PB-266 on Windows: any Whisper languages for the project and the client; what the old wizard wrote by itself
+    (the window's language) is not a choice."""
+    support, home = tmp_path / "s", tmp_path / "home"
+    home.mkdir()
+    out = P.create(support, {"name": "Acme", "language": "uk+en+pl+de+yue+fr", "clientLanguage": "en-US"}, str(home))
+    row = out["projects"][0]
+    assert (row["callLanguages"], row["clientLanguage"]) == ("uk+en+pl+de+yue", "en")
+    raw = json.loads((support / "projects.json").read_text(encoding="utf-8"))
+    raw["projects"].append({"name": "Old", "root": str(tmp_path), "defaultLanguage": "en"})
+    (support / "projects.json").write_text(json.dumps(raw), encoding="utf-8")
+    old = next(x for x in P.Registry(support).view()["projects"] if x["name"] == "Old")
+    assert (old["language"], old["callLanguages"]) == ("en", "")
+    req = tmp_path / "r.json"
+    req.write_text(json.dumps({"slug": "old", "language": "es+en", "clientLanguage": ""}), encoding="utf-8")
+    assert P.main(["language", "--support", str(support), "--request", str(req)]) == 0
+    view = json.loads(capsys.readouterr().out)
+    assert next(x for x in view["projects"] if x["slug"] == "old")["callLanguages"] == "es+en"
+    req.write_text(json.dumps({"slug": "gone", "language": "es"}), encoding="utf-8")
+    assert P.main(["language", "--support", str(support), "--request", str(req)]) == 1

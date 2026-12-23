@@ -35,7 +35,10 @@ from .prepcall import slugify
 SR = 16000
 FALLBACK = ["uk", "en"]
 MAX_LANGS = 5
-KNOWN = {"uk", "en", "ru", "pl", "de", "fr", "es", "it", "pt", "nl", "cs", "sk", "ro", "tr", "ja", "zh", "ko"}
+# every language the speech model knows (Languages.swift, win/app/src/calllang.ts)
+KNOWN = set("""af sq am ar hy as az ba eu be bn bs br bg my yue ca zh hr cs da nl en et fo fi fr gl ka de el gu
+ht ha haw he hi hu is id it ja jw kn kk km ko lo la lv ln lt lb mk mg ms ml mt mi mr mn ne no nn oc ps fa pl pt
+pa ro ru sa sr sn sd si sk sl so es su sw sv tl tg ta tt te th bo tr tk uk ur uz vi cy yi yo""".split())
 # what the file dialog offers (the Mac's Transcribe window takes the same audio and video kinds)
 EXTENSIONS = ("m4a", "mp3", "wav", "aac", "flac", "ogg", "opus", "wma", "mp4", "mov", "mkv", "webm", "avi", "wmv")
 
@@ -44,7 +47,7 @@ def parse_langs(s: str | None) -> list[str]:
     """TranscribeLanguages.parse: "uk+en" / "uk, en" -> ["uk", "en"], known codes only, no repeats, at most 5."""
     out: list[str] = []
     for p in (s or "").replace(",", "+").replace(" ", "+").split("+"):
-        c = p.strip().lower()[:2]
+        c = p.strip().lower().replace("_", "-").split("-")[0]      # "en-US" -> "en"; "yue" and "haw" stay
         if c in KNOWN and c not in out:
             out.append(c)
     return out[:MAX_LANGS]

@@ -30,7 +30,7 @@
       <button class="icon-btn tool pause" id="pauseBtn" type="button" aria-pressed="false"></button>
       <button class="icon-btn tool bulb" id="bulbBtn" type="button" aria-pressed="false"></button>
       <!-- PB-49: the call language (what the recorder listens for); the menu is #langMenu -->
-      <button class="langbtn" id="langBtn" type="button" data-act="lang-menu" aria-haspopup="menu" aria-expanded="false" hidden></button>
+      <button class="langbtn" id="langBtn" type="button" data-act="lang-menu" aria-haspopup="dialog" aria-expanded="false" hidden></button>
     </span>
     <!-- 0.9.5: the call recording: Record, then the time with Pause and Stop -->
     <span class="recc" id="recCtl" role="group"></span>
@@ -92,7 +92,7 @@
 
 <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true"></div>
 <div class="menu" id="menu" hidden role="menu"></div>
-<div class="menu langmenu" id="langMenu" hidden role="menu"></div>
+<div class="menu langmenu" id="langMenu" hidden role="dialog"></div>
 <div class="popover" id="pop" hidden role="dialog"></div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

@@ -38,6 +38,8 @@ public enum CallLists {
         public var risks: [String] = []
         /// 0.12.2 (L3): the risks with their notes time, for the Summary panel.
         public var riskItems: [MeetingNotes.Item] = []
+        /// The time of a risk by its text, also when the risk is from the live picture or was edited (Daybook's page).
+        public var riskTimes: [String: String] = [:]
         public var decisionsFrom: Source = .none
         public var tasksFrom: Source = .none
         public var risksFrom: Source = .none
@@ -83,6 +85,10 @@ public enum CallLists {
             out.riskItems = r.map { MeetingNotes.Item(text: $0) }; out.risksFrom = .live
         }
         out.risks = out.riskItems.map(\.text)
+        for case let d as [String: Any] in (live?["risks"] as? [Any]) ?? [] {
+            if let w = d["what"] as? String, let t = d["t"] as? String, !t.isEmpty { out.riskTimes[plain(w)] = t }
+        }
+        for i in mn?.risks ?? [] where !i.t.isEmpty { out.riskTimes[plain(i.text)] = i.t }
 
         // Tasks
         if let t = nonEmpty(dedup((mn?.actions ?? []).compactMap { i in task(i.text, t: i.t) })) {

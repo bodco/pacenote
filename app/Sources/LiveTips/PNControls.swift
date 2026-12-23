@@ -15,6 +15,7 @@ enum PNSelect {
         case .classic: return PN.C.accent.opacity(0.14)
         case .roadbook: return PN.C.highlight
         case .broadsheet: return PN.C.text
+        case .daybook: return PN.C.text.opacity(0.08)      // quiet: the accent stays for the main button
         case .volya: return PN.C.accentFill      // PB-74 (Volya spec 4.4): selected = turquoise with onAccent text
         }
     }
@@ -24,6 +25,7 @@ enum PNSelect {
         case .roadbook: return PN.C.onHighlight
         case .broadsheet: return PN.C.bg
         case .volya: return PN.C.onAccent
+        case .daybook: return PN.C.text
         }
     }
     /// The icon colour of a selected sidebar row.
@@ -53,10 +55,30 @@ struct PNSegmented<T: Hashable>: View {
             }
             .pickerStyle(.segmented)
         } else if label.isEmpty {
-            segments
+            if t.style == .daybook { daySegments } else { segments }
         } else {
-            LabeledContent(label) { segments }
+            LabeledContent(label) { if t.style == .daybook { daySegments } else { segments } }
         }
+    }
+
+    /// Daybook: the chosen one is a plate on a quiet track, no lines.
+    private var daySegments: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let on = options[i].0 == selection
+                Button { selection = options[i].0 } label: {
+                    Text(options[i].1).font(t.homeText(13, on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.9)
+                        .foregroundStyle(on ? PN.C.text : PN.C.text2)
+                        .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 26)
+                        .background(on ? PN.C.bg : .clear, in: RoundedRectangle(cornerRadius: max(t.radiusField - 3, 4)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
+            }
+        }
+        .padding(3).background(PN.C.text.opacity(0.08), in: RoundedRectangle(cornerRadius: t.radiusField))
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 
     private var segments: some View {
@@ -127,6 +149,16 @@ struct PNSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View { PNSwitchBody(configuration: configuration) }
 }
 
+/// The edge of a capsule as an area between two capsules (fill it with the even-odd rule).
+private struct PNCapsuleRing: Shape {
+    let width: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Capsule().path(in: r)
+        p.addPath(Capsule().path(in: r.insetBy(dx: width, dy: width)))
+        return p
+    }
+}
+
 private struct PNSwitchBody: View {
     let configuration: ToggleStyleConfiguration
     @Environment(\.pnTheme) private var t
@@ -136,13 +168,18 @@ private struct PNSwitchBody: View {
             Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
         } else {
             let on = configuration.isOn
-            let round = t.style == .broadsheet || t.style == .volya
+            let round = t.style == .broadsheet || t.style == .volya || t.style == .daybook
             LabeledContent {
                 Button { configuration.isOn.toggle() } label: {
                     ZStack(alignment: on ? .trailing : .leading) {
-                        RoundedRectangle(cornerRadius: round ? 10 : 0)
-                            .fill(on ? PN.C.accentFill : Color.clear)
-                            .overlay(RoundedRectangle(cornerRadius: round ? 10 : 0).strokeBorder(on ? PN.C.actEdge : PN.C.field, lineWidth: 1.5))
+                        if t.style == .daybook {      // a stroke along full round ends leaves square bits there, so the edge is a filled ring
+                            Capsule().fill(on ? PN.C.accentFill : Color.clear)
+                                .overlay(PNCapsuleRing(width: 1.5).fill(on ? PN.C.actEdge : PN.C.field, style: FillStyle(eoFill: true)))
+                        } else {
+                            RoundedRectangle(cornerRadius: round ? 10 : 0)
+                                .fill(on ? PN.C.accentFill : Color.clear)
+                                .overlay(RoundedRectangle(cornerRadius: round ? 10 : 0).strokeBorder(on ? PN.C.actEdge : PN.C.field, lineWidth: 1.5))
+                        }
                         RoundedRectangle(cornerRadius: round ? 6.5 : 0)
                             .fill(on ? PN.C.onAccent : PN.C.text3)
                             .frame(width: 13, height: 13).padding(.horizontal, 3.5)
@@ -177,7 +214,7 @@ private struct PNCheckboxBody: View {
             Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
         } else {
             let on = configuration.isOn
-            let r: CGFloat = t.style == .broadsheet ? 3 : t.style == .volya ? t.radiusCheckbox : 0
+            let r: CGFloat = t.style == .broadsheet ? 3 : t.style == .volya || t.style == .daybook ? t.radiusCheckbox : 0
             Button { configuration.isOn.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     ZStack {

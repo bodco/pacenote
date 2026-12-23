@@ -33,7 +33,7 @@ pub fn langs_arg(langs: &[String]) -> Option<String> {
     let mut out: Vec<&str> = vec![];
     for l in langs {
         let l = l.trim();
-        if l.len() == 2 && l.chars().all(|c| c.is_ascii_lowercase()) && !out.contains(&l) {
+        if (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase()) && !out.contains(&l) {
             out.push(l);
         }
     }
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn languages_are_known_codes_only_and_lines_need_a_stage() {
         let l = |v: &[&str]| langs_arg(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(l(&["uk", "en", "uk", "EN", "x; rm", "de"]), Some("uk+en+de".into()));
+        assert_eq!(l(&["uk", "en", "uk", "EN", "x; rm", "de", "yue"]), Some("uk+en+de+yue".into()));
         assert_eq!(l(&["a", "bb", "cc", "dd", "ee", "ff", "gg"]), Some("bb+cc+dd+ee+ff".into()));
         assert_eq!(l(&[]), None);
         assert_eq!(line(r#"{"stage":"transcribe","done_s":1}"#).unwrap()["done_s"], 1);

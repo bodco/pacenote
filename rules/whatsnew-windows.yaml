@@ -28,3 +28,33 @@ items:
     title_uk: "Notion, HubSpot і Google Drive"
     body_en: "Connect them in Settings: the notes go to Notion, Update HubSpot writes the note and the call after you look at the rows, and the recording can be copied to your Drive."
     body_uk: "Підключіть їх у Налаштуваннях: нотатки йдуть у Notion, Оновити HubSpot записує нотатку й дзвінок після того, як ви переглянете рядки, а запис можна скопіювати на ваш Диск."
+  - id: win_call_language
+    version: 0.35.0
+    title_en: "The call language next to Start call"
+    title_uk: "Мова дзвінка поруч із кнопкою старту"
+    body_en: "A button beside Start call shows the languages of the call and opens the whole list, up to five at once and the main one first. The choice is kept for the project."
+    body_uk: "Кнопка поруч зі стартом дзвінка показує його мови й відкриває повний список: до п'яти одразу, головна перша. Вибір зберігається для проєкту."
+  - id: win_team_calls
+    version: 0.35.0
+    title_en: "Your team's calls by people and days"
+    title_uk: "Дзвінки команди за людьми й днями"
+    body_en: "In the Team tab choose one, several or all people and see their calls as a list, a day, a week or a month. A colleague's notes have headings and lists instead of raw text."
+    body_uk: "На вкладці команди оберіть одну, кількох або всіх людей і дивіться їхні дзвінки списком, за день, тиждень чи місяць. Нотатки колеги мають заголовки й списки замість сирого тексту."
+  - id: win_tracker
+    version: 0.35.0
+    title_en: "The Tracker"
+    title_uk: "Трекер"
+    body_en: "Your tasks, decisions and risks of every project in one list, with filters and groups."
+    body_uk: "Ваші завдання, рішення й ризики з усіх проєктів в одному списку, з фільтрами та групами."
+  - id: win_speakers
+    version: 0.35.0
+    title_en: "Fix the speakers of a call"
+    title_uk: "Виправляйте імена співрозмовників"
+    body_en: "On the Transcript tab of a call, name the speakers, merge two that are one person and move a line to the right one."
+    body_uk: "На вкладці транскрипту дзвінка дайте імена співрозмовникам, об'єднайте двох, якщо це одна людина, і перенесіть репліку до потрібної."
+  - id: win_stay_signed_in
+    version: 0.35.0
+    title_en: "You stay signed in"
+    title_uk: "Ви лишаєтеся в акаунті"
+    body_en: "Pacenote no longer signs you out by itself when several of its parts use your account at once."
+    body_uk: "Pacenote більше не завершує ваш сеанс сам, коли акаунтом одночасно користуються кілька частин застосунку."

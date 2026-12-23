@@ -126,7 +126,7 @@ enum NotionAutoAdd {
     }
 
     /// The active decisions of a project from its snapshot (the series view and the brief), newest first.
-    static func active(_ p: Project?) -> [(date: String, title: String, who: String)] {
+    nonisolated static func active(_ p: Project?) -> [(date: String, title: String, who: String)] {
         guard let p, !p.root.isEmpty else { return [] }
         let file = ((p.root as NSString).appendingPathComponent("pacenote") as NSString).appendingPathComponent("decisions.md")
         guard let t = try? String(contentsOfFile: file, encoding: .utf8) else { return [] }

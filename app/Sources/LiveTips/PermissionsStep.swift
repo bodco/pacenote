@@ -9,6 +9,7 @@ import SwiftUI
 struct PermissionsStep: View {
     @ObservedObject var m: OnboardingModel
     @ObservedObject var cal: CalendarService = .shared
+    @Environment(\.pnTheme) private var theme
 
     func state(_ k: PermissionKind) -> PermissionState {
         switch k {
@@ -94,12 +95,13 @@ struct PermissionsStep: View {
                         Text(L("onboarding.permissions.screenNote")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: theme.style == .daybook ? .infinity : nil, alignment: .leading)
                     .padding(.horizontal, 12)
                 }
                 // PB-206 (A5): said on the step itself, before the person presses the button
                 if k == .screen, state(k) != .granted {
                     Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: theme.style == .daybook ? .infinity : nil, alignment: .leading).padding(.horizontal, 12)
                 }
                 if k == .screen, ScreenGrantFlow.reopened {
                     Label(L("onboarding.permissions.reopened", ["app": L("app.name")]), systemImage: "arrow.clockwise").font(PN.Font.caption).foregroundStyle(PN.C.turn)
@@ -107,8 +109,10 @@ struct PermissionsStep: View {
                 }
             }
             // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
-            Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+            if theme.style != .daybook {      // Daybook: behind the "?" of the calendars' row
+                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+            }
         }
         .onAppear { m.refreshPermissions(); if !ShotDemo.active { cal.updateAccess() } }
         // the switch is flipped in System Settings: the status follows as soon as the app is in front again
@@ -122,34 +126,49 @@ struct PermissionsStep: View {
         let s = state(k)
         let n = note(k, s)
         return ServiceCard(section: false) {      // PB-9 (R6): a row of the list under a rule (a white card in Volya)
-            HStack(spacing: 12) {
-                Image(systemName: icon(k)).frame(width: 22).foregroundStyle(PN.C.accent).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title(k)).foregroundStyle(PN.C.text)
-                    if !n.isEmpty { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
-                    if s != .granted {
-                        Text(L("perm.pane", ["pane": L("perm.pane.\(k.rawValue)")])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            if theme.style == .daybook {      // the buttons keep their whole text and go under the row when there is no room for them
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { HStack(spacing: 12) { about(k, s, n) }.frame(minWidth: 180, idealWidth: 180, maxWidth: .infinity, alignment: .leading); PermissionStatePill(state: s).fixedSize(); buttons(k, s).fixedSize() }
+                    VStack(alignment: .trailing, spacing: 8) {
+                        HStack(spacing: 12) { about(k, s, n); Spacer(); PermissionStatePill(state: s).fixedSize() }
+                        buttons(k, s).fixedSize()
                     }
                 }
-                Spacer()
-                PermissionStatePill(state: s)
-                if s != .granted {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        if PermissionPlan.action(s) == .ask {
-                            Button(askLabel(k)) { ask(k) }.buttonStyle(.pnSecondary)
-                        }
-                        if PermissionPlan.action(s) == .openSettings {
-                            Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnSecondary)
-                        } else {
-                            Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnTertiary)
-                        }
-                    }
-                }
+            } else {
+                HStack(spacing: 12) { about(k, s, n); Spacer(); PermissionStatePill(state: s); buttons(k, s) }
             }
         }
         .accessibilityElement(children: .contain)
     }
 
+    /// Two views, not a stack: in the other styles they stand straight in the row, as before.
+    @ViewBuilder private func about(_ k: PermissionKind, _ s: PermissionState, _ n: String) -> some View {
+        Image(systemName: icon(k)).frame(width: 22).foregroundStyle(PN.C.accent).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+            if k == .calendars, theme.style == .daybook {
+                HStack(spacing: 6) { Text(title(k)).foregroundStyle(PN.C.text); DaySetHint(L("onboarding.teamcal")) }
+            } else { Text(title(k)).foregroundStyle(PN.C.text) }
+            if !n.isEmpty { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+            if s != .granted {
+                Text(L("perm.pane", ["pane": L("perm.pane.\(k.rawValue)")])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            }
+        }
+    }
+
+    @ViewBuilder private func buttons(_ k: PermissionKind, _ s: PermissionState) -> some View {
+        if s != .granted {
+            VStack(alignment: .trailing, spacing: 4) {
+                if PermissionPlan.action(s) == .ask {
+                    Button(askLabel(k)) { ask(k) }.buttonStyle(.pnSecondary)
+                }
+                if PermissionPlan.action(s) == .openSettings {
+                    Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnSecondary)
+                } else {
+                    Button(L("perm.openSettings")) { open(k) }.buttonStyle(.pnTertiary)
+                }
+            }
+        }
+    }
 }
 
 /// The state of one permission: the tinted pill in Roadbook, Classic and Broadsheet; a Volya chip with its word in

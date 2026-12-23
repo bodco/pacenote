@@ -32,3 +32,18 @@ fieldset.row { border: 0; padding: 0; margin: 0 0 var(--space-2); gap: var(--spa
 
 /* W15 (E8, PB-278): the variant's label next to the product name */
 .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; border: 1px solid currentColor; opacity: 0.8; vertical-align: middle; }
+
+/* The call language picker (calllangview.tsx) */
+.cl { position: relative; display: inline-block; max-width: 100%; }
+.cl-btn { max-width: 100%; text-align: left; }
+.cl-chev { color: var(--text-2); }
+.cl-pop { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 300px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: var(--space-3); display: grid; gap: var(--space-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-m); box-shadow: var(--shadow-card); }
+.cl-field .cl-pop { right: auto; left: 0; }
+.cl-list { max-height: 240px; overflow: auto; }
+.cl-pop label.cl-row { display: flex; gap: var(--space-2); align-items: center; padding: 3px 2px; cursor: pointer; }
+.cl-pop .cl-row input { flex: none; width: auto; margin: 0; }
+.cl-picked { list-style: none; margin: 0; padding: 0 0 var(--space-2); border-bottom: 1px solid var(--separator); }
+.cl-picked li { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: 2px 0; }
+.cl-note { margin: 0; }
+.cl-field { display: grid; gap: var(--space-1); justify-items: start; }
+.cl-project { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); }

@@ -12,13 +12,14 @@ struct StatsScreen: View {
     @ObservedObject var history = CallHistory.shared
     @ObservedObject var ai = AIStatusModel.shared
     @AppStorage("statsPeriod") var period = "week"
-    @AppStorage("statsScope2") private var scope = ""
-    @AppStorage("statsSales") private var salesOnly = false
-    @State private var from = Calendar.current.date(byAdding: .day, value: -13, to: ShotDemo.now) ?? ShotDemo.now
-    @State private var to = ShotDemo.now
+    @AppStorage("statsScope2") var scope = ""
+    @AppStorage("statsSales") var salesOnly = false
+    @State var daySales: SalesKnown?      // Daybook/DayStats.swift
+    @State var from = Calendar.current.date(byAdding: .day, value: -13, to: ShotDemo.now) ?? ShotDemo.now
+    @State var to = ShotDemo.now
     @State var day: Date? = StatsScreen.shotDay
     @State var allCalls = false
-    @Environment(\.pnTheme) private var t
+    @Environment(\.pnTheme) var t
     @State var width: CGFloat = 1280
     private var wide: Bool { width >= 900 }
     /// 0.25 (QA): the Ukrainian title and period buttons are longer; below this they go to their own row
@@ -47,7 +48,7 @@ struct StatsScreen: View {
         var legend: [(key: String, name: String)] = []    // the projects with a colour, most minutes first
     }
 
-    private var cal: Calendar { CallStats.calendar }
+    var cal: Calendar { CallStats.calendar }
 
     /// [start, end) of the chosen period; a week runs Monday to Sunday, a month to its last day (the bars show the
     /// whole period, the numbers count what has happened).
@@ -122,6 +123,7 @@ struct StatsScreen: View {
         case (.broadsheet, true): hex = [0x4F4BFF, 0xF4F4F5, 0x5A5A60, 0x2A2A2E]
         case (.volya, false): hex = [0x2B6C86, 0x39D1E8, 0xCACACA, 0xE6E6E9]       // PB-74: design/themes/themes.volya.js p1-p4
         case (.volya, true): hex = [0x39D1E8, 0xFFFFFF, 0x2B6C86, 0x26424E]
+        case (.daybook, let d): hex = Array((d ? PNProjectPalette.dark : PNProjectPalette.light).prefix(3)) + [d ? t.ruleStrong : t.rule]
         case (_, true): hex = [0x4D9DFF, 0x30D158, 0xFF9F0A, 0x636366]
         default: hex = [0x0A6CFF, 0x34C759, 0xFF9F0A, 0xC7C7CC]
         }
@@ -138,7 +140,7 @@ struct StatsScreen: View {
 
     var body: some View {
         Group {
-            if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaStats.swift
+            if t.style == .volya { volyaBody } else if t.style == .daybook { dayBody } else { standardBody }      // PB-77: Volya/VolyaStats.swift; Daybook/DayStats.swift
         }
         .onAppear { history.fillDetails(); ai.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: StatsScreen.shotNote)) { _ in day = StatsScreen.shotDay; allCalls = false }
@@ -245,7 +247,7 @@ struct StatsScreen: View {
         .accessibilityLabel(L("stats.period"))
     }
 
-    private var scopeName: String {
+    var scopeName: String {
         if scope.hasPrefix("w:") { return String(scope.dropFirst(2)) }
         if scope.hasPrefix("p:") { return CallStats.name(ofKey: String(scope.dropFirst(2))) }
         return L("stats.allProjects")
@@ -508,7 +510,8 @@ struct StatsScreen: View {
     }
 
     /// The BANT (or other method) picture of a sales call: known criteria of all.
-    private func salesKnown(_ calls: [CallHistory.Record]) -> (known: Int, total: Int, method: String)? {
+    typealias SalesKnown = (known: Int, total: Int, method: String)
+    nonisolated static func salesKnown(_ calls: [CallHistory.Record]) -> SalesKnown? {
         var k = 0, n = 0, method = ""
         for r in calls {
             let stem = r.file.hasSuffix(".md") ? String(r.file.dropLast(3)) : r.file
@@ -523,6 +526,11 @@ struct StatsScreen: View {
 
     /// PB-77: the period in short (label, value) and its title key; both layouts.
     func shortFacts(_ m: Model) -> (facts: [(String, String)], key: String) {
+        periodFacts(m, sales: Self.salesKnown(m.this.filter { CallStats.isSales($0) }))
+    }
+
+    /// `sales`: what the calls' sales files say, already read (Daybook reads them in the background).
+    func periodFacts(_ m: Model, sales s: SalesKnown?) -> (facts: [(String, String)], key: String) {
         let mins = m.this.reduce(0) { $0 + ($1.minutes ?? 0) }
         let longest = m.this.max { ($0.minutes ?? 0) < ($1.minutes ?? 0) }
         let sales = m.this.filter { CallStats.isSales($0) }
@@ -530,7 +538,6 @@ struct StatsScreen: View {
         if !m.this.isEmpty { facts.append((L("stats.average"), HomeView.hm(mins / Double(m.this.count)))) }
         if let l = longest, (l.minutes ?? 0) > 0 { facts.append((L("stats.longest"), l.title + ", " + HomeView.hm(l.minutes ?? 0))) }
         if !sales.isEmpty {
-            let s = salesKnown(sales)
             facts.append((L("stats.salesOnly"), "\(sales.count)" + (s.map { " · " + L("stats.salesKnown", ["method": $0.method.isEmpty ? SalesMethods.shared.label(SalesMethod.defaultKey) : $0.method, "k": "\($0.known)", "n": "\($0.total)"]) } ?? "")))
         }
         let k = day != nil || period == "today" ? "day" : period == "week" || period == "lastweek" ? "week" : period == "month" ? "month" : "period"

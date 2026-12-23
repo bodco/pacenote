@@ -19,7 +19,7 @@ PUBLIC_HOSTS = {"fonts.googleapis.com", "fonts.gstatic.com", "github.com", "www.
 
 # what the generator reads and writes, relative to the repo (copied into a scratch repo for the drift and bump tests)
 GEN_FILES = ["scripts/gen-theme.py", "scripts/gen_web_theme.py", "design/themes/_themes.js",
-             "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/_shared.js", "design/themes/_classic.js",
+             "design/themes/themes.volya.js", "design/themes/themes.daybook.js", "design/themes/_web.js", "design/themes/_shared.js", "design/themes/_classic.js",
              "design/themes/web/theme.css", "design/themes/web/pacenote-theme-tokens.v1.json",
              "design/themes/web/webtheme_tokens.py", "Packages/PacenoteDesign/VERSION",
              "Packages/PacenoteDesign/themes.lock", "Packages/PacenoteDesign/CHANGELOG.md",
@@ -41,7 +41,7 @@ def run_gen(repo, *args):
 # --- acceptance 1: the source is in the repo, every style in Light and Dark ---
 
 def test_theme_source_is_in_the_repo_with_every_style_light_and_dark():
-    src = "".join((THEMES / n).read_text() for n in ("_themes.js", "themes.volya.js", "_web.js"))
+    src = "".join((THEMES / n).read_text() for n in ("_themes.js", "themes.volya.js", "themes.daybook.js", "_web.js"))
     for const in ("rbL", "rbD", "bsL", "bsD", "vlL", "vlD", "clL", "clD"):
         assert re.search(r"const " + const + r" = Object\.assign", src), const
 

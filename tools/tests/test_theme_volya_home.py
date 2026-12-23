@@ -33,7 +33,7 @@ def test_home_picks_its_body_by_style_and_the_old_body_stays():
     for piece in ("header", "Rectangle().fill(PN.C.rule).frame(height: 1)", "if bannersOn { banners }", "hero",
                   "if showAllCalls && calendarOn && !firstLaunch { comingUp }", "if !firstLaunch { lower }"):
         assert piece in HOME, piece
-    assert ".frame(minWidth: 680, minHeight: 560)" in HOME      # the window minimum stays (spec 4.8)
+    assert ".frame(minWidth: t.style == .daybook ? 552 : 680, minHeight: 560)" in HOME      # the window minimum stays (spec 4.8)
 
 
 # --- acceptance: one view model per screen (the layout is an extension of HomeView, no logic of its own) ---
@@ -178,7 +178,7 @@ def test_the_gate_shoots_volya_home_at_its_minimum_in_en_and_uk():
     assert "PNThemeModel.shared.style = .volya" in fn and "PNThemeModel.shared.style = PNStyle.buildDefault" in fn
     assert "NSSize(width: 680, height: 900)" in fn and '"volya-home-680-\\(tt)"' in fn
     assert fn.index("if !uk {") < fn.index("width: 680")       # the 680 shot runs in both languages
-    assert '.frame(minWidth: 680, minHeight: 560)' in HOME
+    assert '.frame(minWidth: t.style == .daybook ? 552 : 680, minHeight: 560)' in HOME
 
 
 def test_the_main_action_carries_the_arrow():

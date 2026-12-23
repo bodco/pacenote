@@ -108,6 +108,12 @@ final class SheetDraft: ObservableObject {
     /// The language the Sheet is written in: the choice, else the call language (not the interface language, not the series).
     var language: String { PrepRunner.outputLanguage(callLanguages, explicit: outputLanguage) }
     var callLanguages: [String] { CallLanguage.toggleLanguages(nil, startLangs: model.language.split(separator: "+").map(String.init), afterCall: false) }
+    /// The call's languages picked in the preparation; a brief language that is no longer among them goes back to the main one.
+    func setCallLanguages(_ codes: [String]) {
+        model.pickLanguages(codes)
+        if let o = outputLanguage, !callLanguages.contains(o) { outputLanguage = nil }
+        objectWillChange.send()
+    }
     var isMultiLanguage: Bool { CallLanguage.isMulti(callLanguages) }
     @Published var route = SheetRoutes.preferred
     @Published var remind = SheetPrefs.shared.remindMinutes
@@ -664,6 +670,15 @@ final class SheetDraft: ObservableObject {
                 self.candidateNote = L("sheet.ui.s3.folderCount", ["n": "\(n)", "k": "\(self.candidates.filter(\.checked).count)"])
             }
         }
+    }
+
+    /// One suggestion taken by its own button (Daybook); the ticks of the others stay.
+    func take(candidate id: String) {
+        guard let i = candidates.firstIndex(where: { $0.id == id }) else { return }
+        var c = candidates.remove(at: i)
+        c.checked = true
+        if !sources.contains(where: { $0.id == c.id || ($0.path != nil && $0.path == c.path) }) { sources.append(c) }
+        checkSources()
     }
 
     func addTickedCandidates() {

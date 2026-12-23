@@ -122,21 +122,15 @@ struct CallSettingsView: View {
                     }
                     .onChange(of: model.mic) { model.send("mic_device", model.mic) }
                     Toggle(isOn: $model.tipsOn) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("callSettings.tips"))
-                            Text(L("callSettings.tips.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        }
+                        DaySetLabel(L("callSettings.tips"), L("callSettings.tips.hint"), fixed: false)
                     }
                     .onChange(of: model.tipsOn) { model.send("tips", model.tipsOn ? "on" : "off") }
                     Toggle(isOn: $model.proactive) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("callSettings.proactive"))
-                            Text(L("callSettings.proactive.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        }
+                        DaySetLabel(L("callSettings.proactive"), L("callSettings.proactive.hint"), fixed: false)
                     }
                     .disabled(!model.tipsOn)
                     .onChange(of: model.proactive) { model.send("proactive", model.proactive ? "on" : "off") }
-                } header: { Text(L("callSettings.section.call")) }
+                } header: { DaySetHead(L("callSettings.section.call")) }
 
                 Section {
                     HStack {
@@ -154,10 +148,7 @@ struct CallSettingsView: View {
                     Toggle(L("callSettings.onTop"), isOn: $model.onTop)
                         .onChange(of: model.onTop) { model.tips?.setOnTop(model.onTop) }
                     Toggle(isOn: $model.hidden) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("callSettings.hidden"))
-                            Text(L("callSettings.hidden.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        }
+                        DaySetLabel(L("callSettings.hidden"), L("callSettings.hidden.hint"), fixed: false)
                     }
                     .onChange(of: model.hidden) { model.tips?.hiddenFromSharing = model.hidden }
                     Picker(L("callSettings.uiLang"), selection: $model.uiLang) {
@@ -169,7 +160,7 @@ struct CallSettingsView: View {
                         model.tips?.setLanguage(model.uiLang)
                     }
                     Text(L("callSettings.textSize")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                } header: { Text(L("callSettings.section.window")) }
+                } header: { DaySetHead(L("callSettings.section.window")) }
             }
             .formStyle(.grouped).toggleStyle(.pnSwitch)
             .frame(minHeight: 520, idealHeight: 640)       // 0.8 (owner): a Form has no height of its own; without this the window was empty

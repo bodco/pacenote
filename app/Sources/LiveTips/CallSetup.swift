@@ -1025,6 +1025,7 @@ final class StartCallWindow {
         // While a call is live the old form stays: it is the one that can switch to the planned call.
         if planOnly && prepared == nil && wanted == nil && !delegate.callIsLive {
             window?.close()
+            if DayPrep.shared.reopenUnsaved() { return }
             SheetPrepWindow.show(StartCallModel(), mode: .expert, step: 1)
             return
         }

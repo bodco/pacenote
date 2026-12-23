@@ -43,7 +43,7 @@ enum MainThreadCallGraph {
     /// Source files of the six surfaces (file name prefixes).
     static let surfaceFiles: [String] = [
         "Home", "MenuBar", "UpNext", "CallPage", "MeetingSheet", "Prompter", "TranscribeWindow", "AfterCall",
-        "RecordingRow", "UpcomingCallPage", "FloatingCallControls",
+        "RecordingRow", "UpcomingCallPage", "FloatingCallControls", "Day",
     ]
 
     /// File system primitives. A body containing one of these touches the disk.
@@ -329,7 +329,7 @@ enum MainThreadCallGraph {
     static func sources(root: URL) -> [(String, String)] {
         let fm = FileManager.default
         var files: [(String, String)] = []
-        for dir in ["LiveTips", "LiveTipsCore"] {
+        for dir in ["LiveTips", "LiveTips/Daybook", "LiveTips/Volya", "LiveTipsCore"] {
             let d = root.appendingPathComponent(dir)
             for f in (try? fm.contentsOfDirectory(atPath: d.path))?.sorted() ?? [] where f.hasSuffix(".swift") {
                 if let t = try? String(contentsOfFile: d.appendingPathComponent(f).path, encoding: .utf8) { files.append((dir + "/" + f, t)) }
@@ -713,7 +713,7 @@ func mainThreadCallGraphPB164() {
     }
     // 3. What is left (actions behind a click, AC 1 not closed yet): recorded by name. A new one, or more roots, fails;
     //    the list only shrinks.
-    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206)).sorted() {
+    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206).union(MainThreadIOBaseline.daybookSettings)).sorted() {
         let via = hits.filter { $0.sinks.contains(s) }.map(\.root).prefix(3).joined(separator: "; ")
         expect(false, "PB-164 call graph: new main-thread file access \(s) (\(via))")
     }
@@ -765,7 +765,7 @@ func mainThreadCallGraphPB164() {
     }
     expect(hits.count <= MainThreadIOBaseline.maxRoots,
            "PB-164 call graph: \(hits.count) main-thread roots reach the file system, at most \(MainThreadIOBaseline.maxRoots)")
-    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206).subtracting(reached)
+    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).union(MainThreadIOBaseline.launchPB206).union(MainThreadIOBaseline.daybookSettings).subtracting(reached)
     expect(stale.isEmpty, "PB-164 call graph: fixed, take off the remaining list: \(stale.sorted().joined(separator: ", "))")
 
     mainThreadCallGraphFixturesPB164()

@@ -11,7 +11,7 @@ struct ProviderLimitsSection: View {
         if !keyed.isEmpty {
             Section {
                 ForEach(keyed, id: \.self) { p in row(p) }
-            } header: { Text(L("limit.header")) } footer: {
+            } header: { DaySetHead(L("limit.header")) } footer: {
                 Text(L("limit.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -54,10 +54,7 @@ struct CallAgentSection: View {
     var body: some View {
         Section {
             Toggle(isOn: $model.config.callAgent.enabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("agent.enabled"))
-                    Text(L("agent.enabled.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                }
+                DaySetLabel(L("agent.enabled"), L("agent.enabled.sub"))
             }
             .disabled(!model.isSet(.claudeAPIKey))
             if !model.isSet(.claudeAPIKey) {
@@ -66,10 +63,7 @@ struct CallAgentSection: View {
             if model.config.callAgent.enabled {
                 NeedsComponent(id: "agent")
                 Toggle(isOn: $model.config.callAgent.tools) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("agent.tools"))
-                        Text(L("agent.tools.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("agent.tools"), L("agent.tools.sub"))
                 }
                 ModelPicker(title: L("set.model"), selection: $model.config.callAgent.model, choices: Self.models)
                     .help(L("agent.model.help"))
@@ -77,17 +71,14 @@ struct CallAgentSection: View {
                     .help(L("agent.perCall.help"))
                 // 0.9.6 point 2 (owner): background searches, their own flag and their own share of the call
                 Toggle(isOn: $model.config.callAgent.proactive) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("agent.proactive"))
-                        Text(L("agent.proactive.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("agent.proactive"), L("agent.proactive.sub"))
                 }
                 if model.config.callAgent.proactive {
                     TextField(L("agent.proactivePerCall"), value: $model.config.callAgent.proactiveUSDPerCall, format: .currency(code: "USD"))
                         .help(L("agent.proactivePerCall.help"))
                 }
             }
-        } header: { Text(L("agent.header")).settingsAnchor("ai.agent") } footer: {
+        } header: { DaySetHead(L("agent.header")).settingsAnchor("ai.agent") } footer: {
             Text(L("agent.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -101,10 +92,7 @@ struct PrepAgentSection: View {
 
     private func row(_ on: Binding<Bool>, _ key: String) -> some View {
         Toggle(isOn: on) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L(key))
-                Text(L(key + ".sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            DaySetLabel(L(key), L(key + ".sub"))
         }
     }
 
@@ -120,7 +108,7 @@ struct PrepAgentSection: View {
             if SpendWatch.economyOn, model.config.prepAgent.tools || model.config.prepAgent.verify || model.config.prepAgent.parallel {
                 Text(L("prepAgent.economy")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
-        } header: { Text(L("prepAgent.header")) } footer: {
+        } header: { DaySetHead(L("prepAgent.header")) } footer: {
             Text(L("prepAgent.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -134,10 +122,7 @@ struct EconomySection: View {
     var body: some View {
         Section {
             Toggle(isOn: Binding(get: { economy }, set: { v in economy = v; MainActor.assumeIsolated { SpendWatch.setEconomy(v) } })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("economy.title"))
-                    Text(L("economy.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                }
+                DaySetLabel(L("economy.title"), L("economy.help"), keep: true)
             }
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(EconomyPlan.changes, id: \.self) { k in
@@ -145,9 +130,7 @@ struct EconomySection: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        } header: { Text(L("economy.header")).settingsAnchor("ai.economy") } footer: {
-            Text(L("economy.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("economy.header"), note: L("economy.footer")).settingsAnchor("ai.economy") } footer: { DaySetFoot(L("economy.footer")) }
         .onAppear { economy = MainActor.assumeIsolated { SpendWatch.economyOn } }
     }
 }

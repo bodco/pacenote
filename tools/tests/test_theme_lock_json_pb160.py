@@ -59,15 +59,16 @@ def test_changed_default_stops_the_generator_under_the_old_version(tmp_path):
 
 
 def test_old_lock_form_of_main_is_a_base_and_is_upgraded(tmp_path):
-    """main's lock: two lines, version 1.0.0, while VERSION says 1.1.0 (the bump this branch carries)"""
+    """main's lock then: two lines, version 1.0.0, while VERSION says a newer one"""
     repo = scratch_repo(tmp_path)
     lock = repo / LOCK_REL
-    lock.write_text(old_form(lock.read_text()).replace("version 1.1.0", "version 1.0.0", 1))
+    now = (repo / "Packages/PacenoteDesign/VERSION").read_text().strip()
+    lock.write_text(old_form(lock.read_text()).replace("version " + now, "version 1.0.0", 1))
     assert run_gen(repo, "--check").returncode == 1  # the lock is stale, not unreadable
     r = run_gen(repo)
     assert r.returncode == 0, r.stdout + r.stderr
     m = re.fullmatch(LOCK_RE, lock.read_text())
-    assert m and m.group(1) == "1.1.0" and m.group(3) == json_sha(repo)
+    assert m and m.group(1) == now and m.group(3) == json_sha(repo)
     assert run_gen(repo, "--check").returncode == 0
 
 

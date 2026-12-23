@@ -60,12 +60,17 @@ struct SheetPeopleView: View {
                     Spacer(minLength: 0)
                 }
             }
-            HStack(alignment: .top, spacing: 14) {
-                zone(ours: true)
-                zone(ours: false)
+            if th.style == .daybook {
+                // a narrow window puts the sides one under the other, so that no name is cut
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 14) { dayZone(ours: true); dayZone(ours: false) }
+                    VStack(alignment: .leading, spacing: 10) { dayZone(ours: true); dayZone(ours: false) }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 14) { zone(ours: true); zone(ours: false) }
             }
-            Text(sourceLine + " " + L("sheet.people.hint") + ".").font(th.homeText(13)).foregroundStyle(PN.C.text3)
-                .fixedSize(horizontal: false, vertical: true)
+            if th.style != .daybook { Text(sourceLine + " " + L("sheet.people.hint") + ".").font(th.homeText(13)).foregroundStyle(PN.C.text3)
+                .fixedSize(horizontal: false, vertical: true) }
         }
     }
 
@@ -75,11 +80,78 @@ struct SheetPeopleView: View {
         return L("sheet.people.source", ["n": "\(invite)", "project": m.targetName])
     }
 
+    /// Lit only when the person under the drag comes from the other side (dropping on your own side does nothing).
+    private func lit(_ ours: Bool) -> Bool {
+        let from = dragging.flatMap { id in draft.ours.contains { $0.id == id } ? true : (draft.theirs.contains { $0.id == id } ? false : nil) }
+        return target == ours && from == !ours
+    }
+
+    /// Daybook: one person a row, so the arrow to the other side and the cross stand apart and say what they do.
+    private func dayZone(ours: Bool) -> some View {
+        let list = ours ? draft.ours : draft.theirs, hot = lit(ours)
+        let shape = RoundedRectangle(cornerRadius: th.radiusCard - 4)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(L(ours ? "sheet.ui.s1.ours" : "sheet.ui.s1.theirs")).font(th.homeText(15, .semibold)).foregroundStyle(PN.C.text)
+                .padding(.leading, 4).padding(.bottom, 6).help(sourceLine).accessibilityAddTraits(.isHeader)
+            ForEach(list) { p in dayRow(p, ours: ours) }
+            if hot {
+                Text(L(ours ? "sheet.people.dropOurs" : "sheet.people.dropTheirs")).font(th.homeText(13, .semibold)).foregroundStyle(PN.C.text)
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .overlay(RoundedRectangle(cornerRadius: th.radiusField).strokeBorder(PN.C.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+            }
+            HStack(spacing: 6) {
+                TextField("", text: ours ? $newOurs : $newTheirs, prompt: Text("")).modifier(DaySetEmptyHint(text: L("sheet.ui.s1.personPh"), empty: (ours ? newOurs : newTheirs).isEmpty, side: .leading)).dayField(onPlate: true)
+                    .accessibilityLabel(L(ours ? "sheet.people.addOurs" : "sheet.people.addTheirs"))
+                    .onSubmit { add(ours: ours) }
+                dayIcon("plus", L(ours ? "sheet.people.addOurs" : "sheet.people.addTheirs")) { add(ours: ours) }
+            }
+            .padding(.top, 6)
+        }
+        .padding(12)
+        .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(PN.C.surface2, in: shape)
+        .overlay(shape.strokeBorder(hot ? PN.C.accent : .clear, lineWidth: 2))
+        .dropDestination(for: String.self) { items, _ in
+            defer { target = nil; dragging = nil }
+            guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+            return move(id, toOurs: ours)
+        } isTargeted: { on in
+            if on { target = ours } else if target == ours { target = nil }
+        }
+    }
+
+    private func dayRow(_ p: DraftPerson, ours: Bool) -> some View {
+        let moves = L("sheet.people.move", ["name": p.name, "side": L(ours ? "sheet.ui.s1.theirs" : "sheet.ui.s1.ours")])
+        let who: String = p.company.isEmpty ? p.name : p.name + ", " + p.company
+        let hint: String = p.you ? p.name : who + "\n" + L("day.prep.dragPerson")
+        return HStack(spacing: 8) {
+            Text(DayPeople.initials(p.name)).font(th.homeText(11, .semibold)).foregroundStyle(p.you ? PN.C.bg : PN.C.text)
+                .frame(width: 28, height: 28).background(p.you ? PN.C.text : PN.C.text.opacity(0.1), in: Circle()).accessibilityHidden(true)
+            Text(p.name).font(th.homeText(15)).foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.tail)
+            if !p.company.isEmpty { Text(p.company).font(th.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(1) }
+            Spacer(minLength: 4)
+            if !p.you {
+                dayIcon(ours ? "arrow.right" : "arrow.left", moves) { move(p.id, toOurs: !ours) }
+                dayIcon("xmark", L("call.remove") + ": " + p.name) {
+                    if ours { draft.ours.removeAll { $0.id == p.id } } else { draft.theirs.removeAll { $0.id == p.id } }
+                }
+            }
+        }
+        .padding(.leading, 4).frame(height: 40).contentShape(Rectangle())
+        .help(hint)
+        .modifier(ChipDrag(enabled: !p.you, id: p.id, dragging: $dragging))
+    }
+
+    private func dayIcon(_ symbol: String, _ label: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 32, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }
+
     private func zone(ours: Bool) -> some View {
         let list = ours ? draft.ours : draft.theirs
-        // Lit only when the person under the drag comes from the other side (dropping on your own side does nothing).
-        let from = dragging.flatMap { id in draft.ours.contains { $0.id == id } ? true : (draft.theirs.contains { $0.id == id } ? false : nil) }
-        let hot = target == ours && from == !ours
+        let hot = lit(ours)
         let shape = PNRoundRect(radius: th.corner(PN.Radius.m, .card))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
