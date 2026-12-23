@@ -14,6 +14,7 @@ notes; --meeting writes only that section for an older call (rules/notes.yaml, s
 Prints one JSON line {"ok", "path", "coverage", "cost_usd", "error"}.
 """
 import argparse
+import contextlib
 import json
 import collections
 import os
@@ -1331,6 +1332,8 @@ def main(argv=None) -> int:
                     help="PB-55 G5: the project memory block the app passes with the flag evidence_store on")
     ap.add_argument("--agreements", action="store_true",
                     help="PB-153: Settings > AI > Tips > Agreement check is on: record each action item's terms")
+    ap.add_argument("--phone-notes", default="", choices=("", "en", "uk"),
+                    help="Windows: the notes taken from the phone go back in this language after the file is written")
     a = ap.parse_args(argv)
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
     fn = make_meeting_only if a.meeting and not a.rewrite and notes_file.exists() else make_notes
@@ -1339,6 +1342,10 @@ def main(argv=None) -> int:
         kw["evidence"] = a.evidence
     if a.agreements:
         kw["agreements"] = True
+    kept = None
+    if a.phone_notes:
+        from . import phone_notes
+        kept = phone_notes.Kept(a.md.replace(".named.md", ".md"))
     global _RUN_STARTED
     _RUN_STARTED = t_main
     try:
@@ -1346,6 +1353,9 @@ def main(argv=None) -> int:
                          config=a.project_config, **kw)
     except Exception as e:  # noqa: BLE001
         res = {"ok": False, "path": None, "coverage": None, "cost_usd": None, "error": f"{type(e).__name__}: {e}"[:400]}
+    if kept is not None:
+        with contextlib.suppress(OSError):
+            kept.put_back(a.phone_notes)
     print(json.dumps(res, ensure_ascii=False))
     return 0 if res["ok"] else 1
 

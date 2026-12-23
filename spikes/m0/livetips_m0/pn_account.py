@@ -35,6 +35,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -363,9 +364,19 @@ def read_cache(data: Path) -> dict:
 def write_cache(data: Path, c: dict) -> None:
     p = cache_path(data)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name("{}.{}.{}.tmp".format(p.name, os.getpid(), threading.get_ident()))     # two steps may write at once
     tmp.write_text(json.dumps(c, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, p)
+    try:
+        for left in range(20, -1, -1):
+            try:
+                os.replace(tmp, p)
+                return
+            except PermissionError:         # Windows: another step has the file open for a moment
+                if not left:
+                    raise
+                time.sleep(0.05)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def cache_from(o: dict, etag: str, now: float, old: dict) -> dict:

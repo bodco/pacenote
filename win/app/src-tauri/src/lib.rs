@@ -42,6 +42,7 @@ pub mod rec;
 pub mod setup;
 pub mod sheet;
 pub mod sync;
+pub mod pull;
 pub mod slice7;
 pub mod tips;
 pub mod secret;
@@ -880,8 +881,9 @@ fn pn_call_start(
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
                 let slug = sheet::current_slug(&data);
-                if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
-                    tips::log_window(&data, &format!("sync: {e}"));
+                match sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
+                    Ok(v) => pull::tell(&app, &v, std::path::Path::new(&file)),
+                    Err(e) => tips::log_window(&data, &format!("sync: {e}")),
                 }
                 let _ = app.emit("pn://call-sync", ());
                 // C13 (A7): the call's analysis after it ends, when the person's switch is on (the core checks it,
@@ -1598,9 +1600,10 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         return true;
     }
     let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
+    let _work = pull::NotesWork::begin(&md);
     let ev = evidence::notes_args(python, core, data, &md); // B16: the notes compare with the project memory
     let r = tips::notes(python, core, data, &md, key.as_deref()).and_then(|mut c| {
-        c.args(&ev);
+        c.args(&ev).args(["--phone-notes", &ui_lang()]); // C10: the phone's notes stay in a file written again
         if rewrite {
             c.arg("--rewrite");
         }
@@ -2517,7 +2520,11 @@ async fn pn_call_lists_edit(app: AppHandle, bundled: State<'_, Bundled>, id: Str
     off_main(move || {
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_page_edit");
         c.arg("--md").arg(&md);
-        winact::run_text(c, &serde_json::json!({ "list": list, "items": items }).to_string())
+        let r = winact::run_text(c, &serde_json::json!({ "list": list, "items": items }).to_string());
+        if list != "agenda" && r.is_ok() {
+            pull::send_later(&app, &core, &data, &md, sheet::current_slug(&data)); // C10: the edit goes to the server too
+        }
+        r
     })
     .await
 }
@@ -2756,7 +2763,12 @@ async fn pn_call_sync(app: AppHandle, bundled: State<'_, Bundled>, id: String, o
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
     let slug = sheet::current_slug(&data);
-    off_main(move || sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref())).await
+    off_main(move || {
+        let v = sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref())?;
+        pull::tell(&app, &v, &md);
+        Ok(v)
+    })
+    .await
 }
 
 /// E7, G4, G5, H20: one step of a core module against the Pacenote server (`server.rs` lists the modules and steps);
@@ -3162,7 +3174,11 @@ fn pn_notes_rewrite(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> 
     let (core, data) = core_and_data(&bundled)?;
     let ident = line::current().credential_target;
     aijobs::key_or_code(&ident)?;
-    std::thread::spawn(move || write_notes_as(&app, &core.python, &core.root, &data, &ident, md, true));
+    std::thread::spawn(move || {
+        if write_notes_as(&app, &core.python, &core.root, &data, &ident, md.clone(), true) {
+            pull::send_later(&app, &core, &data, &md, sheet::current_slug(&data));
+        }
+    });
     Ok(())
 }
 
@@ -3823,7 +3839,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -3881,6 +3897,7 @@ pub fn run() {
                 stall::watch(data, move |f| h.run_on_main_thread(f).is_ok());
             }
             notices::start_timer(app.handle().clone());
+            pull::start_worker(app.handle().clone()); // C10: changes made on the phone
             notionmirror::start_timer(app.handle().clone());
             // B16: project memory's background moments (every 10 minutes: folder changes, idle and on power hourly)
             if let Ok(c) = sidecar::probe_here(app.state::<Bundled>().0.clone()) {
@@ -3960,6 +3977,9 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                 api.prevent_close();
                 let _ = w.hide();
+            }
+            if matches!(e, tauri::WindowEvent::Focused(true)) && w.label() == "main" {
+                pull::ask(w.app_handle(), false);
             }
         })
         .build(tauri::generate_context!())

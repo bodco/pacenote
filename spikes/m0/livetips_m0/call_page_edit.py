@@ -23,7 +23,7 @@ from .oneshot import emit
 LISTS = ("decisions", "risks")
 AGENDA_STATES = ("todo", "now", "raised", "done", "skip")
 MAX_ITEMS = 100
-MAX_TEXT = 1000
+MAX_TEXT = 2000         # the server's own limit of an item's text
 
 
 def _clean(v) -> str:

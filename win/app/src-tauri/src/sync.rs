@@ -36,7 +36,8 @@ pub fn command(python: &Path, core: &Path, data: &Path, op: &str, md: Option<&Pa
 
 /// What the core reads on stdin: the saved session (sync and remove only) and this computer's name.
 pub fn request(op: &str, session: Option<&Value>, device_name: &str) -> Value {
-    let mut r = json!({ "device_name": device_name });
+    // G8: a project kept on the server always syncs its calls, as on the Mac
+    let mut r = json!({ "device_name": device_name, "sx3": true });
     if op == "sync" || op == "remove" {
         if let Some(s) = session {
             r["session"] = s.clone();

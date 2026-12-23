@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: what you change on your phone shows on this computer.** A task you tick, a task, a decision or a risk you edit and a note you add on the phone now come to Windows, as on the Mac: in On you, the Tracker and the call page, within 2 minutes while the window is open, or at once with Refresh in the Tracker. The phone's note stands at the end of the call's notes under "From your phone" and stays there when the notes are written again.
+- **Windows: an edited decision or risk and rewritten notes go to the server by themselves.** They used to wait for Sync now. An opened call page also sends what changed.
+- **Fixed on Windows: the account no longer shows an error when two of its steps run at the same moment.** Both wrote the same temporary file with your plan's rights.
+
 ## 0.35.1 (2026-12-24)
 
 - **Diagnostics: the Mac's hardware and a performance log during calls.** The export's versions.txt now names the Mac (model, chip, memory, cores, Low Power Mode). During a call logs/perf.jsonl gets a line every 5 seconds with CPU and memory per part of Pacenote, the load, power source, thermal state and memory pressure (numbers and fixed part names only, never a process name or a path), End call writes the call's average energy to app.log, and an unresponsive stretch over 30 seconds logs the top frames of the main thread once. Windows follows in a later card (PB-344).
@@ -12,7 +16,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Project memory: a pass has a time and CPU budget, stops for a call and no longer locks the store.** A pass on a large project could run for days while other project memory commands failed with "database is locked". A pass now ends cleanly after 30 minutes or 15 CPU minutes (the model server included) once it did some work, and the next pass goes on from there; it stops within a few seconds in every phase when a call, a preparation or a Meeting Sheet build starts and keeps what it finished. Embedding runs outside the store's write, opening a current store no longer writes, the write-ahead log is checkpointed between steps, and on the Mac `logs/evidence.log` shows the start, one progress line a minute and the end with its reason (PB-347).
 - **Fixed on Windows: your plan is right after you sign in again.** When a sign-in ended by itself and you signed in again, Pacenote could say "Your plan is being checked" and work as Solo for up to 6 hours. It now reads your plan again at once.
 - **Fixed on Windows: Compare plans, a closed feature and the choice of what to record open over the window.** They used to appear at the very bottom of the page, so the button looked dead. Every feature in Compare plans now has its Ukrainian name.
-- **Windows: a change made on your phone stays.** When you ticked or edited a task, a decision or a risk of a call on the phone, a later sync of the same call from Windows could put the old value back on the server. Now the newer change stays. Windows does not show changes made on the phone yet.
+- **Windows: a change made on your phone stays.** When you ticked or edited a task, a decision or a risk of a call on the phone, a later sync of the same call from Windows could put the old value back on the server. Now the newer change stays.
 
 ## 0.35.0 (2026-12-24)
 

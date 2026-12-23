@@ -266,6 +266,14 @@ Every call in the recent list opens its call page:
   a Pacenote account signed in, the call's notes, decisions, tasks, risks, its Meeting Sheet and its numbers go to the
   server after the call, as on the Mac; never the audio, the transcript, the tips or the participants' emails. The
   call page's Server line says synced, waiting or why not, with Sync now; Don't sync this call keeps one call back.
+  An opened call page, an edited decision or risk and rewritten notes send what changed.
+- Changes made on your phone: a task you tick, a task, decision or risk you edit and a note you add in the Pacenote
+  phone web app come to this computer, as on the Mac. Pacenote asks the server every 2 minutes while its window is in
+  front, every 10 minutes in the background, when you come back to the window and when you open the Tracker or a
+  Meeting Sheet; Refresh in the Tracker asks at once. The phone's note stands at the end of the call's notes under
+  "From your phone" with its time, and stays there when you rewrite the notes. If the same task, decision or risk was
+  changed in both places, the newer change on the server wins. A decision or risk whose text you changed here
+  meanwhile keeps your text. In a project kept on the server with a read-only copy here, a phone note stays on the server.
 - Change project... moves the call to another project of yours: the transcript, the notes, the tips, the recording and
   the call's tasks go to the same call folder in the new project, and the call leaves its series. A file with the same
   name already there stops the move before anything moves. Never during a call.
