@@ -97,6 +97,8 @@ export function shareError(t: T, a: Wrote): string {
   if (a.off) return t("share.err.off");
   if (a.gone) return t("share.err.gone");
   if (a.error === "comments_full") return t("share.err.full");
+  if (a.error === "items_full") return t("share.err.items");
+  if (a.error === "has_replies") return t("share.err.replies");
   if (a.conflict) return t("share.err.conflict");
   if (a.code === 403) return t("share.err.denied");
   return errorText(t, a);

@@ -226,10 +226,11 @@ describe("comments", () => {
 
 describe("items of an editor", () => {
   const may = { level: "edit" as const, can_comment: true, can_edit: true, can_set: false };
-  it("send only what changed, and a stale one offers the current", async () => {
+  it("send only what changed, and a stale one reads the call again", async () => {
     let n = 0;
     answer = (a) => (a.op === "comments" ? { ok: true, comments: [] } : a.op === "item_edit" ? (n++ ? { ok: true, item: { id: "t1", text: "Send it", who: "Mike", status: "done", due: "", rev: 7 } }
-      : { ok: false, code: 409, conflict: true, current: { id: "t1", text: "Send the fix now", who: "Mike", status: "open", due: "", rev: 6 } }) : { ok: true });
+      : { ok: false, code: 409, conflict: true, current: { id: "t1", text: "", who: "", status: "open", due: "", rev: 6 } })
+      : a.op === "call" ? { ok: true, call: detail({ access: may, tasks: [{ id: "t1", text: "Send the fix now", who: "Mike", status: "open", due: "", rev: 6 }] }) } : { ok: true });
     colleague(detail({ access: may }));
     expect(screen.queryByText("Who can open it")).toBeNull();
     expect(screen.queryByText("Read only", { exact: false })).toBeNull();
@@ -239,10 +240,20 @@ describe("items of an editor", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Someone changed this first");
     expect(sent("item_edit")[0]).toEqual({ org: "org-a", id: "c1", item: "t1", rev: 4, changes: { status: "done" } });
     fireEvent.click(screen.getByRole("button", { name: "Show the current version" }));
+    await screen.findByDisplayValue("Send the fix now");
     fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Send it" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Send it (Mike)");
     expect(sent("item_edit")[1]).toMatchObject({ rev: 6, changes: { text: "Send it" } });
+  });
+  it("a call full of items says so and offers no reload", async () => {
+    answer = (a) => (a.op === "item_add" ? { ok: false, code: 409, error: "items_full", refused: "items_full" } : { ok: true, comments: [] });
+    colleague(detail({ access: may }));
+    fireEvent.click(within(screen.getByTestId("items-risk")).getByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Risk" }), { target: { value: "Late" } });
+    fireEvent.submit(screen.getByRole("textbox", { name: "Risk" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("no room for more items");
+    expect(screen.queryByRole("button", { name: "Show the current version" })).toBeNull();
   });
   it("adds one", async () => {
     answer = (a) => (a.op === "item_add" ? { ok: true, item: { id: "r9", text: "Late", who: "", status: "open", due: "", rev: 1 } } : { ok: true, comments: [] });

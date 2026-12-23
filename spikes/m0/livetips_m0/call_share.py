@@ -195,6 +195,7 @@ def item_new(req: dict) -> Optional[dict]:
 # ---------------------------------------------------------------- the steps
 
 BAD = {"ok": False, "error": "invalid"}
+REFUSED = ("comments_full", "items_full", "has_replies")   # 409 that a reload does not help
 
 
 def _write(api: "CS.Api", method: str, p: str, body: Any, current: Callable[[Any], Any]) -> Tuple[Optional[Any], Optional[dict]]:
@@ -209,6 +210,10 @@ def _write(api: "CS.Api", method: str, p: str, body: Any, current: Callable[[Any
     if code == 409:
         o = SS.obj(d)
         o = o if isinstance(o, dict) else {}
+        # only a stale rev is a conflict to reload; a full list or a thread others replied to has its own code
+        why = _s(o.get("code"))
+        if why in REFUSED:
+            return None, {"ok": False, "error": why, "code": 409, "refused": why}
         return None, {"ok": False, "error": _s(o.get("detail")) or "conflict", "code": 409, "conflict": True,
                       "current": current(o.get("current")) if isinstance(o.get("current"), dict) else None}
     raise SS.StepError(code, CS.problem_text(d, code))

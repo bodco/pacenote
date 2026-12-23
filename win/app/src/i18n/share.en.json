@@ -82,6 +82,8 @@
   "share.err.off": "Comments and access are off on the server now.",
   "share.err.gone": "This is not there any more.",
   "share.err.full": "This call already has 500 comments.",
+  "share.err.items": "This call has no room for more items.",
+  "share.err.replies": "Others have already replied, so more people cannot be let in.",
   "share.err.conflict": "Someone changed this first. Try again.",
   "share.err.denied": "You cannot do this on this call.",
   "share.at": "At {time}"

@@ -290,22 +290,32 @@ function ItemForm({ t, kind, first, isNew, busy, save, cancel }: { t: T; kind: K
 }
 
 /** The decisions, tasks or risks of a colleague's call: Comment on one, and with Edit change or add one. */
-export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed }: { t: T; org?: string; d: Detail; kind: Kind; canEdit: boolean;
-  counts?: Map<string, number>; onComment?: (ref: string) => void; changed: (rows: Line[]) => void }) {
+export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed, reload }: { t: T; org?: string; d: Detail; kind: Kind; canEdit: boolean;
+  counts?: Map<string, number>; onComment?: (ref: string) => void; changed: (rows: Line[]) => void; reload: (d: Detail) => void }) {
   const part = PARTS.find((p) => p.kind === kind) as (typeof PARTS)[number];
   const rows = part.rows(d);
   const [edit, setEdit] = useState<string | null>(null);     // an item's id, or "" for a new one
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [newer, setNewer] = useState<Line | null>(null);
+  const [newer, setNewer] = useState(false);
   const sent = useRef<{ key: string; id: string } | null>(null);
-  const run = (p: Promise<Answer & Wrote & { item?: Line | null; current?: Line | null }>, done: (l: Line | null) => void) => {
+  const run = (p: Promise<Answer & Wrote & { item?: Line | null }>, done: (l: Line | null) => void) => {
     setBusy(true);
     setErr(null);
     p.then((a) => {
-      if (a.ok) { setEdit(null); setNewer(null); done(a.item ?? null); return; }
+      if (a.ok) { setEdit(null); setNewer(false); done(a.item ?? null); return; }
       setErr(a.conflict ? t("share.item.newer") : shareError(t, a));
-      setNewer(a.conflict ? a.current ?? null : null);
+      setNewer(!!a.conflict);
+    }, (e) => setErr(String(e))).finally(() => setBusy(false));
+  };
+  // The server does not send the text of a stale item (its 409 has no text or name), so the whole call is read again.
+  const again = () => {
+    setBusy(true);
+    step<Wrote & { call?: Detail }>("call", { org, id: d.id }).then((a) => {
+      if (!a.ok || !a.call) { setErr(shareError(t, a)); return; }
+      setErr(null);
+      setNewer(false);
+      reload(a.call);
     }, (e) => setErr(String(e))).finally(() => setBusy(false));
   };
   const save = (l: Line) => (f: Draft) => {
@@ -328,15 +338,15 @@ export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed 
   const usual = STATUS[kind][0];
   return (
     <div data-testid={`items-${kind}`}>
-      <h3 className="itemhead">{t(part.key)}{canEdit && <button type="button" className="link" onClick={() => { setErr(null); setNewer(null); setEdit(""); }}>{t("share.addItem")}</button>}</h3>
+      <h3 className="itemhead">{t(part.key)}{canEdit && <button type="button" className="link" onClick={() => { setErr(null); setNewer(false); setEdit(""); }}>{t("share.addItem")}</button>}</h3>
       {rows.length === 0 && edit !== "" && <p className="muted">{t("team.none")}</p>}
       <ul className="items">
-        {rows.map((l) => (edit === l.id ? <li key={`${l.id}-${l.rev}`}><ItemForm t={t} kind={kind} first={draftOf(l)} busy={busy} save={save(l)} cancel={() => { setEdit(null); setErr(null); setNewer(null); }} /></li> : (
+        {rows.map((l) => (edit === l.id ? <li key={`${l.id}-${l.rev}`}><ItemForm t={t} kind={kind} first={draftOf(l)} busy={busy} save={save(l)} cancel={() => { setEdit(null); setErr(null); setNewer(false); }} /></li> : (
           <li key={l.id}>
             <span className={l.status === "done" || l.status === "dropped" || l.status === "closed" || l.status === "reverted" ? "over" : undefined}>{l.text}{l.who ? ` (${l.who})` : ""}{l.due ? `, ${l.due}` : ""}</span>
             {l.status && l.status !== usual && <span className="tag">{t(`share.st.${l.status}`)}</span>}
             {onComment && <button type="button" className={counts?.get(l.id) ? "link has" : "link"} aria-label={`${t("share.comment")}: ${l.text}`} onClick={() => onComment(l.id)}>{t("share.comment")}{counts?.get(l.id) ? ` (${counts.get(l.id)})` : ""}</button>}
-            {canEdit && <button type="button" className="link" aria-label={`${t("share.edit")}: ${l.text}`} onClick={() => { setErr(null); setNewer(null); setEdit(l.id); }}>{t("share.edit")}</button>}
+            {canEdit && <button type="button" className="link" aria-label={`${t("share.edit")}: ${l.text}`} onClick={() => { setErr(null); setNewer(false); setEdit(l.id); }}>{t("share.edit")}</button>}
           </li>
         )))}
       </ul>
@@ -344,7 +354,7 @@ export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed 
       {err && (
         <div className="row" role="alert">
           <span className="err grow">{err}</span>
-          {newer && <button type="button" onClick={() => { changed(rows.map((x) => (x.id === newer.id ? newer : x))); setErr(null); setNewer(null); }}>{t("share.reload")}</button>}
+          {newer && <button type="button" disabled={busy} onClick={again}>{t("share.reload")}</button>}
         </div>
       )}
     </div>

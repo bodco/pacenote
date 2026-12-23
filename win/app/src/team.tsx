@@ -290,7 +290,7 @@ export function ColleagueCall({ t, lang, d: first, back, analysis, share, author
   for (const x of c.items ?? []) if (!x.parent_id && "ref" in x.anchor) counts.set(x.anchor.ref, (counts.get(x.anchor.ref) ?? 0) + 1);
   const list = (kind: Kind, part: "decisions" | "tasks" | "risks") => (
     <ItemList t={t} org={share?.org} d={d} kind={kind} canEdit={!!may?.can_edit} counts={counts}
-      onComment={c.items ? (ref) => setAnchor({ kind, ref }) : undefined} changed={(rows) => setD((x) => ({ ...x, [part]: rows }))} />
+      onComment={c.items ? (ref) => setAnchor({ kind, ref }) : undefined} changed={(rows) => setD((x) => ({ ...x, [part]: rows }))} reload={setD} />
   );
   return (
     <section className="card teamcall" aria-labelledby="h-colleague">

@@ -154,8 +154,11 @@ def test_a_bad_comment_never_reaches_the_server():
 
 def test_a_write_says_what_went_wrong():
     add = {"op": "comment_add", "id": "c1", "client_id": UID, "text": "x", "visible_to": "me"}
-    out, _ = run(add, (409, {"detail": "comments_full"}))
-    assert out["conflict"] and out["error"] == "comments_full"
+    for why in ("comments_full", "items_full", "has_replies"):
+        out, _ = run(add, (409, {"type": "conflict", "code": why, "detail": "words", "current": {"count": 500}}))
+        assert out["error"] == why and "conflict" not in out
+    out, _ = run(add, (409, {"code": "conflict", "current": {"rev": 5}}))
+    assert out["conflict"]
     assert run(add, (404, {}))[0]["gone"] is True
     assert run(add, (503, {}))[0]["off"] is True
     assert run(add, (403, {"detail": "no"}))[0]["code"] == 403
