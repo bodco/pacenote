@@ -140,7 +140,9 @@ language (they follow the language of Windows).
 9. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses. "Windows blocks the microphone" and "The microphone gives no sound
-   at all" are about your side, see below. A quiet room is never a warning.
+   at all" are about your side, see below. A quiet room is never a warning. During a call the speech model uses your
+   physical cores minus 2 (at least 2) and the recorder runs at a lower priority, so two cores stay free for the call
+   app and the browser; the window does not redraw its clock while it is hidden or minimized.
 10. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in

@@ -226,8 +226,17 @@ pub fn recorder(python: &Path, data: &Path) -> Result<Command, String> {
     c.arg(&script).arg("--from-control").current_dir(data);
     crate::sidecar::core_env(&mut c, data);
     c.stdout(log).stderr(log2);
+    // PB-356 (P-22): the recorder works below the call app and the browser; `creation_flags` replaces, so all flags are set here.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(RECORDER_FLAGS);
+    }
     Ok(c)
 }
+
+/// CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP (as `sidecar::core_env`) | BELOW_NORMAL_PRIORITY_CLASS.
+pub const RECORDER_FLAGS: u32 = 0x0800_0000 | 0x0000_0200 | 0x0000_4000;
 
 pub fn request_stop(data: &Path) -> Result<(), String> {
     let control = data.join("control");
@@ -300,6 +309,13 @@ mod tests {
 
     fn args(title: &str, me: &str, other: &[&str]) -> StartArgs {
         StartArgs { title: title.into(), me_lang: me.into(), other_langs: other.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn recorder_runs_below_normal_and_keeps_the_core_flags() {
+        assert_eq!(RECORDER_FLAGS & 0x0000_4000, 0x0000_4000, "BELOW_NORMAL_PRIORITY_CLASS");
+        assert_eq!(RECORDER_FLAGS & 0x0800_0000, 0x0800_0000, "CREATE_NO_WINDOW");
+        assert_eq!(RECORDER_FLAGS & 0x0000_0200, 0x0000_0200, "CREATE_NEW_PROCESS_GROUP");
     }
 
     #[test]
