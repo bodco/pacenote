@@ -305,6 +305,15 @@ def crm_snapshot(req: dict, r: dict, env=None) -> None:
         r["sources"] = list(r.get("sources") or []) + [{"path": p, "title": "From HubSpot"}]
 
 
+def note_org_prep(root: str) -> None:
+    """G4: an organization project's card line "changed since your last prep" counts from now (never fails a prep)."""
+    try:
+        from . import org_projects
+        org_projects.note_prep(root)
+    except Exception:
+        pass
+
+
 def prepare(req: dict, emit=_say, build=None) -> dict:
     """One preparation: the setup check (PB-192), the sheet's build or refresh, the snapshot, the late adoption."""
     hub = os.environ.pop("PN_HUBSPOT", None)      # F4: out of the env before any child can inherit it
@@ -362,6 +371,7 @@ def prepare(req: dict, emit=_say, build=None) -> dict:
     live = req.get("live") or {}
     adopted = adopt(base, live["transcript"], late=True, inbox=str(live.get("inbox") or "")) if live.get("transcript") else []
     brief = CL.sidecar(base, ".brief.md")
+    note_org_prep(str((req.get("project") or {}).get("root") or ""))
     return {"prepared": True, "base": base, "sheet": str(sheet_p), "brief": str(brief) if brief.exists() else None,
             "readiness": res.get("readiness"), "reused": reused, "cost_usd": res.get("cost_usd"),
             "route": res.get("route") or route, "notes": res.get("notes") or [], "adopted": adopted,

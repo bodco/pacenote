@@ -7,12 +7,14 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { T } from "./i18n";
 import type { Answer } from "./team";
+import { MoveProject, OrgContext } from "./orgctx";
 
 const MOD = "livetips_m0.org_projects";
 type Org = { id: string; name: string; personal: boolean; allow_private: boolean };
 type Linkable = { id: string; name: string; projects: { id: string; name: string }[]; loaded: boolean };
 export type Section = { ok: boolean; has_orgs: boolean; target: Org | null; linkable: Linkable[];
-  link: { id: string; org: string; name: string; known: boolean } | null; private: boolean; server_sync: boolean } & Answer;
+  link: { id: string; org: string; name: string; known: boolean } | null; private: boolean; server_sync: boolean;
+  orgs?: { id: string; name: string; personal: boolean }[] } & Answer;
 export type Card = { description: string; goal: string; client_name: string; client_site: string;
   people: { name: string; role: string; side: string; note: string }[]; glossary: { term: string; note: string }[];
   rules: string[]; languages: string[]; audience: string };
@@ -60,13 +62,14 @@ export function cardProblem(t: T, a: Answer & { key?: string }): string {
 }
 
 /** The organization part of one project in Settings > Projects; loaded when it is opened. */
-export function ProjectOrgSection({ t, slug, projectName }: { t: T; slug: string; projectName: string }) {
+export function ProjectOrgSection({ t, slug, projectName, lang = "en" }: { t: T; slug: string; projectName: string; lang?: string }) {
   const [s, setS] = useState<Section | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const take = (a: Section) => (a.ok ? (setS(a), setErr(null)) : a.error === "private_off"
     ? setErr(t("org.privateOff", { org: (a as unknown as { org: string }).org }))
     : a.signed_in === false ? setS(null) : setErr(cardProblem(t, a)));
-  useEffect(() => { step<Section>("section", { slug }).then(take, (e) => setErr(String(e))); }, [slug]);
+  const reload = () => step<Section>("section", { slug }).then(take, (e) => setErr(String(e)));
+  useEffect(() => { reload(); }, [slug]);
   if (!s) return err ? <p className="error">{err}</p> : <p className="muted">{t("orgcard.loading")}</p>;
   if (!s.has_orgs) return null;
   const many = s.linkable.length > 1;
@@ -78,7 +81,8 @@ export function ProjectOrgSection({ t, slug, projectName }: { t: T; slug: string
   return (
     <fieldset data-testid={`org-${slug}`}>
       <legend>{t("proj.org.head")}</legend>
-      <p title={t("proj.org.newCalls.help")}>{t("proj.org.newCalls")}: <b>{s.target?.name ?? "-"}</b></p>
+      <p title={t("proj.org.newCalls.help")}>{t("proj.org.newCalls")}: <b>{s.target?.name ?? "-"}</b>{" "}
+        <MoveProject t={t} slug={slug} projectName={projectName} orgs={s.orgs ?? []} target={s.target?.id ?? ""} moved={reload} /></p>
       {s.linkable.length > 0 && (
         <>
           <label>{t("proj.org.project")}{" "}
@@ -106,7 +110,8 @@ export function ProjectOrgSection({ t, slug, projectName }: { t: T; slug: string
       {s.link && s.link.known && (
         <>
           <SharedCard t={t} slug={slug} projectName={projectName} />
-          <SharedRegisters t={t} slug={slug} />
+          <SharedRegisters t={t} slug={slug} lang={lang} />
+          <OrgContext t={t} slug={slug} projectName={projectName} lang={lang} />
         </>
       )}
     </fieldset>
@@ -127,9 +132,17 @@ export function SharedCard({ t, slug, projectName }: { t: T; slug: string; proje
   const [d, setD] = useState<Draft | null>(null);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => step<{ shared: Shared }>("card", { slug }).then((a) => {
-    if (a.ok) { setBase(a.shared); setD(toDraft(a.shared.card)); setNote(null); } else setNote({ text: cardProblem(t, a), error: true });
+  const [changedBy, setChangedBy] = useState<string | null>(null);
+  const load = () => step<{ shared: Shared; changed_by?: string | null }>("card", { slug }).then((a) => {
+    if (a.ok) { setBase(a.shared); setD(toDraft(a.shared.card)); setNote(null); setChangedBy(a.changed_by ?? null); } else setNote({ text: cardProblem(t, a), error: true });
   }, (e) => setNote({ text: String(e), error: true }));
+  // "Copy from this PC": this PC's card fills an empty shared one; nothing is saved before Save
+  const copyLocal = () => step<{ card: Card }>("card_local", { slug }).then((a) => {
+    if (a.ok) { setD(toDraft(a.card)); setNote({ text: t("orgcard.copiedWin"), error: false }); }
+  }, (e) => setNote({ text: String(e), error: true }));
+  const empty = (c: Card) => !c.description && !c.goal && !c.client_name && !c.client_site && !c.people.length && !c.glossary.length
+    && !c.rules.length && !c.languages.length && !c.audience;
+  const dirty = !!base && !!d && JSON.stringify(fromDraft(d)) !== JSON.stringify(fromDraft(toDraft(base.card)));
   useEffect(() => { if (open && !base) load(); }, [open]);
   const save = () => {
     if (!base || !d) return;
@@ -161,6 +174,7 @@ export function SharedCard({ t, slug, projectName }: { t: T; slug: string; proje
     <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} data-testid={`orgcard-${slug}`}>
       <summary>{t("orgcard.head")}</summary>
       <p className="muted">{t("orgcard.sub", { project: projectName })}</p>
+      {changedBy && <p className="note" data-testid={`orgcard-changed-${slug}`}>{t("orgcard.changedSincePrep", { who: changedBy })}</p>}
       {base && d && (
         <>
           {field("description", t("orgcard.field.description"), 3)}
@@ -178,6 +192,7 @@ export function SharedCard({ t, slug, projectName }: { t: T; slug: string; proje
           <p>
             <button className="primary" disabled={busy} onClick={save}>{t("common.save")}</button>{" "}
             <button disabled={busy} onClick={load}>{t("orgcard.reload")}</button>
+            {empty(base.card) && !dirty && <>{" "}<button title={t("orgcard.copyLocalWin.help")} onClick={copyLocal}>{t("orgcard.copyLocalWin")}</button></>}
           </p>
         </>
       )}

@@ -328,6 +328,26 @@ shared Organization project card (everyone on the project edits it; if someone s
 on top of theirs and the fields you both changed are named) and your colleagues' decisions, tasks and risks of that
 project, with status, owner and due date where the server lets you change them, and Delete for everyone.
 
+Move... next to where new calls go moves the project with its calls to another organization of yours, after a question
+that says what moves: its earlier calls on the Pacenote server go too and follow that organization's rules on who sees
+calls, private calls stay private, and the files on this PC do not change. Your calls are sent again at once; a
+colleague's call stays where it is. A refused move, or one without network, changes nothing on this PC, and running it
+again after an interruption finishes it. An empty shared card offers Copy from this PC (your project's description,
+client, goal, glossary and languages; nothing is saved before Save). When someone else changed the card after your last
+prep of the project, the card and the Meeting Sheet say "Project card changed by Emily since your last prep". A linked
+project also has its shared context: Current state (Markdown up to 8 KB, the same for everyone, edited with a review
+before Send), Sources (Drive folders and files, Notion pages and links; Pacenote keeps the link, not the file), File
+index (the files people indexed, found by words here; building the index from Drive files is on the Mac for now) and
+History with Restore for the card, the state and the sources. After a call with decisions or risks in a linked project,
+the call page offers "Update the state of Northwind?" with the changes shown; nothing goes before Send. Like the Mac,
+the preparation does not read the shared card or context yet.
+
+Settings > Company playbook: for each team organization, how many files of its playbook are on this PC and when they
+were updated; owners and admins open it in the console. Pacenote keeps a text copy in the data folder (`company`),
+updates it every hour in the background and never during a call, and removes every copy when you sign out. During a
+call, HELP NOW, typed questions and tips search the copy of the call's organization and say plainly when it holds
+nothing; nothing is read from the internet then.
+
 Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
 this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
 first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,

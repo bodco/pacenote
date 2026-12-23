@@ -15,7 +15,10 @@ use crate::account;
 pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views"]),
     ("livetips_m0.calendar_share", &["settings", "set", "home"]),
-    ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete"]),
+    ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete",
+        "move", "card_local", "state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index",
+        "index_search", "index_remove", "history", "restore"]),
+    ("livetips_m0.company_sync", &["sync", "status"]),
 ];
 
 /// G5 and H20: the team and phone calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change

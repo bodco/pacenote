@@ -38,6 +38,7 @@ import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
 import { TranscribeCard } from "./transcribe";
 import { SettingsSearch } from "./settingssearch";
+import { PlaybookCard } from "./orgctx";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
 export function Title({ children, id }: { children: ReactNode; id?: string }) {
@@ -390,6 +391,7 @@ export function Settings({ c }: { c: Ctx }) {
       <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
       <AiCard t={t} lang={c.lang} />
+      <PlaybookCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
         {c.hasKey ? (

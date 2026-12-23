@@ -50,7 +50,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     Pacenote server with the saved session (`livetips_m0.server_step`; the Team tab `src/team.tsx` over
     `livetips_m0.team_calls`; the team and phone calendars `src/teamcal.tsx` over `livetips_m0.calendar_share`, their 5-minute sync
     `start_calendar_worker`; an organization project's link, shared card and registers `src/orgs.tsx` over
-    `livetips_m0.org_projects`), `sx3.rs` where a project is kept and its graph on the server (`livetips_m0.sx3_drive`, one SX3
+    `livetips_m0.org_projects`; its move, Copy from this PC, the card's line since the last prep and the shared context
+    (`livetips_m0.org_context`) in `src/orgctx.tsx`; the Company playbook's copy `livetips_m0.company_sync`, run hourly
+    by `company.rs`, which also gives the call its `company_playbook` block), `sx3.rs` where a project is kept and its graph on the server (`livetips_m0.sx3_drive`, one SX3
     worker op per run; the dedup key in `<credentialTarget>/sx3_dedup_key`; `src/storage.tsx`), `evidence.rs` runs project memory (the core's
     `livetips_m0.evidence.app`: its passes, call-active.json, the live and notes blocks; Settings in `src/memory.tsx`), Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's

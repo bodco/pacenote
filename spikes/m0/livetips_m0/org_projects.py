@@ -16,6 +16,18 @@ ops (every one names the PC project by `slug`, from <LT_SUPPORT_DIR>/projects.js
                      428 the newer card with my edits on top, field by field (nothing is sent until I save again)
   registers          my colleagues' decisions, tasks and risks of the organization project (GET .../registers)
   register_change {item, change}, register_delete {item}   PATCH or DELETE one item with If-Match on its rev
+  move {org}         the project with its calls to another organization (POST /v1/projects/{id}/move for its copy in
+                     every other organization; the target merges a project of the same local slug). My calls on this PC
+                     follow (their next sync goes there, `resync` lists them); the project's new calls go there too, and
+                     a link to an organization project of another organization is dropped. Safe to run again after an
+                     interruption: what moved already is no longer listed in the other organizations.
+  card_local         "Copy from this PC": this PC's card as a start for the shared one (only what it has room for)
+  card also says `changed_by`: who else changed the card after my last prep of this project (note_prep)
+  state, state_save {base, body}, state_suggest {decisions, risks, day}   the current state (org_context.py)
+  sources, source_add {input, title, note}, source_remove {id}            the map of sources
+  index, index_search {text}, index_remove {ref}                          the file index (words; no vector here)
+  history, restore {id, old}                                              history with Restore
+  A project may be named by `root` instead of `slug` (the call page).
 """
 from __future__ import annotations
 
@@ -28,9 +40,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import call_sync as CSY
+from . import org_context as OC
 from . import server_step as SS
 
-OPS = ("section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete")
+OPS = ("section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete", "move",
+       "card_local", "state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index",
+       "index_search", "index_remove", "history", "restore")
+PREP_FILE = "org-card-prep.json"
 LIMITS = {"description": 2000, "goal": 1000, "people": 50, "glossary": 300, "rules": 50, "rule": 500, "languages": 10}
 FIELDS = ("description", "goal", "client", "people", "glossary", "rules", "languages", "audience")
 KINDS = ("decision", "task", "risk")
@@ -280,6 +296,218 @@ def base(p: dict) -> str:
     return "/v1/orgs/{}/projects/{}".format(p["orgProjectOrg"], p["orgProjectID"])
 
 
+# ---------------------------------------------------------------- "changed since your last prep", "Copy from this PC"
+
+def _prep_path(data: Path) -> Path:
+    return Path(data) / "state" / PREP_FILE
+
+
+def last_preps(data: Path) -> Dict[str, str]:
+    try:
+        o = json.loads(_prep_path(data).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in o.items() if isinstance(v, str)} if isinstance(o, dict) else {}
+
+
+def note_prep(root: str, data: Optional[Path] = None, now: Optional[str] = None) -> bool:
+    """A prep of the project at `root` finished: the time "since your last prep" counts from (per organization project)."""
+    import datetime as _dt
+    data = Path(data or support())
+    try:
+        p = registry(data).by_root(root)
+    except Exception:
+        return False
+    if not p or not linked(p):
+        return False
+    preps = last_preps(data)
+    preps[_s(p.get("orgProjectID")).lower()] = now or _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+    path = _prep_path(data)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".{}.tmp".format(os.getpid()))
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(json.dumps(preps, indent=2, sort_keys=True))
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def _when(x: str):
+    import datetime as _dt
+    try:
+        t = _dt.datetime.fromisoformat(x.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+
+
+def changed_since_prep(v: dict, last_prep: Optional[str], me: str) -> Optional[str]:
+    """OrgCard.changedSincePrep: the name when someone else changed the card after my last prep of this project; None
+    when I changed it, nobody did, or I never prepared it."""
+    p, at = _when(last_prep or ""), _when(v.get("updated_at") or "")
+    if p is None or at is None or at <= p or not v.get("updated_by_id") or CSY.same_account(v["updated_by_id"], me):
+        return None
+    return v.get("updated_by_name") or "?"
+
+
+def from_local(p: dict) -> dict:
+    """OrgCard.fromLocal: this PC's card as a start for an empty shared one."""
+    c = empty_card()
+    c.update(description=_s(p.get("about")), goal=_s(p.get("goal")), client_name=_s(p.get("client")),
+             glossary=[{"term": g, "note": ""} for g in p.get("glossary") or [] if isinstance(g, str) and g.strip()],
+             languages=[x for x in (_s(p.get("defaultLanguage")), _s(p.get("clientLanguage"))) if x])
+    return c
+
+
+# ---------------------------------------------------------------- move to another organization
+
+def _project_ids_forget(data: Path, email: str, org_id: str, slug: str) -> None:
+    ids = CSY._read_project_ids(data)
+    prefix = CSY.project_key(email, org_id, not org_id, CSY.local_slug(slug), "")
+    for k in [k for k in ids if k == prefix or k.startswith(prefix + "|")]:
+        del ids[k]
+    CSY._write_project_ids(data, ids)
+
+
+def project_calls(p: dict) -> List[Path]:
+    from . import call_layout
+    r = _s(p.get("root"))
+    return [f for f in call_layout.files(Path(r) / "live") if f.suffix == ".md"] if r else []
+
+
+def move(api, p: dict, target: str, data: Path, reg) -> dict:
+    me = me_of(SS.get_json(api, "/v1/me"))
+    if me is None:
+        return {"ok": False, "error": "no account"}
+    if org(me, target) is None:
+        return {"ok": True, "outcome": "failed", "code": 404, "key": "proj.org.move.err"}
+    slug = CSY.local_slug(_s(p.get("slug")))
+    email = _s((api.session or {}).get("email"))
+    for g in me["orgs"]:
+        if g["id"] == target:
+            continue
+        c, d = api.call("GET", "/v1/projects" + CSY.org_query(g["id"]))
+        if c != 200:
+            continue
+        for r in SS.obj(d) if isinstance(SS.obj(d), list) else []:
+            if not isinstance(r, dict) or r.get("local_slug") != slug or not isinstance(r.get("id"), str):
+                continue
+            mc, md = api.call("POST", "/v1/projects/{}/move".format(r["id"]), CSY.json_bytes({"org_id": target}))
+            if mc != 200:
+                return {"ok": True, "outcome": "failed", "code": mc, "key": "proj.org.move.err", "error": CSY.problem_text(md, mc)}
+        _project_ids_forget(data, email, "" if g["personal"] else g["id"], slug)
+    # the PC follows: my calls on the server now belong to the target (a state with no owner kept is asked for)
+    moved = []
+    for t in project_calls(p):
+        path = CSY.state_path(str(t))
+        st = CSY.load_state(path)
+        if st is None or not (st["callID"] or st["orgID"]):
+            continue
+        owner = st["ownerID"]
+        if not owner and st["callID"]:
+            c, d = api.call("GET", "/v1/calls/{}{}".format(st["callID"], CSY.org_query(target)))
+            o = SS.obj(d)
+            owner = _s(o.get("owner_id")) if c == 200 and isinstance(o, dict) else ""
+        if not CSY.same_account(owner, me["user_id"]):
+            continue
+        saved, _disk = CSY.update(path, lambda s: s.update(orgID=target, error=""))
+        if saved is not None:
+            moved.append(t.name)        # the call's id in the window (its file name)
+    p["orgID"] = target
+    if linked(p) and _s(p.get("orgProjectOrg")).lower() != target:
+        for k in ("orgProjectID", "orgProjectOrg", "orgProjectName"):
+            p[k] = ""
+    reg.save()
+    return {"ok": True, "outcome": "moved", "org": target, "resync": moved}
+
+
+# ---------------------------------------------------------------- the organization project's context
+
+def _ctx_problem(c: int, d: bytes) -> dict:
+    return {"ok": False, "code": c, "key": problem_key(c, d), "error": CSY.problem_text(d, c)}
+
+
+def context(api, p: dict, op: str, req: dict) -> dict:
+    b = base(p)
+    if op == "state":
+        c, d = api.call("GET", b + "/state")
+        v = OC.state(SS.obj(d)) if c == 200 else None
+        return {"ok": True, "state": v} if v else _ctx_problem(c, d)
+    if op == "state_suggest":
+        c, d = api.call("GET", b + "/state")
+        v = OC.state(SS.obj(d)) if c == 200 else None
+        if v is None:
+            return _ctx_problem(c, d)
+        dec = [_s(x) for x in req.get("decisions") or [] if _s(x).strip()]
+        risks = [_s(x) for x in req.get("risks") or [] if _s(x).strip()]
+        new = OC.suggest(v["body"], _s(req.get("day")), dec, risks)
+        return {"ok": True, "state": v, "body": new, "diff": [list(x) if x else None for x in OC.compact(OC.diff(v["body"], new))],
+                "changes": new != v["body"]}
+    if op == "state_save":
+        bv, body = req.get("base") if isinstance(req.get("base"), dict) else {}, _s(req.get("body"))
+        if not OC.fits(body):
+            return {"ok": True, "outcome": "too_long"}
+        c, d = api.call("PUT", b + "/state", CSY.json_bytes({"body_md": body}), headers=OC.state_headers(_s(bv.get("version")) or "0"))
+        out = OC.outcome(c, CSY.problem_text(d, c) if c not in (200, 201) else "")
+        if out == "saved":
+            return {"ok": True, "outcome": "saved", "state": OC.state(SS.obj(d)) or dict(bv, body=body)}
+        if out == "newer":
+            c2, d2 = api.call("GET", b + "/state")
+            return {"ok": True, "outcome": "newer", "state": OC.state(SS.obj(d2)) if c2 == 200 else None, "body": body}
+        return {"ok": True, "outcome": out, "code": c, "error": CSY.problem_text(d, c)}
+    if op == "sources":
+        c, d = api.call("GET", b + "/sources")
+        v = OC.sources(SS.obj(d)) if c == 200 else None
+        return {"ok": True, "sources": v} if v is not None else _ctx_problem(c, d)
+    if op == "source_add":
+        r = OC.recognize(_s(req.get("input")))
+        if r is None:
+            return {"ok": True, "outcome": "bad"}
+        c, d = api.call("POST", b + "/sources", CSY.json_bytes(OC.source_body(r[0], r[1], _s(req.get("title")), _s(req.get("note")))))
+        if c in (200, 201):
+            return {"ok": True, "outcome": "added", "kind": r[0]}
+        return {"ok": True, "outcome": "full" if c == 409 else "failed", "code": c, "error": CSY.problem_text(d, c)}
+    if op == "source_remove":
+        sid = _s(req.get("id")).lower()
+        if not ID.match(sid):
+            return {"ok": False, "error": "bad source"}
+        c, d = api.call("DELETE", b + "/sources/" + sid)
+        if c in (204, 404):
+            return {"ok": True, "outcome": "removed"}
+        return {"ok": True, "outcome": "not_yours" if c == 403 else "failed", "code": c, "error": CSY.problem_text(d, c)}
+    if op == "index":
+        c, d = api.call("GET", b + "/index")
+        v = OC.files(SS.obj(d)) if c == 200 else None
+        return {"ok": True, "files": v} if v is not None else _ctx_problem(c, d)
+    if op == "index_search":
+        c, d = api.call("POST", b + "/index/search", CSY.json_bytes(OC.search_body(_s(req.get("text")))))
+        v = OC.files(SS.obj(d)) if c == 200 else None
+        return {"ok": True, "files": v} if v is not None else _ctx_problem(c, d)
+    if op == "index_remove":
+        ref = _s(req.get("ref"))
+        if not ref:
+            return {"ok": False, "error": "bad file"}
+        c, d = api.call("DELETE", OC.index_path(b, ref))
+        return {"ok": True, "outcome": "removed"} if c in (204, 404) else {"ok": True, "outcome": "failed", "code": c,
+                                                                           "error": CSY.problem_text(d, c)}
+    if op == "history":
+        c, d = api.call("GET", b + "/history?limit=60")
+        v = OC.history(SS.obj(d)) if c == 200 else None
+        if v is None:
+            return _ctx_problem(c, d)
+        c2, d2 = api.call("GET", b)
+        members = ((parse_shared(SS.obj(d2)) or {}).get("members") or []) if c2 == 200 else []
+        return {"ok": True, "history": [OC.row(x, members) for x in v]}
+    # restore
+    cid = _s(req.get("id"))
+    if not re.match(r"^[A-Za-z0-9_-]{1,80}$", cid):
+        return {"ok": False, "error": "bad change"}
+    c, d = api.call("POST", b + "/history/{}/restore".format(cid), CSY.json_bytes({"value": "old" if req.get("old") is not False else "new"}))
+    return {"ok": True, "outcome": "restored"} if c == 200 else {"ok": True, "outcome": "failed", "code": c, "error": CSY.problem_text(d, c)}
+
+
 def _clean_item(i: Any) -> Optional[dict]:
     if not isinstance(i, dict) or i.get("kind") not in KINDS or not ID.match(_s(i.get("id"))):
         return None
@@ -291,10 +519,14 @@ def _clean_item(i: Any) -> Optional[dict]:
 def step(api, req: dict, data: Optional[Path] = None) -> dict:
     data = data or support()
     reg = registry(data)
-    p = reg.by_slug(_s(req.get("slug")))
+    p = reg.by_slug(_s(req.get("slug"))) if _s(req.get("slug")) else reg.by_root(_s(req.get("root"))) if _s(req.get("root")) else None
     if not p:
         return {"ok": False, "error": "unknown_project"}
     op = req.get("op")
+    if op == "move":
+        return move(api, p, _s(req.get("org")).lower(), data, reg)
+    if op == "card_local":
+        return {"ok": True, "card": from_local(p)}
     if op in ("section", "link", "private"):
         me = me_of(SS.get_json(api, "/v1/me"))
         if me is None:
@@ -325,6 +557,8 @@ def step(api, req: dict, data: Optional[Path] = None) -> dict:
         t = target_org(me, p)
         known = any(x["id"] == _s(p.get("orgProjectID")).lower() for v in lists.values() if v for x in v)
         return {"ok": True, "has_orgs": any(not g["personal"] for g in me["orgs"]),
+                "orgs": [{"id": g["id"], "name": g["name"], "personal": g["personal"]} for g in me["orgs"]],
+                "project": _s(p.get("name")),
                 "target": {"id": t["id"], "name": t["name"], "personal": t["personal"], "allow_private": t["allow_private"]} if t else None,
                 "linkable": [{"id": g["id"], "name": g["name"], "projects": lists.get(g["id"]) or [], "loaded": lists.get(g["id"]) is not None}
                              for g in me["orgs"] if g["org_projects"]],
@@ -336,7 +570,13 @@ def step(api, req: dict, data: Optional[Path] = None) -> dict:
     if op == "card":
         c, d = api.call("GET", base(p))
         v = parse_shared(SS.obj(d)) if c == 200 else None
-        return {"ok": True, "shared": v} if v else {"ok": False, "code": c, "key": problem_key(c, d), "error": CSY.problem_text(d, c)}
+        if not v:
+            return {"ok": False, "code": c, "key": problem_key(c, d), "error": CSY.problem_text(d, c)}
+        me = _s((api.session or {}).get("user_id"))
+        return {"ok": True, "shared": v, "changed_by": changed_since_prep(v, last_preps(data).get(v["id"]), me)}
+    if op in ("state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index", "index_search",
+              "index_remove", "history", "restore"):
+        return context(api, p, op, req)
     if op == "card_save":
         b, draft = req.get("base"), req.get("draft")
         if not isinstance(b, dict) or not isinstance(b.get("card"), dict) or not isinstance(draft, dict):
