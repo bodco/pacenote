@@ -432,5 +432,18 @@
   "storageWin.toLocal.done": "Back on this PC. Every call is in the project folder.",
   "storageWin.toLocal.m": "Pacenote downloads your calls and files of this project ({size}) to this PC, checks each one, and then deletes them from the server. Your team will no longer see them. Recordings that already expired cannot be downloaded: {n}.",
   "storageWin.toServer.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this PC only after the server confirms them. Your own files stay where they are.",
-  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched."
+  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched.",
+  "storageWin.firstRun.sub": "Until you choose, every project stays on this PC as before. You can change it for each project later.",
+  "storageWin.orgNoLocal.firstRun": "Projects of an organization that does not allow This PC only stay as they are if you choose it.",
+  "storagePrefsWin.notNow": "Not now",
+  "storagePrefsWin.moveNow": "Move now",
+  "storagePrefsWin.moving": "Moving {name} ({i} of {n})...",
+  "storagePrefsWin.moved": "Moved: {list}.",
+  "storagePrefsWin.notMoved": "Not moved: {list}. Each keeps where it was; try again in Settings > Projects > Where this project is kept.",
+  "storagePrefsWin.allSame.m": "{n} projects move to {mode}. Nothing moves until you click Move now.",
+  "storagePrefsWin.allSame.skipped": "Skipped, because their organization keeps projects on the server: {list}.",
+  "storagePrefsWin.saved": "Saved. New projects start in {mode}.",
+  "storagePrefsWin.notSaved": "Saved on this PC. Pacenote sends it to the Pacenote server at the next start.",
+  "storagePrefsWin.nothing": "All your projects are already kept this way.",
+  "storagePrefsWin.request": "{project} is kept as {mode} on the Pacenote server: it was changed on another computer."
 }

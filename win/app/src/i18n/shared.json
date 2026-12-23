@@ -541,5 +541,10 @@
   "auto.title",
   "storage.delete.choose",
   "storage.delete.everywhere",
-  "storage.delete.exportFirst"
+  "storage.delete.exportFirst",
+  "storage.firstRun.title",
+  "storage.firstRun.suggested",
+  "storage.allSame",
+  "storage.default",
+  "storage.pane.title"
 ]
