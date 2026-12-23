@@ -59,7 +59,7 @@ final class LeadItemsStore: ObservableObject {
         defer { loading.remove(call) }
         guard let r = try? await PacenoteAccount.shared.api("GET", path) else { return }      // offline: what was shown stays
         if let l = LeadItems.list(r.0, status: r.1) { lists[call] = l } else if r.1 != 200 && r.1 < 500 { lists[call] = nil }
-        if !outbox.pending(call: call).isEmpty { await flush(call: call) }
+        if !outbox.pending(call: call, me: me).isEmpty { await flush(call: call) }
     }
 
     /// The lead drops a draft the server refused (the text was theirs only).
@@ -83,7 +83,8 @@ final class LeadItemsStore: ObservableObject {
     }
 
     /// The lead adds a task or a comment. The draft is kept on disk first, so a failed send is sent again with the same id.
-    func add(_ d: LeadItems.Draft) async -> Added {
+    func add(_ draft: LeadItems.Draft) async -> Added {
+        var d = draft; d.by = me
         if Self.shot != nil { return .sent }
         outbox.keep(d); saveOutbox()
         switch await send(d) {
@@ -133,7 +134,7 @@ final class LeadItemsStore: ObservableObject {
     func flush(call: String, force: Bool = false) async {
         guard flushing.insert(call).inserted else { return }
         defer { flushing.remove(call) }
-        for d in outbox.pending(call: call) where force || held[d.id] == nil {
+        for d in outbox.pending(call: call, me: me) where force || held[d.id] == nil {
             if await send(d) == .later { break }
         }
     }
@@ -198,7 +199,7 @@ struct LeadTasksLeadView: View {
         if let l = store.list(call), l.enabled || !l.items.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(l.activeTasks) { it in LeadTaskRow(item: it, call: call, org: org) }
-                ForEach(store.outbox.pending(call: call).filter { $0.kind == "task" }) { d in
+                ForEach(store.outbox.pending(call: call, me: store.me).filter { $0.kind == "task" }) { d in
                     LeadPendingRow(draft: d, reason: store.held[d.id]) { Task { await store.flush(call: call, force: true) } }
                 }
                 if !l.declinedTasks.isEmpty {     // the member declined it: folded, never gone
@@ -300,7 +301,7 @@ struct LeadCommentsView: View {
         if let tid = taskID, let l = store.list(call) {
             let all = l.comments(on: tid)
             let active = all.filter { !$0.isDeclined }, declined = all.filter(\.isDeclined)
-            let pending = store.outbox.pending(call: call).filter { $0.kind == "comment" && $0.taskID == tid }
+            let pending = store.outbox.pending(call: call, me: store.me).filter { $0.kind == "comment" && $0.taskID == tid }
             if !all.isEmpty || !pending.isEmpty || l.offersAdd || open {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(active) { c in LeadCommentRow(item: c, call: call) }

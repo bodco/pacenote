@@ -140,7 +140,11 @@ public enum LeadItems {
         public var text: String
         public var assignee: String
         public var dueDate: String
-        public init(id: String, call: String, org: String, kind: String, taskID: String?, text: String, assignee: String, dueDate: String) {
+        /// The user id of the lead who wrote it. A Mac may have several accounts: another one never sees or sends it.
+        public var by: String
+        public init(id: String, call: String, org: String, kind: String, taskID: String?, text: String, assignee: String, dueDate: String,
+                    by: String = "") {
+            self.by = by
             self.id = id; self.call = call; self.org = org; self.kind = kind; self.taskID = taskID; self.text = text
             self.assignee = assignee; self.dueDate = dueDate
         }
@@ -222,7 +226,8 @@ public enum LeadItems {
             if let i = drafts.firstIndex(where: { $0.id == d.id }) { drafts[i] = d } else { drafts.append(d) }
         }
         public mutating func remove(_ id: String) { drafts.removeAll { $0.id == id } }
-        public func pending(call: String) -> [Draft] { drafts.filter { $0.call == call } }
+        /// The signed-in lead's own waiting drafts of a call; nobody signed in, none
+        public func pending(call: String, me: String) -> [Draft] { drafts.filter { $0.call == call && !me.isEmpty && $0.by == me } }
         public static func decode(_ d: Data?) -> Outbox { d.flatMap { try? JSONDecoder().decode(Outbox.self, from: $0) } ?? Outbox() }
         public func encode() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
     }
