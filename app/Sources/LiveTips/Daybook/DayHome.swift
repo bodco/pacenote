@@ -77,7 +77,8 @@ extension HomeView {
             .background { if day && !live { dayShortcut("n") { newCallNow() } } }
             .padding(.bottom, 10)
 
-            DayRailItem(symbol: "calendar", title: L("day.nav"), on: day) { nav.path = [] }
+            // from another screen it leads back to what was open on the day; on the day itself it leaves the preparation
+            DayRailItem(symbol: "calendar", title: L("day.nav"), on: day) { if day { DayPrep.shared.hide() } else { nav.path = [] } }
             DayRailItem(symbol: "waveform", title: L("day.nav.calls"), help: L("home.allPast"), on: on == .pastCalls) { dayGo(.pastCalls) }
             if trackerOn { DayRailItem(symbol: "checklist", title: L("day.nav.tasks"), help: L("home.nav.tracker"), on: on == .tracker) { dayGo(.tracker) } }
             if TeamStore.visible { DayRailItem(symbol: "person.2", title: L("team.tab"), on: on == .team) { dayGo(.team) } }
@@ -127,22 +128,39 @@ extension HomeView {
 // MARK: the day
 
 extension HomeView {
-    var dayHomeBody: some View {
-        Group {
-            if firstLaunch { dayPlain { welcome } }
-            else if !calendarOn { dayPlain { noCalendar } }
-            else { DayBoard(home: self) }
-        }
-        .background(PN.C.surface2)
-    }
+    var dayHomeBody: some View { DayRoot(home: self).background(PN.C.surface2) }
 
     /// The first launch and a Mac without a calendar keep their own screens, on the card of the day.
-    private func dayPlain<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+    func dayPlain<V: View>(@ViewBuilder _ content: () -> V) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) { if bannersOn { banners }; content() }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(PN.C.bg, in: RoundedRectangle(cornerRadius: t.radiusCard))
         .padding(.vertical, 12).padding(.trailing, 12)
+    }
+}
+
+/// The day, or the preparation the PM opened: Expert takes the whole window, Quick stands in the place of the call's page.
+struct DayRoot: View {
+    let home: HomeView
+    @ObservedObject private var prep = DayPrep.shared
+
+    var body: some View {
+        if let d = prep.draft { DayPrepRoot(home: home, draft: d).id(d.model.id) }
+        else if home.firstLaunch { home.dayPlain { home.welcome } }
+        else if !home.calendarOn { home.dayPlain { home.noCalendar } }
+        else { DayBoard(home: home) }
+    }
+}
+
+private struct DayPrepRoot: View {
+    let home: HomeView
+    @ObservedObject var draft: SheetDraft       // Quick or Expert is its own switch
+
+    var body: some View {
+        if draft.mode == .expert { DayExpert(draft: draft, banners: home.bannersOn ? AnyView(home.banners) : nil) }
+        else if home.firstLaunch || !home.calendarOn { home.dayPlain { DayQuick(draft: draft, last: AnyView(EmptyView())).padding(12) } }
+        else { DayBoard(home: home) }
     }
 }
 
@@ -152,6 +170,7 @@ struct DayBoard: View {
     @ObservedObject private var m = DayModel.shared
     @ObservedObject private var cal = CalendarService.shared
     @ObservedObject private var series = CallSeriesStore.shared
+    @ObservedObject private var prep = DayPrep.shared
     @Environment(\.pnTheme) private var t
 
     private var now: Date { home.now }
@@ -161,7 +180,7 @@ struct DayBoard: View {
         let week = HomeView.shotState == "empty" && home.demo ? [] : m.rows(live: home.live, liveInfo: li)
         let on = Set(DayPlan.on(m.day, week.map(\.slot)).map(\.id))
         let rows = week.filter { on.contains($0.id) }
-        let open = opened(rows)
+        let open = prep.draft == nil ? opened(rows) : rows.first(where: prep.isOf)
         GeometryReader { g in
             HStack(spacing: 12) {
                 column(week, rows, open).frame(width: g.size.width < 1000 ? 260 : 340)
@@ -212,7 +231,7 @@ struct DayBoard: View {
                 let ids = DayPlan.on(d, week.map(\.slot)).map(\.id)
                 return ids.map { id in m.colours.slot(week.first { $0.id == id }?.project) }
             }, open: { m.open($0) })
-            DayTimeline(day: m.day, blocks: rows.map { block($0, rows, open) }, now: now, open: { m.selected = $0.id },
+            DayTimeline(day: m.day, blocks: rows.map { block($0, rows, open) }, now: now, open: { r in if !prep.isOf(r) { prep.hide() }; m.selected = r.id },
                         menu: { r in AnyView(menu(r)) })
             if !home.hiddenNow.isEmpty {
                 HStack(spacing: 8) {
@@ -267,7 +286,9 @@ struct DayBoard: View {
             VStack(alignment: .leading, spacing: 0) {
                 if home.bannersOn { home.banners.padding(.bottom, 12) }
                 Group {
-                    if let r = open {
+                    if let d = prep.draft {
+                        DayQuick(draft: d, last: AnyView(VStack(alignment: .leading, spacing: 26) { if let last = open.flatMap(previous) { earlier(last) } }))
+                    } else if let r = open {
                         if r.live, let li { liveCall(r, li) }
                         else if let rec = r.record { recorded(r, rec) }
                         else if over(r) { missed(r) }
@@ -279,7 +300,7 @@ struct DayBoard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .id(open?.id ?? "none")         // another call starts from its top
+        .id(prep.draft?.model.id.uuidString ?? open?.id ?? "none")         // another call starts from its top
     }
 
     private func fill(_ r: DayRow) -> Color { DayInk.fill(m.colours.slot(r.project), t) }

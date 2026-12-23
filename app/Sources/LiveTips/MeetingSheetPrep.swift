@@ -16,6 +16,7 @@ enum SheetPrepWindow {
 
     /// PB-99: the open window of this call (its model or its calendar event), for a plain Get ready click.
     static func openWindow(for m: StartCallModel) -> NSWindow? {
+        if let w = DayPrep.shared.reopen(for: m) { return w }       // Daybook: in the main window, as it was left
         if let w = windows[m.id], w.isVisible { return w }
         guard let e = m.calEventID, !e.isEmpty else { return nil }
         return windows.first { events[$0.key] == e && $0.value.isVisible }?.value
@@ -57,6 +58,8 @@ enum SheetPrepWindow {
         d.live = live
         if let mode { d.mode = mode }
         d.step = step
+        // Daybook: before a call the preparation is a part of the main window; during one it stays a window next to the tips
+        if DayPrep.inUse && !live { DayPrep.shared.show(d); return }
         let host = NSHostingController(rootView: Localized { SheetPrepView(draft: d) })
         let w = windows[m.id] ?? NSWindow(contentViewController: host)
         w.contentViewController = host
@@ -75,16 +78,37 @@ enum SheetPrepWindow {
 
     static func close(_ m: StartCallModel) {
         opening[m.id] = nil         // PB-164: a window still being read does not open after the close
+        DayPrep.shared.close(m)
         windows[m.id]?.close()
     }
 }
 
-struct SheetPrepView: View {
+/// What an open preparation follows while it is on screen, in its own window and in the main one (Daybook/DayPrep.swift).
+struct SheetPrepLife: ViewModifier {
     @ObservedObject var draft: SheetDraft
     @ObservedObject var lib = SheetLibrary.shared
     /// PB-96: whether the out line of the route was shown at the last tick; the tick redraws when that changes.
     @State private var outShown = false
     private let outTick = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
+
+    func body(content: Content) -> some View {
+        content
+        // PB-96: the sign-in is checked again when Get ready opens and when the app comes back (a sign-in in Terminal),
+        // and the route lines redraw on its answer and on the out state's next check time
+        .onAppear { draft.model.adoptStartLanguages(); draft.objectWillChange.send(); draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132; PB-315: the output language default is the call's start language
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
+        }
+        .onReceive(PrepRunner.shared.$loggedIn) { _ in draft.objectWillChange.send() }
+        .onReceive(outTick) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("sheet_prep_out")); defer { span.end() };     // the out line ends at its time (a redraw on the change, also when it ends)
+            if AIRoute.outLineChanged(draft.route, shown: outShown) { outShown.toggle(); draft.objectWillChange.send() }
+        }
+        .onChange(of: lib.loaded) { if draft.presetSuggested { draft.applyPreset(draft.presetID) } }
+    }
+}
+
+struct SheetPrepView: View {
+    @ObservedObject var draft: SheetDraft
 
     var body: some View {
         VStack(spacing: 0) {
@@ -104,17 +128,7 @@ struct SheetPrepView: View {
         }
         .background(PN.C.bg)
         .frame(minWidth: 720, minHeight: 600)
-        // PB-96: the sign-in is checked again when Get ready opens and when the app comes back (a sign-in in Terminal),
-        // and the route lines redraw on its answer and on the out state's next check time
-        .onAppear { draft.model.adoptStartLanguages(); draft.objectWillChange.send(); draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132; PB-315: the output language default is the call's start language
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
-        }
-        .onReceive(PrepRunner.shared.$loggedIn) { _ in draft.objectWillChange.send() }
-        .onReceive(outTick) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("sheet_prep_out")); defer { span.end() };     // the out line ends at its time (a redraw on the change, also when it ends)
-            if AIRoute.outLineChanged(draft.route, shown: outShown) { outShown.toggle(); draft.objectWillChange.send() }
-        }
-        .onChange(of: lib.loaded) { if draft.presetSuggested { draft.applyPreset(draft.presetID) } }
+        .modifier(SheetPrepLife(draft: draft))
     }
 }
 
@@ -892,6 +906,10 @@ struct SheetMeetingStep: View {
 /// + Add a block; on the right what Ready means for this preset and Save as my preset right on the page.
 struct SheetBlocksStep: View {
     @ObservedObject var draft: SheetDraft
+    /// Daybook draws the blocks itself (DaySectionsPane) and takes only the rest: My focus, own blocks, Ready means, Save as preset.
+    var extras = false
+    /// The id of an own block just added, where this view does not draw its row.
+    var added: ((String) -> Void)? = nil
     @ObservedObject var lib = SheetLibrary.shared
     @ObservedObject var prefs = SheetPrefs.shared
     @Environment(\.pnTheme) private var th
@@ -916,6 +934,19 @@ struct SheetBlocksStep: View {
     private var focusShown: Bool { draft.blocks.contains { $0.type == "my_focus" && $0.visible } }
 
     var body: some View {
+        if extras {
+            VStack(alignment: .leading, spacing: 22) {
+                addBlock
+                focusPlate
+                HStack(alignment: .top, spacing: 28) {
+                    readyMeans.frame(maxWidth: .infinity, alignment: .topLeading)
+                    saveBox.frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+        } else { page }
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 22) {
             PrepPageHead(title: L("sheet.ui.s2.title"), sub: L("sheet.ui.s2.sub", ["name": draft.preset?.name ?? draft.presetID]))
             // 0.26.0 (owner 19.11): what a block is, what happens to one that is hidden or not added, what "Only if there is data" does
@@ -1087,6 +1118,7 @@ struct SheetBlocksStep: View {
         let b = DraftBlock.newCustom(def, title: L("sheet.ui.custom.defaultTitle"))
         draft.blocks.append(b)
         adding = false
+        if let added { added(b.id); return }
         DispatchQueue.main.async { editingCustom = b.id }
     }
 
@@ -1188,6 +1220,7 @@ struct SheetBlocksStep: View {
                                     let b = DraftBlock.newVerbatim(title: lib.title(t))
                                     draft.blocks.append(b)
                                     adding = false
+                                    if let added { added(b.id); return }
                                     DispatchQueue.main.async { editingVerbatim = b.id }
                                     return
                                 }
@@ -2148,6 +2181,8 @@ struct SheetBuildStep: View {
 struct SheetBuildProgress: View {
     @ObservedObject var draft: SheetDraft
     @ObservedObject var job: SheetJob
+    /// false in Daybook: the coloured head of the call has the title, the percent, Stop and Notify me.
+    var head = true
     @ObservedObject private var runner = SheetRunner.shared
     @Environment(\.pnTheme) private var th
 
@@ -2165,15 +2200,21 @@ struct SheetBuildProgress: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .top, spacing: 10) {
+            if head { HStack(alignment: .top, spacing: 10) {
                 PrepPageHead(title: L("sheet.ui.s5.title"), sub: subLine)
                 Spacer(minLength: 8)
                 if running {
                     Button(L("call.stop")) { job.stop() }.buttonStyle(.pnTertiary)
                     Button(L("sheet.ui.build.closeNotify")) { job.notifyWhenDone = true; SheetPrepWindow.close(draft.model) }.buttonStyle(.pnSecondary)
                 }
+            } }
+            if head || !running { progress } else {
+                HStack(spacing: 10) {
+                    PNSpinner(size: 18)
+                    Text(job.stage.isEmpty ? L("sheet.ui.build.starting") : job.stage).font(th.homeText(15)).foregroundStyle(PN.C.text).lineLimit(2)
+                }
+                if let n = runner.switchNotice, runner.callID == draft.model.id { note(n, PN.C.text2) }
             }
-            progress
             sourcesList
             if !running { footer }
         }
@@ -2337,9 +2378,16 @@ struct WhatMattersField: View {
                 draft.objectWillChange.send()
             }), axis: .vertical)
             .textFieldStyle(.plain).font(th.homeText(15)).lineLimit(3...6)
-            .padding(.vertical, 8).prepField(height: 36)
+            .padding(.vertical, th.style == .daybook ? 0 : 8).modifier(WhatMattersFrame(day: th.style == .daybook))
             .accessibilityLabel(L("call.whatMatters"))
         }
+    }
+}
+
+private struct WhatMattersFrame: ViewModifier {
+    let day: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if day { content.dayField(height: 84, top: true) } else { content.prepField(height: 36) }
     }
 }
 

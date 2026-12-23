@@ -2206,6 +2206,14 @@ the pointer rests on a call. The arrows open other weeks, and a click on a call 
 the time, the project's colour and the name; the length, what came out of the call and the state of its notes are in the hint,
 and a right-click has the transcript, the follow-up email, the series, hide and delete.
 
+**Preparing a call** happens in the same window. **Quick** stands on the call's page next to the day: what matters today, what
+Pacenote reads (a click on a source opens its settings, a source without access says so, the plus adds one), and the project,
+the kind of call, the people, the name and the time as short buttons. **Expert** takes the whole window for one call, without the calendar:
+Meeting, Sources and Sections on the left with how much there is to read under them, the open part on the right, a Next
+button at its end and Prepare after the last one. People stand in two columns: type a name to add one, use the cross to
+remove, and the arrow or a drag to move a person to the other side. A click on a section sets it up, a drag changes the
+order. Day (or Esc in Expert) leads back, and the preparation stays as you left it. A preparation started during a call still opens in its own window next to the tips.
+
 The other screens, the tips window and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen

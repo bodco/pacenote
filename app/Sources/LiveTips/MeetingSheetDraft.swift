@@ -666,6 +666,15 @@ final class SheetDraft: ObservableObject {
         }
     }
 
+    /// One suggestion taken by its own button (Daybook); the ticks of the others stay.
+    func take(candidate id: String) {
+        guard let i = candidates.firstIndex(where: { $0.id == id }) else { return }
+        var c = candidates.remove(at: i)
+        c.checked = true
+        if !sources.contains(where: { $0.id == c.id || ($0.path != nil && $0.path == c.path) }) { sources.append(c) }
+        checkSources()
+    }
+
     func addTickedCandidates() {
         for c in candidates where c.checked && !sources.contains(where: { $0.id == c.id || ($0.path != nil && $0.path == c.path) }) { sources.append(c) }
         candidates.removeAll { $0.checked }

@@ -66,6 +66,11 @@ final class DayModel: ObservableObject {
         selected = nil
         load(force: true)
     }
+    /// Opens the day of a call with the call on it (a call that is not saved yet has no row and changes nothing else).
+    func reveal(_ m: StartCallModel) {
+        if !Calendar.current.isDate(m.callDate, inSameDayAs: day) { open(m.callDate) }
+        selected = events.first { $0.has(m.calEventID) }?.id ?? m.id.uuidString
+    }
     func today() { open(ShotDemo.now) }
     func move(weeks: Int) { open(Calendar.current.date(byAdding: .day, value: 7 * weeks, to: day) ?? day) }
 

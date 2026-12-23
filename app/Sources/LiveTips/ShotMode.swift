@@ -569,6 +569,35 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         shot("narrow", 820, 860) { DayModel.shared.selected = nil }
         shot("friday", 1280, 860) { DayModel.shared.open(monday.addingTimeInterval(4 * 86400)) }
         shot("calls", 1280, 860) { DayModel.shared.today(); HomeNav.shared.path = [.pastCalls] }
+        // the preparation in the main window: Quick next to the day, Expert part by part
+        func draft(_ mode: SheetMode, _ step: Int, much: Bool = false) {
+            SheetShots.active = true                    // the pictures never start the sidecar
+            let m = StartCallModel()
+            m.applyEvent(evs.first { $0.id == "w3" } ?? evs[0])
+            let d = SheetDraft(model: m)
+            d.mode = mode; d.step = step
+            if let p = m.registry.projects.first(where: { $0.name == orbit }) { d.daySetProject("project:" + p.slug) }
+            d.pickPreset("sales_intro")
+            func src(_ type: String, _ title: String, _ access: String = "ok", fix: String? = nil, tokens: Int = 900) -> DraftSource {
+                DraftSource(type: type, title: title, access: access, reason: access == "ok" ? nil : "No access with the connected Google account", fix: fix, tokens: tokens)
+            }
+            d.sources = [src("folder", "Orbit folder", tokens: much ? 190_000 : 12_000), src("gdoc", "Export plan", "denied", fix: "connect_google"),
+                         src("web", "northwind.example"), src("text", "Email from Monday", tokens: 300)]
+            d.candidates = [src("folder_file", "Pilot scope draft.md"), src("folder_file", "Security questionnaire.md")]
+            d.candidates[0].why = ["changed yesterday"]; d.candidates[1].why = ["same client"]
+            DayPrep.shared.show(d)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { d.checking = false }     // the check does not run here
+        }
+        shot("prep-quick", 1280, 860) { draft(.quick, 1) }
+        shot("prep-meeting", 1280, 1000) { draft(.expert, 1) }
+        shot("prep-sources", 1280, 860) { draft(.expert, 3, much: true) }
+        shot("prep-sections", 1280, 1100) { draft(.expert, 2) }
+        shot("prep-narrow", 820, 860) { draft(.expert, 1) }
+        steps.append { [unowned self] in
+            if let m = DayPrep.shared.draft?.model { DayPrep.shared.close(m) }
+            SheetShots.active = false
+            self.next()
+        }
         steps.append { [unowned self] in
             HomeNav.shared.path = []
             HomeWindow.window?.close(); HomeWindow.window = nil

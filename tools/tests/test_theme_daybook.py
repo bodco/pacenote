@@ -114,3 +114,26 @@ def test_console_and_platform_are_rows_of_the_side_menu():
     assert "if t.style == .daybook, acct.me?.staff == true {" in tab and "} else if acct.me?.staff == true {" in tab
     nav = (SRC / "HomeNav.swift").read_text()
     assert "!(t.style == .daybook && i == 0 && (route == .console || route == .team))" in nav
+
+
+def test_preparation_stands_in_the_main_window_in_daybook_only():
+    prep = (SRC / "MeetingSheetPrep.swift").read_text()
+    show = prep.split("private static func open(", 1)[1].split("static func close", 1)[0]
+    # before a call only, and before any window is made: the window next to the tips stays for a call that runs
+    assert show.index("if DayPrep.inUse && !live { DayPrep.shared.show(d); return }") < show.index("NSWindow(")
+    day = (SRC / "Daybook" / "DayPrep.swift").read_text()
+    assert "PNThemeModel.shared.style == .daybook" in day
+    people = (SRC / "SheetPeopleView.swift").read_text()
+    assert "if th.style == .daybook { dayZone(ours: true); dayZone(ours: false) }" in people
+
+
+def test_expert_ends_with_prepare_and_keeps_every_part():
+    day = (SRC / "Daybook" / "DayPrep.swift").read_text()
+    assert "static let order = [1, 3, 2]" in day
+    foot = day.split("private var foot: some View", 1)[1].split("// MARK: Meeting", 1)[0]
+    assert foot.index('L("day.prep.next"') < foot.index('L("day.prep.run")')
+    # what the separate window offered is still reachable
+    for part in ("SheetDraftSourceRow(", "SheetLinkedInCard(", "SheetEvidencePreviewRow(", "SheetSizeStep(", "SheetBuildProgress(", "SheetVerbatimSettings(",
+                 "SheetCustomBlockSettings(", "extras: true", "setQualificationMethod", "outputLanguage", "draft.remind", "withEvent", "SheetNoProjectOffer(",
+                 "CallReadyBanner()", "NoCreditWarnings()", "chooseFiles()", "loadCandidates()", "UpNext.shared.save(model)"):
+        assert part in day, part
