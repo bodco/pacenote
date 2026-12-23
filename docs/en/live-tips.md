@@ -4312,9 +4312,13 @@ account, and you see it in Who viewed my calls). The organization is responsible
   your own dates, at most a year), a person, a team, a project, the call type and "With a recording". A private call
   shows as "Private call" with the person, the date and the length, nothing else. Right-click a call > **All calls in
   this series** shows that person's recurring meeting (the app sends the server only a coded key of the series, never
-  its title). A click opens the colleague's call page, read only: Summary, Decisions, Tasks, Risks, Meeting Sheet,
-  People and analysis, and **Open the recording in Drive** / **Open the transcript in Drive** when the call has them
-  (they open if the person shared the Drive folder with you). **Overview** shows numbers by person and by week: calls,
+  its title). A click opens the colleague's call page, read only: the header says whose call it is (the notes speak
+  from that person's side), its length and the participants by side; then Summary (the same blocks as your own call
+  page: decisions with who made them, next steps with the owner and the date, risks, open questions, questions during
+  the call, in short and topics), What was discussed (the rest of the notes), Decisions, Tasks, Risks, Meeting Sheet
+  and Analysis (the call's numbers and, where your organization shows it, the call analysis), and **Open the recording
+  in Drive** / **Open the transcript in Drive** when the call has them (they open if the person shared the Drive folder
+  with you). Older notes without Meeting notes show as formatted text. **Overview** shows numbers by person and by week: calls,
   hours, calls with a Meeting Sheet, tips shown and the share rated useful, Ask now, talk share, Sheet topics
   covered, decisions, tasks, risks and recorded calls; private calls count only in calls and hours. The search box
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
