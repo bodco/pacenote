@@ -6210,6 +6210,16 @@ func teamCalendarSX1() {
            "sx1 r7: a second Mac that never shared anything never empties the set another Mac shared")
 }
 
+/// L() runs off the main thread too: the language is read and written under a lock and no table changes once read
+/// (a lazily filled dictionary crashed the app when two threads met in it).
+func l10nThreads() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let src = (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/L10n.swift"), encoding: .utf8)) ?? ""
+    let vars = src.components(separatedBy: "\n").filter { $0.contains("static var ") && !$0.contains("lock.withLock") }
+    expect(vars.count == 1 && vars[0].contains("private static var now"), "L10n: the only stored variable is the language behind the lock (\(vars))")
+    expect(src.contains("lock.withLock { now = l }"), "L10n: the language changes under the lock")
+}
+
 // 0.20.0 (B9, server 0.12.0, D47): the team's calls. Series key, who gets the tab, periods, paths, answers.
 func teamCallsB9() {
     typealias T = TeamCalls
@@ -9630,5 +9640,6 @@ sheetSyncPB270()
 heardSuggestionsPB255()
 batteryModePB274()
 notionConnectFlowPB297()
+l10nThreads()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

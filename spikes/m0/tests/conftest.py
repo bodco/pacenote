@@ -20,3 +20,13 @@ sys.path.insert(0, str(HERE.parent))              # tests/ (golden_harness)
 def _index_home(tmp_path_factory, monkeypatch):
     """PB-168: the project search index goes to a temp folder, never the real Application Support."""
     monkeypatch.setenv("LT_INDEX_DIR", str(tmp_path_factory.mktemp("lt-index")))
+
+
+@pytest.fixture(autouse=True)
+def _no_live_embed_server(monkeypatch):
+    """The meaning check of a test never asks the embedding server of the Pacenote that runs on this computer (port
+    11435): with it up, similar cards were merged and the tip limits counted fewer cards. A test's own server still works."""
+    from livetips_m0 import topic_meaning
+    real, live = topic_meaning.loopback_embedder, 11435
+    monkeypatch.setattr(topic_meaning, "loopback_embedder",
+                        lambda port, timeout: (lambda texts: None) if int(port) == live else real(port, timeout))
