@@ -545,14 +545,14 @@ class ProjectHost:
         return LocalDelete(self.migration(events=events), status=self.status, mode=mode,
                            is_cloud_synced=self.is_cloud_synced, voice_store_has=self.voice_store_has, events=events)
 
-    def switcher(self, mode: str, *, on_download=None, events=None) -> Switcher:
+    def switcher(self, mode: str, *, on_download=None, events=None, before_object=None) -> Switcher:
         root = self._need_root()
         return Switcher(self.project_id, root, self.manifest("switch.json"), mode=mode,
                         server=ServerPort(self, on_download), hmac_file=self.hmac_file, set_mode=self.set_mode,
                         status=self.status, inventory=self.inventory, is_cloud_synced=self.is_cloud_synced,
                         voice_store_has=self.voice_store_has, unpack=self.unpack, pending_here=self.pending_here,
                         restore_graph=self.restore_graph, aside_dir=self.base / "aside", tmp_dir=self.base / "tmp",
-                        events=events)
+                        events=events, before_object=before_object)
 
     def mirror(self, mode: str = "M3", events=None) -> Mirror:
         root = self._need_root()
