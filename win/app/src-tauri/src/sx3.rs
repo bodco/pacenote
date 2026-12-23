@@ -15,7 +15,9 @@ use crate::session;
 pub const MODULE: &str = "livetips_m0.sx3_drive";
 pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export",
     // G8: the copy's pass (the folder watcher, m3watch.rs), the exclusion list and the copy's removed list and notices
-    "mirror", "exclusions", "copy", "own_keep", "notice_dismiss"];
+    "mirror", "exclusions", "copy", "own_keep", "notice_dismiss",
+    // G8 (M2): the crash scan and the start cleanup of the temporary workspace
+    "workspace_start"];
 
 pub fn key_target(identifier: &str) -> String {
     format!("{identifier}/sx3_dedup_key")
@@ -164,6 +166,18 @@ mod tests {
     fn a_key_is_32_bytes_in_base64() {
         assert!(valid_key(&format!("{}=", "A".repeat(43))));
         assert!(!valid_key(&"A".repeat(44)) && !valid_key("short=") && !valid_key(&format!("{}=", "-".repeat(43))));
+    }
+
+    #[test]
+    fn every_step_of_the_core_passes_the_shell() {
+        // workspace_start was missing here: the start cleanup of a server-only project never ran ("Unknown step")
+        let core = include_str!("../../../../spikes/m0/livetips_m0/sx3_drive.py");
+        let list = core.split("\nOPS = (").nth(1).and_then(|s| s.split(')').next()).expect("OPS in sx3_drive.py");
+        let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert!(steps.len() > 10, "{steps:?}");
+        for s in steps {
+            assert!(OPS.contains(&s), "{s}");
+        }
     }
 
     #[test]

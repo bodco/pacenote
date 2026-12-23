@@ -179,3 +179,21 @@ describe("Compare plans", () => {
     expect((await screen.findByTestId("plans-note")).textContent).toBe(t("plans.team.done"));
   });
 });
+
+describe("the panels over the window", () => {
+  it("a modal lies over the page, not below the last card", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("src/app.css", "utf8");
+    const rule = /\.modal \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/position: fixed/);
+    expect(rule).toMatch(/inset: 0/);
+    expect(rule).toMatch(/overflow: auto/);
+  });
+
+  it("names every feature of the Mac's plans in both languages", async () => {
+    const { readFileSync } = await import("node:fs");
+    const shared: string[] = JSON.parse(readFileSync("src/i18n/shared.json", "utf8")).flat();
+    const mac = Object.keys(JSON.parse(readFileSync("../../app/Resources/i18n/uk.json", "utf8")));
+    expect(mac.filter((k) => /^module\.[a-z_]+(\.what)?$/.test(k) && !shared.includes(k))).toEqual([]);
+  });
+});
