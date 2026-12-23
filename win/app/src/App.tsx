@@ -177,7 +177,8 @@ export function App() {
     }, () => {});
     const subs = [
       listen<CallView>("pn://call-status", (e) => {
-        setInCall(true);
+        // PB-356: the shell sends a status a second; setting the same in-call flag again can still commit the app
+        if (!inCallRef.current) setInCall(true);
         inCallRef.current = true;
         if (document.hidden) pendingCall.current = e.payload;
         else setCall(e.payload);

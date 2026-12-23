@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 
 let answers: Record<string, unknown> = {};
-const invoke = vi.fn(async (cmd: string) => {
+const invoke = vi.fn(async (cmd: string, _args?: unknown) => {
   if (!(cmd in answers)) throw `Command ${cmd} not found`;
   return answers[cmd];
 });
