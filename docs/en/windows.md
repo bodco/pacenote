@@ -237,7 +237,10 @@ Every call in the recent list opens its call page:
   success, Recruiting, Support) on your own AI: a score, what went well, what to say differently next time and each criterion
   with the words from the call. It is one request on your key or Claude Code (on a key at most $2 a month), the runs
   stay with the call (the last five), and only you see them. A call under 3 minutes, or with under 10 of your own
-  lines, is too short to judge.
+  lines, is too short to judge. Sales scores the call by its sales method (the one chosen for the call, else Essentials)
+  plus the Sales criteria. Analyze each call after it ends runs the analysis once by itself after the notes: it starts
+  on when your organization has set a standard and off in a personal space, until you change it. Delete analysis
+  removes every run of the call from this PC (not while a run is under way); the call itself stays.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
@@ -408,6 +411,13 @@ tasks and risks, and an overview of numbers per person. A colleague's call opens
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
 that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
+
+Call analysis for a lead: when your organization's lead view is on (Scores and criteria, or with evidence), a call row
+shows its standard and score ("Support 78%") and a colleague's call has Analysis, read only when you open it (which
+counts as a view). The explanation, quotes and better phrase show only at the evidence level and only for a call that
+carries them; a private call never shows its analysis. The overview adds Average score by person, one column per
+standard and people in name order; you can order by one standard's score, and nothing marks a top or bottom person. A
+call made on Windows does not send its own analysis to your lead yet.
 
 Team calendar: in Settings > Google Calendar > Team you choose, calendar by calendar, what your team lead sees. A
 ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only

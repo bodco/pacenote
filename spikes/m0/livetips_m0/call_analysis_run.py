@@ -9,10 +9,21 @@ malformed answer), the monthly cap on a metered route, and the validated run add
 none. A client with no organization resolves the call to the personal preset (CallAnalysisTeamType rule 5, the
 default preset), source `personal`; "Analyse again with" another preset stores `person_choice` ("For me only").
 
-  python -m livetips_m0.call_analysis_run view --md <call .md>
-  python -m livetips_m0.call_analysis_run run  --md <call .md> [--preset <key>] [--state <dir>]
-Prints the view as JSON; `run` adds `code` ("ok", or why no run was written: too_short, month_cap, invalid_answer,
-key_rejected, no_credit, route_failed, unreadable, no_method_criteria) and `why` (the AI's own words).
+C13 (slice 5): the run after every call (`auto`, CallAnalysisService.afterCall): only while the person's switch is on
+(`analysisAuto` in settings.json, else CallAnalysisJob.autoDefault over the last `/v1/me` of the person signed in now,
+`<state>/me-analysis.json`, call_analysis_team), and never for a call that has a run unless it is the whole of a
+continued call. Sales takes its method's criteria (rules/sales.yaml): the call's method from `<stem>.sales.json`, else
+the preset's `method_default`; none read means no request (`no_method_criteria`). One run of a call at a time
+(`<stem>.analysis.lock`, a lock a crashed run never keeps); `delete` removes every run of the call (never under a
+run), the call itself stays.
+
+  python -m livetips_m0.call_analysis_run view   --md <call .md> [--user <id>]
+  python -m livetips_m0.call_analysis_run run    --md <call .md> [--preset <key>] [--state <dir>]
+  python -m livetips_m0.call_analysis_run auto   --md <call .md> [--state <dir>] [--user <id>]
+  python -m livetips_m0.call_analysis_run delete --md <call .md>
+Prints the view as JSON; `run` and `auto` add `code` ("ok", or why no run was written: auto_off, has_run, running,
+too_short, month_cap, invalid_answer, key_rejected, no_credit, route_failed, unreadable, no_method_criteria) and `why`
+(the AI's own words); `delete` gives `code` "deleted" or "running".
 """
 from __future__ import annotations
 
@@ -28,7 +39,9 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import call_analysis as CA
+from . import call_analysis_team as CAT
 from . import call_layout
+from . import filelock
 from .transcript import LINE_RE
 
 RULES = Path(__file__).resolve().parents[3] / "rules" / "call-analysis.yaml"
@@ -137,6 +150,35 @@ def runs_path(md) -> Path:
     return call_layout.sidecar_of(str(md), SUFFIX)
 
 
+def lock_path(md) -> Path:
+    return call_layout.sidecar_of(str(md), ".analysis.lock")
+
+
+def _drop(p: Path) -> None:
+    try:
+        p.unlink()
+    except OSError:
+        pass
+
+
+def _holding(md):
+    """The call's run lock, taken without waiting: the open file, or None when a run of this call holds it. A run that
+    crashed leaves the file but no lock, so it never blocks the next one."""
+    lk = lock_path(md)
+    lk.parent.mkdir(parents=True, exist_ok=True)
+    f = open(lk, "a+", encoding="utf-8")
+    if filelock.try_lock(f):
+        return f
+    f.close()
+    return None
+
+
+def _release(f, md) -> None:
+    filelock.unlock(f)
+    f.close()
+    _drop(lock_path(md))
+
+
 class Unreadable(Exception):
     pass
 
@@ -199,9 +241,72 @@ def add_spend(state: Optional[Path], now: dt.datetime, usd: float) -> None:
 
 # ---------- the job ----------
 
-def view(md) -> dict:
+# ---------- the Sales method (CallAnalysisService.methodCriteria) ----------
+
+def _methods(lang: str) -> List[dict]:
+    from . import sales
+    from .rules import Rules
+    try:
+        return sales.methods_json(Rules(), lang).get("methods") or []
+    except Exception:  # noqa: BLE001  (no rules read: no method, so no Sales run)
+        return []
+
+
+def method_for(md, preset: dict, lang: str):
+    """The call's method (rules/sales.yaml key) from `<stem>.sales.json`, else the preset's `method_default`, with its
+    criteria [{key, name, explain}] in the call's language; no criteria when the engine does not know the method."""
+    key = ""
+    try:
+        o = json.loads(call_layout.sidecar_of(str(md), ".sales.json").read_text(encoding="utf-8"))
+        key = o.get("method") if isinstance(o, dict) and isinstance(o.get("method"), str) else ""
+    except (OSError, ValueError):
+        pass
+    key = key or str(preset.get("method_default") or "")
+    m = next((x for x in _methods(lang) if x.get("key") == key), None)
+    return key, [{"key": c["key"], "name": c.get("name", ""), "explain": c.get("explain", "")} for c in (m or {}).get("criteria") or []]
+
+
+# ---------- the run after every call ----------
+
+def auto_on_for(data, user: str) -> bool:
+    """CallAnalysisJob.autoOn: `analysisAuto` in `<data>/settings.json` as the person left it, else the default of the
+    last `/v1/me` of `user` (never another person's, never signed out)."""
+    setting = None
+    try:
+        o = json.loads((Path(data) / "settings.json").read_text(encoding="utf-8"))
+        setting = o.get("analysisAuto") if isinstance(o, dict) else None
+    except (OSError, ValueError):
+        pass
+    if isinstance(setting, bool):
+        return setting
+    return CAT.auto_default(CAT.read_cache(Path(data) / "state", user) if user else None)
+
+
+def auto(md, data, user: str = "", state: Optional[Path] = None, ask=None, now: Optional[dt.datetime] = None,
+         route: Optional[str] = None) -> dict:
+    """The run after a call (trigger auto)."""
+    return run(md, None, state or Path(data) / "state", ask, now, route=route, trigger="auto", auto_on=auto_on_for(data, user))
+
+
+def delete(md) -> dict:
+    """A9 (7.3): every run of the call goes, the call stays; never while a run of this call holds its lock."""
+    md = Path(md)
+    f = _holding(md)
+    if f is None:
+        return dict(view(md), ok=False, code="running")
+    try:
+        _drop(runs_path(md))
+    finally:
+        _release(f, md)
+    if runs_path(md).exists():
+        return dict(view(md), ok=False, code="failed")
+    return dict(view(md), code="deleted")
+
+
+def view(md, data=None, user: str = "") -> dict:
     """What the call page shows: the runs (latest first, each with the preset's names and criteria names in the call's
-    language), the presets for "Analyse again with", and whether the call is long enough."""
+    language), the presets for "Analyse again with", and whether the call is long enough; with `data`, the person's
+    after-call switch as it resolves (`auto`) and as they left it (`auto_setting`, None: the default)."""
     md = Path(md)
     rules = presets()
     lines = parse(md) if md.is_file() else []
@@ -216,6 +321,12 @@ def view(md) -> dict:
     for p in rules.get("presets") or []:
         for c in p.get("criteria") or []:
             names[(p["key"], c["key"])] = CA._text(c, "name", lang)
+    if any(str(c.get("criterion", "")).startswith(CA.METHOD_PREFIX) for r in runs for c in r["result"].get("criteria") or []):
+        for m in _methods(lang):
+            for c in m.get("criteria") or []:
+                for p in rules.get("presets") or []:
+                    if p.get("method_criteria"):
+                        names[(p["key"], CA.METHOD_PREFIX + m["key"] + "." + c["key"])] = c.get("name", "")
     shown = []
     for r in runs:
         p = preset_of(rules, r.get("preset", "")) or {}
@@ -227,20 +338,43 @@ def view(md) -> dict:
                       "next_time": [names.get((r.get("preset"), k), k) for k in res.get("next_time") or []],
                       "criteria": [dict(c, name=names.get((r.get("preset"), c.get("criterion")), c.get("criterion", "")))
                                    for c in res.get("criteria") or []]})
-    return {"ok": True, "runs": shown, "unreadable": unreadable, "too_short": f["too_short"],
+    out = {"ok": True, "runs": shown, "unreadable": unreadable, "too_short": f["too_short"],
             "default": resolved(rules)["preset"],
             "presets": [{"key": p["key"], "name": CA._text(p, "name", lang), "needs_method": bool(p.get("method_criteria"))}
                         for p in rules.get("presets") or []]}
+    if data is not None:
+        try:
+            o = json.loads((Path(data) / "settings.json").read_text(encoding="utf-8"))
+            setting = o.get("analysisAuto") if isinstance(o, dict) else None
+        except (OSError, ValueError):
+            setting = None
+        out["auto_setting"] = setting if isinstance(setting, bool) else None
+        out["auto"] = auto_on_for(data, user)
+    return out
 
 
 def run(md, preset: Optional[str] = None, state: Optional[Path] = None, ask=None, now: Optional[dt.datetime] = None,
-        method_key: str = "", method=(), route: Optional[str] = None) -> dict:
-    """One run (CallAnalysisJob.run, a click on the call page: no auto check). `ask(system, user)` gives
-    {"ok", "text", "model", "route", "usd"} or {"ok": False, "error"}; by default call_analysis.ask_once."""
+        method_key: str = "", method=(), route: Optional[str] = None, trigger: str = "click", auto_on: bool = True,
+        whole_call: bool = False) -> dict:
+    """One run (CallAnalysisJob.run). `trigger` "click" (the call page) or "auto" (after the call: only with `auto_on`,
+    never for a call that has a run unless `whole_call`). `ask(system, user)` gives {"ok", "text", "model", "route",
+    "usd"} or {"ok": False, "error"}; by default call_analysis.ask_once."""
     md = Path(md)
-    now = now or dt.datetime.now().astimezone()
+    if trigger == "auto" and not auto_on:
+        return {"ok": False, "code": "auto_off"}
     if not md.is_file():
         return {"ok": False, "code": "no_transcript"}
+    f = _holding(md)
+    if f is None:
+        return {"ok": False, "code": "running"}
+    try:
+        return _run(md, preset, state, ask, now, method_key, method, route, trigger, whole_call)
+    finally:
+        _release(f, md)
+
+
+def _run(md: Path, preset, state, ask, now, method_key, method, route, trigger, whole_call) -> dict:
+    now = now or dt.datetime.now().astimezone()
     rules = presets()
     res = resolved(rules)
     key = preset or res["preset"]
@@ -248,13 +382,17 @@ def run(md, preset: Optional[str] = None, state: Optional[Path] = None, ask=None
     if not p:
         return {"ok": False, "code": "no_preset"}
     try:
-        load_runs(md)
+        old = load_runs(md)
     except Unreadable:
         return {"ok": False, "code": "unreadable"}
+    if trigger == "auto" and old and not whole_call:
+        return {"ok": False, "code": "has_run"}
     lines = parse(md)
     f = facts(lines)
     if f["too_short"]:
         return {"ok": False, "code": "too_short"}
+    if p.get("method_criteria") and not method:
+        method_key, method = method_for(md, p, f["lang"] if f["lang"] in ("en", "uk") else "en")
     its = CA.items(p, method_key, method, f["lang"])
     if its is None:
         return {"ok": False, "code": "no_method_criteria"}
@@ -296,17 +434,22 @@ def run(md, preset: Optional[str] = None, state: Optional[Path] = None, ask=None
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("op", choices=["view", "run"])
+    ap.add_argument("op", choices=["view", "run", "auto", "delete"])
     ap.add_argument("--md", required=True, type=Path)
     ap.add_argument("--preset", default="")
     ap.add_argument("--state", type=Path)
+    ap.add_argument("--user", default="")
     a = ap.parse_args(argv)
+    data = Path(os.environ["LT_SUPPORT_DIR"]) if os.environ.get("LT_SUPPORT_DIR") else (a.state.parent if a.state else None)
     try:
         if a.op == "view":
-            out = view(a.md)
+            out = view(a.md, data, a.user)
+        elif a.op == "delete":                   # "running" is an outcome the page shows, not an error
+            out = delete(a.md)
+            out = dict(out, ok=True) if out.get("code") in ("deleted", "running") else dict(out, error="The analysis was not deleted")
         else:                                    # a skip or a failure is the run's outcome: the page shows it by code
-            r = run(a.md, a.preset or None, a.state)
-            out = r if r.get("ok") else dict(view(a.md), code=r.get("code", "failed"), why=r.get("why", ""))
+            r = run(a.md, a.preset or None, a.state) if a.op == "run" else auto(a.md, data or Path("."), a.user, a.state)
+            out = r if r.get("ok") else dict(view(a.md, data, a.user), code=r.get("code", "failed"), why=r.get("why", ""))
     except Exception as e:  # noqa: BLE001
         out = {"ok": False, "code": "failed", "why": str(e)[:300]}
     sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")

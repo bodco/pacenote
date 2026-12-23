@@ -343,7 +343,7 @@ describe("the call page", () => {
       : { ok: true, runs: [], presets, default: "regular", too_short: false, unreadable: false };
     await open();
     const box = await screen.findByTestId("analysis");
-    expect(within(box).queryByRole("option", { name: "Sales" })).toBeNull();
+    expect(within(box).getByRole("option", { name: "Sales" })).toBeTruthy(); // C13: Sales takes the call's method now
     fireEvent.click(within(box).getByRole("button", { name: "Analyse with..." }));
     const r = await within(box).findByTestId("analysis-run");
     expect(calls.find((c) => c.cmd === "pn_call_analysis" && (c.args as { op: string }).op === "run")?.args).toEqual({ id: ROW.id, op: "run", preset: null });
