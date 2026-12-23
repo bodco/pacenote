@@ -423,6 +423,18 @@ The background update sends nothing to an AI; before a preparation the AI reads 
 meeting, and the Meeting Sheet then lists the related items from the memory. Live tips and the call's notes use the
 same memory.
 
+Before you prepare, the Prepare card shows "Related evidence (project memory)": how ready the memory is and how many
+related items the sheet would add. Untick the row to leave the memory out of this sheet, or open Show items and untick
+single items; the next sheet with the same title starts from your choices. Remove from this list next to a call on
+Home hides the call, and project memory leaves it out too; Settings > Project memory lists those calls with Show again.
+A Google or Notion document a sheet can no longer open, and a Notion page the local copy lost, are left out of the
+memory as well, and a call you delete with its files is forgotten (its text leaves the memory file). A change the
+memory could not take at once (it was busy) goes again by itself.
+
+Settings > Project memory also shows the project index for Ask: it is updated after each call's notes, never during a
+call, and Ask about your calls finds passages in it first. When an update fails it tries again after 30 seconds, 1
+minute and 5 minutes, then waits for Reindex now.
+
 ## Team
 
 A team lead or C-level in a team organization gets a Team tab, as on the Mac: the calls of the people they see in the

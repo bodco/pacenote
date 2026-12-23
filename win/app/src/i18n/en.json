@@ -463,5 +463,14 @@
   "tasks.mapped": "{n} projects matched by name",
   "tasks.macOnly": "Pacenote took these from the database: the status values outside its Complete group, the first Complete value, the first date and the project property matched to your projects by name. Choosing them one by one, a person and Add to Tracker are not on Windows yet.",
   "tasks.hubspot.enable": "Show my HubSpot tasks in On you",
-  "tasks.whose.me": "Mine (the HubSpot user with the email of your Google account)"
+  "tasks.whose.me": "Mine (the HubSpot user with the email of your Google account)",
+  "memwin.index.title": "Project index for Ask",
+  "memwin.index.ready": "Ready: Ask finds passages in it first.",
+  "memwin.index.none": "Not built yet: Ask uses the word match until it is.",
+  "memwin.index.wait": "Could not update, Pacenote tries again soon.",
+  "memwin.index.stopped": "Stopped after the same error several times. Check Settings > Components, then Reindex now.",
+  "memwin.index.call": "Waits for the call to end.",
+  "memwin.hidden.title": "Calls removed from Home: {count}",
+  "memwin.hidden.show": "Show again",
+  "problem.memory": "Project memory could not do that"
 }

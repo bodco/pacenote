@@ -890,6 +890,12 @@ fn pn_call_start(
                 // B16: the call's notes are there: project memory reads this call (after_notes), never during a call
                 let key = secret::get(&secret::target(&identifier2)).ok().flatten();
                 evidence::tick(&python, &core_root, &data, serde_json::json!({"trigger": "after_notes"}), key);
+                // C6: the project index takes the new call in, so Ask finds it (the core waits after a failure)
+                if let Ok(root) = project_dir(&app) {
+                    if let Err(e) = evidence::index(&python, &core_root, &data, &root, false) {
+                        tips::log_window(&data, &format!("index: {e}"));
+                    }
+                }
                 // G8, G9: a project kept on the server: its copy's check (M3), then the graph of this call and the backfill
                 if let Some(s) = slug.as_deref().filter(|s| sx3::on_server(&data, s)) {
                     let a = &app;
@@ -2317,7 +2323,8 @@ fn project_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// Recent calls for Home (read only, newest first).
 #[tauri::command]
 fn pn_calls_list(app: AppHandle) -> Result<Vec<calls::CallRow>, String> {
-    Ok(calls::list(&project_dir(&app)?))
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    Ok(calls::visible(calls::list(&project_dir(&app)?), &calls::hidden_ids(&data)))
 }
 
 /// The notes text of a call named by an id from `pn_calls_list` (the page renders it itself, offline).
@@ -2744,14 +2751,29 @@ fn pn_open_call_link(url: String) -> Result<(), String> {
 
 /// B16: Settings > Project memory: status, Update now (tick index_now), on or off, Delete; the core decides the rest.
 #[tauri::command]
-async fn pn_memory(bundled: State<'_, Bundled>, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
-    if !["status", "tick", "flag", "pause", "delete"].contains(&op.as_str()) {
+async fn pn_memory(app: AppHandle, bundled: State<'_, Bundled>, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let ops = ["status", "tick", "flag", "pause", "delete", "hide", "hidden", "preview", "choices", "remember", "index", "index_status"];
+    if !ops.contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
     let (core, data) = core_and_data(&bundled)?;
     let key = secret::get(&secret::target(&line::current().credential_target)).ok().flatten();
-    let args = args.unwrap_or_default();
+    let mut args = args.unwrap_or_default();
+    let root = project_dir(&app)?;
+    if op == "hide" {
+        // the call page names its call by id; the core keeps the transcript's path (the Mac's history record)
+        let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        args["file"] = serde_json::json!(calls::transcript(&root, &id)?.display().to_string());
+    }
     off_main(move || {
+        // C6: the project index behind Ask (Reindex tries at once) and whether it is there
+        if op == "index" {
+            return evidence::index(&core.python, &core.root, &data, &root, true);
+        }
+        if op == "index_status" {
+            let req = evidence::index_request(&core.python, &data, &root, false);
+            return gcal::run_core(evidence::index_cmd(&core.python, &core.root, &data, "status"), &req, |_| {});
+        }
         if op == "tick" {
             return evidence::tick(&core.python, &core.root, &data, args, key).ok_or_else(|| "busy".to_string());
         }
@@ -3463,8 +3485,10 @@ async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, la
     let (core, data) = core_and_data(&bundled)?;
     let key = aijobs::key_or_code(&line::current().credential_target)?;
     off_main(move || {
+        // C6: the project index finds the passages first when the project has one (`--lt`), the word match fills in
+        let lt = evidence::ask_lt(&core.python, &core.root, &data, &project);
         let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.memory", key.as_deref(), "prep", "memory");
-        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]);
+        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]).args(&lt);
         let mut v = one_shot(c)?;
         let id = v.get("file").and_then(|f| f.as_str()).and_then(|f| std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()));
         if let Some(o) = v.as_object_mut() {
