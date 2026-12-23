@@ -12,8 +12,8 @@ import pytest
 
 from livetips_m0 import app_settings, call_layout, commitments, task_flow as F, task_sources as T
 
-DB = "11111111-2222-3333-4444-555555555555"
-REL = "99999999-2222-3333-4444-555555555555"
+DB = "11111111-1111-1111-1111-111111111111"
+REL = "99999999-9999-9999-9999-999999999999"
 CALL = "2026-12-20-1000-weekly.md"
 
 

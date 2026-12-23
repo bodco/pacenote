@@ -14,7 +14,7 @@ C13 (slice 5): the run after every call (`auto`, CallAnalysisService.afterCall):
 `<state>/me-analysis.json`, call_analysis_team), and never for a call that has a run unless it is the whole of a
 continued call. Sales takes its method's criteria (rules/sales.yaml): the call's method from `<stem>.sales.json`, else
 the preset's `method_default`; none read means no request (`no_method_criteria`). One run of a call at a time
-(`<stem>.analysis.lock`, a lock a crashed run never keeps); `delete` removes every run of the call (never under a
+(`<stem>.analysis.json.lock`, a lock a crashed run never keeps); `delete` removes every run of the call (never under a
 run), the call itself stays.
 
   python -m livetips_m0.call_analysis_run view   --md <call .md> [--user <id>]
@@ -151,7 +151,7 @@ def runs_path(md) -> Path:
 
 
 def lock_path(md) -> Path:
-    return call_layout.sidecar_of(str(md), ".analysis.lock")
+    return Path(str(runs_path(md)) + ".lock")     # a writer's lock, left out of every upload by name (sx3/migrate.is_work_lock)
 
 
 def _drop(p: Path) -> None:

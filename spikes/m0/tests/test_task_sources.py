@@ -9,8 +9,8 @@ import pytest
 
 from livetips_m0 import commitments, task_sources as T
 
-DB = "11111111-2222-3333-4444-555555555555"
-REL = "99999999-2222-3333-4444-555555555555"
+DB = "11111111-1111-1111-1111-111111111111"
+REL = "99999999-9999-9999-9999-999999999999"
 
 
 def page(pid, title, status="In progress", project=(), due="", trashed=False):
