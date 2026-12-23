@@ -57,4 +57,4 @@ items:
     title_en: "You stay signed in"
     title_uk: "Ви лишаєтеся в акаунті"
     body_en: "Pacenote no longer signs you out by itself when several of its parts use your account at once."
-    body_uk: "Pacenote більше не виходить з акаунта сам, коли ним одночасно користуються кілька частин застосунку."
+    body_uk: "Pacenote більше не завершує ваш сеанс сам, коли акаунтом одночасно користуються кілька частин застосунку."
