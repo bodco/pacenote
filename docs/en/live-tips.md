@@ -264,7 +264,8 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    self-test. Without it everything works, with one label for the whole other side.
 4b. **Semantic layer (optional).** Install Ollama (`brew install ollama` or the app from
    ollama.com; it must be running during calls) and the model: `ollama pull bge-m3`
-   (~1.2 GB). Then pre-index each project once, so the recorder has little to do during a call:
+   (~1.2 GB). Then index each project once (the recorder never indexes during a call; the app updates the index
+   after each call):
    ```
    ~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
    ```
@@ -862,9 +863,10 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
   calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
   quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write <bundle id> embedIdleExit -int 0` keeps it running
-  all the time, another number sets the idle seconds). Pre-index before the call. Under memory
-  pressure set `index_enabled: false` (no background indexing) or `semantic_enabled: false`
-  in `config.json`.
+  all the time, another number sets the idle seconds). The recorder never indexes project files during a
+  call: the app indexes the files changed before or during it after End call (on the Mac once it is on power;
+  without the app, run `lt index` after the call). Under memory
+  pressure set `semantic_enabled: false` in `config.json`.
 
 Commands, thresholds and the index format: the tools README, "Semantic layer (Ollama)".
 
@@ -1117,7 +1119,7 @@ Fine recognition parameters (`vad_mode`, `end_silence`, `max_segment`, echo wind
 `lang_bias`, `gap_resync`) are in
 `DEFAULTS` in `src/transcriber.py` and can be overridden in `config.json`. The optional
 layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_suggest`
-(0.5), `speaker_prompt_s` (8); `semantic_enabled`, `index_enabled`, `semantic_fact_min`
+(0.5), `speaker_prompt_s` (8); `semantic_enabled`, `semantic_fact_min`
 (0.55), `semantic_card_min` (0.60), `semantic_margin` (0.08). The tools README explains each.
 
 ---
@@ -1132,9 +1134,9 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | The mic switched to the Mac by itself | The automatic switch after 2 failed restarts. Press "Back to headset" in the alert, or ⚙ Call, Mic |
 | No "Who is speaking?" card, no "Now speaking" line | Speaker identification is not installed or failed: `lt status` / `status.json` show `speakers: off` with the reason. Run `bin/install-voices.sh`. The card also waits while tips are paused |
 | One person shows as two speakers, or two people as one | Thresholds: merge the two in the "Now speaking" popover, or fix one line. If it happens on every call, adjust `speaker_join` in `config.json` (stricter splits people, looser mixes them) |
-| `semantic: off` in Diagnostics or `lt status` | Ollama is not running or the model is missing (`ollama pull bge-m3`); the reason is in `semantic_reason`, the recorder retries every 30 s. Slow answers (timeouts) never switch it off: that line is skipped and the project index waits while lines time out. Keyword tips keep working |
+| `semantic: off` in Diagnostics or `lt status` | Ollama is not running or the model is missing (`ollama pull bge-m3`); the reason is in `semantic_reason`, the recorder retries every 30 s. Slow answers (timeouts) never switch it off: that line is skipped. Keyword tips keep working |
 | `lt search` prints `NOTE: plain text search` | Ollama could not be reached (from the Cowork VM it asks the running recorder); start Ollama on the Mac or pre-index with `lt index` |
-| The Mac slows down during calls (16 GB) | Turn off "Local AI (Ollama)" in ⚙ Display, or set `index_enabled: false` / `semantic_enabled: false` in `config.json`; pre-index before calls |
+| The Mac slows down during calls (16 GB) | Turn off "Local AI (Ollama)" in ⚙ Display, or set `semantic_enabled: false` in `config.json` |
 | The stealth switch does nothing, or the window shows in screen sharing with stealth on | The window was built by an older version: re-run `install.sh` to rebuild `bin/prompter`. If it still shows, the meeting app ignores `sharingType = none` (see the next rows) |
 | `lt` says the path is not mounted or not found | Pass `--mac-root <work_root>` (or set `LT_MAC_ROOT`): the Mac folder mounted in Cowork as `$HOME/mnt/<basename>`. Paths are never guessed |
 | `lt start` prints `BUSY` | Another project is being recorded. Stop it first (`lt stop`); the skill never mixes two calls |
