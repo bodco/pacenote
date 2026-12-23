@@ -98,6 +98,23 @@ private struct DayFieldPlate: ViewModifier {
     }
 }
 
+/// What a field asks for, quieter than what is typed in it.
+@MainActor func dayPrompt(_ s: String) -> Text { Text(s).foregroundColor(PN.C.text3) }
+
+/// The day and the time as a field of Daybook; a click opens the calendar and the clock.
+private struct DayWhen: View {
+    @Binding var date: Date
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: { Text(DayStrip.format(date, "dMMMyyyyHHmm")).monospacedDigit().lineLimit(1).fixedSize().dayField().contentShape(Rectangle()) }
+            .buttonStyle(.plain).accessibilityLabel(L("sheet.ui.s1.when") + ": " + DayStrip.full(date))
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                DatePicker("", selection: $date).datePickerStyle(.graphical).labelsHidden().tint(PN.C.accent).padding(16)
+            }
+    }
+}
+
 /// The look of a chip: a plate with a name and, when something is wrong, what.
 struct DayChipLabel: View {
     let text: String
@@ -393,7 +410,7 @@ struct DayQuick: View {
                 }
                 chip("name", L("day.prep.nameTime"), help: model.effectiveTitle) {
                     VStack(alignment: .leading, spacing: 12) {
-                        TextField(model.effectiveTitle, text: $model.title).dayField().accessibilityLabel(L("sheet.ui.s1.name"))
+                        TextField("", text: $model.title, prompt: dayPrompt(model.effectiveTitle)).dayField().accessibilityLabel(L("sheet.ui.s1.name"))
                         DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().controlSize(.large).frame(height: 40).accessibilityLabel(L("sheet.ui.s1.when"))
                     }
                     .frame(width: 360)
@@ -432,7 +449,7 @@ struct DayQuick: View {
         .popover(isPresented: isOpen("+"), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    TextField(L("ea.s3.pastePh"), text: $link).dayField().onSubmit(add)
+                    TextField("", text: $link, prompt: dayPrompt(L("ea.s3.pastePh"))).dayField().onSubmit(add)
                     Button(L("sheet.ui.add"), action: add).buttonStyle(PNSolidButtonStyle(height: 40)).disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Button(L("sheet.ui.s3.choose")) { opened = nil; draft.chooseFiles() }.buttonStyle(.pnSecondary)
@@ -632,9 +649,9 @@ struct DayMeetingPane: View {
             SheetPeopleView(draft: draft, head: false)
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 14) {
-                    field(L("sheet.ui.s1.name")) { TextField(model.effectiveTitle, text: $model.title).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
+                    field(L("sheet.ui.s1.name")) { TextField("", text: $model.title, prompt: dayPrompt(model.effectiveTitle)).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
                     field(L("sheet.ui.s1.when")) {
-                        DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().controlSize(.large).frame(height: 40).accessibilityLabel(L("sheet.ui.s1.when"))
+                        DayWhen(date: $model.callDate)
                     }
                     .fixedSize()
                 }
@@ -724,7 +741,7 @@ struct DaySourcesPane: View {
         VStack(alignment: .leading, spacing: 26) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    TextField(L("day.prep.paste"), text: $paste).dayField(height: 44).onSubmit(add).accessibilityLabel(L("day.prep.paste"))
+                    TextField("", text: $paste, prompt: dayPrompt(L("day.prep.paste"))).dayField(height: 44).onSubmit(add).accessibilityLabel(L("day.prep.paste"))
                         .overlay(RoundedRectangle(cornerRadius: t.radiusField).strokeBorder(dropping ? PN.C.accent : .clear, lineWidth: 2))
                         .help(["files", "folders", "google", "notion", "web", "linkedin", "text"].map { L("sheet.ui.s3.can." + $0) }.joined(separator: "\n"))
                     if !paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

@@ -972,11 +972,12 @@ struct SheetBlocksStep: View {
 
     private var dayFocus: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DayHead(text: L("sheet.ui.myFocus")).help(L("sheet.ui.s2.focusSub"))
+            HStack(spacing: 12) {
+                DayHead(text: L("sheet.ui.myFocus")).help(L("sheet.ui.s2.focusSub"))
+                HomeLink(L(prefs.focus.isEmpty ? "sheet.ui.add" : "after.edit")) { SettingsWindow.show(tab: "sheet") }.help(L("sheet.ui.s2.focusEdit"))
+            }
             FlowLayout(spacing: 8, lineSpacing: 8) {
                 ForEach(prefs.focus, id: \.self) { f in DayChipLabel(text: f, quiet: !focusShown) }
-                Button { SettingsWindow.show(tab: "sheet") } label: { DayChipLabel(text: L(prefs.focus.isEmpty ? "sheet.ui.add" : "after.edit")) }
-                    .buttonStyle(.plain).help(L("sheet.ui.s2.focusEdit"))
             }
         }
     }
@@ -2468,7 +2469,7 @@ struct WhatMattersField: View {
                 model.context = th.style == .daybook ? DayContext.stored($0, over: model.context) : $0
                 draft.goal = SheetDraft.goalLine(model.cleanContext)
                 draft.objectWillChange.send()
-            }), axis: .vertical)
+            }), prompt: th.style == .daybook ? dayPrompt(L("call.whatMatters.placeholder")) : nil, axis: .vertical)
             .textFieldStyle(.plain).font(th.homeText(15)).lineLimit(3...6)
             .padding(.vertical, th.style == .daybook ? 0 : 8).modifier(WhatMattersFrame(day: th.style == .daybook))
             .accessibilityLabel(L("call.whatMatters"))
