@@ -1333,6 +1333,11 @@ def main(argv=None) -> int:
                     help="PB-153: Settings > AI > Tips > Agreement check is on: record each action item's terms")
     a = ap.parse_args(argv)
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
+    if os.name == "nt" and notes_file.exists() and not os.access(notes_file, os.W_OK):
+        # G8: the read-only copy of a project on the server (M3); a new text would be put back from the server by its
+        # check, so nothing is asked of the AI and nothing is written
+        print(json.dumps({"ok": False, "path": None, "coverage": None, "cost_usd": None, "error": "read_only_copy"}))
+        return 1
     fn = make_meeting_only if a.meeting and not a.rewrite and notes_file.exists() else make_notes
     kw = {"rewrite": True} if a.rewrite else {}
     if a.evidence:

@@ -218,6 +218,15 @@ pub fn for_change(project: &Path, id: &str, change: bool) -> Result<PathBuf, Str
     Ok(md)
 }
 
+/// G8 (M3): the notes of a call in the read-only copy of a project on the server. Rewriting them is refused before any
+/// AI request: the copy's check would put the server's text back and the new notes would be lost.
+pub const READ_ONLY_NOTES: &str =
+    "The notes of this call are part of the read-only copy of the Pacenote server, so they cannot be rewritten on this PC";
+
+pub fn notes_read_only(md: &Path) -> bool {
+    crate::tips::find_notes(md).and_then(|p| fs::metadata(p).ok()).is_some_and(|m| m.permissions().readonly())
+}
+
 /// A transcript opened from the server: under `<data>\workspace\.open`.
 pub fn opened_copy(md: &Path) -> bool {
     data().is_some_and(|d| md.starts_with(d.join("workspace").join(".open")))
@@ -352,6 +361,27 @@ mod tests {
         assert!(for_change(&proj, "2026-12-20-0900-demo.app.md", false).is_ok());          // reading works
         assert!(for_change(&proj, "2026-12-23-1000-weekly.app.md", true).is_ok());         // a waiting call is not a copy
         assert!(for_change(&proj, "2026-12-19-0900-here.app.md", true).is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_notes_of_the_read_only_copy_are_not_rewritten() {
+        let d = std::env::temp_dir().join(format!("pn-ro-notes-{}", std::process::id()));
+        let dir = d.join("live").join("2026-12-23-weekly");
+        fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("2026-12-23-1000-weekly.app.md");
+        fs::write(&md, "# Call\n").unwrap();
+        assert!(!notes_read_only(&md));                                         // no notes yet: the first ones are written
+        let notes = dir.join("2026-12-23-1000-weekly.app.notes.md");
+        fs::write(&notes, "## Meeting notes\n").unwrap();
+        assert!(!notes_read_only(&md));
+        let mut p = fs::metadata(&notes).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&notes, p.clone()).unwrap();
+        assert!(notes_read_only(&md));
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        fs::set_permissions(&notes, p).unwrap();
         let _ = fs::remove_dir_all(&d);
     }
 

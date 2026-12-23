@@ -847,7 +847,7 @@ def _read_record(md: Path, page_id: str) -> dict | None:
 def _write_record(p: Path, body: dict) -> None:
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(body), "utf-8")
-    os.replace(tmp, p)
+    call_layout.replace_service(tmp, p)                 # G8: the M3 copy's file is read-only on Windows
 
 
 def _record_update(md: Path, page_id: str, change) -> None:
@@ -906,7 +906,7 @@ def _write_pending(md: Path, page_id: str, ids, fps, prev=None, nxt=None) -> Non
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps({"page_id": page_id, "ids": list(ids), "fps": list(fps), "prev": prev, "nxt": nxt}),
                    "utf-8")
-    os.replace(tmp, p)
+    call_layout.replace_service(tmp, p)
 
 
 def _stray_by_content(children: list, pend: dict, owned: set) -> list:

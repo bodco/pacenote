@@ -7006,7 +7006,7 @@ class SpeakerTracker:
             text = transcript.read_text(encoding="utf-8")
             tmp = named.with_name(named.name + f".{os.getpid()}.tmp")
             tmp.write_text(apply_speaker_names(text, them_label, self.label), encoding="utf-8")
-            os.replace(tmp, named)
+            call_layout.replace_service(tmp, named)     # G8: the M3 copy's file is read-only on Windows
             return named
 
 

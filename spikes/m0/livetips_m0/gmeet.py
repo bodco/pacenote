@@ -443,7 +443,7 @@ def _write(p: Path, text: str) -> None:
     tmp = p.with_name(p.name + ".tmp")
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
-    os.replace(tmp, p)
+    call_layout.replace_service(tmp, p)                 # G8: the M3 copy's file is read-only on Windows
 
 
 def apply(md: Path, m: dict, title: str = "", lang: str = "en", data: Optional[Path] = None, tz=None) -> int:

@@ -144,6 +144,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
   (`lock`, `try_lock`, `locked`, `pid_alive`); no top-level `fcntl`, `resource`, `termios` or `pwd`; never `os.kill(pid, 0)`
   (on Windows it terminates the process); `os.killpg` only behind `hasattr`; tests signal themselves with
   `signal.raise_signal`. `tests/test_windows_portability.py` guards this.
+  A rewrite of a call's service file (`.work/`) goes through `call_layout.replace_service`: the M3 copy is read-only
+  and Windows never replaces a read-only file; a visible file of the copy (the notes) is never made writable.
 - The speech backend comes from `transcriber.new_whisper(cfg)`: MLX on the Mac, faster-whisper on Windows
   (`recorder/src/whisper_fw.py`, rules `windows` in `rules/asr.yaml`). Never build `Whisper(cfg)` directly. On Windows
   the shell copies the recorder into the line's folder (`%APPDATA%\<folder>`) like the Mac app does, so `ROOT` is that

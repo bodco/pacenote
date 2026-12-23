@@ -63,7 +63,6 @@ import json
 import math
 import os
 import re
-import stat
 import sys
 import time
 import urllib.error
@@ -202,9 +201,7 @@ def save_state(st: dict, path) -> bool:
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(tmp, "w", encoding="utf-8", newline="") as f:
             f.write(json.dumps(_norm(out), indent=2, sort_keys=True, ensure_ascii=False))
-        if os.name == "nt" and p.exists():
-            os.chmod(p, stat.S_IREAD | stat.S_IWRITE)   # M3's copy is read-only, and Windows never replaces such a file
-        os.replace(tmp, p)
+        call_layout.replace_service(tmp, p)             # M3's copy is read-only, and Windows never replaces such a file
         return True
     except OSError:
         with contextlib.suppress(OSError):
@@ -1473,6 +1470,9 @@ def remove_call(transcript, session: Optional[dict], server_url: str, http: Opti
         return {"ok": True, "state": st, "status": status(st)}
     if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", st["callID"]):
         return {"ok": False, "error": "no_call_id", "state": st}
+    if os.name == "nt" and not call_layout.is_service(path) and not os.access(path, os.W_OK):
+        # G8 (M3): a flat call's record in the read-only copy can never note the server's delete: ask the server nothing
+        return {"ok": False, "error": "state_read_only", "state": st, "status": status(st)}
     try:
         api = Api(server_url, session, http or urllib_http(), app_version, now)
     except ValueError:

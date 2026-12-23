@@ -426,7 +426,9 @@ looks once at every start). A copy file changed outside Pacenote is restored fro
 is kept for 30 days in Replaced versions; a notice says so. A new file of your own is uploaded. A file of your own that
 you removed from the folder stays on the server and is listed under Removed from your folder, still on the server; Keep
 takes it off the list. The watcher waits during a call, on battery under 20% and on a metered network, as the upload
-does.
+does. Pacenote still updates its own service files of a call in the copy (the transcript with speaker names, the sync
+record, the quality rating, the Notion and Google Meet records). Rewrite notes is refused for a call in the copy, before
+any AI request: the copy's check would put the server's notes back.
 
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which

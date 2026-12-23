@@ -3216,6 +3216,9 @@ fn notes_stale(md: &std::path::Path) -> bool {
 #[tauri::command]
 fn pn_notes_rewrite(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<(), String> {
     let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
+    if calls::notes_read_only(&md) {
+        return Err(calls::READ_ONLY_NOTES.into()); // G8 (M3): the copy's notes, before any AI request
+    }
     let (core, data) = core_and_data(&bundled)?;
     let ident = line::current().credential_target;
     aijobs::key_or_code(&ident)?;

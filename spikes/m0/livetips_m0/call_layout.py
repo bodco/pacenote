@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -58,6 +59,23 @@ def place(name: str, d) -> Path:
     if not is_call_folder(d) or visible(name):
         return d / name
     return d / WORK_DIR / name
+
+
+def is_service(p) -> bool:
+    """A service file of a call: in a call folder's .work/, a call name that is not one of the visible ones. The read-only
+    copy of a project on the server (M3) lets the app rewrite only these (sx3/mirror._app_written)."""
+    p = Path(p)
+    return p.parent.name == WORK_DIR and is_call_folder(p.parent) and parse(p.name) is not None and not visible(p.name)
+
+
+def replace_service(src, dst) -> None:
+    """os.replace for the app's own service file. In the M3 copy it is read-only, and Windows never replaces a read-only
+    file (a rename on the Mac does), so the flag is cleared first, for a service file only; the mirror takes the new
+    bytes as the app's own and leaves the file writable. Any other file, a visible one above all, is replaced as before,
+    so a read-only one still fails and the caller refuses."""
+    if os.name == "nt" and is_service(dst) and os.path.exists(dst) and not os.access(dst, os.W_OK):
+        os.chmod(dst, stat.S_IREAD | stat.S_IWRITE)
+    os.replace(src, dst)
 
 
 def sidecar(stem, suffix: str) -> Path:

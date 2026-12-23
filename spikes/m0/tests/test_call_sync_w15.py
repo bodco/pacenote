@@ -394,8 +394,10 @@ def test_the_project_switch_and_the_slug(tmp_path, monkeypatch, capsys):
 
 def test_a_read_only_state_is_replaced_and_leaves_no_temporary_file(tmp_path):
     """G8 (M3): the copy of a project kept on the server is read-only, the sync state too. Windows refuses to replace
-    a read-only file, so Delete everywhere removed the call from the server and then said it had not (state_not_saved)."""
-    p = tmp_path / "x.app.sync.json"
+    a read-only file, so Delete everywhere removed the call from the server and then said it had not (state_not_saved).
+    The flag is cleared only for a service file of a call folder (call_layout.replace_service)."""
+    p = S.state_path(str(tmp_path / "live" / "2026-12-21-orbit-kickoff" / "2026-12-21-1015-orbit-kickoff.app.md"))
+    tmp_path = p.parent
     st = S.new_state()
     assert S.save_state(st, p)
     os.chmod(p, 0o444)
