@@ -597,9 +597,14 @@ date, late ones first. A tick writes to Notion at once, and Undo for 8 seconds w
 moves the page to the Notion trash (Notion keeps it 30 days) with Undo; a task Pacenote did not make asks first. A
 commitment linked to a Notion task shows once, as the task, and follows Notion both ways: closed there, it is done
 here; reopened there, it is open again; a removed page leaves the item open without the link. A tick made offline is
-sent when Notion answers. The list is read when Home opens and every 5 minutes while it is open. Choosing the person,
-the conditions and the project values one by one, Add to Tracker and the automatic add after a call are not on Windows
-yet.
+sent when Notion answers. The list is read when Home opens and every 5 minutes while it is open. Below the list you
+can change each choice as on the Mac: who On me means (the person property and the person), Show only when (one or
+more properties and their values), what a tick sets, the due date, and the value of the project property for each of
+your projects. Add to Tracker on a commitment of yours in On you makes it a page in the tasks database, in its
+project, with the due date and a line naming the call (never the transcript); a project without a value asks you to
+map it first. "Add my commitments to Notion after each call" does the same for a call's own commitments 40 seconds
+after it ends; it is off until you turn it on, as on the Mac, and the note that follows has Undo, which moves the new
+pages to the trash.
 
 Local copy of Notion: Turn on the local copy (under Notion in Settings) finds the databases Pacenote's connection can
 see and makes a read-only Markdown copy of them and of the pages shared with Pacenote in your work folder's `_notion`
@@ -654,8 +659,26 @@ deletes it in HubSpot (its recycling bin) after the 8 seconds, so Undo writes no
 first. A commitment linked to a HubSpot task shows once, as the task, and follows HubSpot: completed there, it is done
 here; deleted there, the item stays without the link. A tick or Remove made offline waits and is sent in order when
 HubSpot answers; one HubSpot refuses comes back with the reason. When the key opens another HubSpot account, the list
-and the waiting changes of the old one are dropped and nothing is written there. The queue, the type, priority and
-due date of new tasks, Add to HubSpot tasks and the automatic add after a call are not on Windows yet.
+and the waiting changes of the old one are dropped and nothing is written there. Below it, choose the queue (Any queue
+or one of yours), and the type, priority and due date of new tasks (today, tomorrow, in 3 days or in a week, at 9:00,
+unless the commitment has its own day). Add to HubSpot tasks on a commitment of yours makes a task with you as owner,
+linked to the call's deal, company or contact (a task already there with the same words is linked instead); a call
+linked in another HubSpot account asks you to Relink it first. "Add my commitments to HubSpot tasks after each call"
+is off until you turn it on, as on the Mac; with Notion tasks on too, "New tasks go to" chooses Notion or HubSpot, and
+only one of them gets the call's commitments. Undo in the note after the call deletes the new tasks.
+
+The Tracker (in the window's top bar) lists your tasks, decisions and risks of every project, as the Mac's Tracker:
+the open tasks of your projects' registers, your HubSpot tasks, the Notion local copy's rows when Notion is connected,
+and your colleagues' items of projects linked to an organization. Filter by workspace, project, call, owner (Me,
+Anyone, Others; your names under Settings > Your names count as you), status and words. Tasks are grouped Overdue,
+This week and Later, decisions Waiting and Confirmed, risks Open and Closed. A tick closes a register item (and its
+Notion page or HubSpot task where it is linked), a HubSpot task in HubSpot, a colleague's item in the organization
+when you may edit it; a row of the Notion copy opens in Notion. New task adds a task of yours to the project you
+choose. Without Notion the Tracker says that everything is kept in Pacenote.
+
+During a call, the tips window's On me shows the same open tasks and your earlier commitments, grouped as on the Mac,
+read every 10 seconds (and refreshed from Notion and HubSpot every 5 minutes); a tick or Remove there writes as On you
+does. Hide here on a commitment in Home's On you hides it on this PC only, without changing the register.
 
 ## Updates
 
@@ -667,7 +690,7 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's decisions and risks registers, adding a commitment to Notion or HubSpot tasks, HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
+Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 

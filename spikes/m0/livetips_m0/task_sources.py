@@ -837,16 +837,18 @@ def view(data, folder) -> dict:
                        "tickValue": ns["tickValue"], "tickProperty": ns["tickProperty"], "dueProperty": ns["dueProperty"],
                        "projectProperty": ns["projectProperty"], "mapped": len(ns["projectMap"]),
                        "conditions": ns["conditions"], "tasks": ntasks, "synced": nc.get("synced", 0),
-                       "error": nc.get("error", "") if n_ready(ns) else "", "waiting": len(nc.get("pending") or [])},
+                       "error": nc.get("error", "") if n_ready(ns) else "", "waiting": len(nc.get("pending") or []),
+                       "settings": ns},
             "hubspot": {"enabled": hs["enabled"], "whose": hs["whose"], "tasks": htasks, "synced": hc.get("synced", 0),
                         "portal": hc.get("portal", ""), "error": hc.get("error", "") if hs["enabled"] else "",
                         "waiting": len(hc.get("pending") or []), "refused": hc.get("refused") or [],
-                        "note": hc.get("note", "")}}
+                        "note": hc.get("note", ""), "settings": hs}}
 
 
 def n_setup(data, patch: dict, token: str, http: Http = _http) -> dict:
     """Settings > Notion > Tasks: on, off, or a database. A new database gets the Mac's defaults from its properties."""
     clean = {k: patch[k] for k in ("enabled", "periodDays") if k in patch}
+    clean.update(n_choice_patch(patch))
     if patch.get("database"):
         ds = str(patch["database"])
         if not ID_RX.match(ds):
@@ -877,20 +879,69 @@ def n_setup(data, patch: dict, token: str, http: Http = _http) -> dict:
                      personId="", personName="", enabled=True)
         _write(Path(data) / N_CACHE, {})
     app_settings.set_values({"notionTasks": clean}, _settings_path(data))
-    if "conditions" in clean or "projectMap" in clean:      # lists and maps are replaced, not merged
+    if any(k in clean for k in N_REPLACED):      # lists and maps are replaced, not merged
         st = _raw_settings(data)
-        st.setdefault("notionTasks", {}).update({k: clean[k] for k in ("conditions", "projectMap") if k in clean})
+        st.setdefault("notionTasks", {}).update({k: clean[k] for k in N_REPLACED if k in clean})
         _write(_settings_path(data), st)
     return {"ok": True}
 
 
+N_REPLACED = ("conditions", "projectMap", "workspaceMap")
+N_TEXT = ("personProperty", "personId", "personName", "tickProperty", "tickType", "tickValue", "dueProperty",
+          "projectProperty", "projectType", "workspaceProperty", "workspaceType", "sourceProperty")
+H_DUE_DAYS = (0, 1, 3, 7)
+
+
+def _str_list(v, n: int = 50) -> List[str]:
+    return [str(x)[:200] for x in v[:n]] if isinstance(v, list) else []
+
+
+def n_choice_patch(patch: dict) -> dict:
+    """E4 part 2: the rest of Settings > Notion > Tasks (who "On me" means, Show only when, the tick, the due date, the
+    project and workspace values, the source line, the automatic add after a call), checked by type."""
+    out = {k: str(patch[k])[:200] for k in N_TEXT if isinstance(patch.get(k), str)}
+    if isinstance(patch.get("autoAdd"), bool):
+        out["autoAdd"] = patch["autoAdd"]
+    if isinstance(patch.get("conditions"), list):
+        out["conditions"] = [{"property": str(c.get("property", ""))[:200], "type": str(c.get("type", ""))[:20],
+                              "values": _str_list(c.get("values"))}
+                             for c in patch["conditions"][:10] if isinstance(c, dict)]
+    if isinstance(patch.get("projectMap"), dict):
+        out["projectMap"] = {str(k)[:200]: _str_list(v) for k, v in list(patch["projectMap"].items())[:500]
+                             if isinstance(v, list) and v}
+    if isinstance(patch.get("workspaceMap"), dict):
+        out["workspaceMap"] = {str(k)[:200]: str(v)[:200] for k, v in list(patch["workspaceMap"].items())[:200]
+                               if isinstance(v, str) and v}
+    return out
+
+
 def h_setup(data, patch: dict) -> dict:
+    """Settings > HubSpot > Tasks: on, off, whose, the queue, the type, the priority, the due days, the automatic add
+    after a call and, when Notion tasks are set up too, where new tasks go."""
     clean = {}
     if "enabled" in patch:
         clean["enabled"] = bool(patch["enabled"])
-    if patch.get("whose") in ("me", "anyone"):
-        clean["whose"] = patch["whose"]
+    w = patch.get("whose")
+    if w in ("me", "anyone") or isinstance(w, str) and re.fullmatch(r"\d{1,20}", w):
+        clean["whose"] = w
+        clean["whoseName"] = str(patch.get("whoseName") or "")[:120] if w not in ("me", "anyone") else ""
+    if isinstance(patch.get("queueId"), str) and re.fullmatch(r"\d{0,20}", patch["queueId"]):
+        clean["queueId"], clean["queueName"] = patch["queueId"], str(patch.get("queueName") or "")[:120]
+    for k in ("type", "priority"):
+        if isinstance(patch.get(k), str) and re.fullmatch(r"[A-Z_]{1,40}", patch[k]):
+            clean[k] = patch[k]
+    if patch.get("dueDays") in H_DUE_DAYS and not isinstance(patch.get("dueDays"), bool):
+        clean["dueDays"] = patch["dueDays"]
+    if isinstance(patch.get("autoAdd"), bool):
+        clean["autoAdd"] = patch["autoAdd"]
+    if patch.get("destination") in ("notion", "hubspot"):
+        clean["destination"] = patch["destination"]
     app_settings.set_values({"crm": {"tasks": clean}}, _settings_path(data))
+    if "whose" in clean or "queueId" in clean:      # another filter: the next sync reads the list again
+        cache = _read(Path(data) / H_CACHE)
+        if cache.get("tasks"):
+            cache["tasks"], cache["synced"] = [], 0
+            _write(Path(data) / H_CACHE, cache)
     return {"ok": True}
 
 

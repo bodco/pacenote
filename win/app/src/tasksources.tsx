@@ -9,6 +9,7 @@ import { optional } from "./optional";
 import { usePageTimer } from "./pagetimer";
 import { ago, errorLine, late, note, rows, second, writeAllowed, type ActAnswer, type Note, type Row, type Source,
   type TasksView } from "./taskrows";
+import { HubSpotTasksMore, NotionTasksMore } from "./taskflow";
 
 const UNDO_MS = 8000;
 const SYNC_MS = 5 * 60 * 1000;
@@ -58,7 +59,8 @@ function TaskRow({ t, r, busy, tick, remove, open }: { t: T; r: Row; busy: boole
 }
 
 /** On you's task rows; `hide` gets the register items shown as tasks. */
-export function TaskRows({ t, report, onShown }: { t: T; report: (what: string, e: unknown) => void; onShown?: (ids: Set<string>) => void }) {
+export function TaskRows({ t, report, onShown, onView }: { t: T; report: (what: string, e: unknown) => void;
+  onShown?: (ids: Set<string>) => void; onView?: (v: TasksView | null) => void }) {
   const { v, load } = useTasks(report);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -67,6 +69,7 @@ export function TaskRows({ t, report, onShown }: { t: T; report: (what: string, 
   const del = useRef<Map<string, number>>(new Map());
   const list = rows(v).filter((r) => !gone.has(`${r.source}:${r.id}`));
   useEffect(() => { onShown?.(new Set(list.filter((r) => r.linked).map((r) => r.linked!.id))); }, [v, gone]);
+  useEffect(() => { onView?.(v); }, [v]);
   useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
 
   const show = (n: Toast | null) => {
@@ -207,6 +210,7 @@ export function NotionTasksRow({ c, connected }: { c: Ctx; connected: boolean })
           )}
           {n.ready && <Status t={t} n={n.tasks.length} synced={n.synced} refresh={() => load("sync", "notion")} />}
           {n.ready && errorLine(t, "notion", n.error) && <p className="muted">{errorLine(t, "notion", n.error)}</p>}
+          {n.settings && <NotionTasksMore c={c} s={n.settings} setup={(p) => { void setup(p); }} />}
           {!n.ready && <p className="muted">{t("ntset.missing", { what: t("ntset.missing.database") })}</p>}
           <p className="muted">{t("tasks.macOnly")}</p>
         </>
@@ -215,7 +219,8 @@ export function NotionTasksRow({ c, connected }: { c: Ctx; connected: boolean })
   );
 }
 
-/** Settings > HubSpot > Tasks: on, and whose tasks (mine or anyone's). */
+/** Settings > HubSpot > Tasks: on, whose tasks (mine or anyone's), and the Mac's queue, type, priority, due days, the
+ * automatic add and the destination (HubSpotTasksMore). */
 export function HubSpotTasksRow({ c, connected }: { c: Ctx; connected: boolean }) {
   const { t } = c;
   const { v, setV, load } = useTasks(c.report);
@@ -245,6 +250,7 @@ export function HubSpotTasksRow({ c, connected }: { c: Ctx; connected: boolean }
               <option value="anyone">{t("htask.whose.anyone")}</option>
             </select>
           </label>
+          {h.settings && <HubSpotTasksMore c={c} s={h.settings} notionReady={!!v?.notion.ready} setup={setup} />}
           <Status t={t} n={h.tasks.length} synced={h.synced} refresh={() => load("sync", "hubspot")} />
           {errorLine(t, "hubspot", h.error) && <p className="muted">{errorLine(t, "hubspot", h.error)}</p>}
           <p className="muted">{t("htask.footer")}</p>

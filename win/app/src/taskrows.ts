@@ -11,9 +11,9 @@ export type HTask = { id: string; title: string; status: string; due: string; ow
 export type Condition = { property: string; type: string; values: string[] };
 export type NotionPart = { enabled: boolean; ready: boolean; database: string; tickValue: string; tickProperty: string;
   dueProperty: string; projectProperty: string; mapped: number; conditions: Condition[]; tasks: NTask[]; synced: number;
-  error: string; waiting: number };
+  error: string; waiting: number; settings?: import("./taskflow").NSettings };
 export type HubSpotPart = { enabled: boolean; whose: string; tasks: HTask[]; synced: number; portal: string; error: string;
-  waiting: number; refused: { title: string; reason: string }[]; note: string };
+  waiting: number; refused: { title: string; reason: string }[]; note: string; settings?: import("./taskflow").HSettings };
 export type TasksView = { ok: boolean; notion: NotionPart; hubspot: HubSpotPart; error?: string };
 export type Undo = { op: string; id: string; value?: string; portal?: string };
 export type ActAnswer = { ok: boolean; note?: string; title?: string; value?: string; undo?: Undo | null; queued?: boolean;
@@ -21,9 +21,11 @@ export type ActAnswer = { ok: boolean; note?: string; title?: string; value?: st
 export type Row = { source: Source; id: string; title: string; status: string; project: string; due: string; url: string;
   linked: TaskLink; before: string; portal: string };
 
-/** Parity G3: the Mac writes a Notion tick only when `ModuleGate.allow("notion", "write")`; the other task writes are
- * not gated there. At the merge with win/g-parity-gate, return `moduleState(rights, "notion", "write").kind !== "plan"`
- * here for the Notion tick (src/gate.ts), and show its closed-feature line when it is false. */
+/** Parity G3: the Mac writes to Notion (a tick, Add to Tracker, the automatic add) only when
+ * `ModuleGate.allow("notion", "write")`; the HubSpot writes are not gated there. At the merge with win/g-parity-gate,
+ * return `moduleState(rights, "notion", "write").kind !== "plan"` here for source "notion" (src/gate.ts), and show its
+ * closed-feature line when it is false. The callers: TaskRows' tick (tasksources.tsx), On you's Add to Tracker
+ * (onyou.tsx). The automatic add after a call is gated in the shell: tasksrc::after_call. */
 export function writeAllowed(source: Source, op: string): boolean {
   void source;
   void op;

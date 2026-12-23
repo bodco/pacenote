@@ -23,11 +23,13 @@ import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
+import { TrackerScreen } from "./tracker";
+import { TasksAddedToast } from "./taskflow";
 import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
 import { action, screenView } from "./screenview";
 
-type Screen = "home" | "settings" | "stats" | "team";
+type Screen = "home" | "settings" | "stats" | "team" | "tracker";
 
 type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
 const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
@@ -377,6 +379,8 @@ export function App() {
     body = <Settings key="settings" c={ctx} />;
   } else if (screen === "team" && teamOrgsList.length > 0) {
     body = <TeamScreen key="team" t={t} lang={lang} orgs={teamOrgsList} />;
+  } else if (screen === "tracker") {
+    body = <TrackerScreen key="tracker" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else if (screen === "stats") {
     body = <StatsScreen key="stats" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else {
@@ -392,6 +396,7 @@ export function App() {
         {showNav && (
           <nav aria-label={t("nav.label")}>
             <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
+            <button aria-current={screen === "tracker" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("tracker"); }}>{t("home.nav.tracker")}</button>
             {teamOrgsList.length > 0 && (
               <button aria-current={screen === "team" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("team"); }}>{t("team.tab")}</button>
             )}
@@ -406,6 +411,7 @@ export function App() {
         </div>
       )}
       <NoticeBar t={t} view={noticeView} />
+      <TasksAddedToast t={t} report={report} />
       {body}
       <RecPicker t={t} m={modes} report={report} />
     </div>

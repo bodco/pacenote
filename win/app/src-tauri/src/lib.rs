@@ -807,6 +807,8 @@ fn pn_call_start(
                 }
                 // slice 4 (A21): the recording's copy in Google Drive when Settings say so (a thread of its own, 40 s later)
                 drive::after_call(&app, &data, &md);
+                // E4: the automatic add of my items to Notion or HubSpot tasks, only with the PM's switch on (40 s later)
+                tasksrc::after_call(&app, &data, &md);
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
                 let slug = sheet::current_slug(&data);
@@ -857,13 +859,17 @@ struct Live {
     meeting_lock: Option<Child>,
     /// W13 (B25): the calendar event's end, so the tips window's time coach counts down to it (status.minutes_left)
     event_end_ms: Option<i64>,
+    /// E4: the On me groups of the tips window (every 10 s; the task caches synced every 5 minutes), one read at a time
+    onyou_at: Option<std::time::Instant>,
+    onyou_sync_at: Option<std::time::Instant>,
+    onyou_busy: Arc<AtomicBool>,
 }
 
 impl Live {
     fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None, meeting_lock: None, event_end_ms: None }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None, meeting_lock: None, event_end_ms: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -941,6 +947,9 @@ impl Live {
         if let Some(js) = self.speakers.as_mut().and_then(|w| w.changed()) {
             page.push(app, js);
         }
+        if !ending {
+            self.onyou_tick(app, python, core, file);
+        }
         if let Some(t) = self.transcript.as_mut() {
             let lines = t.lines();
             let replaced = t.replaced;
@@ -949,6 +958,29 @@ impl Live {
                 page.push(app, if replaced { format!("window.setTranscript && window.setTranscript({js})") } else { format!("window.addTranscript && window.addTranscript({js})") });
             }
         }
+    }
+
+    /// E4: the tips window's On me groups (NotionTasks.callPayload, HubSpotTasks.merge), off the status thread.
+    fn onyou_tick(&mut self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str) {
+        let now = std::time::Instant::now();
+        if self.onyou_at.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(10)) || self.onyou_busy.load(Ordering::SeqCst) {
+            return;
+        }
+        self.onyou_at = Some(now);
+        let sync = self.onyou_sync_at.map_or(true, |t| now.duration_since(t) >= std::time::Duration::from_secs(300));
+        if sync {
+            self.onyou_sync_at = Some(now);
+        }
+        let busy = self.onyou_busy.clone();
+        busy.store(true, Ordering::SeqCst);
+        let (app, data, md) = (app.clone(), self.data.clone(), PathBuf::from(file));
+        let c = sidecar::Core { python: python.to_path_buf(), root: core.to_path_buf(), source: "call" };
+        std::thread::spawn(move || {
+            if let Some(js) = tasksrc::call_tick(&c, &data, &md, sync) {
+                app.state::<TipsPage>().push(&app, js);
+            }
+            busy.store(false, Ordering::SeqCst);
+        });
     }
 
     /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
@@ -1594,7 +1626,7 @@ pub(crate) fn show_quietly(w: &tauri::WebviewWindow) {
 }
 
 /// The interface language of the main window's last call request (the tips page follows it).
-fn ui_lang() -> String {
+pub(crate) fn ui_lang() -> String {
     let data = line::data_dir(&line::current(), line::appdata()).ok();
     let req = data.and_then(|d| std::fs::read(d.join("control").join("start.json")).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     match req.as_ref().and_then(|r| r.get("ui_lang")).and_then(|v| v.as_str()) {
@@ -1784,6 +1816,23 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
                 (None, _) => Err("No call is running".into()),
                 _ => Ok(()),
             }
+        }
+        tips::Action::Ext(id, op) => {
+            // E4: a tick or Remove in On me on an item of an earlier call, a Notion page or a HubSpot task
+            let file = call::read_status(&data).and_then(|s| s.get("file").and_then(|v| v.as_str()).map(PathBuf::from)).ok_or("No call is running")?;
+            let core = sidecar::probe_here(app.state::<Bundled>().0.clone())?;
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                match tasksrc::call_action(&core, &data, &file, &id, &op) {
+                    Ok(v) if v["ok"].as_bool() == Some(false) => tips::log_window(&data, &format!("On me {op}: {}", v["error"].as_str().unwrap_or("refused"))),
+                    Err(e) => tips::log_window(&data, &format!("On me {op}: {e}")),
+                    _ => {}
+                }
+                if let Some(js) = tasksrc::call_tick(&core, &data, &file, false) {
+                    app2.state::<TipsPage>().push(&app2, js);
+                }
+            });
+            Ok(())
         }
         tips::Action::OpenSource(r) => {
             let roots: Vec<PathBuf> = project_dir(&app).into_iter().collect();
@@ -3541,7 +3590,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

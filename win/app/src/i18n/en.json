@@ -444,7 +444,8 @@
   "tasks.error.hubspot": "HubSpot tasks: HubSpot did not answer as expected.",
   "tasks.error.no_owner": "HubSpot tasks: no HubSpot user has the email of your Google accounts, so Mine shows nothing. Choose Anyone's.",
   "tasks.mapped": "{n} projects matched by name",
-  "tasks.macOnly": "Pacenote took these from the database: the status values outside its Complete group, the first Complete value, the first date and the project property matched to your projects by name. Choosing them one by one, a person and Add to Tracker are not on Windows yet.",
+  "tasks.macOnly": "Pacenote took the first values from the database (the status values outside its Complete group, the first Complete value, the first date and the project property matched by name). Change any of them below.",
+  "tracker.localBannerWin": "Everything here is kept in Pacenote: on this computer for a project kept on this computer only, and on the Pacenote server, encrypted and seen only by you, for a project kept there. Connect Notion to see it in your project space and share it with the team.",
   "tasks.hubspot.enable": "Show my HubSpot tasks in On you",
   "tasks.whose.me": "Mine (the HubSpot user with the email of your Google account)"
 }
