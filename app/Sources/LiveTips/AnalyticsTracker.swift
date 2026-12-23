@@ -8,8 +8,9 @@ import SwiftUI
 /// Every UsageLog event whose name is in the v2 catalog (rules/analytics.yaml) is tracked too, plus app_launch,
 /// app_quit, sign_in, sign_out and the events the app tracks directly. What may go: Help improve Pacenote on, or the
 /// event belongs to an organization whose signed policy `usage_analytics` is `on` (D45; the switch then covers the rest).
-/// The queue lives in <app root>/usage/queue and goes every hour, after sign-in and at quit (the server is idempotent
-/// per batch). Settings > General > Privacy > Show what is sent shows the next batches as they will go.
+/// The queue lives in <app root>/usage/queue and goes every hour and a minute after launch (the server is idempotent
+/// per batch); a 429 holds every send until its Retry-After, kept on disk (PB-338). Sign-in and sign-out events go with
+/// the next batch, tagged with their account. Settings > General > Privacy > Show what is sent shows the next batches as they will go.
 @MainActor
 final class AnalyticsTracker {
     static let shared = AnalyticsTracker()
@@ -19,6 +20,7 @@ final class AnalyticsTracker {
     private var failures = 0
     private var nextTry = Date.distantPast
     private var sending = false
+    private var lastSend = Date.distantPast
     private(set) var lastScreen = "launch"
 
     static var queueDir: URL { FeatureRegistry.usageDir.appendingPathComponent("queue", isDirectory: true) }
@@ -131,7 +133,7 @@ final class AnalyticsTracker {
         let (s, seq) = sessions.next(now: at)
         let ev = Analytics.Event(e: e, t: at, s: s, seq: seq, scr: scr, p: c.p, ms: ms.map { min(max($0, 0), 3_600_000) },
                                  o: o?.lowercased())
-        queue.append(ev, signedIn: PacenoteAccount.shared.signedIn)
+        queue.append(ev, signedIn: PacenoteAccount.shared.signedIn, owner: currentOwner)      // PB-338: the account's own events
     }
 
     private var settling = true
@@ -205,48 +207,78 @@ final class AnalyticsTracker {
 
     /// Seals the open events and sends the batches, oldest first. Stops at the first failure and waits (1, 2, 4 ...
     /// minutes up to an hour) unless `force`.
-    func flush(why: String, force: Bool = false) async {
-        guard !sending, force || Date() >= nextTry else { return }
+    /// PB-338: the server's "not before" (Retry-After of a 429) is kept on disk and holds every send, `force` included,
+    /// across a restart. Sign-in sends nothing (its events go with the next batch); `signedOnly` (sign-out) sends only the
+    /// signed-in batches, one request for the account that is leaving. A batch of another account waits for that account.
+    func flush(why: String, force: Bool = false, signedOnly: Bool = false) async {
+        let now = Date()
+        guard !sending, Analytics.flushWanted(why: why, sinceLastSend: now.timeIntervalSince(lastSend)) else { return }
         sending = true; defer { sending = false }
-        _ = queue.seal(header, now: Date())
+        // the hold file is read off the main thread (PB-164: no new file access on it)
+        let q = queue
+        if let until = await Task.detached(operation: { q.holdUntil(now: now) }).value { await logWaiting(hold: until, now: now); return }
+        guard force || now >= nextTry else { return }
+        _ = queue.seal(header, now: now)
+        let me = currentOwner
         if !personalOn && policy.values.allSatisfy({ $0 != "on" }) {
-            // nothing may go and nothing is kept for later (the switch is off, no organization asks for it)
-            let n = queue.batches.count
-            if n > 0 { AppLog.app("telemetry send: nothing sent, sharing is off and no organization asks for it; \(n) waiting batches cleared") }
-            queue.clear(); return
+            // nothing may go and nothing is kept for later (the switch is off, no organization asks for it); what another
+            // account made waits for that account (its consent is judged when it signs in again)
+            let n = queue.filter { _, owner, _ in Analytics.foreign(owner: owner, current: me) }
+            if n > 0 { AppLog.app("telemetry send: nothing sent, sharing is off and no organization asks for it; \(n) waiting events cleared") }
+            await logWaiting(hold: nil, now: now); return
         }
-        if !personalOn { keepOnlyOrgShared() }
+        if !personalOn { keepOnlyOrgShared(dropForeign: false) }
         for u in queue.batches {
             guard let b = queue.read(u), let body = try? JSONSerialization.data(withJSONObject: b.body) else { queue.remove(u); continue }
+            if signedOnly && b.route != "events" { continue }
+            guard Analytics.canSend(route: b.route, owner: b.owner, signedIn: PacenoteAccount.shared.signedIn, current: me) else {
+                // waits for sign-in (spec 8.1) or for its own account; a batch nobody comes back for goes after 14 days
+                if Analytics.foreign(owner: b.owner, current: me), Analytics.stale(fileName: u.lastPathComponent, now: now) { queue.remove(u) }
+                continue
+            }
             let count = (b.body["events"] as? [Any])?.count ?? 0
-            let status: Int, url: URL
+            let status: Int, url: URL, retryAfter: String?
             if b.route == "events" {
-                guard PacenoteAccount.shared.signedIn else { continue }      // waits for sign-in (spec 8.1)
                 url = PacenoteAccount.shared.base.appendingPathComponent("v1/telemetry/events")
-                status = (try? await PacenoteAccount.shared.api("POST", "/v1/telemetry/events", body: body))?.1 ?? 0
+                let r = try? await PacenoteAccount.shared.apiWithHeaders("POST", "/v1/telemetry/events", body: body, allowed: { true })
+                status = r?.1 ?? 0; retryAfter = r?.2["retry-after"]
             } else {
                 url = Telemetry.serverURL(base: PacenoteAccount.shared.base)
-                status = await post(url, body)
+                let r = await post(url, body)
+                status = r.0; retryAfter = r.1
             }
             AppLog.app(Analytics.sendLine(route: b.route, url: url, status: status, events: count) + " why=\(why)")
-            switch Analytics.outcome(status: status) {
-            case .done, .drop: queue.remove(u); failures = 0
-            case .skip:
-                // PB-199: refused for good by this server; the newer batches still go, this one goes after 14 days
-                if Analytics.stale(fileName: u.lastPathComponent, now: Date()) { queue.remove(u) }
-            case .retry:
-                failures += 1; nextTry = Date().addingTimeInterval(Analytics.backoff(failures: failures)); return
+            switch queue.settle(u, status: status, retryAfter: retryAfter, failures: failures + 1, now: Date()) {
+            case .next:
+                if Analytics.outcome(status: status) == .done || Analytics.outcome(status: status) == .drop { failures = 0; lastSend = Date() }
+            case .stop(let wait):
+                failures += 1; nextTry = Date().addingTimeInterval(wait)
+                await logWaiting(hold: Date().addingTimeInterval(wait), now: Date()); return
             }
         }
+        await logWaiting(hold: nil, now: Date())
     }
 
-    private func post(_ url: URL, _ body: Data) async -> Int {
+    /// PB-338 (AC3): how many events wait, and until when the server holds them (counts only).
+    private func logWaiting(hold: Date?, now: Date) async {
+        let q = queue
+        let w = await Task.detached(operation: { q.waiting() }).value
+        AppLog.app(Analytics.waitingLine(batches: w.batches, events: w.events, holdUntil: hold, now: now))
+    }
+
+    /// PB-338: the signed-in account's id, the owner of the events made now (nil: signed out, or a session without an id).
+    private var currentOwner: String? {
+        guard PacenoteAccount.shared.signedIn, let id = PacenoteAccount.shared.session?.userID, !id.isEmpty else { return nil }
+        return id
+    }
+
+    private func post(_ url: URL, _ body: Data) async -> (Int, String?) {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "POST"; req.httpBody = body
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Pacenote", forHTTPHeaderField: "User-Agent")
-        guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return 0 }
-        return (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard let (_, resp) = try? await URLSession.shared.data(for: req), let h = resp as? HTTPURLResponse else { return (0, nil) }
+        return (h.statusCode, h.value(forHTTPHeaderField: "Retry-After"))
     }
 
     // MARK: S4 part 2: launch, update, crash, settings snapshot
@@ -512,27 +544,34 @@ final class AnalyticsTracker {
     /// The switch turned off: what waits goes away unless an organization's policy keeps it on (D45).
     func switchedOff() {
         personalCache.at = .distantPast
-        if policy.values.allSatisfy({ $0 != "on" }) { queue.clear() } else { keepOnlyOrgShared() }
+        // PB-338: another account's events go too (its consent cannot be checked from here: privacy wins)
+        if policy.values.allSatisfy({ $0 != "on" }) { queue.clear() } else { keepOnlyOrgShared(dropForeign: true) }
     }
 
     /// The personal switch is off but an organization keeps analytics on (D45): only that organization's events stay
     /// (review 17.11: what was collected while the switch was on must not go after it is turned off). PB-93: the judge's
     /// scores (tip_scored, a judged call_quality) never stay: only the personal switch allows them.
-    private func keepOnlyOrgShared() {
+    private func keepOnlyOrgShared(dropForeign: Bool) {
         _ = queue.seal(header, now: Date())
         let on = Set(policy.filter { $0.value == "on" }.keys.map { $0.lowercased() })
         let me = PacenoteAccount.shared.me
         let def = me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id.lowercased() : nil
-        queue.filter { route, ev in CallQualityEvents.keptWhenSwitchedOff(route: route, ev, on: on, defaultOrg: def) }
+        let owner = currentOwner
+        queue.filter { route, own, ev in
+            // PB-338: this account's policy never judges another account's events: they stay (flush) or go (switch off)
+            if Analytics.foreign(owner: own, current: owner) { return !dropForeign }
+            return CallQualityEvents.keptWhenSwitchedOff(route: route, ev, on: on, defaultOrg: def)
+        }
     }
 
-    /// Sign-out (review 17.11): what waits for this account goes now with its token; what could not go is dropped, so
-    /// nothing of it goes later with another account's token.
+    /// Sign-out (review 17.11, PB-338): one ordinary try for this account's events with its token (the server's hold
+    /// applies, no force past it). What could not go stays, tagged with the account, and goes when that same account
+    /// signs in again, never with another account's token; only untagged signed-in events (older files) are dropped.
     func signingOut() async {
         settle()
-        await flush(why: "sign_out", force: true)
+        await flush(why: "sign_out", force: true, signedOnly: true)
         _ = queue.seal(header, now: Date())
-        queue.filter { route, _ in route != "events" }
+        queue.filter { route, owner, _ in !(route == "events" && owner.isEmpty) }
     }
 }
 
