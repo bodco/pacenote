@@ -34,7 +34,7 @@ RULES: dict = {
     ],
     "first_run": {"mode": "pick", "clip_s": 6, "runs": 3, "bench_audio_s": 30, "max_rtf": 0.6, "battery_max_rtf": 0.4,
                   "call_min_audio_s": 60},
-    "offer": {"max_wer_loss": 1.0, "langs": ["uk", "en", "mixed"]},
+    "offer": {"max_wer_loss": 1.0, "langs": ["uk", "en", "mixed"], "slower_than_speech_rtf": 1.0},
     "backlog": {"degrade_at": 2, "recover_at": 0, "recover_after": 5, "merge_max_s": 24.0, "merge_gap_s": 1.5, "max_segment": 20.0,
                 "soft_segment": 14.0, "warn_at": 5, "pause_secondary_over": 20, "resume_secondary_at": 2},
 }
@@ -255,6 +255,11 @@ def pick(measured: dict, on_battery: bool, rules: dict | None = None) -> str:
 
 
 def _pick(measured: dict, on_battery: bool, r: dict) -> str:
+    return _too_slow(measured or {}, on_battery, r, _pick_offered(measured, on_battery, r))
+
+
+def _pick_offered(measured: dict, on_battery: bool, r: dict) -> str:
+    """The pick among the models that passed the accuracy check (PB-271)."""
     need = need_speed(on_battery, r)
     order = bench_models(r)           # PB-271: only models that passed the accuracy check
     failed = False
@@ -272,10 +277,40 @@ def _pick(measured: dict, on_battery: bool, r: dict) -> str:
     return order[-1]
 
 
+def slower_than_speech(measured: dict, on_battery: bool, rules: dict | None = None, repo: str | None = None) -> bool:
+    """PB-342 (owner decision 1): `repo` (the default when None) was measured slower than speech (RTF over offer
+    slower_than_speech_rtf): a transcript that falls minutes behind is worse than a slightly less accurate one."""
+    r = rules or RULES
+    bar = r["offer"].get("slower_than_speech_rtf")
+    s = _speed(measured or {}, repo or default_repo(r), on_battery)
+    return bar is not None and s is not None and 1.0 / max(s, 1e-6) > float(bar) + 1e-9
+
+
+def _too_slow(measured: dict, on_battery: bool, r: dict, p: str) -> str:
+    """PB-342 (owner decision 1): `p`, the pick among the models that passed the accuracy check, is slower than speech
+    (nothing within the bar): the fastest verified model is taken. Measured ones by their speed; a lighter verified
+    model not measured yet (the benchmark measures it next) is taken when nothing measured is faster than `p`."""
+    if not slower_than_speech(measured, on_battery, r, p):
+        return p
+    verified = [m["repo"] for m in r["models"] if m.get("verified") and m["repo"] != default_repo(r)]
+    if not verified:
+        return p                                   # Windows: one live model, it stays (owner rule 05.12)
+    speeds = {x: _speed(measured, x, on_battery) for x in verified + [p]}
+    best = max((x for x in speeds if speeds[x] is not None), key=lambda x: speeds[x], default=p)
+    if best != p and speeds[best] > (speeds[p] or 0.0):
+        return best
+    fresh = [m["repo"] for m in r["models"] if m["repo"] in verified and speeds[m["repo"]] is None]
+    if fresh:
+        return fresh[-1]      # the list is most accurate first, lightest last; size_bytes of q8 and q4 are estimates
+    return p
+
+
 def why(measured: dict, on_battery: bool, rules: dict | None = None) -> dict:
     """PB-271 (AC 2): what Settings > Components says about this power state. reason: not_measured, keeps_up (the
     default is within max_rtf), faster (a lighter model passed the accuracy check and is the pick), no_offer (the
-    default is over the bar and nothing lighter passed: it stays, the transcript may lag, owner W3)."""
+    default is over the bar and nothing lighter passed: it stays, the transcript may lag, owner W3), too_slow (PB-342:
+    the default is slower than speech and nothing that passed keeps up: the fastest verified model, which may be less
+    accurate)."""
     r = rules or RULES
     d = default_repo(r)
     s = _speed(measured or {}, d, on_battery)
@@ -283,7 +318,7 @@ def why(measured: dict, on_battery: bool, rules: dict | None = None) -> dict:
     p = pick(measured or {}, on_battery, r)
     rtf = round(1.0 / s, 2) if s else None
     if p != d:
-        reason = "faster"
+        reason = "faster" if offerable(p, r) else "too_slow"
     elif rtf is None:
         reason = "not_measured"
     elif s >= need_speed(on_battery, r):
@@ -354,7 +389,63 @@ def bench_due(state: dict, is_installed=None, rules: dict | None = None) -> str 
     if isinstance(b, dict) and b.get("models") != bench_models(r):
         # PB-271: an update changed which models may be picked (new ones, new WER numbers): measure them once
         return "the speech models changed since the last measure"
+    if fallback_unmeasured(st, r) and not (isinstance(b, dict) and b.get("result") == "no speech synthesis"):
+        # PB-342: a slow Mac that already has the fallback model still measures it once, and setup.log says why
+        return f"the speed of the {label_of(t, r)} speech model for this slow Mac was never measured"
+    if untold(st, have, r):
+        # PB-342 (AC 3): a call (or an update) moved this Mac to or from the slow-Mac fallback since setup.log last
+        # named the model: the benchmark runs once more and writes the line, so the switch is never silent
+        return "the speech model for this slow Mac changed since setup.log named it"
     return None
+
+
+def _calls_use(state: dict, on_battery: bool, have, r: dict) -> dict:
+    return resolve(None, state, on_battery, have, r)
+
+
+def told_now(state: dict, is_installed=None, rules: dict | None = None) -> dict:
+    """PB-342: the model Automatic gives a call of each power state, as setup.log names it after the benchmark
+    (bench["told"]). None for a person's or pinned model: setup.log gave no reason for it, so a later switch back to
+    Automatic still asks for the line."""
+    r = rules or RULES
+    have = is_installed or installed
+    out = {}
+    for k in ("power", "battery"):
+        use = _calls_use(state or {}, k == "battery", have, r)
+        out[k] = use["model"] if use["source"] in ("measured", "default") and not use.get("wanted") else None
+    return out
+
+
+def untold(state: dict, is_installed=None, rules: dict | None = None) -> bool:
+    """PB-342 (AC 3): setup.log has not named the model a call uses now, and that model, or the one setup.log named,
+    is the slow-Mac fallback (Automatic took it without the accuracy check). Other picks never ask again, so a Mac that
+    keeps up and an older asr_model.json without `told` are not measured again."""
+    r = rules or RULES
+    have = is_installed or installed
+    st = state or {}
+    if st.get("choice") not in (None, "auto") or r["first_run"].get("mode") != "pick":
+        return False                                   # the person's model: Automatic switches nothing
+    b = st.get("bench")
+    told = (b.get("told") if isinstance(b, dict) else None) or {}
+    for k in ("power", "battery"):
+        use = _calls_use(st, k == "battery", have, r)
+        now = use["model"] if use["source"] == "measured" else None
+        was = told.get(k)
+        fallback = (now is not None and not offerable(now, r)) or (was is not None and not offerable(was, r))
+        if fallback and was != use["model"]:
+            return True
+    return False
+
+
+def fallback_unmeasured(state: dict, rules: dict | None = None) -> bool:
+    """PB-342: Automatic would take a model that never passed the accuracy check (the slower-than-speech fallback) and
+    this Mac never measured its speed."""
+    r = rules or RULES
+    st = state or {}
+    if st.get("choice") not in (None, "auto") or r["first_run"].get("mode") != "pick":
+        return False
+    t = pick(st.get("measured") or {}, True, r)
+    return not offerable(t, r) and _speed(st.get("measured") or {}, t, True) is None
 
 
 def target(state: dict, rules: dict | None = None) -> str:
@@ -504,11 +595,14 @@ def measure(transcribe, clips: list, runs: int) -> float | None:
     return total_audio / max(statistics.median(times), 1e-6)
 
 
-def mark_bench(state: dict, result: str, rules: dict | None = None) -> dict:
-    """The benchmark ran on this Mac (bench_due() stops asking for it); no text, a time and a word."""
+def mark_bench(state: dict, result: str, rules: dict | None = None, told: dict | None = None) -> dict:
+    """The benchmark ran on this Mac (bench_due() stops asking for it); no text, a time and a word. `told`: the model
+    of each power state that setup.log named (PB-342, told_now())."""
     st = dict(state or {})
     st["bench"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "result": result,
                    "models": bench_models(rules)}      # PB-271: bench_due() asks again when this list changes
+    if told:
+        st["bench"]["told"] = dict(told)
     # PB-271: the pick and its reason follow these rules also when no measure was written now (a call's measure won,
     # or a file from PB-263 still says Small), so Settings and the logs show what a call will use
     measured = st.get("measured") or {}
@@ -529,18 +623,20 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         clips = [c for c in (_say_clip(t, Path(td) / f"c{i}.wav") for i, t in enumerate(BENCH_TEXT)) if c is not None]
     if not clips:
         out("Speech model speed: not measured (no speech synthesis on this Mac)")
-        save_state(path, mark_bench(load_state(path), "no speech synthesis"))   # tried: not again at every update
+        state = mark_bench(load_state(path), "no speech synthesis", r)   # tried: not again at every update
+        # PB-342: a call's measure may still have moved this Mac to the fallback: setup.log names it all the same
+        save_state(path, mark_bench(state, "no speech synthesis", r, announce(state, batt, hub, r, out)))
         return 0
     clips = fill_clips(clips, float(r["first_run"]["bench_audio_s"]))   # PB-271: about 30 s of speech per pass
     import mlx_whisper  # type: ignore
     need = need_speed(batt, r)
-    for m in r["models"]:
+
+    def one(m) -> "float | None":
+        """Download (mode pick) and measure one model; its speed (a call's measure wins), None when not measured."""
         repo = m["repo"]
-        if not offerable(repo, r):    # PB-271: a model that never passed the accuracy check is not measured nor downloaded
-            continue
         if not installed(repo, hub):
             if r["first_run"].get("mode") != "pick":
-                break
+                return None
             out(f"Downloading the {m['label']} speech model (about {m['size_bytes'] // 1_000_000} MB)...")
             from huggingface_hub import snapshot_download  # type: ignore
             snapshot_download(repo, cache_dir=str(hub))
@@ -550,16 +646,30 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
                                    temperature=(0.0, 0.2, 0.4), verbose=None)
         s = measure(tr, clips, int(r["first_run"]["runs"]))
         if s is None:
-            break
+            return None
         out(f"Speech model {m['label']}: real-time factor {1 / s:.2f} ({'battery' if batt else 'power'})")
         state = load_state(path)          # the person may have chosen a model in Settings meanwhile
         if not call_measured(state, repo, batt):
-            state = record_measure(state, repo, s, batt, "bench", r)
-            save_state(path, state)
-        else:
-            s = _speed(state.get("measured") or {}, repo, batt) or s   # a real call's measure wins over three clips
-        if s >= need:
+            save_state(path, record_measure(state, repo, s, batt, "bench", r))
+            return s
+        return _speed(state.get("measured") or {}, repo, batt) or s   # a real call's measure wins over three clips
+
+    for m in r["models"]:
+        if not offerable(m["repo"], r):   # PB-271: a model that never passed the accuracy check is not measured here
+            continue
+        s = one(m)
+        if s is None or s >= need:
             break
+    # PB-342 (owner decision 1): slower than speech and nothing that passed keeps up: measure the verified lighter
+    # models too, so the pick takes the fastest of them (and the person is told below)
+    st = load_state(path)
+    measured = st.get("measured") or {}
+    if r["first_run"].get("mode") == "pick" and (slower_than_speech(measured, batt, r, _pick_offered(measured, batt, r))
+                                                  or fallback_unmeasured(st, r)):
+        for m in r["models"]:
+            if m.get("verified") and not offerable(m["repo"], r):
+                if one(m) is None:
+                    break
     state = load_state(path)
     t = target(state, r)              # the person's choice or the battery pick: on this Mac before a call wants it
     if not installed(t, hub):
@@ -567,10 +677,44 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         from huggingface_hub import snapshot_download  # type: ignore
         snapshot_download(t, cache_dir=str(hub))
     state = mark_bench(load_state(path), "measured", r)
-    save_state(path, state)
-    p = resolve(None, state, batt, lambda x: installed(x, hub), r)
-    out(f"Speech model for calls: {p['model']} ({p['source']})")
+    save_state(path, mark_bench(state, "measured", r, announce(state, batt, hub, r, out)))
     return 0
+
+
+def announce(state: dict, batt: bool, hub: Path, r: dict, out=print) -> dict:
+    """setup.log's "Speech model for calls" line (and the other power state's when it differs); -> told_now(), what
+    mark_bench keeps so bench_due() asks again only when a call later uses a fallback setup.log never named."""
+    have = lambda x: installed(x, hub)  # noqa: E731
+    p = resolve(None, state, batt, have, r)
+    auto = p["source"] in ("measured", "default") and not p.get("wanted")
+    # PB-342: the other power state picks another model (a call measured this Mac on battery, the benchmark ran on
+    # power): setup.log names it too, before the main line, so a slow battery's Small is never a silent switch
+    o = resolve(None, state, not batt, have, r)
+    if auto and o["model"] != p["model"] and o["source"] in ("measured", "default") and not o.get("wanted"):
+        out(f"Speech model on {'power' if batt else 'battery'}: {o['model']} ({o['source']})"
+            + why_line(state, not batt, r))
+    out(f"Speech model for calls: {p['model']} ({p['source']})" + (why_line(state, batt, r) if auto else ""))
+    return told_now(state, have, r)
+
+
+def why_line(state: dict, on_battery: bool, rules: dict | None = None) -> str:
+    """PB-342 (AC 3): the tail of setup.log's "Speech model for calls" line: why this model, in numbers and words, from
+    asr_model.json's why of this power state. Empty when nothing was measured. Never text of speech."""
+    r = rules or RULES
+    w = ((state or {}).get("why") or {}).get("battery" if on_battery else "power") or {}
+    if not w.get("rtf"):
+        return ""
+    d, name = label_of(default_repo(r), r), label_of(w.get("model") or default_repo(r), r)
+    at = f"real-time factor {w['rtf']:.2f}, the limit is {float(w['max_rtf']):.1f} on {'battery' if on_battery else 'power'}"
+    reason = w.get("reason")
+    if reason == "faster":
+        return f": {d} is too slow here ({at}), {name} is as accurate on our test calls (within 1 point)"
+    if reason == "no_offer":
+        return f": {d} is slow here ({at}) and no faster model is as accurate yet, so it stays and the transcript may lag"
+    if reason == "too_slow":
+        return (f": {d} is slower than speech here ({at}) and no faster model passed the accuracy check, so the fastest"
+                f" verified one, {name}, is used; it may be less accurate (Settings > Components can choose another)")
+    return f": {d} keeps up here ({at})"
 
 
 # The same fixed sentences on Windows, spoken by the built-in speech synthesis (System.Speech, offline, as `say` on

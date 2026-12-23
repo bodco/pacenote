@@ -6,6 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Mac: the system audio warning no longer fires on the first partial window.** The audio helper warned "system audio at N% of real time" whenever a 10 s window held less than 130000 frames, which also hit the first window after a pause or a tap rebuild (all six warnings of a research run were such windows). It now warns only when the previous window also had frames and no tap build fell in the window, with the text "WARNING system audio at N% of real time for 10 s (frames, callbacks, expected rate, peak): part of the call audio is lost"; the first window is an info line "system audio started (N s in this window)", and every tap build logs its cause (PB-357).
+- **Mac: a Mac that transcribes slower than speech uses a faster speech model.** When Large v3 Turbo is measured slower than speech (real-time factor over 1.0) and no faster model passed the accuracy check, calls use the fastest verified model (today Small) instead of letting the transcript fall minutes behind; `setup.log` names the model and why, and Settings > Components can still choose another (PB-342).
 
 ## 0.35.1 (2026-12-24)
 
