@@ -11,6 +11,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   against it. Settings > Storage lists the moves under Waiting for you with one button, Review the move. Files on this PC
   still move only after your choice, and nothing moves while the server cannot say which mode the organization set.
   Setting the organization's mode for everyone is on the Mac for now.
+- **Windows: a colleague's file never runs a program.** A file opened from the Team tab opens in its own app only when it is
+  a document, a table or a picture (md, txt, json, csv, pdf, png, jpg, docx, pptx, xlsx). A script, a shortcut, a program
+  or a document with macros is not opened, and Pacenote says why.
 - **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
   tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
   projects are kept got none of what the window sent, so they always failed ("Could not open the call").

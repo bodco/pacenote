@@ -510,7 +510,8 @@ tasks and risks, and an overview of numbers per person. A colleague's call opens
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
 that it happened and how long it was. The call's files on the Pacenote server are listed by name; opening one downloads
 it for this page only (the owner sees it in Who viewed my calls), a recording plays in Pacenote's own player and never in
-another app, and closing the page removes the files from this PC. With the server unreachable the page says so and lists
+another app, a file that could run a program (a script, a shortcut, a program, a document with macros) is not
+opened at all, and closing the page removes the files from this PC. With the server unreachable the page says so and lists
 nothing. Nothing else of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
 

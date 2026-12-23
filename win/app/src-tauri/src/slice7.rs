@@ -349,6 +349,38 @@ pub fn is_media(f: &Path) -> bool {
     ["m4a", "mp4", "mp3", "wav", "webm", "mov", "aac", "ogg"].contains(&e.as_str())
 }
 
+/// The types an opened file may open in its default app. Its name comes from the server, so a colleague's client
+/// chooses it: a script or a shortcut (.bat, .hta, .lnk, .exe) would run on one click, and our own download carries
+/// no Mark of the Web, so Windows would not warn. Windows drops trailing dots and spaces, so the type is the last
+/// extension after they are removed. No macro types (docm, xlsm, pptm).
+pub(crate) fn safe_to_open(name: &str) -> bool {
+    const OK: [&str; 12] = ["md", "txt", "json", "csv", "pdf", "png", "jpg", "jpeg", "docx", "pptx", "xlsx", "jsonl"];
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(['.', ' ']);
+    if base.contains(':') {
+        return false; // an alternate data stream
+    }
+    match base.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => OK.contains(&ext.to_ascii_lowercase().as_str()),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::safe_to_open;
+
+    #[test]
+    fn only_document_types_open_in_their_default_app() {
+        for ok in ["notes.md", "C:\\data\\open\\p\\2026-12-23 weekly.app.md", "a.PDF", "deck.pptx", "x.json"] {
+            assert!(safe_to_open(ok), "{ok}");
+        }
+        for bad in ["notes.md.bat", "a.HTA", "x.bat.", "y.cmd . .", "run.js", "s.lnk", "u.url", "p.exe", "m.docm",
+                    "README", ".md", "a.txt:evil.exe", "C:\\open\\x.md\\evil.bat"] {
+            assert!(!safe_to_open(bad), "{bad}");
+        }
+    }
+}
+
 /// G8: another opened file (the transcript, the notes) opens in its default app, as on the Mac.
 #[tauri::command]
 pub(crate) fn pn_open_opened(bundled: State<'_, Bundled>, path: String) -> Result<(), String> {
@@ -356,6 +388,9 @@ pub(crate) fn pn_open_opened(bundled: State<'_, Bundled>, path: String) -> Resul
     let f = opened_file(&data, &path).ok_or("not an opened file")?;
     if is_media(&f) {
         return Err("a recording plays in Pacenote".into());
+    }
+    if !safe_to_open(&f.to_string_lossy()) {
+        return Err("unsafe_type".into());
     }
     std::process::Command::new("explorer.exe").arg(&f).spawn().map(|_| ()).map_err(|e| e.to_string())
 }

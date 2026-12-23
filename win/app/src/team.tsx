@@ -324,7 +324,7 @@ export function ServerFiles({ t, project, call }: { t: T; project: string; call:
   }, [project, call]);
   const show = (f: ServerFile, path: string) => {
     if (f.media) invoke<{ url: string }>("pn_play_opened", { path }).then((r) => setPlay({ url: r.url, video: !/\.(m4a|mp3|wav|aac|ogg)$/i.test(f.name) }), (e) => setNote(String(e)));
-    else invoke("pn_open_opened", { path }).catch((e) => setNote(String(e)));
+    else invoke("pn_open_opened", { path }).catch((e) => setNote(String(e) === "unsafe_type" ? t("storageWin.openRefused") : String(e)));
   };
   const open = (f: ServerFile) => {
     if (opened[f.id]) { show(f, opened[f.id]!); return; }
