@@ -304,8 +304,9 @@ func sx3IntSSources() {
            && win.contains("guard case .deleteOffer(_, let offer) = stage, offer.planId == planID") && win.contains("screen.deleteOffer(plan)"),
            "SX3 IntS: the local delete only for the confirmed plan")
     // progress, pauses, Drive
-    expect(win.contains("SX3Service.shared.updates") && win.contains("SX3Service.shared.update(SX3Engine.Conditions(inCall: CallEngine.shared.isRunning))")
-           && win.contains("SX3Service.shared.send(.resume)"), "SX3 IntS: progress from events, the in-call pause from CallEngine, Resume")
+    // PB-279: the pauses (call, battery, network) are fed by SX3Service for the worker's whole life; the window only refreshes them
+    expect(win.contains("SX3Service.shared.updates") && win.contains("SX3Service.shared.refreshConditions()")
+           && win.contains("SX3Service.shared.send(.resume)"), "SX3 IntS: progress from events, the pauses from SX3Service, Resume")
     expect(win.contains("SX3Service.shared.$status") && win.contains("DriveRecordings.shared.fetchForMigration(") && win.contains(".fetched(id: runID"),
            "SX3 IntS: needs_fetch goes to the Drive client and is answered with fetched")
     // texts of section 5 this row shows
