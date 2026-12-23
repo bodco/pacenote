@@ -5,6 +5,7 @@
 // sends (livetips_m0.calendar_share through pn_server); the 5-minute sync runs in the shell.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { usePageTimer } from "./pagetimer";
 import type { T } from "./i18n";
@@ -31,11 +32,12 @@ export function TeamCalendarSettings({ t, accounts }: { t: T; accounts: CalAccou
   const [s, setS] = useState<Settings | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const cals = calendarsOf(accounts);
+  const account = useAccountChanges();
   const take = (a: Settings) => (a.ok ? setS(a) : a.signed_in === false ? setS(null) : setErr(errorText(t, a)));
   useEffect(() => {
     optional<Settings>("pn_server", { module: MOD, op: "settings", args: { calendars: cals } })
       .then((r) => r.available && take(r.value), () => {});
-  }, [JSON.stringify(cals)]);
+  }, [JSON.stringify(cals), account]);
   if (!s) return null;
   const set = (args: Record<string, unknown>) => step<Settings>("set", { ...args, calendars: cals }).then(take, (e) => setErr(String(e)));
   const tick = (key: string, on: boolean) => set({ ticked: on ? [...s.team.ticked, key] : s.team.ticked.filter((k) => k !== key) });
