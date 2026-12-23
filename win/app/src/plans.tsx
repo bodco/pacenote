@@ -4,10 +4,11 @@
 // when it fits; what does not fit is named); on the personal space a plan with teams starts a team organization.
 // The server decides everything; the confirm step says what is added and what turns off.
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { account, type Account, type Org } from "./account";
-import { onLocked, planName, quotaLine, rememberRights, type GateRights, type Locked } from "./gate";
+import { allow, onLocked, planName, quotaLine, rememberRights, type GateRights, type Locked } from "./gate";
 import { optional } from "./optional";
-import { track } from "./screenview";
+import { overlayView, track } from "./screenview";
 
 type T = (k: string, a?: Record<string, string | number>) => string;
 export type Item = { id: string; label: string; level: string };
@@ -285,8 +286,13 @@ export function GateHost({ t, lang, goSettings }: { t: T; lang: string; goSettin
     });
     const f = (o: Opened) => { setLocked(null); setPlans(o); };
     openers.add(f);
-    return () => { off(); openers.delete(f); };
+    // a tick in the call window the plan keeps closed: the shell asks for the same panel here
+    const un = listen<{ module: string; level?: string }>("pn://module-locked", (e) => { allow(e.payload.module, e.payload.level).catch(() => {}); });
+    return () => { off(); openers.delete(f); un.then((u) => u(), () => {}); };
   }, []);
+  // G7: the Mac's screens module_lock and plans
+  const over = plans ? "plans" : locked ? "modulelock" : null;
+  useEffect(() => (over ? overlayView(over) : undefined), [over]);
   return (
     <>
       {locked && <LockedPanel t={t} lang={lang} l={locked} signedIn={signedIn} close={() => setLocked(null)} goSettings={goSettings} />}

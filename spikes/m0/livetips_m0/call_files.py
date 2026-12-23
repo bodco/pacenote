@@ -231,6 +231,9 @@ def main(argv=None) -> int:
         out = {"ok": True, **select(a.file)} if a.op == "select" else delete(a.file)
     except Exception as e:  # noqa: BLE001 (one line the shell can show)
         out = {"ok": False, "error": str(e)}
+    if a.op == "delete" and out.get("ok"):            # B16 (PB-6 T6): the call leaves project memory too
+        from .evidence import app as EVA
+        EVA.after("forget", file=a.file)
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get("ok") else 1
 

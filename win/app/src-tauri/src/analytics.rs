@@ -120,6 +120,21 @@ pub fn snapshot_facts(google: &[crate::gcal::Account], notion: bool, hubspot: bo
     json!({ "google": !google.is_empty(), "notion": notion, "hubspot": hubspot, "calendars": calendars })
 }
 
+/// The server for the steps that send: flush (v2) and weekly (schema 1, with the variant's Worker as fallback, G7).
+pub fn server_args(args: &[String], line: &crate::line::Line) -> Vec<String> {
+    match args.first().map(|s| s.as_str()) {
+        Some("flush") => vec!["--api".into(), line.api.clone()],
+        Some("weekly") if line.telemetry.starts_with("https://") => vec!["--api".into(), line.api.clone(), "--worker".into(), line.telemetry.clone()],
+        Some("weekly") => vec!["--api".into(), line.api.clone()],
+        _ => vec![],
+    }
+}
+
+/// G7 (tipLine): `tips --file <call>.tips.jsonl`, only for a tips file of a call.
+pub fn tips_args(tips_file: &str) -> Option<Vec<String>> {
+    tips_file.ends_with(".tips.jsonl").then(|| vec!["tips".into(), "--file".into(), tips_file.to_string()])
+}
+
 /// Runs one step of the core. `flush` carries the saved session and applies the one the core answers.
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, lang: &str, args: &[String]) -> Result<Value, String> {
     let target = account::session_target(&line.credential_target);
@@ -137,9 +152,7 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     if let Some((p, d)) = known_policy().filter(|_| signed_in) {
         all.extend(policy_args(&p, &d));
     }
-    if flush {
-        all.extend(["--api".into(), line.api.clone()]);
-    }
+    all.extend(server_args(args, line));
     let mut child = command(python, core, data, &all, version, lang, &line.line, signed_in).spawn().map_err(|e| format!("analytics: {e}"))?;
     let _ = crate::job::adopt(&child);
     if let Some(mut i) = child.stdin.take() {
@@ -198,6 +211,20 @@ mod tests {
         assert_eq!(policy_args(&json!({}), ""), ["--policy", "{}"]);
         remember_policy(&json!({}));
         assert_eq!(known_policy().unwrap(), (json!({}), String::new()));
+    }
+
+    #[test]
+    fn only_the_sending_steps_get_the_server_and_weekly_the_worker() {
+        let mut l = crate::line::current();
+        l.api = "https://api.example.com".into();
+        l.telemetry = "https://w.example.com/v1/batch".into();
+        assert_eq!(server_args(&["flush".into()], &l), ["--api", "https://api.example.com"]);
+        assert_eq!(server_args(&["weekly".into()], &l), ["--api", "https://api.example.com", "--worker", "https://w.example.com/v1/batch"]);
+        assert!(server_args(&["tips".into()], &l).is_empty() && server_args(&["launch".into()], &l).is_empty());
+        l.telemetry = String::new();
+        assert_eq!(server_args(&["weekly".into()], &l), ["--api", "https://api.example.com"]);
+        assert_eq!(tips_args("C:/p/live/x/.work/a.app.tips.jsonl").unwrap(), ["tips", "--file", "C:/p/live/x/.work/a.app.tips.jsonl"]);
+        assert!(tips_args("C:/p/a.app.md").is_none());
     }
 
     #[test]

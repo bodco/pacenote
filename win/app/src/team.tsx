@@ -1,17 +1,21 @@
 // E7: the Team tab for a lead (the Mac's TeamTab.swift): the calls of the people a team lead or C-level sees, an
 // overview of numbers, a search and a colleague's call, read only. Everything comes from the core
 // (livetips_m0.team_calls through pn_server); nothing of the team's calls is kept on the PC. The words are the Mac's
-// `team.*` and `views.*` keys (shared.json).
+// `team.*` and `views.*` keys (shared.json). C13: the analysis chip, the colleague's Analysis and Average score by
+// person (teamanalysis.tsx), at the organization's lead-view level.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { optional } from "./optional";
+import { screenView } from "./screenview";
 import type { T } from "./i18n";
+import { AveragesCard, ColleagueAnalysis, chipText, type Averages, type Level, type RowAnalysis, type Shown } from "./teamanalysis";
 
 const MOD = "livetips_m0.team_calls";
-export type Org = { id: string; name: string; allow_local_only: boolean };
+export type Org = { id: string; name: string; allow_local_only: boolean; analysis_level?: Level | null };
 export type TeamCall = {
   id: string; owner_id: string; owner_name: string; project_name: string; title: string | null; start: string | null;
   duration_s: number; is_private: boolean; has_summary: boolean; has_sheet: boolean; has_recording: boolean; series_key: string;
+  call_analysis?: RowAnalysis | null;
 };
 type Person = { id: string; name: string; email: string };
 type Numbers = { calls: number; private_calls: number; hours: number; sheet_share: number | null; tips_shown: number;
@@ -77,12 +81,14 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   const [calls, setCalls] = useState<TeamCall[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [ov, setOv] = useState<Overview | null>(null);
+  const [avg, setAvg] = useState<Averages | null>(null);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [open, setOpen] = useState<Detail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const filter = { period, person };
+  const level = orgs.find((o) => o.id === org)?.analysis_level ?? null;
   const guard = async <R,>(p: Promise<R & Answer>): Promise<(R & Answer) | null> => {
     setBusy(true);
     setErr(null);
@@ -107,7 +113,10 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
     if (mode === "calls") {
       guard(step<{ items: TeamCall[]; next: string | null }>("calls", { org, filter })).then((a) => { setCalls(a?.items ?? []); setNext(a?.next ?? null); });
     } else {
-      guard(step<Overview>("overview", { org, filter })).then((a) => setOv(a ? { people: a.people, team: a.team, weeks: a.weeks } : null));
+      guard(step<Overview & { averages?: Averages | null }>("overview", { org, filter, ...(level ? { level } : {}) })).then((a) => {
+        setOv(a ? { people: a.people, team: a.team, weeks: a.weeks } : null);
+        setAvg(a?.averages ?? null);
+      });
     }
   }, [org, mode, period, person]);
   const more = () => guard(step<{ items: TeamCall[]; next: string | null }>("calls", { org, filter, cursor: next }))
@@ -118,7 +127,12 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   };
   const openCall = (id: string) => guard(step<{ call: Detail }>("call", { org, id })).then((a) => a && setOpen(a.call));
 
-  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} />;
+  const analysis = (d: Detail) => (): Promise<Shown | null> =>
+    step<{ analysis: Shown | null }>("analysis", { org, id: d.id, level, private: d.is_private, lang }).then((a) => (a.ok ? a.analysis : null));
+  // G7: the Team tab's parts as the Mac names them (team_calls, team_overview, team_search, team_call_page)
+  const part = open ? "teamcall" : mode === "overview" ? "teamoverview" : hits ? "teamsearch" : "teamcalls";
+  useEffect(() => { screenView(part); }, [part]);
+  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} analysis={level && !open.is_private ? analysis(open) : undefined} />;
   const lead = orgs.find((o) => o.id === org);
   return (
     <section className="card" aria-labelledby="h-team">
@@ -176,6 +190,7 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
                   {c.is_private ? <span title={t("team.private.help")}>{rowTitle(t, c)}</span>
                     : <button className="link" onClick={() => openCall(c.id)}>{rowTitle(t, c)}</button>}
                   <span className="muted">{c.owner_name || t("team.someone")} · {day(c.start, lang)} · {length(c.duration_s)}</span>
+                  {chipText(t, c.call_analysis, level, c.is_private) && <span className="chip" data-testid="team-chip">{chipText(t, c.call_analysis, level, c.is_private)}</span>}
                 </li>
               ))}
             </ul>
@@ -199,13 +214,14 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
             </tbody>
           </table>
           <p className="muted">{t("team.overview.note")}</p>
+          <AveragesCard t={t} a={level ? avg : null} />
         </>
       )}
     </section>
   );
 }
 
-export function ColleagueCall({ t, lang, d, back }: { t: T; lang: string; d: Detail; back: () => void }) {
+export function ColleagueCall({ t, lang, d, back, analysis }: { t: T; lang: string; d: Detail; back: () => void; analysis?: () => Promise<Shown | null> }) {
   const list = (key: string, rows: Line[]) => (
     <>
       <h3>{t(key)}</h3>
@@ -225,6 +241,7 @@ export function ColleagueCall({ t, lang, d, back }: { t: T; lang: string; d: Det
           {list("team.sec.decisions", d.decisions)}
           {list("team.sec.tasks", d.tasks)}
           {list("team.sec.risks", d.risks)}
+          {analysis && <ColleagueAnalysis t={t} load={analysis} />}
           {(d.recording || d.transcript) && (
             <p>
               {d.recording && <button onClick={() => invoke("pn_open_drive", { url: d.recording })}>{t("team.drive.rec")}</button>}

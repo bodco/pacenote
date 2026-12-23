@@ -43,6 +43,11 @@ fn key() -> Option<String> {
     get(&key_target(&crate::line::current().credential_target)).filter(|k| !k.trim().is_empty())
 }
 
+/// The saved key for a core step's stdin (E4: the task sources), never an argument or a log.
+pub fn key_now() -> Option<String> {
+    key()
+}
+
 /// The env value of the preparation's child: the key as JSON, only while HubSpot is connected.
 pub fn prepare_env() -> Option<String> {
     key().map(|k| json!({ "key": k }).to_string())

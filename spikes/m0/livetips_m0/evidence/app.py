@@ -18,6 +18,16 @@ ops:
     delete {slug}                the project's store and the app's files of it (not while its pass runs)
     live {root | file}           the live engine's block and the notes' `--evidence` arguments of the project at root
                                  (or of the project whose folder holds file)
+    hide {file, hidden}          a call hidden on Home or shown again: the hidden list, then the state-only exclude
+    hidden                       the hidden calls {calls: [{file, project, at}]}
+    forget {file}                a call deleted with its files: the deleted-call ledger, then forget and vacuum
+    resend                       at the start and before each tick: unapplied requests again, a fresh exclude for stale
+                                 ones, the ledger's calls a store does not list, the Notion revoked list from the mirror
+    sheet_finished {sheet, root} a Meeting Sheet reported its sources' access: the revoked list, then an exclude
+    mirror_finished              the Notion mirror finished: the revoked list of every project, then an exclude
+    preview {request, lang, choices}
+                                 the sheet wizard's preview (`evidence related --preview --json`, read only) and lines
+    choices {title, series}      the series' remembered choices; remember {title, series, off, unticked, exclude_paths}
 
 The rules are the Mac's: on by default (only an explicit false is off, the default is written once so the engine sees
 it); a uid is a random UUID stored as `evidence_uid` in projects.json, minted only with the flag on; a pass may start
@@ -42,6 +52,7 @@ from typing import Callable, Dict, List, Optional
 
 from .. import filelock
 from . import FLAG
+from . import lists as L
 
 DEBOUNCE_S = 600
 HOURLY_S = 3600
@@ -246,7 +257,8 @@ def apply_prep(req: dict, sup: Path) -> dict:
     req["features"] = f
     req["project"] = dict(proj, evidence_uid=uid)
     if not isinstance(req.get("evidence"), dict):
-        req["evidence"] = {"exclude_paths": [], "exclude_items": []}
+        key = L.series_key(str(req.get("title") or ""), str((req.get("event") or {}).get("series") or ""))
+        req["evidence"] = L.choices_request(_read_json(choices_path(sup), {}).get(key))
     return req
 
 
@@ -342,6 +354,30 @@ def newest_change(root: str, since: Optional[_dt.datetime], limit: int = 20000) 
 
 def state_path(sup: Path) -> Path:
     return sup / "evidence" / "app-state.json"
+
+
+def hidden_path(sup: Path) -> Path:
+    """The calls hidden on Home (the Mac keeps `hidden` in history.json): {calls: [{file, project, at}]}."""
+    return sup / "state" / "hidden-calls.json"
+
+
+def ledger_path(sup: Path) -> Path:
+    """The deleted-call ledger's forget list (the Mac's DeletedCallLedger.forgottenKeys): {calls: [key]}."""
+    return sup / "state" / "deleted-calls.json"
+
+
+def requests_path(sup: Path, uid: str) -> Path:
+    """The sent state requests and the revoked list of one project (EvidenceRequests)."""
+    return sup / "evidence" / f"{uid}.app-requests.json"
+
+
+def choices_path(sup: Path) -> Path:
+    """The wizard's choices per series (the Mac's SheetSeriesMemory `evidence`)."""
+    return sup / "state" / "sheet-evidence.json"
+
+
+def mirror_state_path(sup: Path) -> Path:
+    return sup / "notion-mirror" / "state" / "state.json"
 
 
 def engine_env(sup: Path, ai_state: Path, uid: str, base: Optional[dict] = None) -> dict:
@@ -478,8 +514,13 @@ class App:
                               call_active(self.ai_state, now, self.alive), idle, on_power, self.paused(cfg)):
                 continue
             s = p.get("slug")
-            out = self.run(pass_args(p, self.sup), engine_env(self.sup, self.ai_state, uid),
+            self._notion_refresh(p)
+            hid, rev = self._hidden_for(p), self._reqs(uid).get("revoked") or []
+            out = self.run(pass_args(p, self.sup, hid, rev), engine_env(self.sup, self.ai_state, uid),
                            lambda v, s=s: self.emit({"progress": v["progress"], "slug": s}) if "progress" in v else None)
+            h2, r2 = L.resync(hid, rev, self._hidden_for(p), self._reqs(uid).get("revoked") or [])
+            if counts_as_pass(out) and (h2 is not None or r2 is not None):
+                self._exclude(p, hidden=h2 is not None, revoked=r2 is not None)
             st = self._state()
             e = st.setdefault(uid, {})
             if counts_as_pass(out):
@@ -506,9 +547,222 @@ class App:
             st = self._state()
             st.pop(uid, None)
             self._save(st)
+            keep = L.after_delete(self._reqs(uid))
             for f in (self.sup / "evidence").glob(f"{uid}.app-*"):
                 f.unlink(missing_ok=True)
+            if keep["revoked"]:
+                self._save_reqs(uid, keep)
         return out
+
+    # ------------------------------------------------ the lists and the state requests (B16)
+    def _reqs(self, uid: str) -> dict:
+        r = _read_json(requests_path(self.sup, uid), {})
+        return {"pending": [x for x in r.get("pending") or [] if isinstance(x, dict)],
+                "revoked": [str(x) for x in r.get("revoked") or []]}
+
+    def _save_reqs(self, uid: str, r: dict) -> None:
+        _write_json(requests_path(self.sup, uid), r)
+
+    def _hidden(self) -> List[dict]:
+        return [c for c in _read_json(hidden_path(self.sup), {}).get("calls") or [] if isinstance(c, dict)]
+
+    def _hidden_for(self, p: dict) -> List[str]:
+        return L.hidden_calls(self._hidden(), str(p.get("slug") or ""), str(p.get("root") or ""))
+
+    def _target(self, p: Optional[dict]) -> bool:
+        return bool(p and p.get("evidence_uid"))
+
+    def _send(self, p: dict, args: List[str]) -> dict:
+        """One state request: kept first (so a quit or a refused run still sends it again), then run."""
+        uid = p["evidence_uid"]
+        rid = args[args.index("--request-id") + 1] if "--request-id" in args else ""
+        if rid:
+            self._save_reqs(uid, L.add(self._reqs(uid), {"id": rid, "args": args, "sent_at": _iso(self.now())}))
+        return self.run(args, engine_env(self.sup, self.ai_state, uid))
+
+    def _exclude(self, p: dict, hidden: bool = True, revoked: bool = True) -> dict:
+        uid = p["evidence_uid"]
+        reqs = L.drop(self._reqs(uid), L.is_exclude)        # the current full lists replace any unapplied older one
+        self._save_reqs(uid, reqs)
+        a = base_args("exclude", p, self.sup)
+        if hidden:
+            a += ["--hidden-calls", json.dumps(self._hidden_for(p), sort_keys=True)]
+        if revoked:
+            a += ["--revoked", json.dumps(reqs.get("revoked") or [], sort_keys=True)]
+        return self._send(p, a + ["--request-id", str(uuid.uuid4())])
+
+    def _forget(self, p: dict, calls: List[str]) -> dict:
+        uid = p["evidence_uid"]
+        self._save_reqs(uid, L.drop(self._reqs(uid), L.is_forget))     # the ledger only grows: the newest list wins
+        out = self._send(p, base_args("forget", p, self.sup) + ["--calls", json.dumps(calls, sort_keys=True),
+                                                               "--request-id", str(uuid.uuid4())])
+        if out.get("ok"):
+            self.run(base_args("vacuum", p, self.sup), engine_env(self.sup, self.ai_state, uid))
+        return out
+
+    def _notion_refresh(self, p: dict) -> bool:
+        """The project's revoked list after reading the mirror (its lost map, this project's `_notion/` files)."""
+        uid = p.get("evidence_uid")
+        if not uid or not p.get("root"):
+            return False
+        live, archived = L.mirror_ids(os.path.join(os.path.expanduser(p["root"]), "_notion"))
+        lost = L.mirror_lost(_read_json(mirror_state_path(self.sup), {}))
+        reqs = self._reqs(uid)
+        nxt = L.notion_revoked(reqs["revoked"], lost, archived, live)
+        if nxt == reqs["revoked"]:
+            return False
+        self._save_reqs(uid, dict(reqs, revoked=nxt))
+        return True
+
+    def hide(self, file: str, hidden: bool) -> dict:
+        """A call hidden on Home (or shown again): kept in the hidden list whatever the flag; with the flag on, the
+        state-only exclude with the project's full list goes at once, also during a call."""
+        if not file:
+            return {"ok": False, "error": "no call"}
+        on = flag_on(self._cfg())
+        reg = registry(self.sup, on)
+        p = by_file(reg, file)
+        calls = [c for c in self._hidden() if _norm(c.get("file") or "") != _norm(file)]
+        if hidden:
+            calls.append({"file": file, "project": (p or {}).get("slug") or "", "at": _iso(self.now())})
+        _write_json(hidden_path(self.sup), {"calls": calls})
+        sent = None
+        if on and self._target(p):
+            sent = self._exclude(p, hidden=True, revoked=False)
+        return {"ok": True, "hidden": bool(hidden), "sent": bool(sent and sent.get("ok")),
+                "status": (sent or {}).get("status")}
+
+    def hidden_list(self) -> dict:
+        return {"ok": True, "calls": self._hidden()}
+
+    def forget(self, file: str) -> dict:
+        """A call deleted with its files: its key joins the ledger (whatever the flag, so a later start catches up), then
+        the forget with the ledger's full list and a vacuum. A refused run stays pending and goes again."""
+        from .. import call_files as CF
+        k = CF.key(file) if file else ""
+        if not k:
+            return {"ok": False, "error": "no call"}
+        led = L.ledger_keys(_read_json(ledger_path(self.sup), {}))
+        if k not in led:
+            led = sorted(set(led) | {k})
+            _write_json(ledger_path(self.sup), {"calls": led})
+        on = flag_on(self._cfg())
+        p = by_file(registry(self.sup, on), file) if on else None
+        if not self._target(p):
+            return {"ok": True, "status": "kept", "calls": len(led)}
+        out = self._forget(p, led)
+        return {"ok": True, "status": out.get("status") or ("sent" if out.get("ok") else "pending"),
+                "sent": bool(out.get("ok")), "calls": len(led)}
+
+    def resend(self) -> dict:
+        """EvidenceService.resendPending, resendForgotten and the launch refresh of the Notion list, per project."""
+        on = flag_on(self._cfg())
+        if not on:
+            return {"ok": True, "status": "off", "projects": []}
+        led = L.ledger_keys(_read_json(ledger_path(self.sup), {}))
+        rows = []
+        for p in registry(self.sup, True).get("projects") or []:
+            if not isinstance(p, dict) or not self._target(p):
+                continue
+            uid = p["evidence_uid"]
+            notion = self._notion_refresh(p)
+            has_store = (self.sup / "evidence" / f"{uid}.sqlite").exists()
+            st = self.run(base_args("status", p, self.sup), engine_env(self.sup, self.ai_state, uid)) if has_store else {}
+            ids = L.applied_ids(st) if st.get("ok") else set()
+            reqs = L.applied(self._reqs(uid), ids)
+            self._save_reqs(uid, reqs)
+            again = 0
+            for r in L.to_resend(reqs, ids):
+                if L.is_forget(r):
+                    continue                     # the forget below always carries the ledger's full list
+                again += 1
+                self.run(list(r.get("args") or []), engine_env(self.sup, self.ai_state, uid))
+            if L.stale_excludes(reqs, ids) or notion:
+                again += 1
+                self._exclude(p)
+            missing = L.forget_missing(led, st if st.get("ok") else {})
+            if led and (missing or any(L.is_forget(r) for r in reqs["pending"])):
+                again += 1
+                self._forget(p, led)
+            rows.append({"slug": p.get("slug"), "sent": again})
+        return {"ok": True, "status": "done", "projects": rows}
+
+    def sheet_finished(self, sheet: str, root: str) -> dict:
+        """A Meeting Sheet reported its sources' access: a Google or Notion document that turned denied or not found
+        joins the project's revoked list (one readable again leaves it), then the exclude with the revoked list."""
+        if not flag_on(self._cfg()) or not sheet:
+            return {"ok": True, "status": "off"}
+        p = by_root(registry(self.sup, True), root)
+        if not self._target(p):
+            return {"ok": True, "status": "not a project"}
+        js = sheet[:-3] + ".json" if sheet.endswith(".md") else sheet
+        sources = _read_json(Path(js), {}).get("sources")
+        if not isinstance(sources, list):
+            return {"ok": True, "status": "no sources"}
+        uid = p["evidence_uid"]
+        reqs = self._reqs(uid)
+        nxt = L.revoked(reqs["revoked"], sources)
+        if nxt == reqs["revoked"]:
+            return {"ok": True, "status": "same", "revoked": len(nxt)}
+        self._save_reqs(uid, dict(reqs, revoked=nxt))
+        out = self._exclude(p, hidden=False, revoked=True)
+        return {"ok": True, "status": "changed", "revoked": len(nxt), "sent": bool(out.get("ok"))}
+
+    def mirror_finished(self) -> dict:
+        if not flag_on(self._cfg()):
+            return {"ok": True, "status": "off", "changed": []}
+        changed = []
+        for p in registry(self.sup, True).get("projects") or []:
+            if isinstance(p, dict) and self._target(p) and self._notion_refresh(p):
+                self._exclude(p, hidden=False, revoked=True)
+                changed.append(p.get("slug"))
+        return {"ok": True, "status": "done", "changed": changed}
+
+    # ------------------------------------------------ the sheet wizard (B16 S3)
+    def _choices_store(self) -> dict:
+        return _read_json(choices_path(self.sup), {})
+
+    def choices(self, title: str, series: str = "") -> dict:
+        on = flag_on(self._cfg())
+        c = self._choices_store().get(L.series_key(title, series)) if on else None
+        return {"ok": True, "on": on, "choices": c or {}}
+
+    def remember(self, title: str, series: str, off: bool, unticked: List[str], paths: List[str]) -> dict:
+        on = flag_on(self._cfg())
+        key = L.series_key(title, series)
+        if not on or not key:
+            return {"ok": True, "status": "off" if not on else "no series"}
+        c = L.remembered(on, off, unticked, paths)
+        store = self._choices_store()
+        if store.get(key) == c or (c is None and key not in store):
+            return {"ok": True, "status": "same"}
+        _write_json(choices_path(self.sup), L.remember_choice(store, key, c))
+        return {"ok": True, "status": "saved"}
+
+    def preview(self, request: dict, lang: str = "en", choices: Optional[dict] = None) -> dict:
+        """`evidence related --preview --json` with the wizard's sources (read only, the build's own selection), and
+        the row's lines in the PM's language. Off, outside a project or with nothing usable: no preview."""
+        on = flag_on(self._cfg())
+        off = bool((choices or {}).get("off"))
+        if not on:
+            return {"ok": True, "on": False, "preview": None, "lines": []}
+        proj = request.get("project") if isinstance(request.get("project"), dict) else {}
+        p = by_root(registry(self.sup, True), str(proj.get("root") or ""))
+        if not self._target(p):
+            return {"ok": True, "on": True, "preview": None, "lines": [], "status": "not a project"}
+        from .. import sheetcall as SC
+        r = SC.request(dict(request, features={FLAG: True}, project=dict(proj, evidence_uid=p["evidence_uid"])))
+        r["evidence"] = L.preview_request(choices)
+        path = self.sup / "state" / f"evidence-preview-{uuid.uuid4().hex[:8]}.request.json"
+        _write_json(path, r)
+        try:
+            out = self.run(base_args("related", p, self.sup) + ["--preview", "--json", "--request-json", "@" + str(path)],
+                           engine_env(self.sup, self.ai_state, p["evidence_uid"]))
+        finally:
+            path.unlink(missing_ok=True)
+        pv = L.parse_preview(out)
+        return {"ok": True, "on": True, "preview": pv, "lines": L.wizard_lines(pv, off, lang) if pv else
+                ([{"key": "ev.wiz.off"}] if off else [])}
 
     def live(self, root: str = "", file: str = "") -> dict:
         """The live engine's block and the notes' arguments of the project at root, or of the one holding file."""
@@ -517,6 +771,15 @@ class App:
         if not root and file:
             root = ((by_file(reg, file) or {}).get("root") or "")
         return {"ok": True, "block": live_block(on, reg, root), "notes_args": notes_args(on, reg, root)}
+
+
+def after(step: str, **kw) -> None:
+    """A hook of another core step (a sheet built, a call deleted, the mirror finished): never raises, never fails
+    that step; a refused or missed request goes again with `resend`."""
+    try:
+        getattr(App(), step)(**kw)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def main(argv=None) -> int:
@@ -555,6 +818,26 @@ def main(argv=None) -> int:
         out = app.delete(str(req.get("slug") or ""))
     elif op == "live":
         out = app.live(str(req.get("root") or ""), str(req.get("file") or ""))
+    elif op == "hide":
+        out = app.hide(str(req.get("file") or ""), req.get("hidden") is not False)
+    elif op == "hidden":
+        out = app.hidden_list()
+    elif op == "forget":
+        out = app.forget(str(req.get("file") or ""))
+    elif op == "resend":
+        out = app.resend()
+    elif op == "sheet_finished":
+        out = app.sheet_finished(str(req.get("sheet") or ""), str(req.get("root") or ""))
+    elif op == "mirror_finished":
+        out = app.mirror_finished()
+    elif op == "preview":
+        out = app.preview(req.get("request") if isinstance(req.get("request"), dict) else {},
+                          str(req.get("lang") or "en"), req.get("choices") if isinstance(req.get("choices"), dict) else None)
+    elif op == "choices":
+        out = app.choices(str(req.get("title") or ""), str(req.get("series") or ""))
+    elif op == "remember":
+        out = app.remember(str(req.get("title") or ""), str(req.get("series") or ""), bool(req.get("off")),
+                           [str(x) for x in req.get("unticked") or []], [str(x) for x in req.get("exclude_paths") or []])
     else:
         out = {"ok": False, "error": f"unknown op {op!r}"}
     emit(out)

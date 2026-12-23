@@ -5,11 +5,13 @@ pub mod account;
 pub mod agent;
 pub mod ai;
 pub mod aijobs;
+pub mod analysis;
 pub mod audio;
 pub mod browser;
 pub mod datafolder;
 pub mod call;
 pub mod calls;
+pub mod company;
 pub mod diag;
 pub mod embed;
 pub mod evidence;
@@ -24,6 +26,7 @@ pub mod drive;
 pub mod sheetexport;
 pub mod notionmirror;
 pub mod hubspot;
+pub mod tasksrc;
 pub mod hotkeys;
 pub mod job;
 pub mod line;
@@ -367,6 +370,9 @@ fn pn_local_ai_install(app: AppHandle, bundled: State<'_, Bundled>, installing: 
             let _ = app.emit("pn://localai-line", BenchLine { text: l });
         });
         BUSY.store(false, Ordering::SeqCst);
+        if r.is_ok() {
+            snapshot_soon(&app); // G7: as the Mac after an install (Setup.swift)
+        }
         let _ = app.emit("pn://localai-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
@@ -460,6 +466,9 @@ fn pn_agent_install(app: AppHandle, bundled: State<'_, Bundled>, installing: Sta
         })
         .map_err(|e| setup::plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| setup::shown_pip_text(&e, proxy.as_deref())));
         BUSY.store(false, Ordering::SeqCst);
+        if r.is_ok() {
+            snapshot_soon(&app);
+        }
         let _ = app.emit("pn://agent-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
@@ -489,6 +498,9 @@ fn pn_setup(app: AppHandle, bundled: State<'_, Bundled>, running: State<'_, Runn
             let _ = app.emit("pn://setup-line", BenchLine { text: l });
         });
         flag.store(false, Ordering::SeqCst);
+        if r.is_ok() {
+            snapshot_soon(&app);
+        }
         let _ = app.emit("pn://setup-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
@@ -858,6 +870,8 @@ fn pn_call_start(
                 let meet_ev = args.event_id.as_ref().map(|_| gmeet::CallEvent {
                     link: args.meet_link.clone(), start_ms: args.event_start_ms, end_ms: args.event_end_ms });
                 gmeet::after_call(&app, &data, &md, meet_ev, part_req["title"].as_str().unwrap_or(""), &strip_lang);
+                // E4: the automatic add of my items to Notion or HubSpot tasks, only with the PM's switch on (40 s later)
+                tasksrc::after_call(&app, &data, &md);
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
                 let slug = sheet::current_slug(&data);
@@ -865,9 +879,25 @@ fn pn_call_start(
                     tips::log_window(&data, &format!("sync: {e}"));
                 }
                 let _ = app.emit("pn://call-sync", ());
+                // C13 (A7): the call's analysis after it ends, when the person's switch is on (the core checks it,
+                // and skips a call that has a run); a thread of its own, its outcome in the log only
+                {
+                    let (p, r, d, m) = (python.clone(), core_root.clone(), data.clone(), md.clone());
+                    std::thread::spawn(move || {
+                        if let Some(v) = analysis::after_call(&p, &r, &d, &m, &line::current().credential_target) {
+                            tips::log_window(&d, &format!("call analysis: auto {}", v.get("code").and_then(|c| c.as_str()).unwrap_or("?")));
+                        }
+                    });
+                }
                 // B16: the call's notes are there: project memory reads this call (after_notes), never during a call
                 let key = secret::get(&secret::target(&identifier2)).ok().flatten();
                 evidence::tick(&python, &core_root, &data, serde_json::json!({"trigger": "after_notes"}), key);
+                // C6: the project index takes the new call in, so Ask finds it (the core waits after a failure)
+                if let Ok(root) = project_dir(&app) {
+                    if let Err(e) = evidence::index(&python, &core_root, &data, &root, false) {
+                        tips::log_window(&data, &format!("index: {e}"));
+                    }
+                }
                 // G8, G9: a project kept on the server: its copy's check (M3), then the graph of this call and the backfill
                 if let Some(s) = slug.as_deref().filter(|s| sx3::on_server(&data, s)) {
                     let a = &app;
@@ -912,17 +942,24 @@ struct Live {
     last_status: String,
     prep_base: Option<String>,
     last_meet: String,
+    /// G7: new tips lines since the last tip_shown count, and when it ran
+    tips_new: bool,
+    tips_counted: Option<std::time::Instant>,
     /// W13 (D2): the core's `call_lock hold` child of this call's meeting, ended with the call
     meeting_lock: Option<Child>,
     /// W13 (B25): the calendar event's end, so the tips window's time coach counts down to it (status.minutes_left)
     event_end_ms: Option<i64>,
+    /// E4: the On me groups of the tips window (every 10 s; the task caches synced every 5 minutes), one read at a time
+    onyou_at: Option<std::time::Instant>,
+    onyou_sync_at: Option<std::time::Instant>,
+    onyou_busy: Arc<AtomicBool>,
 }
 
 impl Live {
     fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None, meeting_lock: None, event_end_ms: None }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -989,6 +1026,16 @@ impl Live {
             let lines = tips::json_objects(t.lines());
             if !lines.is_empty() {
                 page.push(app, format!("window.addItems([{}])", lines.join(",")));
+                self.tips_new = true;
+            }
+        }
+        // G7 (tipLine): tip_shown for the cards that reached the window, at most once a minute (the end counts the rest)
+        if self.tips_new && self.tips_counted.map(|t| t.elapsed().as_secs() >= 60).unwrap_or(true) {
+            if let Some(args) = analytics::tips_args(tips_file) {
+                self.tips_new = false;
+                self.tips_counted = Some(std::time::Instant::now());
+                let app = app.clone();
+                std::thread::spawn(move || analytics_step(&app, &args));
             }
         }
         if let Some(t) = self.threads.as_mut() {
@@ -1000,6 +1047,9 @@ impl Live {
         if let Some(js) = self.speakers.as_mut().and_then(|w| w.changed()) {
             page.push(app, js);
         }
+        if !ending {
+            self.onyou_tick(app, python, core, file);
+        }
         if let Some(t) = self.transcript.as_mut() {
             let lines = t.lines();
             let replaced = t.replaced;
@@ -1008,6 +1058,29 @@ impl Live {
                 page.push(app, if replaced { format!("window.setTranscript && window.setTranscript({js})") } else { format!("window.addTranscript && window.addTranscript({js})") });
             }
         }
+    }
+
+    /// E4: the tips window's On me groups (NotionTasks.callPayload, HubSpotTasks.merge), off the status thread.
+    fn onyou_tick(&mut self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str) {
+        let now = std::time::Instant::now();
+        if self.onyou_at.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(10)) || self.onyou_busy.load(Ordering::SeqCst) {
+            return;
+        }
+        self.onyou_at = Some(now);
+        let sync = self.onyou_sync_at.map_or(true, |t| now.duration_since(t) >= std::time::Duration::from_secs(300));
+        if sync {
+            self.onyou_sync_at = Some(now);
+        }
+        let busy = self.onyou_busy.clone();
+        busy.store(true, Ordering::SeqCst);
+        let (app, data, md) = (app.clone(), self.data.clone(), PathBuf::from(file));
+        let c = sidecar::Core { python: python.to_path_buf(), root: core.to_path_buf(), source: "call" };
+        std::thread::spawn(move || {
+            if let Some(js) = tasksrc::call_tick(&c, &data, &md, sync) {
+                app.state::<TipsPage>().push(&app, js);
+            }
+            busy.store(false, Ordering::SeqCst);
+        });
     }
 
     /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
@@ -1039,6 +1112,10 @@ impl Live {
         match evidence::run(python, core, &self.data, "live", &serde_json::json!({"file": file}), None, |_| {}) {
             Ok(v) => evidence::merge_live(&mut cfg, &v["block"]),
             Err(e) => tips::log_window(&self.data, &format!("project memory for the tips engine: {e}")),
+        }
+        // G4: the Company playbook's copy of the call's organization (CompanyPlaybook.sidecarBlock), searched here only
+        if let Some(pb) = company::block(&self.data, self.req.get("project_dir").and_then(|v| v.as_str()).unwrap_or("")) {
+            cfg["company_playbook"] = pb;
         }
         // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
         if let Some(p) = ai::read_plan(&self.data) {
@@ -1653,7 +1730,7 @@ pub(crate) fn show_quietly(w: &tauri::WebviewWindow) {
 }
 
 /// The interface language of the main window's last call request (the tips page follows it).
-fn ui_lang() -> String {
+pub(crate) fn ui_lang() -> String {
     let data = line::data_dir(&line::current(), line::appdata()).ok();
     let req = data.and_then(|d| std::fs::read(d.join("control").join("start.json")).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     match req.as_ref().and_then(|r| r.get("ui_lang")).and_then(|v| v.as_str()) {
@@ -1844,6 +1921,27 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
                 _ => Ok(()),
             }
         }
+        tips::Action::Ext(id, op) => {
+            // E4: a tick or Remove in On me on an item of an earlier call, a Notion page or a HubSpot task
+            let file = call::read_status(&data).and_then(|s| s.get("file").and_then(|v| v.as_str()).map(PathBuf::from)).ok_or("No call is running")?;
+            let core = sidecar::probe_here(app.state::<Bundled>().0.clone())?;
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                match tasksrc::call_action(&core, &data, &file, &id, &op, &app2.package_info().version.to_string()) {
+                    Ok(v) if v["error"] == "locked" => {   // G3: the closed feature's panel, as the Mac's LockedModuleWindow
+                        show_main(&app2);
+                        let _ = app2.emit("pn://module-locked", serde_json::json!({ "module": "notion", "level": "write" }));
+                    }
+                    Ok(v) if v["ok"].as_bool() == Some(false) => tips::log_window(&data, &format!("On me {op}: {}", v["error"].as_str().unwrap_or("refused"))),
+                    Err(e) => tips::log_window(&data, &format!("On me {op}: {e}")),
+                    _ => {}
+                }
+                if let Some(js) = tasksrc::call_tick(&core, &data, &file, false) {
+                    app2.state::<TipsPage>().push(&app2, js);
+                }
+            });
+            Ok(())
+        }
         tips::Action::OpenSource(r) => {
             let roots: Vec<PathBuf> = project_dir(&app).into_iter().collect();
             match winact::resolve_source(&r, &roots, |p| p.exists()) {
@@ -1885,10 +1983,12 @@ fn pn_key_status() -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn pn_key_set(key: String) -> Result<(), String> {
+fn pn_key_set(app: AppHandle, key: String) -> Result<(), String> {
     let k = secret::clean_key(&key)?;
     let l = line::current();
-    secret::set(&secret::target(&l.credential_target), &l.product_name, &k)
+    secret::set(&secret::target(&l.credential_target), &l.product_name, &k)?;
+    snapshot_soon(&app); // G7: a new way to the AI (AccountLogin)
+    Ok(())
 }
 
 #[tauri::command]
@@ -1941,7 +2041,11 @@ async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json
                 tips::log_window(&data, &format!("team calendar: {e}"));
             }
         }
-        account::run(&core.python, &core.root, &data, &l, &version, &req)
+        let out = account::run(&core.python, &core.root, &data, &l, &version, &req);
+        if logout {
+            company::signed_out(&data);     // G4: no organization's playbook stays on this PC
+        }
+        out
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1958,6 +2062,32 @@ fn analytics_step(app: &AppHandle, args: &[String]) {
     }
 }
 
+/// G7 (AnalyticsTracker.snapshotIfDue): settings_snapshot with what only the shell knows; `force` after an install
+/// or an AI change (the Mac's Setup, AccountLogin and AIRoute.logSwitch), else once a day.
+fn snapshot_step(app: &AppHandle, force: bool) {
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    let cred = line::current().credential_target;
+    #[cfg(windows)]
+    let has = |t: String| secret::get(&t).ok().flatten().is_some();
+    #[cfg(not(windows))]
+    let has = |_t: String| false;
+    let facts = analytics::snapshot_facts(&gcal::load(&data), has(notion::oauth_target(&cred)) || has(notion::key_target(&cred)), has(hubspot::key_target(&cred)));
+    let mut args = vec!["snapshot".to_string(), "--props".into(), facts.to_string()];
+    if force {
+        args.push("--force".into());
+    }
+    analytics_step(app, &args);
+}
+
+/// G7: a fresh settings_snapshot off the main thread, a few seconds after the change settled (the Mac waits 3 s).
+pub fn snapshot_soon(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        snapshot_step(&app, true);
+    });
+}
+
 /// W15 (G7): one action event from the shell (AnalyticsTracker.action), off the main thread.
 pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
     let Ok(args) = analytics::action_args(name, scr) else { return };
@@ -1968,16 +2098,7 @@ pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
 /// app_launch now, then this week's calls of every project and a send after 60 s and every hour (AnalyticsTracker).
 fn analytics_loop(app: AppHandle) {
     analytics_step(&app, &["launch".into()]);
-    // G7: settings_snapshot once a day at the first launch of the day (the core keeps the day)
-    if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
-        let cred = line::current().credential_target;
-        #[cfg(windows)]
-        let has = |t: String| secret::get(&t).ok().flatten().is_some();
-        #[cfg(not(windows))]
-        let has = |_t: String| false;
-        let facts = analytics::snapshot_facts(&gcal::load(&data), has(notion::oauth_target(&cred)) || has(notion::key_target(&cred)), has(hubspot::key_target(&cred)));
-        analytics_step(&app, &["snapshot".into(), "--props".into(), facts.to_string()]);
-    }
+    snapshot_step(&app, false); // G7: settings_snapshot once a day at the first launch of the day (the core keeps the day)
     std::thread::sleep(std::time::Duration::from_secs(60));
     loop {
         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
@@ -1989,6 +2110,7 @@ fn analytics_loop(app: AppHandle) {
             }
         }
         analytics_step(&app, &["flush".into()]);
+        analytics_step(&app, &["weekly".into()]); // G7: the weekly schema 1 batch, while the Mac still sends it
         std::thread::sleep(std::time::Duration::from_secs(3600));
     }
 }
@@ -2112,18 +2234,24 @@ fn ai_run(bundled: Option<PathBuf>, req: &serde_json::Value) -> Result<serde_jso
 
 /// B2, B3, F6, F7, F9: Settings > AI (status, set, catalog, ping, plan) through the core.
 #[tauri::command]
-async fn pn_ai(bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn pn_ai(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
     let bundled = bundled.0.clone();
     let req = ai::request(&req)?;
-    tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &req)).await.map_err(|e| e.to_string())?
+    let set = req.get("op").and_then(|v| v.as_str()) == Some("set");
+    let out = tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &req)).await.map_err(|e| e.to_string())??;
+    if set {
+        snapshot_soon(&app); // G7: AIRoute.logSwitch, a fresh settings_snapshot after an AI change
+    }
+    Ok(out)
 }
 
 /// B2: an OpenAI or Gemini key into Credential Manager, then the AI plan again.
 #[tauri::command]
-async fn pn_ai_key_set(bundled: State<'_, Bundled>, provider: String, key: String) -> Result<serde_json::Value, String> {
+async fn pn_ai_key_set(app: AppHandle, bundled: State<'_, Bundled>, provider: String, key: String) -> Result<serde_json::Value, String> {
     let k = ai::clean_key(&provider, &key)?;
     let l = line::current();
     secret::set(&ai::target(&l.credential_target, &provider).ok_or("Unknown provider")?, &l.product_name, &k)?;
+    snapshot_soon(&app);
     let bundled = bundled.0.clone();
     tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &serde_json::json!({"op": "status"}))).await.map_err(|e| e.to_string())?
 }
@@ -2256,7 +2384,8 @@ fn project_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// Recent calls for Home (read only, newest first).
 #[tauri::command]
 fn pn_calls_list(app: AppHandle) -> Result<Vec<calls::CallRow>, String> {
-    Ok(calls::list(&project_dir(&app)?))
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    Ok(calls::visible(calls::list(&project_dir(&app)?), &calls::hidden_ids(&data)))
 }
 
 /// The notes text of a call named by an id from `pn_calls_list` (the page renders it itself, offline).
@@ -2419,26 +2548,30 @@ async fn pn_console_open(app: AppHandle, bundled: State<'_, Bundled>, next: Opti
 
 /// W15 (C13): the call analysis of a saved call against a standard (`livetips_m0.call_analysis_run`, the Mac's
 /// CallAnalysisJob): `view` reads `<stem>.analysis.json`, `run` makes one run on the key or Claude Code (one request,
-/// one retry for a malformed answer, the month's cap on the key), with `preset` for "Analyse again with".
+/// one retry for a malformed answer, the month's cap on the key), with `preset` for "Analyse again with"; C13: `delete`
+/// takes every run of the call (never under a run), `view` also says how the after-call switch resolves (`analysis.rs`).
 #[tauri::command]
 async fn pn_call_analysis(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String, preset: Option<String>) -> Result<serde_json::Value, String> {
-    if op != "view" && op != "run" {
+    // C13: the page's view, run and delete; the run after a call (`auto`) only from the call loop
+    if op == "auto" || !analysis::OPS.contains(&op.as_str()) {
         return Err("Unknown analysis action".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
-    let preset: String = preset.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+    let preset = analysis::preset(preset);
     let (core, data) = core_and_data(&bundled)?;
-    let key = if op == "run" { aijobs::key_or_code(&line::current().credential_target)? } else { None };
+    let target = line::current().credential_target;
+    let key = if analysis::asks(&op) { aijobs::key_or_code(&target)? } else { None };
+    #[cfg(windows)]
+    let user = if op == "view" { analysis::session_user(secret::get(&account::session_target(&target)).ok().flatten().as_deref()) } else { String::new() };
+    #[cfg(not(windows))]
+    let user = String::new();
     off_main(move || {
-        let mut c = if op == "run" {
-            aijobs::command(&core.python, &core.root, &data, "livetips_m0.call_analysis_run", key.as_deref(), "after", "call_analysis")
+        let mut c = if analysis::asks(&op) {
+            aijobs::command(&core.python, &core.root, &data, analysis::MODULE, key.as_deref(), "after", "call_analysis")
         } else {
-            history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_analysis_run")
+            history::module_cmd(&core.python, &core.root, &data, analysis::MODULE)
         };
-        c.arg(&op).arg("--md").arg(&md).arg("--state").arg(data.join("state"));
-        if !preset.is_empty() {
-            c.args(["--preset", &preset]);
-        }
+        c.args(analysis::args(&op, &md, &data.join("state"), &preset, &user));
         one_shot(c)
     })
     .await
@@ -2617,7 +2750,13 @@ async fn pn_server(app: AppHandle, bundled: State<'_, Bundled>, module: String, 
     }
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
-    let args = args.unwrap_or_default();
+    let mut args = args.unwrap_or_default();
+    // G4: the call page's "Update the project state?" names no project: the current one is meant
+    if module == "livetips_m0.org_projects" && args.get("slug").is_none() && args.get("root").is_none() {
+        if let (Some(o), Some(s)) = (args.as_object_mut(), sheet::current_slug(&data)) {
+            o.insert("slug".into(), serde_json::json!(s));
+        }
+    }
     off_main(move || {
         let out = server::run(&core.python, &core.root, &data, &line::current(), &version, &module, &op, &args);
         // G5: a change in Settings applies at once, not at the next 5-minute sync
@@ -2673,14 +2812,29 @@ fn pn_open_call_link(url: String) -> Result<(), String> {
 
 /// B16: Settings > Project memory: status, Update now (tick index_now), on or off, Delete; the core decides the rest.
 #[tauri::command]
-async fn pn_memory(bundled: State<'_, Bundled>, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
-    if !["status", "tick", "flag", "pause", "delete"].contains(&op.as_str()) {
+async fn pn_memory(app: AppHandle, bundled: State<'_, Bundled>, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let ops = ["status", "tick", "flag", "pause", "delete", "hide", "hidden", "preview", "choices", "remember", "index", "index_status"];
+    if !ops.contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
     let (core, data) = core_and_data(&bundled)?;
     let key = secret::get(&secret::target(&line::current().credential_target)).ok().flatten();
-    let args = args.unwrap_or_default();
+    let mut args = args.unwrap_or_default();
+    let root = project_dir(&app)?;
+    if op == "hide" {
+        // the call page names its call by id; the core keeps the transcript's path (the Mac's history record)
+        let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        args["file"] = serde_json::json!(calls::transcript(&root, &id)?.display().to_string());
+    }
     off_main(move || {
+        // C6: the project index behind Ask (Reindex tries at once) and whether it is there
+        if op == "index" {
+            return evidence::index(&core.python, &core.root, &data, &root, true);
+        }
+        if op == "index_status" {
+            let req = evidence::index_request(&core.python, &data, &root, false);
+            return gcal::run_core(evidence::index_cmd(&core.python, &core.root, &data, "status"), &req, |_| {});
+        }
         if op == "tick" {
             return evidence::tick(&core.python, &core.root, &data, args, key).ok_or_else(|| "busy".to_string());
         }
@@ -3392,8 +3546,10 @@ async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, la
     let (core, data) = core_and_data(&bundled)?;
     let key = aijobs::key_or_code(&line::current().credential_target)?;
     off_main(move || {
+        // C6: the project index finds the passages first when the project has one (`--lt`), the word match fills in
+        let lt = evidence::ask_lt(&core.python, &core.root, &data, &project);
         let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.memory", key.as_deref(), "prep", "memory");
-        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]);
+        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]).args(&lt);
         let mut v = one_shot(c)?;
         let id = v.get("file").and_then(|f| f.as_str()).and_then(|f| std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()));
         if let Some(o) = v.as_object_mut() {
@@ -3649,7 +3805,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -3713,6 +3869,7 @@ pub fn run() {
                 if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
                     let target = secret::target(&line::current().credential_target);
                     server::start_calendar_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                    company::start_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
                     evidence::start_worker(c.python, c.root, d, move || secret::get(&target).ok().flatten());
                 }
             }
