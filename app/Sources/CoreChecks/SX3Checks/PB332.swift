@@ -89,7 +89,7 @@ func pb332RetryAndLine() {
 }
 
 func pb332LogItems() {
-    let t0 = 1_800_000_000.0, cid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    let t0 = 1_800_000_000.0, cid = "11111111-1111-1111-1111-111111111111"
     var e = pb332Entries()
     e["orbit/live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.app.md"] = .init(state: "pending",
         upload: pbUp("call_not_synced", retryAt: t0 + 300, kind: "transcript_app", callID: cid))
