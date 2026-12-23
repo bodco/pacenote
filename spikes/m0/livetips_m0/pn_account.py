@@ -313,6 +313,8 @@ def record(p: dict) -> Optional[dict]:
             # a hidden plan (Internal) has no id and says "Custom" in display_as
             "plan": pl.get("display_as") or pl.get("name") or "Custom",
             "trial": trial, "modules": mods, "quotas": quotas,
+            # G7 (D45, server 0.11.0): the organization's analytics policy, `on` or `member_choice`; None otherwise
+            "usage_analytics": p.get("usage_analytics") if p.get("usage_analytics") in ("on", "member_choice") else None,
             "required_plan": {k: v.get("required_plan") for k, v in (p.get("modules") or {}).items()
                               if isinstance(v, dict) and v.get("required_plan")}}
 
@@ -415,9 +417,15 @@ def resolve(c: dict, user_id: Optional[str], device_id: Optional[str], now: floa
     trial_left = None
     if rec and rec.get("trial") and rec["trial"]["state"] == "active":
         trial_left = max(0, math.ceil((rec["trial"]["ends_at"] - now) / 86400))
+    # G7 (Rights.analyticsPolicy, AnalyticsOrgLine): from the verified records only, never from /v1/me
+    policy = {o: r["usage_analytics"] for o, r in recs.items() if r.get("usage_analytics")} if basis in ("live", "stale") else {}
+    names = c.get("org_names") if isinstance(c.get("org_names"), dict) else {}
+    dorg = (org or (c.get("default_org") if isinstance(c.get("default_org"), str) else "") or "").lower() if basis != "signedOut" else ""
     return {"basis": basis, "stale_days": stale_days, "org": rec["org_id"] if rec else "",
             "plan": rec["plan"] if rec else "", "trial_days_left": trial_left, "levels": levels,
-            "locked": sorted(locked), "quotas_exhausted": exhausted, "all_plans_free": c.get("all_plans_free", True) is not False}
+            "locked": sorted(locked), "quotas_exhausted": exhausted, "all_plans_free": c.get("all_plans_free", True) is not False,
+            "analytics_policy": policy, "default_org": dorg,
+            "analytics_orgs": sorted(str(names[o]) for o, v in policy.items() if v == "on" and names.get(o))}
 
 
 # MARK: network
@@ -498,6 +506,11 @@ def account_and_rights(srv: Server, data: Path, keys: dict, access: str, s: dict
     c = read_cache(data)
     if due(c, now, {g["id"]: g["etag"] for g in me["orgs"]}):
         c = fetch_entitlements(srv, data, keys, access, c, s, now)
+    # G7: the default organization and the team names, for the analytics policy when the window asks offline (op rights)
+    names = {g["id"]: g["name"] for g in me["orgs"] if g["kind"] != "personal" and g["name"]}
+    if c and (c.get("default_org") != me["default_org"] or c.get("org_names") != names):
+        c = dict(c, default_org=me["default_org"], org_names=names)
+        write_cache(data, c)
     return {"ok": True, "session": s, "account": me,
             "rights": resolve(c, s.get("user_id"), s.get("device_id"), now, keys, me["default_org"])}
 

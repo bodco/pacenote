@@ -308,7 +308,12 @@ Settings > Privacy > Help improve Pacenote is the Mac's switch, on by default as
 use, errors by code, how fast things are and, per call, how many tips came and how they were rated (numbers only),
 never the words of a call, names, titles or files. Show what is sent writes the batches waiting to
 `usage\next-batch.json` in the app's folder and shows the file in Explorer. With the switch off nothing is kept or
-sent, and what was waiting is removed.
+sent, and what was waiting is removed. An organization whose admins share usage (its plan comes signed by the
+server, as on the Mac) is named under the switch: for work in that organization usage goes whatever the switch says;
+for anything else the switch decides. Once a day, at the first start of the day, a settings snapshot says how the app
+is set up as types and counts only (which AI for which job, theme, language, how many projects and calendars, whether
+Google, Notion or HubSpot is connected), never a name, an address or a key. Signing in and out, and a failed sign-in
+by the server's reason, are counted the same way, never with your email.
 
 Rate tips on some calls (under it, on by default as on the Mac) lets your AI (the Claude key or Claude Code) score up
 to 20 tips of a prepared call of 10 minutes or more against its transcript, a few times a week. It runs a minute after

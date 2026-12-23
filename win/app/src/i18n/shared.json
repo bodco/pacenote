@@ -538,5 +538,6 @@
   "call.delete.notionSection",
   "call.delete.notionUnconfirmed",
   "callEdit.err.noAccess",
-  "auto.title"
+  "auto.title",
+  "telemetry.orgOn"
 ]

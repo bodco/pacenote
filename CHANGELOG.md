@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: an organization's usage policy and the daily settings snapshot.** When an organization's admins share usage, Settings > Privacy names it under Help improve Pacenote and usage for work there goes whatever the switch says, as on the Mac; the policy comes only from the plan the server signed. Once a day a settings snapshot (types and counts only) and the sign-in events (never the email) are counted like the rest.
 - **A tip that updates an earlier one keeps its place.** The new tip now takes the old card's place instead of appearing as a new card at the bottom, and "The search found otherwise" waits while the answer it disputes is still on screen (PB-316).
 - **A thread's search no longer fails when the local model is not running.** If the preparation way is a model on your computer (Ollama) and it cannot be reached, the search tries the next way switched on in Settings > AI, and the search's record keeps which way it switched to (the tips window does not show it yet). When only the local model is switched on, it never goes to an API.
 - **Windows: the Correct context button in the tips window.** The strip under the header shows it during a call, as on the Mac: it puts `/context` in the question field and Enter sends the correction (PB-312).

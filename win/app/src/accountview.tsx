@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
-import { action } from "./screenview";
+import { action, track } from "./screenview";
 import type { T } from "./i18n";
 import { usePageTimer } from "./pagetimer";
 import { LockRow, TwoFactorSection, UnlockPanel } from "./twofactor";
@@ -41,6 +41,23 @@ function ConsoleButton({ t, runs }: { t: T; runs: boolean }) {
       {why && <p className="error" role="alert" data-testid="console-error">{why}</p>}
     </div>
   );
+}
+
+/** G7: the sign-in requests whose failure is a signin_failed event. */
+const SIGN_IN_OPS = ["login", "two_factor", "verify", "reset", "resend", "register", "forgot"];
+const FAIL_REASONS = ["invalid_credentials", "locked", "code_limit", "resend_wait", "invalid_code", "code_expired", "weak_password",
+  "invalid_email", "undeliverable", "email_signin_off", "link_expired", "email_taken", "google_reauth", "last_method",
+  "email_mismatch", "google_taken", "link_required"];
+
+/** PacenoteServer.failureCode: the server's type from the catalog's closed list, else the status class; a check
+ * on this PC (no status, no type) is no failure of the server and sends nothing. */
+export function failureReason(e: AccountError | undefined): string | null {
+  if (!e) return null;
+  if (FAIL_REASONS.includes(e.type)) return e.type;
+  if (e.key === "account.err.network") return "network";
+  if (e.status >= 500) return "server_5xx";
+  if (e.status >= 400) return "server_4xx";
+  return null;
 }
 
 function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
@@ -107,9 +124,12 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
       const a = await account(req);
       if (!a) return;
       if (!a.ok) {
+        const why = failureReason(a.error);
+        if (SIGN_IN_OPS.includes(String(req.op)) && why) track("signin_failed", { reason: why });
         setErr(a.error ?? null);
         return;
       }
+      if (req.op === "register" && a.signup_id) track("signup_started", {});
       if (a.two_factor) {
         setPending({ id: a.two_factor.challenge_id, resendIn: 0 });
         setCode("");
@@ -117,6 +137,9 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         return;
       }
       if (signedIn(a)) {
+        // G7 (PacenoteAccount.adopt): sign_in with its method, never the address
+        track("sign_in", req.op === "verify" ? { method: "password", new_account: true } : { method: "password" });
+        if (req.op === "reset") track("password_reset_done", {});
         setPassword("");
         setCode("");
         setState({ ...a, signed_in: true });
@@ -143,7 +166,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         {!state.offline && <TwoFactorSection t={t} lang={lang} email={a.email} />}
         <LockRow t={t} />
         <ErrorLine t={t} e={err} />
-        <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
+        <button disabled={busy} onClick={() => { track("sign_out", {}); send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights })); }}>{t("account.signOut")}</button>
       </section>
     );
   }
