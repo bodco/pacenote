@@ -254,7 +254,8 @@ func mainThreadFileIOPB164() {
             }
             let bgTriggers = ["BackgroundIO.pollQueue.async", "BackgroundIO.workQueue.async",
                               "BackgroundIO.sheetQueue.async", "BackgroundIO.registerQueue.async",
-                              "ioQueue.async", "scanQueue.async", "Task.detached", "DispatchQueue.global("]
+                              "ioQueue.async", "scanQueue.async", "Task.detached", "DispatchQueue.global(",
+                              "checkQueue.async"]     // PB-333: MeetingEndWatch's own queue
             for trigger in bgTriggers {
                 while let r = cleaned.range(of: trigger) {
                     guard let braceStart = cleaned[r.upperBound...].firstIndex(of: "{") else { break }
@@ -415,6 +416,59 @@ func mainThreadFileIOPB164() {
         let startCode = extractMainThreadCode(in: pSrc, from: "func startAfterCallRefresh()")
         expect(startCode.contains("PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed)"),
                "PB-164 r2: the after-call timer checks the window is still open")
+
+        // PB-333 (tester 0.34.2: ~0.3 s main-thread stalls every 1 to 2 s in the tips window, most after the call ended)
+        // 1) MeetingEndWatch: the 2 s tick reads no file and asks CoreAudio nothing on the main thread
+        let mew = readSource("MeetingEndWatch.swift")
+        let mewTick = extractMainThreadCode(in: mew, from: "    func tick() {")
+        for bad in ["EngineStatus.load(", "micHolders(", "proc_pidpath(", "AudioObjectGetPropertyData("] {
+            expect(!mewTick.contains(bad), "PB-333: MeetingEndWatch.tick must not call '\(bad)' on the main thread")
+        }
+        expect(mew.contains("checkQueue.async") && mewTick.contains("checkInFlight"),
+               "PB-333: MeetingEndWatch checks on its own queue, one at a time")
+        expect(mewTick.contains("CallLiveState.polledStatusState"), "PB-333: with no call the tick reads only memory (the polled status)")
+        let mewApply = extractMainThreadCode(in: mew, from: "func apply(status st: EngineStatus")
+        expect(!mewApply.contains("micHolders(") && !mewApply.contains("EngineStatus.load("), "PB-333: the decision on main reads nothing")
+        let manual = extractMainThreadCode(in: mew, from: "func noteManualEnd()")
+        expect(!manual.contains("micHolders("), "PB-333: End call by hand logs the last holders, no CoreAudio call on main")
+
+        // 2) a finished call's window stops its periodic work: fast while something moves, slow when quiet, off at 21 min
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 0, sinceChange: 0) == .fast, "PB-333: a fresh after-call run is fast")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 300, sinceChange: 30) == .fast, "PB-333: fast while the feeds move")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 300, sinceChange: 120) == .slow, "PB-333: slow after 2 quiet minutes")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 21 * 60, sinceChange: 5) == .stop,
+               "PB-333: the after-call refresh stops 21 min after it started (Meet's last try is at 20 min)")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 20 * 60 + 10, sinceChange: 600) == .slow,
+               "PB-333: Meet's 20 minute names still reach an open window")
+        expect((1...4).allSatisfy { !PrompterTickPolicy.afterCallTickRuns(.slow, tick: $0) } && PrompterTickPolicy.afterCallTickRuns(.slow, tick: 5),
+               "PB-333: the slow phase runs every 10 s, on the screen refresh's tick")
+        expect(!PrompterTickPolicy.afterCallTickRuns(.stop, tick: 5) && PrompterTickPolicy.afterCallTickRuns(.fast, tick: 3),
+               "PB-333: stop runs nothing, fast runs every tick")
+        let afterTickCode = extractMainThreadCode(in: pSrc, from: "@objc func afterTick()")
+        expect(afterTickCode.contains("PrompterTickPolicy.afterCallPhase(") && afterTickCode.contains("phase == .stop")
+               && afterTickCode.contains("afterTicker?.invalidate(); afterTicker = nil"),
+               "PB-333: the after-call timer ends itself by the phase")
+        let keyCode = extractMainThreadCode(in: pSrc, from: "func windowDidBecomeKey(")
+        expect(keyCode.contains("startAfterCallRefresh()") && keyCode.contains("afterTicker == nil"),
+               "PB-333: coming back to a stopped window runs the refresh again")
+
+        // 3) the refresh reads, decodes and sends only on a change
+        func pb333Section(_ src: String, from: String, to: String) -> String {
+            guard let f = src.range(of: from), let t = src.range(of: to, range: f.upperBound..<src.endIndex) else {
+                expect(false, "PB-333 guard: could not locate '\(from)'")
+                return ""
+            }
+            return String(src[f.lowerBound..<t.lowerBound])
+        }
+        let drainRaw = pb333Section(pSrc, from: "func drainAfterCall()", to: "func pushRecording()")
+        expect(drainRaw.contains("FileStamp.of(path: statusFile)") && drainRaw.contains("stamp != prevStamp"),
+               "PB-333: the drain reads status.json only when its stamp changed")
+        expect(drainRaw.contains("ActionTrail.span(\"tips_window.after_drain\")"), "PB-333: the drain's main-thread half is timed")
+        let afterSrc = pb333Section(readSource("AfterCall.swift"), from: "func pushAfter()", to: "func handleAfter(")
+        expect(afterSrc.contains("js != self.lastAfterJS") && afterSrc.contains("ActionTrail.span(\"tips_window.after_state\")"),
+               "PB-333: the after-call screen is timed and sent to the web view only when it changed")
+        expect(readSource("BackgroundStores.swift").contains("ActionTrail.span(\"live_status.publish\")"),
+               "PB-333: the status poll's publish on main is timed")
 
         // Blocker 2: autoAssign waits for the first background read of the AI lookups
         var gate = PrimeGate<Int>()

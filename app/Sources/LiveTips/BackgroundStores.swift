@@ -339,10 +339,14 @@ final class LiveStatusStore: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.inFlight = false
+                    // PB-333: the publish runs every 2 s and was outside every span, so a stall line could not name it.
+                    // This times the sets and the sinks that run at once on them; SwiftUI's re-render comes later, outside it
+                    // (ended before the completion, which has its own menu_bar.refresh span)
+                    let span = ActionTrail.span("live_status.publish")
                     // PB-164 (fix round 6): a save during this read makes all of it stale (the state folder, the
                     // problems, the budget come from the old config): nothing is published, the next tick reads again
                     guard AppConfig.isCurrent(cfgGen, for: AppPaths.config),
-                          ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { return }
+                          ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { span.end(); return }
                     AIRouteCache.shared.updateRoutes(routesRaw)
                     AIRouteCache.shared.updateEconomy(econ)
                     CallEngine.shared.updateCachedLastCall(lastCallDict)
@@ -375,6 +379,7 @@ final class LiveStatusStore: ObservableObject {
                     for (k, v) in briefs {
                         if self.briefExists[k] != v { self.briefExists[k] = v }
                     }
+                    span.end()
                     completion?(cfg, reg, st, live, month)
                 }
             }
