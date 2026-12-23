@@ -8,14 +8,19 @@ import LiveTipsCore
 /// (config.uiLanguage), the same switch as the tips window's; windows pick it up when they redraw.
 /// Every key exists in both files (CoreChecks fails otherwise). Placeholders: {name}.
 enum L10n {
-    static var lang: String = AppConfig.load(from: AppPaths.config).uiLanguage == "uk" ? "uk" : "en"
+    // L() is called off the main thread too (the AI status rows, account errors): the language stands behind a lock and
+    // each table is read once and never changed (a static let), so a background L() never meets a write on the main thread.
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var now: String = AppConfig.load(from: AppPaths.config).uiLanguage == "uk" ? "uk" : "en"
+    static var lang: String { lock.withLock { now } }
     static let changed = Notification.Name("PacenoteLanguageChanged")
-    private static var tables: [String: [String: String]] = [:]
+    private static let en = load("en")
+    private static let uk = load("uk")
 
     static func set(_ language: String) {
         let l = language == "uk" ? "uk" : "en"
         guard l != lang else { return }
-        lang = l
+        lock.withLock { now = l }
         LangModel.shared.lang = l
         NotificationCenter.default.post(name: changed, object: nil)
     }
@@ -26,8 +31,9 @@ enum L10n {
         return s
     }
 
-    static func table(_ l: String) -> [String: String] {
-        if let t = tables[l] { return t }
+    static func table(_ l: String) -> [String: String] { l == "uk" ? uk : en }
+
+    private static func load(_ l: String) -> [String: String] {
         var t: [String: String] = [:]
         for url in candidates(l) {
             if let d = try? Data(contentsOf: url), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
@@ -35,7 +41,6 @@ enum L10n {
                 break
             }
         }
-        tables[l] = t
         return t
     }
 

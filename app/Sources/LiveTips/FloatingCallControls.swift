@@ -112,6 +112,9 @@ struct FloatingCallControls: View {
     static var width: CGFloat { PN.isVolya ? 60 : 52 }
     /// a control's tap target and its corner radius (Volya: 42 pt, radius 12)
     private var side: CGFloat { PN.isVolya ? 42 : 36 }
+    /// Daybook has its own line, hover and tile; every other style keeps the strip as it was.
+    private var day: Bool { PNThemeModel.shared.style == .daybook }
+    private var hoverFill: Color { Color.primary.opacity(day ? 0.08 : 0.07) }
     @ObservedObject var model: FloatingCallModel
     @ObservedObject private var recording = CallRecorder.shared
     @State private var hover: String?
@@ -164,7 +167,7 @@ struct FloatingCallControls: View {
         .frame(width: Self.width)
         .foregroundStyle(PN.C.text2)
         .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.r(16, volya: 16)))
-        .overlay(RoundedRectangle(cornerRadius: PN.r(16, volya: 16)).stroke(PN.isVolya ? PN.C.frame : Color.primary.opacity(0.12), lineWidth: PN.isVolya ? 2 : 0.5))
+        .overlay(RoundedRectangle(cornerRadius: PN.r(16, volya: 16)).stroke(PN.isVolya || day ? PN.C.frame : Color.primary.opacity(0.12), lineWidth: PN.isVolya ? 2 : day ? 1 : 0.5))
     }
         .trackScreen("floating_controls", o: AnalyticsTracker.shared.callOrg)
     }
@@ -172,13 +175,13 @@ struct FloatingCallControls: View {
     /// PB-137: an explicit drag handle (an AppKit view, StripGripView), so the drag does not depend on SwiftUI letting a
     /// window-background drag through. It sits above the mark and overlaps no button.
     private var gripBar: some View {
-        Capsule().fill(Color.primary.opacity(0.25)).frame(width: 22, height: 3)
+        Capsule().fill(day ? PN.C.ruleStrong : Color.primary.opacity(0.25)).frame(width: 22, height: 3)
             .frame(width: Self.width, height: CardGrip.height)
             .overlay(StripGrip())
             .help(L("floating.drag")).accessibilityLabel(L("floating.drag"))
     }
 
-    private var sep: some View { Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 26, height: 1).padding(.vertical, 3) }
+    private var sep: some View { Rectangle().fill(day ? PN.C.rule : Color.primary.opacity(0.1)).frame(width: 26, height: 1).padding(.vertical, 3) }
 
     /// Redesign block 4 (handoff, section 3): the mark's dot says the state. Listening: the recording colour;
     /// tips paused: "not ready" orange; no call yet: the mark's own blue. The word is in the tooltip and the label.
@@ -192,8 +195,8 @@ struct FloatingCallControls: View {
         Button { model.app?.showTips() } label: {
             Image(systemName: "text.bubble.fill").font(PN.sys(15, .semibold))
                 .foregroundStyle(PN.C.onAccent)
-                .frame(width: PN.isVolya ? 42 : 38, height: PN.isVolya ? 42 : 38)
-                .background(RoundedRectangle(cornerRadius: PN.r(11, volya: 12)).fill(PN.C.accentFill.opacity(hover == "tips" ? 0.85 : 1)))
+                .frame(width: PN.isVolya ? 42 : day ? side : 38, height: PN.isVolya ? 42 : day ? side : 38)
+                .background(RoundedRectangle(cornerRadius: day ? PN.r(10, volya: 12) : PN.r(11, volya: 12)).fill(PN.C.accentFill.opacity(hover == "tips" ? 0.85 : 1)))
                 .shadow(color: (PN.C.accentFill.opacity(0.35)).opacity(PN.depth), radius: 4, y: 1)
                 .contentShape(Rectangle())
         }
@@ -213,7 +216,7 @@ struct FloatingCallControls: View {
                     .opacity(recording.state == "paused" ? 0.4 : 1)
             }
             .frame(width: side, height: side)
-            .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 12)).fill(on ? PN.C.rec.opacity(0.13) : (hover == "rec" ? Color.primary.opacity(0.07) : .clear)))
+            .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 12)).fill(on ? PN.C.rec.opacity(0.13) : (hover == "rec" ? hoverFill : .clear)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -239,7 +242,7 @@ struct FloatingCallControls: View {
             Image(systemName: symbol).font(PN.sys(size, weight))
                 .foregroundStyle(tint ?? PN.C.text2)
                 .frame(width: side, height: side)
-                .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 12)).fill(tint == PN.C.pending ? PN.C.pendingFill.opacity(0.16) : (hover == id ? Color.primary.opacity(0.07) : .clear)))
+                .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 12)).fill(tint == PN.C.pending ? PN.C.pendingFill.opacity(0.16) : (hover == id ? hoverFill : .clear)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 ? id : (hover == id ? nil : hover) }

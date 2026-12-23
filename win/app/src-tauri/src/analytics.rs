@@ -1,14 +1,13 @@
 //! W15 (parity G7): product analytics and telemetry through the core's `livetips_m0.analytics` (the Mac's
 //! AnalyticsTracker and Analytics rules, the same catalog `rules/analytics.yaml`). Help improve Pacenote is the
 //! Mac's switch (`shareUsage` and `usageLog` in settings.json, on by default, D15); with it off nothing is queued or
-//! sent. Only event names and numbers go, never the words of a call. The saved session goes to the core over stdin
-//! for `flush` only, and the turned-over session it answers is saved again (`account::outcome`).
+//! sent. Only event names and numbers go, never the words of a call. Only `flush` uses the saved session; it asks for
+//! its access token over stdin (`session.rs`).
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::account;
+use crate::{account, session};
 
 /// The page's steps: the switch (consent), one event (track), Show what is sent (preview).
 pub const PAGE_OPS: [&str; 3] = ["consent", "track", "preview"];
@@ -30,8 +29,8 @@ pub fn command(python: &Path, core: &Path, data: &Path, args: &[String], version
 }
 
 /// What `flush` reads on stdin: the saved session when there is one to use (none while Windows Hello keeps it closed).
-pub fn flush_request(session: Option<&str>) -> Value {
-    match session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
+pub fn flush_request(session: Option<&Value>) -> Value {
+    match session {
         Some(s) => json!({ "session": s }),
         None => json!({}),
     }
@@ -135,13 +134,10 @@ pub fn tips_args(tips_file: &str) -> Option<Vec<String>> {
     tips_file.ends_with(".tips.jsonl").then(|| vec!["tips".into(), "--file".into(), tips_file.to_string()])
 }
 
-/// Runs one step of the core. `flush` carries the saved session and applies the one the core answers.
+/// Runs one step of the core; only `flush` uses the saved session.
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, lang: &str, args: &[String]) -> Result<Value, String> {
-    let target = account::session_target(&line.credential_target);
-    #[cfg(windows)]
-    let saved = crate::secret::get(&target).ok().flatten();
-    #[cfg(not(windows))]
-    let saved: Option<String> = None;
+    let ctx = session::Ctx { python, core, data, line, version };
+    let (mut step, saved) = session::begin(line)?;
     let signed_in = saved.is_some();
     let flush = args.first().map(|s| s == "flush").unwrap_or(false);
     let mut all = args.to_vec();
@@ -153,31 +149,11 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
         all.extend(policy_args(&p, &d));
     }
     all.extend(server_args(args, line));
-    let mut child = command(python, core, data, &all, version, lang, &line.line, signed_in).spawn().map_err(|e| format!("analytics: {e}"))?;
-    let _ = crate::job::adopt(&child);
-    if let Some(mut i) = child.stdin.take() {
-        let open = !(crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked());
-        let req = if flush && open { flush_request(saved.as_deref()) } else { json!({}) };
-        let _ = i.write_all(req.to_string().as_bytes());
-    }
-    let out = child.wait_with_output().map_err(|e| format!("analytics: {e}"))?;
-    let answer: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
-        let err = String::from_utf8_lossy(&out.stderr);
-        format!("analytics: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
-    })?;
-    if !flush {
-        return Ok(answer);
-    }
-    let (keep, page_answer) = account::outcome(answer);
-    #[cfg(windows)]
-    match keep {
-        account::Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
-        account::Keep::Forget => crate::secret::delete(&target)?,
-        account::Keep::Leave => {}
-    }
-    #[cfg(not(windows))]
-    let _ = keep;
-    Ok(page_answer)
+    let open = !(crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked());
+    let req = if flush && open { flush_request(saved.as_ref()) } else { json!({}) };
+    let cmd = command(python, core, data, &all, version, lang, &line.line, signed_in);
+    let answer = session::run(&ctx, "analytics", cmd, &req, &mut step, |_| {})?;
+    Ok(if flush { session::settle(line, &step, answer) } else { answer })
 }
 
 #[cfg(test)]
@@ -238,8 +214,7 @@ mod tests {
 
     #[test]
     fn flush_carries_the_saved_session_only() {
-        assert_eq!(flush_request(Some(r#"{"refresh_token":"pnr_1"}"#))["session"]["refresh_token"], "pnr_1");
-        assert_eq!(flush_request(Some("not json")), json!({}));
+        assert_eq!(flush_request(Some(&json!({"email": "mike@example.com"})))["session"]["email"], "mike@example.com");
         assert_eq!(flush_request(None), json!({}));
         let c = command(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), &["launch".into()], "0.1.0", "uk", "dev", true);
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();

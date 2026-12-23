@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { T } from "./i18n";
 import type { Answer } from "./team";
+import { useAccountChanges } from "./account";
 import { MoveProject, OrgContext } from "./orgctx";
 
 const MOD = "livetips_m0.org_projects";
@@ -69,7 +70,8 @@ export function ProjectOrgSection({ t, slug, projectName, lang = "en" }: { t: T;
     ? setErr(t("org.privateOff", { org: (a as unknown as { org: string }).org }))
     : a.signed_in === false ? setS(null) : setErr(cardProblem(t, a)));
   const reload = () => step<Section>("section", { slug }).then(take, (e) => setErr(String(e)));
-  useEffect(() => { reload(); }, [slug]);
+  const account = useAccountChanges();
+  useEffect(() => { reload(); }, [slug, account]);
   if (!s) return err ? <p className="error">{err}</p> : <p className="muted">{t("orgcard.loading")}</p>;
   if (!s.has_orgs) return null;
   const many = s.linkable.length > 1;

@@ -15,6 +15,7 @@ def test_the_languages_never_come_from_the_window_and_fall_back_to_uk_and_en():
     assert tf.default_langs("en", None) == ["en"]
     assert tf.default_langs("en", ["pl"]) == ["pl"], "the remembered languages win"
     assert len(tf.parse_langs("uk+en+de+fr+es+it")) == 5
+    assert tf.parse_langs("en-US+yue+haw+is") == ["en", "yue", "haw", "is"], "the whole Whisper list, three-letter codes too"
 
 
 def test_the_transcript_lands_in_a_call_folder_with_a_free_name(tmp_path):

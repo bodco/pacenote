@@ -1,0 +1,91 @@
+/* Team calls: people, Day, Week and Month, comments and Who can open it. Same tokens as app.css. */
+.shell:has(.teamtab) { max-width: 1120px; }
+/* one height for everything that stands in a row */
+.row.toolrow > button, .row.toolrow > select, .row.toolrow > input, .seg button, .person { height: 34px; padding-top: 0; padding-bottom: 0; }
+.row.toolrow > select { max-width: 100%; }
+.row.toolrow > select.about { flex: 1 1 160px; max-width: 280px; }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: var(--radius-s); }
+.seg button { border-color: transparent; background: transparent; }
+.seg button[aria-pressed="true"] { background: var(--surface); border-color: var(--border); font-weight: 600; }
+.people { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
+.person { display: inline-flex; align-items: center; gap: 6px; border-radius: 17px; }
+.person .avatar { margin-left: -4px; }
+.person[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--brand); color: var(--text); font-weight: 600; }
+.avatar { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); color: #1d1d1f; font-size: 10px; font-weight: 700; line-height: 1; }
+span.avatar[aria-hidden="true"]:not([style]) { color: var(--text); }
+.period { margin-left: var(--space-2); }
+
+/* what a call looks like in a column: its words never leave its box */
+.dayblock, .weekcard { border: 1px solid transparent; border-left: 3px solid var(--brand); border-radius: var(--radius-s); background: var(--accent-soft); color: var(--text); text-align: left; overflow: hidden; }
+button.dayblock:hover, button.weekcard:hover, .monthday:hover { border-color: var(--brand); }
+.dayblock.private, .weekcard.private { background: var(--surface-2); border-left-color: var(--border); color: var(--text-2); }
+
+.dayview { overflow-x: auto; }
+.daygrid { display: grid; column-gap: var(--space-2); }
+.dayhead { display: flex; align-items: center; gap: 6px; font-weight: 600; min-width: 0; padding: 2px 0 var(--space-3); }
+.dayhead span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dayhours, .daycol { position: relative; }
+.dayhours span { position: absolute; right: 4px; transform: translateY(-50%); color: var(--text-2); font-size: var(--fs-caption, 12px); font-variant-numeric: tabular-nums; }
+.daycol i { position: absolute; left: 0; right: 0; border-top: 1px solid var(--separator); }
+.daycol i.now { border-top: 2px solid var(--rec); }
+.dayblock { position: absolute; margin-top: 1px; padding: 1px 6px; font-size: 12px; line-height: 1.4; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.dayblock b { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dayblock span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.weekview { display: grid; gap: var(--space-2); overflow-x: auto; }
+.weekview section { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
+.weekhead { border: 0; background: none; text-align: left; padding: 4px 2px; color: var(--text-2); }
+.weekhead b { color: var(--text); }
+.weekhead[aria-current] b { color: var(--brand); }
+.weekcard { padding: 6px 8px; display: grid; gap: 2px; font-size: 13px; line-height: 1.35; }
+.weekcard b { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.weektop { display: flex; justify-content: space-between; align-items: center; gap: 4px; color: var(--text-2); font-size: 12px; }
+
+.monthview { display: grid; gap: var(--space-2); }
+.monthday { min-height: 78px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; text-align: left; background: var(--surface-2); border-color: transparent; padding: 6px 8px; }
+.monthday[aria-current] { border-color: var(--brand); }
+.monthtop { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 4px; }
+.faces { display: flex; align-items: center; min-height: 24px; }
+.faces .avatar + .avatar { margin-left: -4px; }
+.faces .avatar { box-shadow: 0 0 0 2px var(--surface-2); }
+
+/* a colleague's call */
+.items { list-style: disc; margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+.items li { margin-bottom: 2px; overflow-wrap: anywhere; }
+.items button.link, .itemhead button.link, .cacts button.link { font-size: var(--fs-caption, 12px); margin-left: var(--space-2); text-decoration: none; }
+.items button.link:hover, .itemhead button.link:hover, .cacts button.link:hover { text-decoration: underline; }
+/* the actions of a line show when the line is pointed at or reached by keyboard; a count of comments always shows */
+@media (hover: hover) {
+  .items button.link:not(.has) { opacity: 0; }
+  .items li:hover button.link, .items li:focus-within button.link { opacity: 1; }
+}
+.items .over { color: var(--text-2); text-decoration: line-through; }
+.itemhead { display: flex; align-items: baseline; }
+.itemform { margin-bottom: var(--space-2); max-width: 760px; }
+.itemform > input { width: 100%; margin-bottom: var(--space-2); }
+.itemform input.who { flex: 0 1 180px; }
+.itemform input.due { flex: 0 0 150px; }
+.comments { max-width: 760px; }
+.thread { margin-bottom: var(--space-3); }
+.comment { display: flex; gap: var(--space-2); margin-bottom: var(--space-2); }
+.comment p { margin: 0; }
+.comment .avatar { margin-top: 1px; }
+.comment .grow { min-width: 0; }
+.ctext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cwhere { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cacts button.link.bad { color: var(--danger-text); }
+.cacts button.link:first-child { margin-left: 0; }
+.replies { margin-left: 32px; }
+.comments input.time { flex: 0 0 76px; }
+.comments input[aria-invalid="true"] { border-color: var(--danger-text); }
+.access { max-width: 560px; border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-2) var(--space-3); margin: 0 0 var(--space-4); }
+.access > .row:last-child { margin: 0; }
+.access > .row:empty { display: none; }
+.access table { width: 100%; border-collapse: collapse; margin: 0 0 var(--space-2); }
+.access thead th { font-weight: 400; font-size: var(--fs-caption, 12px); color: var(--text-2); }
+.access tbody th { text-align: left; font-weight: 400; }
+.access td, .access thead th { text-align: center; width: 92px; }
+.access thead td { width: auto; }
+.access tbody tr { height: 34px; }
+.access .who { display: flex; align-items: center; gap: var(--space-2); }
+.access input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--accent-fill); }

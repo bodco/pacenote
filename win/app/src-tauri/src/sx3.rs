@@ -1,8 +1,8 @@
 //! G8, G9: where a project is kept and its graph on the server, the Mac's SX3Service. One op of the core's
 //! `livetips_m0.sx3_drive` per run (it runs the SX3 worker in its own process and answers the worker's token and mode
 //! events itself); this file keeps the dedup key in Credential Manager (`<credentialTarget>/sx3_dedup_key`, the Mac's
-//! Keychain item), passes the saved session, forwards the progress lines to the window and keeps the session the core
-//! gives back. The key and the token go to the core on stdin only and never into a log.
+//! Keychain item) and forwards the progress lines to the window. The core asks for its access token, and for the next
+//! one when a move outlives it, over stdin (`session.rs`). The key and the token go there only and never into a log.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::account;
+use crate::session;
 
 pub const MODULE: &str = "livetips_m0.sx3_drive";
 pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export"];
@@ -35,28 +35,33 @@ pub fn on_server(data: &Path, slug: &str) -> bool {
 
 /// The core's stdin: the op, the project, the page's arguments, the saved session and the key. A `session` or key the
 /// page sends is never used.
-pub fn request(op: &str, slug: &str, args: &Value, session: Option<&str>, key: &str) -> Value {
+pub fn request(op: &str, slug: &str, args: &Value, session: Option<&Value>, key: &str) -> Value {
     let mut a = args.as_object().cloned().unwrap_or_default();
     a.remove("session");
     a.remove("dedup_key");
     let mut r = json!({ "op": op, "slug": slug, "args": Value::Object(a), "dedup_key": key });
-    if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
-        r["session"] = s;
+    if let Some(s) = session {
+        r["session"] = s.clone();
     }
     r
 }
 
-/// The lines of one run: progress events, then the answer (the line with `done`).
+/// One line of a run: a progress event, or the answer (the line with `done`).
+fn take_line(mut v: Value, answer: &mut Option<Value>, on_event: &mut impl FnMut(Value)) {
+    if v["done"] == true {
+        v.as_object_mut().map(|o| o.remove("done"));
+        *answer = Some(v);
+    } else if v.is_object() {
+        on_event(v);
+    }
+}
+
+/// The lines of one run: progress events, then the answer.
 pub fn read_lines(out: impl BufRead, mut on_event: impl FnMut(Value)) -> Option<Value> {
     let mut answer = None;
     for l in out.lines().map_while(Result::ok) {
-        let Ok(mut v) = serde_json::from_str::<Value>(&l) else { continue };
-        if v["done"] == true {
-            v.as_object_mut().map(|o| o.remove("done"));
-            answer = Some(v);
-        } else if v.is_object() {
-            on_event(v);
-        }
+        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+        take_line(v, &mut answer, &mut on_event);
     }
     answer
 }
@@ -126,32 +131,27 @@ pub fn retry_paused(python: PathBuf, core: PathBuf, data: PathBuf, version: Stri
     });
 }
 
-pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, slug: &str, args: &Value, on_event: impl FnMut(Value)) -> Result<Value, String> {
+pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, slug: &str, args: &Value, mut on_event: impl FnMut(Value)) -> Result<Value, String> {
     if !OPS.contains(&op) {
         return Err("Unknown step".into());
     }
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked" }));
     }
-    let target = account::session_target(&line.credential_target);
-    #[cfg(windows)]
-    let (saved, key) = match crate::secret::get(&target)? {
-        None => return Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false })),
-        Some(s) => (Some(s), dedup_key(python, core, data, line, version)?),
+    let ctx = session::Ctx { python, core, data, line, version };
+    let (mut step, Some(saved)) = session::begin(line)? else {
+        return Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false }));
     };
-    #[cfg(not(windows))]
-    let (saved, key): (Option<String>, String) = (None, String::new());
-    let answer = spawn(python, core, data, line, version, &request(op, slug, args, saved.as_deref(), &key), on_event)?;
-    let (keep, page_answer) = account::outcome(answer);
     #[cfg(windows)]
-    match keep {
-        account::Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
-        account::Keep::Forget => crate::secret::delete(&target)?,
-        account::Keep::Leave => {}
-    }
+    let key = dedup_key(python, core, data, line, version)?;
     #[cfg(not(windows))]
-    let _ = (keep, target);
-    Ok(page_answer)
+    let key = String::new();
+    let req = request(op, slug, args, Some(&saved), &key);
+    let cmd = crate::server::command(python, core, data, MODULE, &line.api, version);
+    let mut answer = None;
+    session::run(&ctx, "storage", cmd, &req, &mut step, |v| take_line(v.clone(), &mut answer, &mut on_event))?;
+    let answer = answer.ok_or("storage: the core did not answer")?;
+    Ok(session::settle(line, &step, answer))
 }
 
 #[cfg(test)]

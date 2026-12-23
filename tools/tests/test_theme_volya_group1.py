@@ -23,19 +23,19 @@ def strip_comments(s):
 
 # board: (the file of the view, the view, its Volya file, the branch the view takes in Volya)
 SCREENS = {
-    "MenuBar": ("MenuBarPanel.swift", "MenuBarPanel", "VolyaMenuBar.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
-    "Tracker": ("Tracker.swift", "TrackerScreen", "VolyaTracker.swift", "if t.style == .volya { volyaBody } else {"),
-    "Insights": ("StatsScreen.swift", "StatsScreen", "VolyaStats.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
-    "Series": ("Memory.swift", "SeriesView", "VolyaSeries.swift", "if t.style == .volya { volyaBody } else {"),
-    "PastCalls": ("HomeWindow.swift", "PastCallsView", "VolyaPastCalls.swift", "if t.style == .volya { volyaBody } else {"),
-    "TeamTab": ("TeamTab.swift", "TeamView", "VolyaTeam.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
+    "MenuBar": ("MenuBarPanel.swift", "MenuBarPanel", "VolyaMenuBar.swift", "if t.style == .volya { volyaBody }"),
+    "Tracker": ("Tracker.swift", "TrackerScreen", "VolyaTracker.swift", "if t.style == .volya { volyaBody }"),
+    "Insights": ("StatsScreen.swift", "StatsScreen", "VolyaStats.swift", "if t.style == .volya { volyaBody }"),
+    "Series": ("Memory.swift", "SeriesView", "VolyaSeries.swift", "if t.style == .volya { volyaBody }"),
+    "PastCalls": ("HomeWindow.swift", "PastCallsView", "VolyaPastCalls.swift", "if t.style == .volya { volyaBody }"),
+    "TeamTab": ("TeamTab.swift", "TeamView", "VolyaTeam.swift", "if t.style == .volya { volyaBody }"),
 }
 NOTICE_VIEWS = {   # NoticeAsk and AIStatus: the leaf views branch, so Home, Settings and the menu bar panel all follow
-    "NoticeBanner": ("NoticeCenter.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
-    "NoticePanelSection": ("NoticeCenter.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
-    "AskBar": ("AskCenter.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
+    "NoticeBanner": ("NoticeCenter.swift", "if t.style == .volya { volyaBody }"),
+    "NoticePanelSection": ("NoticeCenter.swift", "if t.style == .volya { volyaBody }"),
+    "AskBar": ("AskCenter.swift", "if t.style == .volya { volyaBody }"),
     "AskPanelSection": ("AskCenter.swift", "if t.style == .volya { volyaBody }"),
-    "AIStatusList": ("AIStatusView.swift", "if t.style == .volya { volyaBody } else { standardBody }"),
+    "AIStatusList": ("AIStatusView.swift", "if t.style == .volya { volyaBody }"),
     "AIStatusIcon": ("AIStatusView.swift", "if t.style == .volya { volyaTrigger }"),
     "HomeAIStatus": ("HomeLayout.swift", "if t.style == .volya { volyaTrigger }"),
 }

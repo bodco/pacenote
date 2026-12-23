@@ -851,7 +851,7 @@ Get ready. How to check it on a real Mac: use those screens, then `grep "stall:"
 One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).
 
 - **Source.** `design/themes/` holds the themes, the only copy in git: `_themes.js` (Roadbook, Broadsheet),
-  `themes.volya.js` (Volya), `_web.js` (the web-only tokens: borders, hero type, the web-only Classic values) and `_shared.js` (the spacing
+  `themes.volya.js` (Volya), `themes.daybook.js` (Daybook and the project colours of the Day screen), `_web.js` (the web-only tokens: borders, hero type, the web-only Classic values) and `_shared.js` (the spacing
   scale `SPACE` and the CSS stack of each font family `FONT_STACK`, written into `PN.Space`, `--space-1..6` of the
   tips `tokens.css` and the web font stacks; the lock covers it) and `_classic.js` (Classic, the app's values: `PNTheme.classicLight` and `classicDark` in `PNTheme+Tokens.swift` and the shared-role variables of the tips `:root`, in the GENERATED CLASSIC block of `tokens.css`; the lock covers it; the web Classic takes its published colours, fonts, caps and radii from it too, PB-160 task 4). Each style has Light and Dark.
 - **Generator.** `python3 scripts/gen-theme.py` writes `Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift`,

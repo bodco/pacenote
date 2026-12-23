@@ -96,6 +96,8 @@ public enum PacenoteServer {
         public var entitlementsETag = ""
         /// PB-15 A5: the call analysis block (preset resolution of spec 7.4); nil from a server without it.
         public var analysis: CallAnalysisTeamType.Block?
+        /// Comments on calls and "Who can open it" (CallSharing); false from a server that does not have them.
+        public var callSharing = false
         public init(id: String, name: String, kind: String, role: String, plan: String, requireTranscriptInDrive: Bool = false) {
             self.id = id; self.name = name; self.kind = kind; self.role = role; self.plan = plan
             self.requireTranscriptInDrive = requireTranscriptInDrive
@@ -314,6 +316,7 @@ public enum PacenoteServer {
             let vis = ((g["visible_to"] as? [String]) ?? []).filter { ["team_lead", "c_level"].contains($0) }
             org.visibleTo = vis.isEmpty && (g["visible_to_manager"] as? Bool) == true ? ["team_lead"] : vis
             org.analysis = CallAnalysisTeamType.block(g["analysis"])
+            org.callSharing = (g["call_sharing"] as? Bool) == true && org.kind == "team"
             return org
         }
         var me = Me(email: email, name: (u["name"] as? String) ?? "", orgs: orgs, userID: (u["id"] as? String) ?? "",

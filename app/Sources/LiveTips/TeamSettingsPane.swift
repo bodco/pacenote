@@ -118,7 +118,7 @@ struct TeamSettingsPane: View {
                 Section {
                     Text(L("team.only_leads")).font(PN.Font.body).foregroundStyle(PN.C.text2)
                         .fixedSize(horizontal: false, vertical: true)
-                } header: { Text(L("team.lead_view")).settingsAnchor("team.leadView") }
+                } header: { DaySetHead(L("team.lead_view")).settingsAnchor("team.leadView") }
             }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
@@ -168,9 +168,7 @@ struct TeamSettingsPane: View {
                         Text(when(t.teamType ?? def)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                     }
                 }
-            } header: { Text(L("team.type")).settingsAnchor("team.type") } footer: {
-                Text(L("team.type_hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("team.type"), note: L("team.type_hint")).settingsAnchor("team.type") } footer: { DaySetFoot(L("team.type_hint"), fixed: false) }
         }
         if c.leadView {
             let planOpen = ent.rights.can("manager_view", org: org.id)
@@ -200,7 +198,7 @@ struct TeamSettingsPane: View {
                 }
                 Text(L("team.lead_view_note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                     .fixedSize(horizontal: false, vertical: true)
-            } header: { Text(L("team.lead_view")).settingsAnchor("team.leadView") } footer: {
+            } header: { DaySetHead(L("team.lead_view")).settingsAnchor("team.leadView") } footer: {
                 Text(L("team.privacy_note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
         }

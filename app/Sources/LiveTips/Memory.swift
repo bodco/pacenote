@@ -153,7 +153,7 @@ struct SeriesView: View {
     let record: CallHistory.Record
     @ObservedObject var register = Register.shared
     @ObservedObject private var seriesStore = CallSeriesStore.shared      // PB-109
-    @Environment(\.pnTheme) private var t
+    @Environment(\.pnTheme) var t
     @State var allCalls = false
 
     struct SinceRow: Identifiable { let id = UUID(); let kind: String; let text: String }
@@ -203,7 +203,8 @@ struct SeriesView: View {
 
     var body: some View {
         Group {
-        if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaSeries.swift
+        if t.style == .volya { volyaBody }      // PB-77: Volya/VolyaSeries.swift
+        else if t.style == .daybook { DaySeries(record: record) } else {      // Daybook/DaySeries.swift
         let d = data
         let (calls, df, manualName, latest, prev, newKey, open, since, lingering, reg, next) =
             (d.calls, d.df, d.manualName, d.latest, d.prev, d.newKey, d.open, d.since, d.lingering, d.reg, d.next)

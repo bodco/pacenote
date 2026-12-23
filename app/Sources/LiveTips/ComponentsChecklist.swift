@@ -136,6 +136,7 @@ struct ComponentsChecklistList: View {
     @ObservedObject var llm = LocalLLM.shared
     @ObservedObject var setup = SetupWindow.model
     @State private var techOpen = false      // PB-207: the technical names under Details
+    @Environment(\.pnTheme) private var t
 
     var offered: [OptionalComponents.Comp] { oc.all }
     var picked: Set<String> { choice.picked }
@@ -174,15 +175,15 @@ struct ComponentsChecklistList: View {
     // PB-9 (R6): the two lists are flat blocks (a white card in Volya), not rounded surface cards
     var requiredCard: some View {
         ServiceCard(padding: 0) {
-            Text(requiredHead).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
+            Text(daySentence(requiredHead)).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
             ForEach(RequiredGroup.all) { g in
                 Divider()
                 HStack(spacing: 12) {
                     Toggle("", isOn: .constant(true)).toggleStyle(.pnCheckbox).labelsHidden().disabled(true)
                         .accessibilityLabel(L("cl.req.a11y", ["name": g.title]))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(g.title)
-                        Text(g.why).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
+                        HStack(spacing: 4) { Text(g.title); DaySetHint(g.why) }
+                        DaySetFoot(g.why, fixed: false).lineLimit(2)
                         if let line = g.mismatchLine(setup) {
                             Text(line)
                                 .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
@@ -224,7 +225,7 @@ struct ComponentsChecklistList: View {
 
     var optionalList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !compact { Text(L("cl.opt.head")).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30) }
+            if !compact { Text(daySentence(L("cl.opt.head"))).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30) }
             ForEach(Array(offered.enumerated()), id: \.element.id) { i, c in
                 if !compact || i > 0 { Divider() }
                 let installed = oc.isInstalled(c.id)
@@ -233,9 +234,9 @@ struct ComponentsChecklistList: View {
                     Toggle(isOn: Binding(get: { installed || picked.contains(c.id) },
                                          set: { if $0 { choice.picked.insert(c.id) } else { choice.picked.remove(c.id) } })) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(c.title)
+                            HStack(spacing: 4) { Text(c.title); if !compact { DaySetHint(c.purpose) } }
                             if !compact {
-                                Text(c.purpose).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                                if t.style != .daybook { Text(c.purpose).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
                                 Text(installed ? L("comp.installed") : note(c.id, allowed: allowed)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                                     .fixedSize(horizontal: false, vertical: true)
                             }

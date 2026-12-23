@@ -14,6 +14,7 @@ struct SettingsAdvancedHeader: View {
     let summary: String
     var inForm = true
     @AppStorage private var raw: String
+    @Environment(\.pnTheme) private var t
 
     init(_ scope: String, summary: String, inForm: Bool = true) {
         self.summary = summary
@@ -23,7 +24,22 @@ struct SettingsAdvancedHeader: View {
 
     private var open: Bool { raw == "1" }
 
-    private var row: some View {
+    @ViewBuilder private var row: some View {
+        if t.style == .daybook {
+            HStack(spacing: 4) {
+                Button { withAnimation(.easeOut(duration: 0.15)) { raw = open ? "0" : "1" } } label: {
+                    HStack(spacing: 6) {
+                        Text(L("set.advanced")).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text)
+                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(PN.C.text3)
+                            .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 14)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityValue(L(open ? "adv.open" : "adv.closed")).accessibilityHint(summary)
+                DayHint(text: summary)
+                Spacer(minLength: 0)
+            }
+        } else {
         Button { withAnimation(.easeOut(duration: 0.15)) { raw = open ? "0" : "1" } } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "chevron.right").font(PN.sys(11, .semibold)).foregroundStyle(PN.C.text3)
@@ -41,6 +57,7 @@ struct SettingsAdvancedHeader: View {
         .accessibilityLabel(L("set.advanced"))
         .accessibilityValue(L(open ? "adv.open" : "adv.closed"))
         .accessibilityHint(summary)
+        }
     }
 
     var body: some View {
@@ -61,6 +78,7 @@ struct PacenoteReadyCard: View {
     @State private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
     @State private var sysAudio = SystemAudioPermission.granted()
     @State private var screen = ScreenPermission.granted()
+    @Environment(\.pnTheme) private var t
 
     struct Item: Identifiable {
         let id: String
@@ -143,18 +161,19 @@ struct PacenoteReadyCard: View {
                 Image(systemName: todo == 0 ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(todo == 0 ? PN.C.turn : PN.C.onMe)
                 Text(todo == 0 ? L("ready.title") : L("ready.title.todo", ["n": "\(todo)"])).font(PN.sys(15, .semibold))
+                DaySetHint(its.map { $0.title + ": " + $0.detail }.joined(separator: "\n"))
                 Spacer()
                 Button(L("ready.check")) { refresh(); Task { await setup.checkAll() }; runner.refreshAuth(); codex.refresh() }
                     .buttonStyle(.pnTertiary).disabled(setup.busy)
             }
             .accessibilityElement(children: .combine)
-            ForEach(its) { it in
+            ForEach(t.style == .daybook ? its.filter { $0.ok == false } : its) { it in      // Daybook: only what needs a fix
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: it.ok == true ? "checkmark.circle.fill" : (it.ok == false ? "exclamationmark.circle.fill" : "circle.dotted"))
                         .foregroundStyle(it.ok == true ? PN.C.turn : (it.ok == false ? PN.C.onMe : PN.C.text3))
                         .frame(width: 16)
                     Text(it.title).frame(width: 130, alignment: .leading)
-                    Text(it.detail).font(PN.Font.caption).foregroundStyle(it.ok == false ? PN.C.text : PN.C.text3)
+                    Text(it.detail).font(t.style == .daybook ? t.homeText(14) : PN.Font.caption).foregroundStyle(it.ok == false ? PN.C.text : PN.C.text3)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if let f = it.fix, it.ok == false {
@@ -209,8 +228,9 @@ struct AIUsesSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(conn.isEmpty ? L("ai.uses.none") : L("ai.uses", ["name": Self.usesText(model.config.ai, conn)]))
                         .font(PN.sys(13, .semibold)).fixedSize(horizontal: false, vertical: true)
-                    Text(L("ai.uses.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    DaySetFoot(L("ai.uses.sub"))
                 }
+                DaySetHint(L("ai.uses.sub"))
             }
             .accessibilityElement(children: .combine)
         }
@@ -245,6 +265,7 @@ struct AIProviderCard: View {
         return parts.isEmpty ? L("int.notConnected") : parts.joined(separator: " · ")
     }
     private var connected: Bool { accountOn || model.isSet(key) }
+    @Environment(\.pnTheme) private var t
     private var anchor: String { provider == "claude" ? "ai.claude" : provider == "chatgpt" ? "ai.openai" : "ai.gemini" }
 
     var body: some View {
@@ -252,16 +273,16 @@ struct AIProviderCard: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(PN.sys(14, .semibold))
-                    Text(L("ai.card.sub." + provider)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    DaySetFoot(L("ai.card.sub." + provider))
                 }
+                DaySetHint(L("ai.card.sub." + provider) + "\n\n" + L("ai.access.footer." + provider))
                 Spacer(minLength: 8)
                 IntegrationStatus(text: status, ok: connected ? true : nil).fixedSize()
                 if connected {
                     Button(L(open ? "ai.card.done" : "ai.card.manage")) { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } }.buttonStyle(.pnTertiary)
                 } else {
                     Button(L(open ? "ai.card.done" : "int.connect")) { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } }
-                        .buttonStyle(open ? AnyButtonStyle(.pnTertiary) : AnyButtonStyle(.pnPrimary))
+                        .buttonStyle(open ? AnyButtonStyle(.pnTertiary) : t.style == .daybook ? AnyButtonStyle(.pnSecondary) : AnyButtonStyle(.pnPrimary))
                 }
             }
             .modifier(ProviderAnchor(provider: provider))
@@ -278,8 +299,7 @@ struct AIProviderCard: View {
                     KeyRow(title: L("keys.gemini.title"), hint: L("keys.gemini.hint"), key: .geminiAPIKey, model: model)
                         .id("ai.gemini.key")
                 }
-                Text(L("ai.access.footer." + provider)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                    .fixedSize(horizontal: false, vertical: true)
+                DaySetFoot(L("ai.access.footer." + provider))
             }
         }
         .onChange(of: model.highlight, initial: true) { _, id in
@@ -315,9 +335,9 @@ struct SpeakersSection: View {
             Section {
                 Toggle(L("set.identifySpeakers"), isOn: $model.config.speakersEnabled)
                     .help(L("set.tellsTheVoicesOn"))
-                    .onChange(of: model.config.speakersEnabled) { LocalAIService.shared.apply() }
+                    .onChange(of: model.config.speakersEnabled) { LocalAIService.shared.applyInBackground() }
                 LabeledContent(L("set.status")) {
-                    let st = LocalAIService.shared.speakersLine()
+                    DiskValue(key: model.config.speakersEnabled, empty: (ok: false, text: ""), read: { _ in LocalAIService.shared.speakersLine() }) { st in
                     HStack(spacing: 6) {
                         Image(systemName: st.ok ? "checkmark.circle.fill" : "exclamationmark.circle")
                             .foregroundStyle(st.ok ? PN.C.turn : (model.config.speakersEnabled ? PN.C.onMe : PN.C.text3))
@@ -326,6 +346,7 @@ struct SpeakersSection: View {
                         Button(L("set.voiceLibrary")) {
                             NSWorkspace.shared.open(URL(fileURLWithPath: (CallEngine.shared.appRoot as NSString).appendingPathComponent("voices")))
                         }.controlSize(.small)
+                    }
                     }
                 }
                 DisclosureGroup(L("set.voiceLibraryN", ["n": "\(model.voices.count)"])) {
@@ -378,9 +399,6 @@ struct SpeakersSection: View {
                 .sheet(item: Binding(get: { model.personSheet.map { PersonName(name: $0) } }, set: { model.personSheet = $0?.name })) { p in
                     PersonNamesSheet(model: model, name: p.name)
                 }
-            } header: { Text(L("set.speakers")).settingsAnchor("tr.speakers") } footer: {
-                Text(L("set.inTheTipsWindow"))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("set.speakers"), note: L("set.inTheTipsWindow")).settingsAnchor("tr.speakers") } footer: { DaySetFoot(L("set.inTheTipsWindow"), fixed: false) }
     }
 }

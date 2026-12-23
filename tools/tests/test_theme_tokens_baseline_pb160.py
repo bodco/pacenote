@@ -22,11 +22,13 @@ def read(p):
     return p.read_bytes().decode("utf-8")
 
 
-def test_package_version_is_1_1_0_and_the_lock_follows_it():
-    assert (PKG / "VERSION").read_text().strip() == "1.1.0"
+def test_the_lock_and_the_changelog_follow_the_package_version():
+    # 1.1.0 opened with PB-160; 1.2.0 added Daybook
+    version = (PKG / "VERSION").read_text().strip()
+    assert tuple(map(int, version.split("."))) >= (1, 1, 0)
     lock = (PKG / "themes.lock").read_text()
-    assert lock.startswith("version 1.1.0\nsource-sha256 ")
-    assert re.search(r"^## 1\.1\.0$", (PKG / "CHANGELOG.md").read_text(), re.M)
+    assert lock.startswith("version " + version + "\nsource-sha256 ")
+    assert re.search(r"^## " + re.escape(version) + "$", (PKG / "CHANGELOG.md").read_text(), re.M)
 
 
 def test_lock_follows_the_source_with_the_shared_file_in_it():
@@ -52,6 +54,16 @@ def without_generated_space(name, text):
     return text
 
 
+def without_daybook(name, text):
+    """Daybook (1.2.0) cut out: what is left must still be the frozen outputs, so the new style moved no other one."""
+    if name == "PNTheme+Tokens.swift.txt":
+        text = text.replace("_themes.js, themes.volya.js and themes.daybook.js.", "_themes.js and design/themes/themes.volya.js.")
+        text = re.sub(r"    public static let daybook(Light|Dark) = PNTheme\(.*?hairline: \S+\)\n\n", "", text, flags=re.S)
+    elif name == "tips-tokens.css.txt":
+        text = re.sub(r'\[data-style="daybook"\][^{]*\{.*?\n\}\n', "", text, flags=re.S)
+    return text
+
+
 def test_generated_outputs_equal_the_frozen_fixtures():
     # task 2 moves only the spacing: the app outputs differ by the spacing lines
     for name, src in WHOLE_FILES.items():
@@ -59,7 +71,7 @@ def test_generated_outputs_equal_the_frozen_fixtures():
         got, want = read(src), read(FIX / name)
         if name == "tips-tokens.css.txt":
             want = want[want.index(BEGIN):]
-        assert without_generated_space(name, got) == want, f"{src.relative_to(ROOT)} differs from fixtures/pb160/{name}"
+        assert without_daybook(name, without_generated_space(name, got)) == want, f"{src.relative_to(ROOT)} differs from fixtures/pb160/{name}"
 
 
 # The frozen Classic of PNTheme.swift and the hand-written part of the tips :root moved into generated blocks in task 3;

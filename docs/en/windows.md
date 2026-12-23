@@ -66,19 +66,25 @@ language (they follow the language of Windows).
 
 ## A call
 
-1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
+1. On Home, type the call's title, check the call language next to Start call and press Start call (the tray menu has Start call and End
    call too, under two lines that say whether a call is running and this month's Claude spend against your limit). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
    its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
    tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
    data folder and the server.
+   The call language is the button next to Start call. It opens the whole list of languages the speech model knows, with
+   a search; tick up to five, the first is the main one (Make main changes it). One language: everyone is written in it,
+   other languages come out translated. Several: each speaker is written in the language spoken. The last choice, here or
+   in the tips window, is kept for the project; until you choose, a call starts with the project's own languages, else
+   Ukrainian and English together, whatever the language of the window.
    Under the title, Meeting sets the call's type (Regular, Presentation, Interview with your role in it, or Transcript:
    the transcript and the notes without tips) and Audience who it is with (Auto, Client, Team). A regular meeting
    starts with the setup of its last call: type a title you used before and its type, audience and role come back.
 2. Projects: a call belongs to a project, a folder with the project's files (Start call shows the current project,
    a picker and New project). New project asks for a name, a new folder (made under your projects folder: `~\work`
    when it exists, else `~\Pacenote Projects`, made by itself) or a folder you already have, a few lines about the
-   project and its links. Settings > Projects lists them; Remove takes a project off the list and leaves its folder
+   project, the languages of its calls and of the client (the same list) and its links. Settings > Projects lists them
+   and changes these languages under Languages; Remove takes a project off the list and leaves its folder
    and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
    they stay in `Documents\Pacenote`.
 3. Brief before the call (the Meeting Sheet): under Start call, Quick takes what you know about the call and its
@@ -191,7 +197,7 @@ During a call the call screen shows one of these warnings (in a Ukrainian window
 
 Transcribe a recording on Home turns an audio or video file (m4a, mp3, wav, aac, flac, ogg, opus, wma, mp4, mov, mkv,
 webm, avi, wmv) into a transcript like a call's, with the same speech model and voices. Choose file, check the title,
-the languages spoken (Ukrainian and English together by default, so the speech engine decides) and how many people
+the languages spoken (the same list; the call languages by default, Ukrainian and English until you choose others) and how many people
 speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
 Everything runs on this PC; the source file is not changed. The transcript joins your calls in `Documents\Pacenote`
 (Open the call opens its page). Not while a call runs.
@@ -442,11 +448,32 @@ minute and 5 minutes, then waits for Reindex now.
 ## Team
 
 A team lead or C-level in a team organization gets a Team tab, as on the Mac: the calls of the people they see in the
-chosen period (7, 30 or 90 days or this quarter), one person or everyone, a search of titles, summaries, decisions,
+chosen period (7, 30 or 90 days or this quarter), one person, several or everyone, a search of titles, summaries, decisions,
 tasks and risks, and an overview of numbers per person. A colleague's call opens read only (summary, decisions, tasks,
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
 that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
+
+People and days: the people are buttons; press one or several, and with none pressed you see everyone. Next to List are
+Day, Week and Month with the previous and the next one and Today. Day has a column for each person on a time line, and
+calls at the same time stand side by side. Week is Monday to Friday, with a Saturday or Sunday only when it has calls.
+Month shows how many calls each day had and whose; a click opens the day. Days are counted in this PC's time zone. A
+period shows at most its latest 1000 calls and says so when there are more.
+
+Comments and who can open a call (only when your organization has this turned on):
+
+- On a colleague's call you can comment on the whole call, on a moment (minutes and seconds from the start), or on one
+  decision, task or risk, and reply. A comment is seen by you and the person who held the call, or only by you. The person
+  who held the call writes to everyone who can open it, or only to themselves. You can change and delete your own
+  comments; the person who held the call can also delete a comment they see.
+- **Who can open it** on the call's page (for the person who held the call and their lead) gives other people of the team,
+  or the rest of the team, Open, Comment or Edit; each has the ones before it in it. Open shows the summary, decisions,
+  tasks, risks and the links to the recording, never the Meeting Sheet or the call analysis. Edit also changes and adds
+  decisions, tasks and risks, never the summary. The person who held the call and their lead are always there; to hide a
+  call from a lead, make it private. If someone changed the list while you had it open, nothing is overwritten and you
+  can load the current one.
+- **Shared with me** in the Team tab lists the calls opened to you, also when you lead nobody.
+- On your own call's page the comments and Who can open it show when the call is on the Pacenote server.
 
 Call analysis for a lead: when your organization's lead view is on (Scores and criteria, or with evidence), a call row
 shows its standard and score ("Support 78%") and a colleague's call has Analysis, read only when you open it (which
@@ -660,6 +687,13 @@ it, only one unnamed voice and one participant. Your own names are never given, 
 from these names. Every other unnamed voice offers the participants as one-click names. A call on Zoom or Teams, or
 without an event, asks nothing. If you close Pacenote before the 20 minutes, the call page's Google Meet record reads
 it on a click and opens the file.
+
+Another meeting's record never names your voices. Pacenote keeps the event's meeting code with the call when it ends;
+for an older call the call page looks the code up in your Google calendars of that day (the event with the call's
+title, else the only event at that time). Without a code it takes a Meet record only when it is the only one around the
+call, started within 10 minutes of it and overlaps it. Otherwise the call page asks "Which meeting was it?" with up to
+6 meetings, their time and participants, and None of these; nothing is saved before you choose, and the reading after
+End call saves nothing in that case.
 
 ## Notion
 

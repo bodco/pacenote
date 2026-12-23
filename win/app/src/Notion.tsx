@@ -5,6 +5,7 @@ import { NotionMirrorRow } from "./NotionMirror";
 import { NotionTasksRow } from "./tasksources";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { useAccountChanges } from "./account";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 
@@ -33,11 +34,12 @@ export function NotionCard({ c }: { c: Ctx }) {
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const account = useAccountChanges();
 
   const load = () => {
     optional<NotionStatus>("pn_notion_status").then((r) => (r.available ? setSt(r.value) : setOff(true)), (e) => c.report("problem.notion", e));
   };
-  useEffect(load, []);
+  useEffect(load, [account]);
   if (off || !st) return null;
 
   const fail = (e: unknown) => {

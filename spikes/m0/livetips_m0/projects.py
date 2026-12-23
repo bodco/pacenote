@@ -235,7 +235,10 @@ class Registry:
                 continue
             rows.append({"slug": p["slug"], "name": p["name"], "root": p["root"],
                          "missing": bool(p["root"]) and not os.path.isdir(norm(p["root"], home)),
-                         "language": p.get("defaultLanguage") or "", "about": p.get("about") or "",
+                         "language": p.get("defaultLanguage") or "",
+                         # set in the language picker; before it the wizard wrote the window's language by itself
+                         "callLanguages": (p.get("defaultLanguage") or "") if p.get("languagePicked") is True else "",
+                         "clientLanguage": p.get("clientLanguage") or "", "about": p.get("about") or "",
                          "serverSync": p.get("serverSync") is True,
                          "storage_mode": p.get("storage_mode") if p.get("storage_mode") in ("server", "server_copy") else "local"})
         cur = self.last_used if self.by_slug(self.last_used) else ""
@@ -262,6 +265,23 @@ def parent_for(reg: Registry, req: dict, home) -> str:
             return norm(w["root"], home)
     d = default_folder(work_root(reg.support), home)
     return str(Path(norm(d["root"], home)) / MY_WORKSPACE) if d["root"] else ""
+
+
+def languages(value) -> str:
+    """CallLanguageDefaults.clean: "uk+en" of a value, two or three letter codes, no repeats, at most five."""
+    out: list[str] = []
+    for x in re.split(r"[+, ]+", str(value or "").strip().lower()):
+        c = re.split(r"[-_]", x)[0]
+        if re.fullmatch(r"[a-z]{2,3}", c) and c not in out:
+            out.append(c)
+    return "+".join(out[:5])
+
+
+def set_languages(p: dict, req: dict) -> None:
+    """The project's call languages (first is main) and the client's ("" = the same)."""
+    p["defaultLanguage"] = languages(req.get("language"))
+    p["clientLanguage"] = languages(req.get("clientLanguage"))
+    p["languagePicked"] = bool(p["defaultLanguage"])
 
 
 def create(support, req: dict, home=None) -> dict:
@@ -293,8 +313,7 @@ def create(support, req: dict, home=None) -> dict:
     p["about"] = str(req.get("about") or "").strip()[:ABOUT_MAX]
     p["client"] = str(req.get("client") or "").strip()[:200]
     p["goal"] = str(req.get("goal") or "").strip()[:ABOUT_MAX]
-    p["defaultLanguage"] = str(req.get("language") or "").strip()[:8]
-    p["clientLanguage"] = str(req.get("clientLanguage") or "").strip()[:8]
+    set_languages(p, req)
     p["glossary"] = glossary(str(req.get("glossary") or ""))
     p["links"] = links(str(req.get("links") or ""))
     reg.use(p["slug"])
@@ -318,7 +337,7 @@ def adopt(support, root: str, name: str = "") -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m livetips_m0.projects")
-    ap.add_argument("cmd", choices=["list", "create", "use", "remove", "adopt", "default"])
+    ap.add_argument("cmd", choices=["list", "create", "use", "remove", "adopt", "default", "language"])
     ap.add_argument("--support", required=True)
     ap.add_argument("--request", default="")
     ap.add_argument("--slug", default="")
@@ -342,6 +361,15 @@ def main(argv=None) -> int:
             reg = Registry(a.support)
             if not reg.exclude(a.slug):
                 raise Refused("projects.err.gone")
+            reg.save()
+            out = reg.view(home)
+        elif a.cmd == "language":
+            req = json.loads(Path(a.request).read_text(encoding="utf-8")) if a.request else {}
+            reg = Registry(a.support)
+            p = reg.by_slug(str(req.get("slug") or ""))
+            if not p:
+                raise Refused("projects.err.gone")
+            set_languages(p, req)
             reg.save()
             out = reg.view(home)
         elif a.cmd == "default":
