@@ -209,7 +209,9 @@ def _raw(port, payload, wait_reply=True):
     if not wait_reply:
         s.close()
         return None
-    data = s.recv(65536)
+    data = b""
+    while chunk := s.recv(65536):   # headers and body are two writes; HTTP/1.0 closes after the answer
+        data += chunk
     s.close()
     return data
 
