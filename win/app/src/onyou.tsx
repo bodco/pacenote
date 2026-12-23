@@ -4,8 +4,10 @@
 import { useEffect, useState } from "react";
 import { optional } from "./optional";
 import type { T } from "./i18n";
+import { TaskRows } from "./tasksources";
 
-export type RegItem = { id: string; text: string; owner: string; due: string; call: string; created: string; status: string; proposal: boolean };
+export type RegItem = { id: string; text: string; owner: string; due: string; call: string; created: string; status: string; proposal: boolean;
+  notion_page?: string; crm_task?: string };
 type View = { ok: boolean; mine: RegItem[]; theirs: RegItem[]; done: RegItem[]; error?: string };
 
 const day = (iso: string) => iso.slice(0, 10);
@@ -31,6 +33,7 @@ function Row({ t, it, act, open }: { t: T; it: RegItem; act: (op: string, id: st
 
 export function OnYouCard({ t, open, report }: { t: T; open?: (call: string) => void; report: (what: string, e: unknown) => void }) {
   const [v, setV] = useState<View | null>(null);
+  const [asTasks, setAsTasks] = useState<Set<string>>(new Set());   // E4: items shown once, as their Notion or HubSpot task
   const take = (r: { available: boolean; value?: View }) => { if (r.available && r.value?.ok) setV(r.value); };
   const run = (op: string, id?: string) => optional<View>("pn_register", { op, id: id ?? null }).then(take, (e) => report("problem.register", e));
   useEffect(() => { run("list"); }, []);
@@ -39,8 +42,9 @@ export function OnYouCard({ t, open, report }: { t: T; open?: (call: string) => 
     <section className="card" aria-labelledby="h-onyou" data-testid="on-you">
       <h2 id="h-onyou">{t("home.onYou")}</h2>
       {v.mine.length === 0 ? <p className="muted">{t("home.onYou.empty")}</p> : (
-        <ul className="plain">{v.mine.map((it) => <Row key={it.id} t={t} it={it} act={run} open={open} />)}</ul>
+        <ul className="plain">{v.mine.filter((it) => !asTasks.has(it.id)).map((it) => <Row key={it.id} t={t} it={it} act={run} open={open} />)}</ul>
       )}
+      <TaskRows t={t} report={report} onShown={setAsTasks} />
       {v.theirs.length > 0 && (
         <>
           <h3>{t("w15.reg.theirs")}</h3>
