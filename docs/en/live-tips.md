@@ -4461,6 +4461,12 @@ account, and you see it in Who viewed my calls). The organization is responsible
   note for a call this Mac does not have waits on the server until the call is here, and a note is never added twice,
   also after a crash or with two Macs. If you write the notes again (Rewrite notes, Regenerate), the phone notes
   come back below the new notes; delete a note's section from the file by hand to remove it.
+- **Tasks and decisions edited on your phone come to the Mac.** When Pacenote's server has this step on, the same pull
+  that brings a tick also brings a task's, decision's or risk's changed text (and a task's owner or due day). After one
+  pull the new text shows in the Meeting Sheet and on the call page, and a task not yet in Notion shows it in the Tracker
+  too. Who wins: a change you make on the Mac after it has taken the phone's edit wins; a change you made on the Mac
+  before it saw the phone's edit loses on the server, and the Mac takes the phone's text on its next pull. For now a
+  task, decision or risk already in Notion keeps its old text in Notion and in the Tracker.
 - **The shared project card.** A project linked to an organization project shows **Organization project card** on its
   page in Settings > Projects: what the project is, the goal, the client and its site, key people (one a line:
   `Mike | CTO | client | decides`), terms, rules (what not to promise), languages and audience, who is on the project and

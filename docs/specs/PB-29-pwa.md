@@ -677,6 +677,8 @@ Wire contract the Mac side of W3 reads (server card PB-29-W3-SRV; not verified a
   with the new text and the current rev. A repeated text gets `#2`. The push answers the rev sent, so no second reread.
 - A task's register id (`ItemRef.cid`) finds its item after a Mac text edit, so the push carries the same id and the rev last
   seen: current, it wins; old, the server keeps the phone's text and the Mac takes it on the reread. A decision or risk has no
-  such handle: a text edited on the Mac is a new item for the server (follow-up).
+  such handle: a text edited on the Mac keeps its id and the rev last seen only when exactly one item of the list is new
+  and one is gone (`withIDs`, check 8c); otherwise it is a new item for the server (follow-up). That pairing can take the
+  wrong item when the Mac deleted one and added another before a pull (follow-up).
 - A push the server holds with another text than the Mac sent is not "confirmed" (`confirmedBySend`): it lands as the phone's.
 - Not in this card: the Notion page of the call is not rewritten for a phone edit; Windows `call_sync.py` does not take the text yet.
