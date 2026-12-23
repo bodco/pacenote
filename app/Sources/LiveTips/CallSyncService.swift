@@ -407,13 +407,19 @@ final class CallSyncService: ObservableObject {
             let split = CallSync.confirmedBySend(changes, sent: sent)
             let tasks = split.foreign.filter { $0.part == "tasks" }
             var landed = split.foreign
+            var cids: [String: String] = [:]
             if !tasks.isEmpty {
                 let known = applyTasks(tasks, transcript: t, me: me.userID, myNames: names, alias: cfg.nameAliases.first ?? "")
                 landed = CallSync.landed(split.foreign, taskKeys: known.keys, knownItems: known.items)
+                cids = known.keys
             }
+            // PB-325 (W3): a decision or risk edited on the phone is written into the call's lists; one that was not found
+            // there (edited here meanwhile) keeps its old rev: the Mac's next push of it names the old rev, the server keeps
+            // the newer text and answers ahead, and the reread after that push takes it
+            landed = CallSync.landing(landed, applied: applyListTexts(landed, transcript: t))
             landed += split.confirmed
             guard !landed.isEmpty else { return 0 }
-            CallSync.adopt(landed, me: me.userID, myNames: names, state: &st)
+            CallSync.adopt(landed, me: me.userID, myNames: names, cids: cids, state: &st)
             // PB-164 (fix round 3): written with the PM's latest Private and Don't sync, on the state queue
             let final = st
             let r = await onStateQueue { CallSync.commit(final, path: path, started: started) }
@@ -425,6 +431,36 @@ final class CallSyncService: ObservableObject {
             return nil
         }
     }
+
+    /// PB-325 (W3, spec 2.1): the phone's newer text of a decision or risk goes into the call's lists as a call-page edit
+    /// (the PM's level of CallLists), with the decision owners kept by position and the open questions kept as they are.
+    /// Returns "part|key" of what was written.
+    private func applyListTexts(_ changes: [CallSync.ItemChange], transcript t: String) -> Set<String> {
+        let withText = changes.filter { $0.part != "tasks" && CallSync.newText($0) != nil }
+        guard !withText.isEmpty else { return [] }
+        let lists = CallLists.read(transcript: t)
+        let asks = (CallPageEdit.lastSituation(CallPageEdit.tipsFile(t))["asks"] as? [[String: Any]]) ?? []
+        let open = OpenAsks.questions(asks), owners = lists.decisionItems.map(\.by)
+        var decisions = lists.decisions, applied = Set<String>()
+        let risks = lists.risks
+        let d = CallSync.applyListText(decisions, changes: withText.filter { $0.part == "decisions" })
+        if !d.applied.isEmpty,
+           CallPageEdit.save(file: t, decisions: d.texts, open: open, risks: risks, lists: ["decisions"], owners: owners) {
+            decisions = d.texts; applied.formUnion(d.applied)
+        }
+        let r = CallSync.applyListText(risks, changes: withText.filter { $0.part == "risks" })
+        if !r.applied.isEmpty,
+           CallPageEdit.save(file: t, decisions: decisions, open: open, risks: r.texts, lists: ["risks"], owners: owners) {
+            applied.formUnion(r.applied)
+        }
+        if !applied.isEmpty {      // the call page reads the lists once per load: tell it (object: the call's transcript)
+            NotificationCenter.default.post(name: Self.listsChanged, object: t)
+        }
+        return applied
+    }
+
+    /// PB-325: the phone's text of a decision or risk was written into a call's lists.
+    static let listsChanged = Notification.Name("PacenoteCallListsPulled")
 
     /// A colleague's task change lands in the commitments register (op done, drop, reopen, edit; source "server").
     /// A call whose tasks still come from its notes takes them into the register first.

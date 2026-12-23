@@ -660,3 +660,23 @@ Known limits of the Mac side (PB-323): a call kept on the server (M2, M3) whose 
 longer in the pull, so its phone note stays on the server until the call's files are on this Mac again; a call with no AI
 notes ever has its note waiting on the server (read again every pull); the server should expire a claim (for example
 after 10 minutes) so a Mac that died after claiming does not strand a note.
+
+## 13. W3: the Mac takes a task or decision edited on the phone (PB-325; spec research/pacenote-pwa-phone-writes-spec-2026-12-22.md, 2.1, 2.2, 3.3)
+
+Wire contract the Mac side of W3 reads (server card PB-29-W3-SRV; not verified against it when PB-325 was written): items of
+`GET /v1/calls/{id}` carry `text` and one `rev`; a text edit bumps the rev, like a status, owner or due-day change.
+
+- The Mac finds a text change by the item's key: the server's text, case and spacing ignored, differs from the key the item
+  is held under (`CallSync.newText`). A server that gives no text changes nothing.
+- A task: one register edit with the text, together with any status, owner or due day (`taskEvents`). A decision or risk: the
+  list is written as a call-page edit (`CallPageEdit.save`, the PM level of CallLists), the open questions and the decision
+  owners kept by position. An item not found in the list (edited here meanwhile) writes nothing and keeps its old rev, so
+  the Mac's next push of it names the old rev, the server keeps the newer text and answers ahead, and the reread after
+  that push takes it (the pull's cursor has moved on by then).
+- The item moves to its new key and keeps its id and the server's rev (`CallSync.adopt`), so the next push is the same item
+  with the new text and the current rev. A repeated text gets `#2`. The push answers the rev sent, so no second reread.
+- A task's register id (`ItemRef.cid`) finds its item after a Mac text edit, so the push carries the same id and the rev last
+  seen: current, it wins; old, the server keeps the phone's text and the Mac takes it on the reread. A decision or risk has no
+  such handle: a text edited on the Mac is a new item for the server (follow-up).
+- A push the server holds with another text than the Mac sent is not "confirmed" (`confirmedBySend`): it lands as the phone's.
+- Not in this card: the Notion page of the call is not rewritten for a phone edit; Windows `call_sync.py` does not take the text yet.

@@ -218,8 +218,11 @@ public enum CallSync {
         /// for me on a task given to me (so `owner_user_id` survives). nil when nobody changed them.
         public var status: String?
         public var assignee: String?
-        public init(id: String, rev: Int? = nil, status: String? = nil, assignee: String? = nil) {
-            self.id = id; self.rev = rev; self.status = status; self.assignee = assignee
+        /// PB-325 (W3): the commitments register item a task came from. A text edited on this Mac moves a task to a new
+        /// key; the register id finds the item again, so its id and rev go with the edit (the server then decides by rev).
+        public var cid: String?
+        public init(id: String, rev: Int? = nil, status: String? = nil, assignee: String? = nil, cid: String? = nil) {
+            self.id = id; self.rev = rev; self.status = status; self.assignee = assignee; self.cid = cid
         }
     }
 
@@ -237,13 +240,36 @@ public enum CallSync {
                                newID: () -> String = { UUID().uuidString.lowercased() }) -> [[String: Any]] {
         let known = state.items[part] ?? [:]
         var seen: [String: Int] = [:]
-        return rows.map { r in
-            var o = r
+        let keys: [String] = rows.map { r in
             let base = itemKey(r["text"] as? String ?? "")
             seen[base, default: 0] += 1
-            let key = seen[base]! > 1 ? base + "#\(seen[base]!)" : base
-            o["id"] = known[key]?.id ?? newID()
-            o["_key"] = key
+            return seen[base]! > 1 ? base + "#\(seen[base]!)" : base
+        }
+        // PB-325 (W3): a task whose text was edited here has no item under its new key; its register id finds the old one,
+        // unless another row holds that key's item by its text
+        let heldByText = Set(keys.filter { known[$0] != nil })
+        var claimed = Set<String>()
+        var refs = keys
+        for (n, r) in rows.enumerated() where known[keys[n]] == nil {
+            if let cid = r["_cid"] as? String, !cid.isEmpty,
+               let k = known.first(where: { $0.value.cid == cid && !heldByText.contains($0.key) && !claimed.contains($0.key) })?.key {
+                refs[n] = k; claimed.insert(k)
+            }
+        }
+        // PB-325 (W3): an item with no register id (a decision, a risk, a task of a state file from before this build)
+        // whose text was edited here: exactly one row is new and exactly one held item is gone, so it is that item's edit.
+        // Only an add or only a delete leaves nothing to pair. An item with another register id is never paired.
+        let unmatched = rows.indices.filter { known[refs[$0]] == nil }
+        let gone = known.keys.filter { !heldByText.contains($0) && !claimed.contains($0) }
+        if unmatched.count == 1, gone.count == 1, let n = unmatched.first, let k = gone.first {
+            let rowCID = (rows[n]["_cid"] as? String) ?? ""
+            if rowCID.isEmpty || known[k]?.cid == nil || known[k]?.cid == rowCID { refs[n] = k }
+        }
+        return rows.enumerated().map { n, r in
+            var o = r
+            o["id"] = known[refs[n]]?.id ?? newID()
+            o["_key"] = keys[n]
+            o["_ref"] = refs[n]
             return o
         }
     }
@@ -252,7 +278,7 @@ public enum CallSync {
     public static func withRevs(_ rows: [[String: Any]], part: String, state: State) -> [[String: Any]] {
         let known = state.items[part] ?? [:]
         return rows.map { r in
-            let key = r["_key"] as? String ?? ""
+            let key = r["_ref"] as? String ?? r["_key"] as? String ?? ""      // PB-325: the key the item is held under
             let mine = (r["_mine"] as? Bool) == true
             var o = stripKeys([r])[0]
             if let rev = known[key]?.rev, rev >= 1 { o["rev"] = rev }
@@ -288,10 +314,12 @@ public enum CallSync {
         var next: [String: ItemRef] = [:], ahead = false
         for r in rows {
             guard let key = r["_key"] as? String, let id = r["id"] as? String else { continue }
-            let same = old[key]?.id == id
-            var rev = revs[id.lowercased()] ?? (same ? old[key]?.rev : nil)
-            if same, let answer = revs[id.lowercased()], let had = old[key]?.rev, answer > had { rev = had; ahead = true }
-            next[key] = ItemRef(id: id, rev: rev, status: same ? old[key]?.status : nil, assignee: same ? old[key]?.assignee : nil)
+            let held = r["_ref"] as? String ?? key      // PB-325: an item found by its register id is held under its old key
+            let same = old[held]?.id == id
+            var rev = revs[id.lowercased()] ?? (same ? old[held]?.rev : nil)
+            if same, let answer = revs[id.lowercased()], let had = old[held]?.rev, answer > had { rev = had; ahead = true }
+            let cid = (r["_cid"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (same ? old[held]?.cid : nil)
+            next[key] = ItemRef(id: id, rev: rev, status: same ? old[held]?.status : nil, assignee: same ? old[held]?.assignee : nil, cid: cid)
         }
         state.items[part] = next.isEmpty ? nil : next
         return ahead

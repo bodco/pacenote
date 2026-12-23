@@ -367,6 +367,7 @@ struct CallPageView: View {
         .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
         .onReceive(NotificationCenter.default.publisher(for: CallAnalysisService.finished)) { n in if (n.object as? String) == file { page.reload() } }   // PB-15 A8
+        .onReceive(NotificationCenter.default.publisher(for: CallSyncService.listsChanged)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }   // PB-325: a decision or risk edited on the phone
         .onReceive(NotificationCenter.default.publisher(for: CallEngine.callEnded)) { n in if (n.userInfo?["file"] as? String) == file { page.reload() } }   // PB-262: the tail landed
         .onChange(of: tick) { page.reload() }
         .onChange(of: links.n) { page.reload() }
