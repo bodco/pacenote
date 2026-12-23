@@ -189,6 +189,25 @@ public enum ProjectModeChoice {
     /// The modes the page offers: This Mac only only when the organization allows it.
     public static func offered(_ policy: OrgStoragePolicy) -> [StorageMode] { StorageMode.allCases.filter(policy.allows) }
 
+    /// PB-331: with an organization mode set (`org_mode`) and no right to set it, the page offers that mode and the current
+    /// one only. A person with `may_set_org_mode` gets every mode the policy allows: the choice sets it for everyone.
+    public static func offered(_ policy: OrgStoragePolicy, orgMode: StorageMode?, maySet: Bool, current: StorageMode) -> [StorageMode] {
+        let all = offered(policy)
+        guard let orgMode, !maySet else { return all }
+        return all.filter { $0 == orgMode || $0 == current }
+    }
+
+    /// PB-331: the line under the mode picker of an organization project: the choice applies to everyone, or the
+    /// organization keeps this project in its mode (`modeName` gives the shown name of a mode). nil for a personal project
+    /// or when neither is told.
+    public static func orgLine(orgMode: StorageMode?, maySet: Bool, orgName: String,
+                               modeName: (StorageMode) -> String) -> (key: String, args: [String: String])? {
+        guard !orgName.isEmpty else { return nil }
+        if maySet { return ("storage.org.setsForAll", ["org": orgName]) }
+        guard let orgMode else { return nil }
+        return ("storage.org.keeps", ["org": orgName, "mode": modeName(orgMode)])
+    }
+
     /// The requests after a choice; choosing the current mode drops the project's request.
     public static func requests(_ all: [String: String], slug: String, current: StorageMode, chosen: StorageMode) -> [String: String] {
         var out = all

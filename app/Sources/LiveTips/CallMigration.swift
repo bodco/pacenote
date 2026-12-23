@@ -26,9 +26,19 @@ enum CallMigration {
         let calls = Set(r.moved.map { ($0.to as NSString).deletingLastPathComponent.replacingOccurrences(of: "/.work", with: "") }).count
         var s = "call folders\(dryRun ? " (dry run)" : ""): \(name): \(dryRun ? "would move" : "moved") \(r.moved.count) files of \(calls) calls"
         if !r.skippedBusy.isEmpty { s += ", \(r.skippedBusy.count) busy (next launch)" }
+        if !r.renamed.isEmpty { s += ", \(r.renamed.count) with a .conflict suffix (name taken)" }
         if !r.conflicts.isEmpty { s += ", \(r.conflicts.count) conflicts left in live/" }
         if !r.failed.isEmpty { s += ", \(r.failed.count) failed" }
         return s
+    }
+
+    /// PB-349: a pass that moved nothing (only busy calls, conflicts or failures left) is logged once a day per live folder,
+    /// not at every start. The day is remembered in UserDefaults by folder.
+    static func logDue(live: String, now: Date = Date(), defaults: UserDefaults = .standard) -> Bool {
+        let key = "callFoldersLogged." + live
+        guard CallLayout.logDue(last: defaults.string(forKey: key), now: now) else { return false }
+        defaults.set(CallLayout.logDay(now), forKey: key)
+        return true
     }
 
     /// Runs off the main thread, a few seconds after launch (after the first scan). Safe to call twice.
@@ -39,9 +49,14 @@ enum CallMigration {
             var total = 0, moves: [CallLayout.Move] = []
             for live in folders {
                 let r = CallLayout.migrate(live: live, dryRun: dryRun)
-                total += r.moved.count; moves += r.moved
-                if let line = summary(r, live: live, dryRun: dryRun) { AppLog.app(line) }
-                for f in r.failed { AppLog.app("call folders: failed " + (f as NSString).lastPathComponent) }
+                total += r.moved.count
+                // a conflict file that moved with a suffix is not the call's record: the history keeps its own path
+                let renamedFrom = Set(r.renamed.map { $0.from })
+                moves += r.moved.filter { !renamedFrom.contains($0.from) }
+                // PB-349: a pass that moved nothing is logged once a day per folder (one check, reused for the failures)
+                let due = dryRun || !r.moved.isEmpty || (!r.isEmpty && logDue(live: live))
+                if due, let line = summary(r, live: live, dryRun: dryRun) { AppLog.app(line) }
+                if due { for f in r.failed { AppLog.app("call folders: failed " + (f as NSString).lastPathComponent) } }
             }
             if total > 0 && !dryRun {
                 DispatchQueue.main.async { MainActor.assumeIsolated { CallHistory.shared.relocate(moves) } }

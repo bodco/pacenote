@@ -32,6 +32,12 @@ final class MeetingEndWatch {
     private var callKey = ""
     private var policy = MeetingEndPolicy()     // PB-269: the decision lives in LiveTipsCore (CoreChecks drive it)
     private var asking = false
+    /// PB-333: status.json and the CoreAudio and process checks run here, never on the main thread (a tick took up to
+    /// 113 ms there at a call's start, when coreaudiod answers slowly). Serial: one check at a time, in order.
+    nonisolated static let checkQueue = DispatchQueue(label: "pacenote.meetend.check", qos: .userInitiated)
+    private var checkInFlight = false
+    /// The holders the last check saw, for the End call by hand line (no CoreAudio call on the main thread).
+    private var lastHolders: [String]?
 
     func start() {
         let keep = UNNotificationAction(identifier: Self.keepAction, title: L("meetend.keep"), options: [])
@@ -43,13 +49,39 @@ final class MeetingEndWatch {
         timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in let s = ActionTrail.span(UITimerPolicy.tickName("meeting_end")); MainActor.assumeIsolated { MeetingEndWatch.shared.tick() }; s.end() }
     }
 
+    /// PB-333: the main thread only reads memory here. With no call (the polled status says idle and the engine is not
+    /// running) nothing is read at all; with one, the status file and the microphone holders are read on `checkQueue`
+    /// and the decision is taken back on the main thread in `apply`.
     func tick() {
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
-        let live = CallEngine.shared.isRunning || ["recording", "standby"].contains(st.state)
+        let ce = CallEngine.shared
+        let maybeLive = ce.isRunning || Self.liveStates.contains(CallLiveState.polledStatusState)
+        guard enabled, maybeLive else { if asking { hideAsk() }; callKey = ""; return }
+        guard !checkInFlight else { return }
+        checkInFlight = true
+        let statusPath = ce.statusPath
+        let running = ce.isRunning
+        Self.checkQueue.async {
+            let st = EngineStatus.load(path: statusPath)
+            let live = running || Self.liveStates.contains(st.state)
+            let holders: [String]? = live ? Self.micHolders() : []
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { MeetingEndWatch.shared.apply(status: st, live: live, holders: holders, wasRunning: running) }
+            }
+        }
+    }
+
+    nonisolated static let liveStates: Set<String> = ["recording", "standby"]
+
+    /// One check's result, on the main thread: the same decision the tick took before PB-333.
+    func apply(status st: EngineStatus, live: Bool, holders: [String]?, wasRunning: Bool = false) {
+        checkInFlight = false
+        let span = ActionTrail.span("meeting_end.apply"); defer { span.end() }
+        // The call ended (End call by hand) while this check ran: its result is stale and must not stop anything
+        if wasRunning && !CallEngine.shared.isRunning { return }
         guard enabled, live else { if asking { hideAsk() }; callKey = ""; return }
+        lastHolders = holders
         let key = CallEngine.shared.appTipsFile ?? st.tipsFile ?? ""
         if key != callKey { if asking { hideAsk() }; callKey = key; policy.reset() }
-        let holders = Self.micHolders()
         let o = policy.tick(holders: holders, callSilentS: st.callSilentS, now: Date())
         for n in o.notes {
             switch n {
@@ -119,7 +151,7 @@ final class MeetingEndWatch {
         } else if let r = policy.releasedSince {
             state = "the microphone was released " + String(Int(Date().timeIntervalSince(r))) + " s ago"
         } else {
-            state = "a meeting still holds the microphone (" + Self.names(Self.micHolders()) + ")"
+            state = "a meeting still holds the microphone (" + Self.names(lastHolders) + ")"     // PB-333: the last check's holders
         }
         AppLog.app("meeting end: End call by hand, " + state)
     }

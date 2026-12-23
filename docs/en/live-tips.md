@@ -1708,7 +1708,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     during a call, on battery under 20% (20% itself runs; an unknown level runs) and on a metered or low data mode network.
     No new file starts, what is already confirmed stays, the rest stays pending and nothing is deleted; the next pass starts
     by itself when the pause ends (or at the 5 minute pass) and sends the rest. The move between storage modes pauses
-    for the same reasons and shows the same texts.
+    for the same reasons and shows the same texts: between two files it starts no new download and removes no new local
+    file, never stops in the middle of one, and goes on by itself when the pause ends. Nothing is flipped or deleted on
+    the server because of a pause, and before it removes more local files after a long pause it checks the server again.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
   meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips
@@ -2126,10 +2128,10 @@ more than 1 point worse on each; a model without such numbers is not taken by it
 than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
 first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,
 Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
-minutes behind is worse than a slightly less accurate one (PB-342); the line "Speech model for calls" in `setup.log`
-says so, and you can choose another model in Settings > Components. Settings > Components > Speech model says why:
-the measured RTF, the limit and the model it picked or that none is as accurate yet; the `setup.log` line gives the
-same reason. An app update that changes which models may be picked measures them once again. When more
+minutes behind is worse than a slightly less accurate one (PB-342); after the speed check the line "Speech model
+for calls" in `setup.log` names that model and why, and you can choose another model in Settings > Components. In the
+other cases Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
+none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
 as buckets (`asr_rtf`, `queue_peak`).
@@ -4121,10 +4123,13 @@ with a read-only copy in the project folder** for other apps. On the server, cal
 there, encrypted on your Mac before they leave it, except the files you exclude (they never leave your Mac); Pacenote
 never deletes or moves your own files in a project folder. A project kept on the server holds Pacenote's only copy of
 its data: the Mac keeps a temporary workspace (wiped after a call or a preparation), or, with the read-only copy, a copy
-that is overwritten from the server. The server also builds a search index of your transcripts, notes and files: it
+that is overwritten from the server. A file stays in the workspace until the server confirms it, and Home says how many
+wait. A file that never goes to the server (a voice print, a lock, a file that is gone) is not counted; a file that keeps
+failing is tried again after 5 minutes, then less often, at least once an hour, and Home shows it as not synced with the
+reason. The server also builds a search index of your transcripts, notes and files: it
 reads the words, not the sentences. [PRIVACY.md](../../PRIVACY.md) has the full wording.
 
-**The server keeps the mode.** The mode of each project and your account default are saved on the Pacenote server; this Mac only caches them. A second Mac signed in to the same account sees the same mode: a project kept on this Mac only with an empty folder follows a server that says the Pacenote server mode at once; in every other case (files in the folder, the read-only copy, a move back to this Mac) the project's storage page shows the other mode as waiting and nothing moves until you confirm the switch. When your organization forbids the first mode, it stays in the new project window and on the project's storage page as a greyed-out row with the reason and the number of days a project already kept on this Mac only has left to move (a banner on that page shows the days); the first-start screen says that such projects stay as they are if you choose the first mode. For a project kept on the server with a copy on this Mac, the storage page shows how many of your own files you removed from the folder are still on the server; Review files opens the list, where you choose Delete from server or Keep for each file (nothing is deleted on the server until you do).
+**The server keeps the mode.** The mode of each project and your account default are saved on the Pacenote server; this Mac only caches them. A second Mac signed in to the same account sees the same mode: a project kept on this Mac only with an empty folder follows a server that says the Pacenote server mode at once; in every other case (files in the folder, the read-only copy, a move back to this Mac) the project's storage page shows the other mode as waiting and nothing moves until you confirm the switch. The mode this Mac and the server agreed on, and the switches waiting for you, are kept per account: after a change of accounts Pacenote never asks about a switch that belongs to the other account. An organization can set a project's mode for all its members: the person the server allows to do so picks it with the same control on the project's storage page (a line under it says the choice applies to everyone), and members see the mode the organization keeps the project in. That mode holds for every member and after every change of accounts: a project kept on this Mac only with an empty folder follows it at once, and a project with files on this Mac (or one that would move back to this Mac) moves only after your choice. When a switch really waits for you or a move stopped, Settings > Storage lists the project under Waiting for you with one button: Review the move, or Try again (with the step where the move stopped and its code; it is never retried by itself). When your organization forbids the first mode, it stays in the new project window and on the project's storage page as a greyed-out row with the reason and the number of days a project already kept on this Mac only has left to move (a banner on that page shows the days); the first-start screen says that such projects stay as they are if you choose the first mode. For a project kept on the server with a copy on this Mac, the storage page shows how many of your own files you removed from the folder are still on the server; Review files opens the list, where you choose Delete from server or Keep for each file (nothing is deleted on the server until you do).
 
 **Exclusions, existing projects and the read-only copy.** Exclusions cover your own files in a project folder (files
 Pacenote did not create): an excluded file is never uploaded, never searched on the server and never seen by the team.
@@ -4316,9 +4321,13 @@ account, and you see it in Who viewed my calls). The organization is responsible
   your own dates, at most a year), a person, a team, a project, the call type and "With a recording". A private call
   shows as "Private call" with the person, the date and the length, nothing else. Right-click a call > **All calls in
   this series** shows that person's recurring meeting (the app sends the server only a coded key of the series, never
-  its title). A click opens the colleague's call page, read only: Summary, Decisions, Tasks, Risks, Meeting Sheet,
-  People and analysis, and **Open the recording in Drive** / **Open the transcript in Drive** when the call has them
-  (they open if the person shared the Drive folder with you). **Overview** shows numbers by person and by week: calls,
+  its title). A click opens the colleague's call page, read only: the header says whose call it is (the notes speak
+  from that person's side), its length and the participants by side; then Summary (the same blocks as your own call
+  page: decisions with who made them, next steps with the owner and the date, risks, open questions, questions during
+  the call, in short and topics), What was discussed (the rest of the notes), Decisions, Tasks, Risks, Meeting Sheet
+  and Analysis (the call's numbers and, where your organization shows it, the call analysis), and **Open the recording
+  in Drive** / **Open the transcript in Drive** when the call has them (they open if the person shared the Drive folder
+  with you). Older notes without Meeting notes show as formatted text. **Overview** shows numbers by person and by week: calls,
   hours, calls with a Meeting Sheet, tips shown and the share rated useful, Ask now, talk share, Sheet topics
   covered, decisions, tasks, risks and recorded calls; private calls count only in calls and hours. The search box
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
@@ -4742,9 +4751,13 @@ Since PB-145 stage 2 the notes after a call add one line saying which AI wrote t
 periodic refresh while their window is hidden, minimized, covered or on another Space, and catch up once when you see
 them again; on battery they refresh 5 times less often. The menu bar's 2 second check runs every 10 seconds on battery
 while its panel is closed and no call is live, starting or ending (a call started from elsewhere may take up to 10
-seconds to show in the menu bar). On battery a call asks the local model for a translation once: when the model is not
-installed it is not asked again during that call ("translate: local: model not found, not asked again this call
-(battery)" in the recorder log), the configured AI route still translates. A stall line names the periodic task
+seconds to show in the menu bar). A call asks the local model for a translation once (on power too since PB-337, before it was once a minute): when the model is not
+installed it is not asked again during that call ("translate: local: model not found, not asked again this call"
+in the recorder log, with "(battery)" on battery; a new call asks again), the configured AI route still translates. A
+route that exits with an error logs a code from the engine (for example `exit 1 (request_failed)`, never the text), a
+project that allows only the model on this Mac never reaches an API, and when no way translates, the status line says
+once "Live translation is unavailable: lines stay in the language heard" (`translate_off` in `status.json`; it clears
+at the next translated line). A stall line names the periodic task
 that ran ("last action tick.meeting_sheet 480 ms"; every repeating timer of the app has a name, for example
 `tick.call_status` or `tick.tips_feed`), and each of them is an os_signpost interval (subsystem
 `pacenote`, category `ticks`) in Instruments. `call_ended` adds `on_battery` (most of the call on battery) and
@@ -5023,7 +5036,9 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   kept as data in `rules/call-analysis.yaml`. Sales takes the criteria of the call's method from `rules/sales.yaml`
   and adds its own.
 - **What the tab shows.** The standard ("Standard: Support") and where it came from, then the percent of the
-  standard, or why there is none: too little of the call (under 3 minutes, or under 10 lines of your own speech), too
+  standard, or why there is none: too little of the call (an automatic analysis needs at least 3 minutes and 10 lines of your own speech; the tab
+  says which limit was missed and the measured value, for example "Too few of your own lines for an automatic analysis: 7 of 10",
+  and offers **Analyze anyway**, because a click is stopped only by the 3 minutes), too
   little evidence (under half of what applied left a trace in the call), or no criterion applied. One row per
   criterion with its level (met, partly, not met), "Not observed" when it applied but nothing in the call shows it,
   "Did not apply" only where the standard allows it (for example "Objections answered" when the client raised none).

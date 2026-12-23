@@ -299,9 +299,9 @@ def _too_slow(measured: dict, on_battery: bool, r: dict, p: str) -> str:
     best = max((x for x in speeds if speeds[x] is not None), key=lambda x: speeds[x], default=p)
     if best != p and speeds[best] > (speeds[p] or 0.0):
         return best
-    fresh = [m for m in r["models"] if m["repo"] in verified and speeds[m["repo"]] is None]
+    fresh = [m["repo"] for m in r["models"] if m["repo"] in verified and speeds[m["repo"]] is None]
     if fresh:
-        return min(fresh, key=lambda m: int(m.get("size_bytes") or 0))["repo"]
+        return fresh[-1]      # the list is most accurate first, lightest last; size_bytes of q8 and q4 are estimates
     return p
 
 

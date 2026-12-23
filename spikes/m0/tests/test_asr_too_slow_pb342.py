@@ -72,6 +72,8 @@ def test_battery_rtf_123_takes_the_fastest_verified_model_and_says_why():
     assert AC.pick(m, True, r) == Q4
     m = {TURBO: {"battery": 1 / 1.23}, Q4: {"battery": 1 / 0.7}, SMALL: {"battery": 1 / 0.3}}
     assert AC.pick(m, True, r) == SMALL
+    # neither measured yet: the lightest by the list (Small, last), not by q4's estimated, smaller size_bytes
+    assert AC.pick(_batt(1.23), True, r) == SMALL
 
 
 def test_battery_rtf_123_prefers_a_model_within_one_point_when_one_keeps_up():
