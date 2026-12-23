@@ -12,10 +12,17 @@ Secrets never touch a file here: the shell passes the client and the refresh tok
 tokens in Windows Credential Manager; access tokens live only in this process. Output is JSON on stdout, without any
 token except the one `signin` hands back to the shell.
 
-    python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?, "extra": ["drive", "links"]?}
+    python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?, "extra": ["drive", "links", "meet"]?}
                                          stdout {"open": url} then the result
     python -m livetips_m0.gcal events    stdin {"client", "accounts": [...], "started": [...], "now"?}
     python -m livetips_m0.gcal revoke    stdin {"token"}
+    python -m livetips_m0.gcal idtoken   stdin {"client": {...}, "hint": email?}
+                                         stdout {"open": url} then {"ok", "id_token", "email"}
+
+`idtoken` (parity G1) is the sign-in to the Pacenote account with Google, apart from the calendar consent as on the
+Mac (PacenoteAccount.startSignIn): only `openid email profile`, no offline access and no refresh token, so it never
+touches the Google accounts of the calendar. The ID token goes back to the shell once, which hands it straight to
+`livetips_m0.pn_account` (op google) for POST /v1/auth/google; it is never kept.
 """
 from __future__ import annotations
 
@@ -39,14 +46,19 @@ IDENTITY = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
 CALENDAR = ["https://www.googleapis.com/auth/calendar.calendarlist.readonly",
             "https://www.googleapis.com/auth/calendar.events.readonly"]
 SCOPES = IDENTITY + CALENDAR
+# GoogleScopes.signIn on the Mac (server ADR 5.1): signing in to Pacenote asks for nothing else
+SIGN_IN = ["openid", "email", "profile"]
 # Extra groups asked only when the person turns on what needs them (a second consent with include_granted_scopes, so
 # the calendar stays): "drive" for the recording's copy and the Google Doc export (rules/google.yaml > scopes.export),
-# "links" for reading Google links of the call context into the brief (scopes.links). Never the restricted ones.
+# "links" for reading Google links of the call context into the brief (scopes.links), "meet" for the Google Meet
+# record after a call (scopes.meet). Never the restricted ones.
 EXTRA = {
     "drive": ["https://www.googleapis.com/auth/drive.file"],
     "links": ["https://www.googleapis.com/auth/documents.readonly",
               "https://www.googleapis.com/auth/spreadsheets.readonly",
               "https://www.googleapis.com/auth/presentations.readonly"],
+    # C9: the Google Meet record after a call (rules/google.yaml > scopes.meet, GoogleScopes.meet on the Mac)
+    "meet": ["https://www.googleapis.com/auth/meetings.space.readonly"],
 }
 
 # rules/google.yaml > calendar.window, the same as EventKit on the Mac
@@ -88,7 +100,15 @@ def scopes_for(extra: list[str] | None) -> list[str]:
 
 
 def auth_url(client_id: str, redirect: str, state: str, challenge: str, hint: str | None = None,
-             extra: list[str] | None = None) -> str:
+             extra: list[str] | None = None, scopes: list[str] | None = None) -> str:
+    """The consent page. `scopes` set: the Pacenote sign-in (GoogleOAuth.authURL with offline false), which asks only
+    for those scopes and no offline access."""
+    if scopes is not None:
+        q = {"client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(scopes),
+             "state": state, "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"}
+        if hint:
+            q["login_hint"] = hint
+        return AUTH + "?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
     scopes = scopes_for(extra)
     q = {
         "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(scopes),
@@ -161,7 +181,7 @@ def exchange(client: dict, code: str, verifier: str, redirect: str, post=_post) 
     scopes = [s for s in o.get("scope", "").split() if s]
     return {"ok": True, "email": email, "refresh_token": o["refresh_token"], "scopes": scopes,
             "calendar": all(s in scopes for s in CALENDAR), "drive": all(s in scopes for s in EXTRA["drive"]),
-            "links": all(s in scopes for s in EXTRA["links"])}
+            "links": all(s in scopes for s in EXTRA["links"]), "meet": all(s in scopes for s in EXTRA["meet"])}
 
 
 def access_token(client: dict, refresh_token: str, post=_post) -> str:
@@ -174,6 +194,29 @@ def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S
            extra: list[str] | None = None) -> dict:
     """One sign-in: listener on 127.0.0.1 (random port), `say({"open": url})` for the shell to open the browser, then
     the code exchange. The listener answers the one redirect and closes."""
+    return _browser_code(client, hint, say, open_wait, extra, None,
+                         ("Google is connected. You can close this tab and go back to Pacenote.",
+                          "Google was not connected. You can close this tab."),
+                         lambda code, verifier, redirect: exchange(client, code, verifier, redirect, post=post))
+
+
+def id_token_signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S, post=_post) -> dict:
+    """Parity G1: Google's ID token for the Pacenote sign-in (`openid email profile`, no refresh token). The access
+    token of this exchange is not kept: Pacenote needs nothing from Google here."""
+    def done(code, verifier, redirect):
+        o = post(TOKEN, {"client_id": client["client_id"], "client_secret": client.get("client_secret", ""), "code": code,
+                         "code_verifier": verifier, "redirect_uri": redirect, "grant_type": "authorization_code"})
+        tok = o.get("id_token") if isinstance(o.get("id_token"), str) else ""
+        email = email_of(tok) if tok else None
+        if not tok or not email:
+            return {"ok": False, "error": "exchange_failed"}
+        return {"ok": True, "id_token": tok, "email": email}
+    return _browser_code(client, hint, say, open_wait, None, SIGN_IN,
+                         ("You are signed in to Pacenote. You can close this tab and go back to the app.",
+                          "You are not signed in to Pacenote. You can close this tab."), done)
+
+
+def _browser_code(client: dict, hint: str | None, say, open_wait: float, extra, scopes, pages, finish) -> dict:
     state = b64url(secrets.token_bytes(16))
     verifier, challenge = pkce()
     got: dict = {}
@@ -187,8 +230,7 @@ def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S
             got["r"] = callback(self.path, state)
             ok = got["r"][0] == "code"
             body = ("<!doctype html><meta charset=utf-8><title>Pacenote</title><body style='font:16px system-ui;"
-                    "margin:3em'>" + ("Google is connected. You can close this tab and go back to Pacenote."
-                                      if ok else "Google was not connected. You can close this tab.") + "</body>")
+                    "margin:3em'>" + (pages[0] if ok else pages[1]) + "</body>")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
@@ -200,7 +242,7 @@ def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S
     srv = HTTPServer(("127.0.0.1", 0), H)
     srv.timeout = open_wait
     redirect = f"http://127.0.0.1:{srv.server_address[1]}"
-    say({"open": auth_url(client["client_id"], redirect, state, challenge, hint, extra)})
+    say({"open": auth_url(client["client_id"], redirect, state, challenge, hint, extra, scopes)})
     try:
         while "r" not in got:
             srv.handle_request()
@@ -214,7 +256,7 @@ def signin(client: dict, hint: str | None, say, open_wait: float = SIGNIN_WAIT_S
     if kind != "code":
         return {"ok": False, "error": "bad_callback"}
     try:
-        return exchange(client, value, verifier, redirect, post=post)
+        return finish(value, verifier, redirect)
     except GoogleError:
         return {"ok": False, "error": "exchange_failed"}
 
@@ -428,13 +470,20 @@ def main(argv: list[str]) -> int:
         extra = [g for g in req.get("extra") or [] if g in EXTRA]
         say(signin(client, req.get("hint"), say, extra=extra))
         return 0
+    if cmd == "idtoken":
+        client = req.get("client") or {}
+        if not client.get("client_id"):
+            say({"ok": False, "error": "no_client"})
+            return 2
+        say(id_token_signin(client, req.get("hint"), say))
+        return 0
     if cmd == "events":
         say(read_all(req))
         return 0
     if cmd == "revoke":
         say({"ok": revoke(req.get("token", ""))})
         return 0
-    print("usage: python -m livetips_m0.gcal signin|events|revoke (JSON on stdin)", file=sys.stderr)
+    print("usage: python -m livetips_m0.gcal signin|idtoken|events|revoke (JSON on stdin)", file=sys.stderr)
     return 2
 
 

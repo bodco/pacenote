@@ -7,6 +7,7 @@ import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
 import { CallRecording, CallSales } from "./modesview";
 import { CallDrive } from "./Drive";
+import { CallMeet } from "./GoogleMeet";
 import { CallHubSpot } from "./HubSpot";
 import { optional } from "./optional";
 import { noAi } from "./account";
@@ -22,6 +23,7 @@ import { SeriesPanel } from "./series";
 import { CallAnalysis } from "./callanalysis";
 import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
 import { markSwitch } from "./stallwatch";
+import { allow } from "./gate";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -80,6 +82,9 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   const [lessons, setLessons] = useState(0);
   const wrote = (d: Followup) => { setDraft(d); setWritten(d); };
   const make = () => {
+    allow("followup").then((ok) => ok && makeNow(), () => makeNow());
+  };
+  const makeNow = () => {
     setBusy(true);
     setErr(null);
     setMsg(null);
@@ -182,6 +187,7 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
             <CallRecording t={t} id={id} report={c.report} />
             <CallDrive c={c} id={id} />
+            <CallMeet c={c} id={id} title={row?.title || page?.title} />
             <CallHubSpot c={c} id={id} />
             <CallSales t={t} id={id} report={c.report} />
             {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}

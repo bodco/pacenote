@@ -2,14 +2,16 @@
 // a forgotten password, the two-step code), the plan and what it keeps closed, how the AI is reached, and a short
 // note on Home. The password lives only in its field and in the one request; it is never kept.
 import { useEffect, useState } from "react";
-import { account, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
+import { forgetRights, rememberRights, type GateRights } from "./gate";
+import { openPlans } from "./plans";
+import { account, googleInBuild, googleSignIn, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
-import { action } from "./screenview";
+import { action, track } from "./screenview";
 import type { T } from "./i18n";
 import { usePageTimer } from "./pagetimer";
 import { LockRow, TwoFactorSection, UnlockPanel } from "./twofactor";
 
-type Mode = "signIn" | "signUp" | "code" | "forgot" | "reset" | "twoFactor";
+type Mode = "signIn" | "signUp" | "code" | "forgot" | "reset" | "twoFactor" | "link";
 
 function ErrorLine({ t, e }: { t: T; e: AccountError | null }) {
   if (!e) return null;
@@ -43,6 +45,23 @@ function ConsoleButton({ t, runs }: { t: T; runs: boolean }) {
   );
 }
 
+/** G7: the sign-in requests whose failure is a signin_failed event. */
+const SIGN_IN_OPS = ["login", "two_factor", "verify", "reset", "resend", "register", "forgot", "google", "google_link"];
+const FAIL_REASONS = ["invalid_credentials", "locked", "code_limit", "resend_wait", "invalid_code", "code_expired", "weak_password",
+  "invalid_email", "undeliverable", "email_signin_off", "link_expired", "email_taken", "google_reauth", "last_method",
+  "email_mismatch", "google_taken", "link_required"];
+
+/** PacenoteServer.failureCode: the server's type from the catalog's closed list, else the status class; a check
+ * on this PC (no status, no type) is no failure of the server and sends nothing. */
+export function failureReason(e: AccountError | undefined): string | null {
+  if (!e) return null;
+  if (FAIL_REASONS.includes(e.type)) return e.type;
+  if (e.key === "account.err.network") return "network";
+  if (e.status >= 500) return "server_5xx";
+  if (e.status >= 400) return "server_4xx";
+  return null;
+}
+
 function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
   const locked = lockedShown(r);
   return (
@@ -52,6 +71,9 @@ function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
       {r.basis === "soloFallback" && <p className="muted">{t("account.fallback")}</p>}
       {offline && <p className="muted">{t("account.offline")}</p>}
       {locked.length > 0 && <p>{t("account.locked", { list: locked.map((m) => t(`account.module.${m}`)).join(", ") })}</p>}
+      {r.basis !== "signedOut" && (
+        <p><button type="button" title={t("plans.compare.help")} onClick={() => openPlans({ from: "account" })} data-testid="compare-plans">{t("plans.compare")}</button></p>
+      )}
     </div>
   );
 }
@@ -92,24 +114,44 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<AccountError | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  // G1: Continue with Google, as on the Mac (the browser; a password account joins with its password)
+  const [google, setGoogle] = useState(false);
+  const [googleWait, setGoogleWait] = useState(false);
+  const [link, setLink] = useState<{ id: string; email: string; until: number } | null>(null);
+  useEffect(() => {
+    Promise.all([googleInBuild(), account({ op: "methods" })]).then(([inBuild, m]) => setGoogle(inBuild && m?.google !== false), () => {});
+  }, []);
 
-  const load = () => account({ op: "status" }).then(setState, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
+  const load = () => account({ op: "status" }).then((a) => { if (a?.rights) rememberRights(a.rights as GateRights); setState(a); }, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
   useEffect(() => { load(); }, []);
 
   if (state === undefined) return <section className="card"><h2>{t("account.title")}</h2><p className="muted">{t("account.loading")}</p></section>;
   if (state === null) return null; // a build without pn_account
 
-  const send = async (req: Record<string, unknown>, after?: (a: Answer) => void) => {
+  const send = (req: Record<string, unknown>, after?: (a: Answer) => void) => handle(() => account(req), after, req);
+  // `req` is the op sent (G7 sign-in events); Continue with Google passes { op: "google" }
+  const handle = async (ask: () => Promise<Answer | null>, after?: (a: Answer) => void, req: Record<string, unknown> = {}) => {
     setBusy(true);
     setErr(null);
     setInfo(null);
     try {
-      const a = await account(req);
+      const a = await ask();
       if (!a) return;
+      if (a.cancelled) return;
+      if (a.link) {
+        setLink({ id: a.link.id, email: a.link.email, until: Date.now() + a.link.expires_in * 1000 });
+        setEmail(a.link.email);
+        setPassword("");
+        setMode("link");
+        return;
+      }
       if (!a.ok) {
+        const why = failureReason(a.error);
+        if (SIGN_IN_OPS.includes(String(req.op)) && why) track("signin_failed", { reason: why });
         setErr(a.error ?? null);
         return;
       }
+      if (req.op === "register" && a.signup_id) track("signup_started", {});
       if (a.two_factor) {
         setPending({ id: a.two_factor.challenge_id, resendIn: 0 });
         setCode("");
@@ -117,9 +159,15 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         return;
       }
       if (signedIn(a)) {
+        // G7 (PacenoteAccount.adopt): sign_in with its method, never the address
+        const method = req.op === "google" || req.op === "google_link" ? "google" : "password";
+        track("sign_in", req.op === "verify" ? { method, new_account: true } : { method });
+        if (req.op === "reset") track("password_reset_done", {});
         setPassword("");
         setCode("");
+        if (a.rights) rememberRights(a.rights as GateRights);
         setState({ ...a, signed_in: true });
+        setLink(null);
         setMode("signIn");
         return;
       }
@@ -143,7 +191,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         {!state.offline && <TwoFactorSection t={t} lang={lang} email={a.email} />}
         <LockRow t={t} />
         <ErrorLine t={t} e={err} />
-        <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
+        <button disabled={busy} onClick={() => { track("sign_out", {}); send({ op: "logout" }, (x) => { forgetRights(); setState({ ok: true, signed_in: false, rights: x.rights }); }); }}>{t("account.signOut")}</button>
       </section>
     );
   }
@@ -164,7 +212,42 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
   // W15 (G2): the saved sign-in waits for Windows Hello
   const locked = (state as { locked?: boolean; email?: string }).locked ? String((state as { email?: string }).email ?? "") : null;
   let form;
-  if (mode === "signIn") {
+  const continueWithGoogle = () => {
+    setGoogleWait(true);
+    handle(() => googleSignIn(email.trim() || null), undefined, { op: "google" }).finally(() => setGoogleWait(false));
+  };
+  const googleRow = google && (
+    <div className="google-signin" data-testid="google-signin">
+      {googleWait ? (
+        <p aria-live="polite">{t("account.google.waiting")}{" "}
+          <button type="button" className="link" onClick={() => { optional("pn_account_google_cancel").catch(() => {}); }}>{t("account.google.cancel")}</button>
+        </p>
+      ) : (
+        <>
+          <button type="button" className="primary" disabled={busy} onClick={continueWithGoogle}>{t("account.google")}</button>
+          <p className="muted">{t("account.google.sub")}</p>
+        </>
+      )}
+    </div>
+  );
+  if (mode === "link" && link) {
+    const expired = () => Date.now() > link.until;
+    form = (
+      <form data-testid="google-link" onSubmit={(e) => {
+        e.preventDefault();
+        if (expired()) { setLink(null); setMode("signIn"); setErr({ key: "account.err.linkExpired", args: {}, type: "", status: 0 }); return; }
+        send({ op: "google_link", link_id: link.id, email: link.email, password });
+      }}>
+        <h3>{t("account.link.title")}</h3>
+        <p>{t("account.link.body", { email: link.email })}</p>
+        {field(t("account.password"), password, setPassword, "password", "current-password")}
+        <div className="row">
+          <button type="submit" className="primary" disabled={busy || !password}>{t("account.link.submit")}</button>
+          <button type="button" className="link" onClick={() => { setLink(null); setPassword(""); setMode("signIn"); }}>{t("account.toSignIn")}</button>
+        </div>
+      </form>
+    );
+  } else if (mode === "signIn") {
     form = (
       <form onSubmit={(e) => { e.preventDefault(); send({ op: "login", email, password }); }}>
         {field(t("account.email"), email, setEmail, "email", "username")}
@@ -236,6 +319,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
       {locked !== null && <UnlockPanel t={t} email={locked} onUnlocked={load} />}
       {info && <p aria-live="polite">{info}</p>}
       <ErrorLine t={t} e={err} />
+      {mode === "signIn" && googleRow}
       {form}
       <AiWayLine t={t} />
     </section>

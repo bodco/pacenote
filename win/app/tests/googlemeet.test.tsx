@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+// C9: Settings > Google, Allow Meet record per account; the call page's Google Meet record.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+const calls: { cmd: string; args: unknown }[] = [];
+let answers: Record<string, unknown> = {};
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (cmd: string, args?: unknown) => {
+    calls.push({ cmd, args });
+    const a = answers[cmd];
+    if (a instanceof Error) throw a.message;
+    return a;
+  },
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+
+import { CallMeet, GoogleMeetRow, meetNote } from "../src/GoogleMeet";
+import { eventOf } from "../src/UpNext";
+import { translator } from "../src/i18n";
+import type { Ctx } from "../src/ctx";
+
+const ctx = () => ({ t: translator("en"), lang: "en", report: vi.fn() }) as unknown as Ctx;
+afterEach(() => { cleanup(); calls.length = 0; answers = {}; });
+
+describe("Allow Meet record", () => {
+  it("asks for the Meet consent of that account only", async () => {
+    answers = { pn_google_allow_meet: { email: "emily@example.com", meet: true } };
+    const done = vi.fn();
+    render(<GoogleMeetRow c={ctx()} email="emily@example.com" on={false} done={done} />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow Meet record" }));
+    expect(await screen.findByText("emily@example.com can now read the Google Meet record of a call.")).toBeTruthy();
+    expect(calls).toEqual([{ cmd: "pn_google_allow_meet", args: { email: "emily@example.com" } }]);
+    expect(done).toHaveBeenCalled();
+  });
+
+  it("shows no button once allowed and says when the box was unticked", async () => {
+    render(<GoogleMeetRow c={ctx()} email="emily@example.com" on={true} done={() => {}} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    cleanup();
+    answers = { pn_google_allow_meet: { email: "mike@example.com", meet: false } };
+    render(<GoogleMeetRow c={ctx()} email="mike@example.com" on={false} done={() => {}} />);
+    fireEvent.click(screen.getByRole("button"));
+    expect(await screen.findByText("mike@example.com did not allow reading the Google Meet record.")).toBeTruthy();
+  });
+});
+
+describe("the call page's Google Meet record", () => {
+  const google = { enabled: true, accounts: [{ email: "emily@example.com", calendar: true, meet: true }] };
+
+  it("reads on a click and says the Mac's words", async () => {
+    answers = { pn_google_status: google, pn_meet_read: { ok: true, found: true, participants: 3, named: 0, transcript: false } };
+    render(<CallMeet c={ctx()} id="2026-12-21-1000-weekly-sync.app.md" title="Weekly sync" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Google Meet record" }));
+    expect(await screen.findByText("Saved 3 participants; Meet had no transcript")).toBeTruthy();
+    expect(calls.find((c) => c.cmd === "pn_meet_read")?.args).toEqual({ id: "2026-12-21-1000-weekly-sync.app.md", title: "Weekly sync", lang: "en" });
+  });
+
+  it("is not there without a Google account", async () => {
+    answers = { pn_google_status: { enabled: true, accounts: [] } };
+    render(<CallMeet c={ctx()} id="x.app.md" />);
+    await Promise.resolve();
+    expect(screen.queryByTestId("call-meet")).toBeNull();
+  });
+
+  it("names every outcome", () => {
+    const t = translator("en");
+    const say = (a: Parameters<typeof meetNote>[0]) => { const n = meetNote(a); return t(n.key, n.vars); };
+    expect(say({ ok: true, found: true, participants: 2, transcript: true })).toBe("Saved the Meet participants and transcript next to the call");
+    expect(say({ ok: true, found: false, reason: "no_record" })).toBe("No Google Meet record for this call");
+    expect(say({ ok: true, found: false, reason: "not_meet" })).toBe("No Google Meet record for this call");
+    expect(say({ ok: true, found: false, reason: "no_account" })).toMatch(/^Allow Meet record for a Google account/);
+    expect(say({ ok: false, error: "no_scope" })).toMatch(/^Google refused the Meet record/);
+    expect(say({ ok: false, error: "offline" })).toMatch(/^No connection to Google/);
+    expect(say({ ok: false, error: "google" })).toMatch(/^Google could not give the Meet record/);
+    expect(say({ ok: false, error: "reconnect" })).toBe(t("google.reconnect"));
+  });
+});
+
+describe("a call started from the calendar carries its Meet link", () => {
+  const ev = { key: "k", id: "e1", account: "emily@example.com", title: "Weekly sync", start: "2026-12-21T10:00:00Z",
+    end: "2026-12-21T10:30:00Z", place: "meet", people: [] } as unknown as Parameters<typeof eventOf>[0];
+
+  it("a Meet link goes to the shell, any other link does not", () => {
+    expect(eventOf({ ...ev, link: "https://meet.google.com/abc-defg-hij" })).toEqual({
+      id: "e1", endMs: Date.parse("2026-12-21T10:30:00Z"), link: true, startMs: Date.parse("2026-12-21T10:00:00Z"),
+      meetLink: "https://meet.google.com/abc-defg-hij" });
+    expect(eventOf({ ...ev, link: "https://zoom.us/j/1" }).meetLink).toBeNull();
+    expect(eventOf({ ...ev, link: null }).meetLink).toBeNull();
+  });
+});

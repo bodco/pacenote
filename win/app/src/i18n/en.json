@@ -432,5 +432,14 @@
   "storageWin.toLocal.done": "Back on this PC. Every call is in the project folder.",
   "storageWin.toLocal.m": "Pacenote downloads your calls and files of this project ({size}) to this PC, checks each one, and then deletes them from the server. Your team will no longer see them. Recordings that already expired cannot be downloaded: {n}.",
   "storageWin.toServer.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this PC only after the server confirms them. Your own files stay where they are.",
-  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched."
+  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched.",
+  "google.meet.on": "Reads the Google Meet record of a call with a Meet link: participants, and Meet's transcript when it was on.",
+  "google.meet.off": "The Google Meet record of a call is not read yet.",
+  "google.meet.allow": "Allow Meet record",
+  "google.meet.allowed": "{email} can now read the Google Meet record of a call.",
+  "google.meet.notAllowed": "{email} did not allow reading the Google Meet record.",
+  "meet.needAccount": "Allow Meet record for a Google account in Settings > Google first.",
+  "meet.error.scope": "Google refused the Meet record: allow Meet record again in Settings > Google.",
+  "meet.error.offline": "No connection to Google. Try again in a minute.",
+  "meet.error.google": "Google could not give the Meet record right now. Try again later."
 }
