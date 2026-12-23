@@ -197,6 +197,27 @@ def test_bench_on_a_fast_mac_downloads_nothing_and_logs_why(fake_mac):
                          "(real-time factor 0.25, the limit is 0.4 on battery)")
 
 
+def test_bench_on_power_names_the_battery_fallback_a_call_measured(fake_mac, monkeypatch):
+    # a call on battery measured Turbo at RTF 1.23, the benchmark now runs on power where Turbo keeps up
+    monkeypatch.setattr(AC, "on_battery", lambda: False)
+    AC.save_state(fake_mac.root / AC.STATE_NAME, AC.record_measure({}, TURBO, 1 / 1.23, True, "call"))
+    fake_mac.speeds.update({TURBO: 1 / 0.3, SMALL: 1 / 0.2})
+    lines = []
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", out=lines.append) == 0
+    st = AC.load_state(fake_mac.root / AC.STATE_NAME)
+    assert st["pick"] == {"power": TURBO, "battery": SMALL}
+    assert lines[-1].startswith(f"Speech model for calls: {TURBO} (measured): Large v3 Turbo keeps up here")
+    assert lines[-2].startswith(f"Speech model on battery: {SMALL} (measured): Large v3 Turbo is slower than speech")
+    assert "real-time factor 1.23" in lines[-2] and "the fastest verified one, Small, is used" in lines[-2]
+
+
+def test_bench_names_no_other_power_state_when_both_pick_the_same(fake_mac):
+    fake_mac.speeds.update({TURBO: 1 / 0.25})
+    lines = []
+    AC.bench(fake_mac.root, fake_mac.root / "hub", out=lines.append)
+    assert not any(x.startswith("Speech model on ") for x in lines)
+
+
 def test_bench_over_the_bar_but_faster_than_speech_keeps_the_default(fake_mac):
     fake_mac.speeds.update({TURBO: 1 / 0.5, SMALL: 1 / 0.2})
     lines = []

@@ -632,8 +632,14 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
     state = mark_bench(load_state(path), "measured", r)
     save_state(path, state)
     p = resolve(None, state, batt, lambda x: installed(x, hub), r)
-    tail = why_line(state, batt, r) if p["source"] in ("measured", "default") and not p.get("wanted") else ""
-    out(f"Speech model for calls: {p['model']} ({p['source']})" + tail)
+    auto = p["source"] in ("measured", "default") and not p.get("wanted")
+    # PB-342: the other power state picks another model (a call measured this Mac on battery, the benchmark ran on
+    # power): setup.log names it too, before the main line, so a slow battery's Small is never a silent switch
+    o = resolve(None, state, not batt, lambda x: installed(x, hub), r)
+    if auto and o["model"] != p["model"] and o["source"] in ("measured", "default") and not o.get("wanted"):
+        out(f"Speech model on {'power' if batt else 'battery'}: {o['model']} ({o['source']})"
+            + why_line(state, not batt, r))
+    out(f"Speech model for calls: {p['model']} ({p['source']})" + (why_line(state, batt, r) if auto else ""))
     return 0
 
 

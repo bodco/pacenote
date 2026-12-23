@@ -2129,7 +2129,8 @@ than speech. When no faster model passes, Large v3 Turbo stays and the transcrip
 first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,
 Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
 minutes behind is worse than a slightly less accurate one (PB-342); after the speed check the line "Speech model
-for calls" in `setup.log` names that model and why, and you can choose another model in Settings > Components. In the
+for calls" in `setup.log` names that model and why (when battery and power pick different models, a line "Speech
+model on battery" or "on power" names the other one), and you can choose another model in Settings > Components. In the
 other cases Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
 none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
