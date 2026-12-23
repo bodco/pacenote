@@ -1456,6 +1456,7 @@ struct HomeView: View {
     /// The Up next call behind a row; for a calendar event one is made (set up like the last call of its series).
     func model(for r: Ahead) -> StartCallModel {
         if let m = r.model { return m }
+        if let e = r.event, let m = upnext.items.first(where: { e.has($0.calEventID) }) { return m }    // saved since the row was made
         let m = StartCallModel()
         if let e = r.event { m.applyEvent(e) }       // also adopts a preparation not used yet
         return m

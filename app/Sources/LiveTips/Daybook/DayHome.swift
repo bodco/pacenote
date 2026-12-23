@@ -372,6 +372,7 @@ struct DayBoard: View {
                 Button { a.secondRun() } label: { startLabel(a.second, busy: a.secondBusy) }
                     .buttonStyle(DayHeroButtonStyle()).disabled(a.secondBusy)
             }
+            CallLanguageHost(event: r.event, model: r.model) { codes, hint, pick in DayLanguageButton(codes: codes, hint: hint, pick: pick) }
             Menu { Button(L("home.hero.openPage")) { home.openCall(r) }; home.callMenuItems(r, st) } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: DayHeroButtonStyle.height, height: DayHeroButtonStyle.height)

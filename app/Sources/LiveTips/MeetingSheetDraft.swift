@@ -108,6 +108,12 @@ final class SheetDraft: ObservableObject {
     /// The language the Sheet is written in: the choice, else the call language (not the interface language, not the series).
     var language: String { PrepRunner.outputLanguage(callLanguages, explicit: outputLanguage) }
     var callLanguages: [String] { CallLanguage.toggleLanguages(nil, startLangs: model.language.split(separator: "+").map(String.init), afterCall: false) }
+    /// The call's languages picked in the preparation; a brief language that is no longer among them goes back to the main one.
+    func setCallLanguages(_ codes: [String]) {
+        model.pickLanguages(codes)
+        if let o = outputLanguage, !callLanguages.contains(o) { outputLanguage = nil }
+        objectWillChange.send()
+    }
     var isMultiLanguage: Bool { CallLanguage.isMulti(callLanguages) }
     @Published var route = SheetRoutes.preferred
     @Published var remind = SheetPrefs.shared.remindMinutes
