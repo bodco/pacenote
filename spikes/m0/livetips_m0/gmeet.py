@@ -10,14 +10,23 @@ What it does with a record:
     only one unnamed voice and one free participant), every other unnamed voice offers the participants first
     (source "meet"), and "meet" and "rev" are set. The voice library does not learn from these names
     (call_speakers keeps Remember this voice off for named_by "meet"). The PM's own names are never given.
-Nothing is sent anywhere but Google's Meet API, read only. Names and tokens never reach a log: the answer has counts.
+Nothing is sent anywhere but Google's Meet and Calendar APIs, read only. Names and tokens never reach a log: the answer
+has counts (the question's labels carry names for the call page only).
+
+Which conference is the call's follows the Mac's MeetPick (rules/google.yaml > meet.find, meet.ask): by the meeting
+code kept with the call (state/meet-events.json "meetCode", the Mac's history.json meetCode) or, on the call page,
+taken from the calendars of the call's day; without a code only a conference that can be no other meeting. Anything
+else is a question on the call page (up to 6 meetings with their time and participants, or None of these); the read
+after End call (--auto) writes nothing then.
 
   python -m livetips_m0.gmeet read --transcript <stem>.md [--link <url>] [--code abc-defg-hij] [--start <iso>]
-                                   [--end <iso>] [--title <t>] [--lang en|uk] [--data <folder>]
-      stdin {"client": {...}, "accounts": [{"email", "refresh_token", "scopes"}]} (the shell's drive.request)
-      -> {"ok": true, "found": false, "reason": "no_record"|"not_meet"|"no_account"}
+                                   [--end <iso>] [--title <t>] [--lang en|uk] [--data <folder>] [--auto]
+  python -m livetips_m0.gmeet pick --transcript <stem>.md --conference conferenceRecords/<id> [--title] [--lang] [--data]
+      stdin {"client": {...}, "accounts": [{"email", "refresh_token", "scopes", "calendars"}]} (gcal.events_request)
+      -> {"ok": true, "found": false, "reason": "no_record"|"not_meet"|"no_account"|"unclear"}
+       | {"ok": true, "found": false, "reason": "ask", "ask": [{"conference", "label"}]}
        | {"ok": true, "found": true, "participants": n, "named": k, "transcript": bool, "file": <.meet.md>}
-       | {"ok": false, "error": "reconnect"|"offline"|"no_scope"|"google"|"no_start", "status": n}
+       | {"ok": false, "error": "reconnect"|"offline"|"no_scope"|"google"|"no_start"|"bad_conference", "status": n}
 """
 from __future__ import annotations
 
@@ -235,49 +244,196 @@ def meet_accounts(accounts: list) -> list:
             and all(s in (a.get("scopes") or []) for s in gcal.EXTRA["meet"])]
 
 
-def read(client: dict, accounts: list, code: Optional[str], start: dt.datetime, end: dt.datetime,
-         http=gdrive._http, post=gcal._post) -> Optional[dict]:
-    """The Meet record of a call: by its meeting code when the calendar gave one, otherwise the conference that
-    started closest to `start` (from 1 h before to the end). Participants always; the transcript only when someone
-    turned it on in Meet. None when no account has a record; the last error when every account failed."""
-    last: Optional[Exception] = None
+# --- which conference is this call's (LiveTipsCore.MeetPick, rules/google.yaml > meet.find and meet.ask) ---
 
-    def q(s):
-        return urllib.parse.quote(s, safe="")
-    for a in meet_accounts(accounts):
-        d = gdrive.Drive(lambda a=a: gcal.access_token(client, a["refresh_token"], post=post), http=http)
+MAX_SHIFT = 600          # without a code the conference has to start this close to the call (MeetPick.maxShift)
+ASK_MAX = 6              # the question shows at most this many meetings (CallPage.getMeet)
+CODE_NEAR = 1800         # the calendar's events this close to the call's start (MeetPick.code)
+NAME_RE = re.compile(r"^conferenceRecords/[A-Za-z0-9_-]+$")
+
+
+def conferences(items: list, account: str) -> List[dict]:
+    """One account's conferenceRecords.list items: {"name", "start", "end" (None while it runs), "accounts"}."""
+    out = []
+    for o in items or []:
+        if not isinstance(o, dict) or not isinstance(o.get("name"), str):
+            continue
+        s = parse_time(o.get("startTime"))
+        if s is None:
+            continue
+        out.append({"name": o["name"], "start": s, "end": parse_time(o.get("endTime")), "accounts": [account]})
+    return out
+
+
+def merged(found: List[dict]) -> List[dict]:
+    """The same conference seen by two accounts is one."""
+    out: List[dict] = []
+    for c in found:
+        same = next((x for x in out if x["name"] == c["name"]), None)
+        if same:
+            same["accounts"] += [a for a in c["accounts"] if a not in same["accounts"]]
+        else:
+            out.append({**c, "accounts": list(c["accounts"])})
+    return out
+
+
+def choose(found: List[dict], by_code: bool, start: dt.datetime, end: dt.datetime, complete: bool = True):
+    """("none", None), ("one", conference) or ("ask", [conferences, the closest first]). With the code the conference of
+    that code; without it only one that can be no other meeting: the only one of the window, started within 10 minutes
+    of the call, overlapping it, and every account read (`complete`)."""
+    near = sorted(merged(found), key=lambda c: abs((c["start"] - start).total_seconds()))
+    if not near:
+        return "none", None
+    first = near[0]
+    if by_code:
+        return "one", first
+    fits = abs((first["start"] - start).total_seconds()) <= MAX_SHIFT and first["start"] < end and \
+        (first["end"] is None or first["end"] > start)
+    return ("one", first) if len(near) == 1 and fits and complete else ("ask", near)
+
+
+def code_of(events: List[dict], title: str, start: dt.datetime, end: dt.datetime) -> Optional[str]:
+    """The meeting code of a call that has none kept, from the calendar of its day (MeetPick.code): events that start
+    within 30 minutes of the call and overlap it. The one with the call's title wins; without such a title only when
+    the one event there is a Meet. None when it is not clear."""
+    near = [e for e in events if abs((e["start"] - start).total_seconds()) < CODE_NEAR and e["start"] < end and e["end"] > start]
+    same = [e for e in near if normal(title) and normal(e["title"]) == normal(title)]
+    codes = {e.get("code") or "" for e in (same or near)}
+    if len(codes) != 1:
+        return None
+    return next(iter(codes)) or None
+
+
+def label(c: dict, people: List[str], tz=None) -> str:
+    """"10:02-10:41 · Mike Brown, Emily Clark +2": one answer of the question (MeetPick.label)."""
+    def hm(d):
+        return (d.astimezone(tz) if tz else d.astimezone()).strftime("%H:%M")
+    time = hm(c["start"]) + ("-" + hm(c["end"]) if c.get("end") else "")
+    who = ", ".join(people[:4]) + (f" +{len(people) - 4}" if len(people) > 4 else "")
+    return time + " · " + who if who else time
+
+
+def _q(s: str) -> str:
+    return urllib.parse.quote(s, safe="")
+
+
+class _Drives:
+    """One Drive client (one access token) per account for the whole read."""
+
+    def __init__(self, client: dict, accounts: list, http, post):
+        self.by = {a.get("email", ""): a for a in accounts}
+        self.client, self.http, self.post, self.made = client, http, post, {}
+
+    def __call__(self, email: str) -> gdrive.Drive:
+        if email not in self.made:
+            a = self.by[email]
+            self.made[email] = gdrive.Drive(lambda a=a: gcal.access_token(self.client, a["refresh_token"], post=self.post),
+                                            http=self.http)
+        return self.made[email]
+
+
+def find(client: dict, accounts: list, code: Optional[str], start: dt.datetime, end: dt.datetime,
+         http=None, post=None):
+    """Every conference of the window (from 1 h before the call to its end) in every Meet account, then MeetPick.
+    The last error is raised only when nothing was found."""
+    drives = _Drives(client, meet_accounts(accounts), http or gdrive._http, post or gcal._post)
+    found: List[dict] = []
+    last: Optional[Exception] = None
+    for email in drives.by:
         try:
             f = f'start_time>="{iso(start - dt.timedelta(hours=1))}" AND start_time<="{iso(end)}"'
             if code:
                 f = f'space.meeting_code="{code}" AND ' + f
-            recs = [r for r in _get(d, API + "conferenceRecords?filter=" + q(f)).get("conferenceRecords") or []
-                    if isinstance(r, dict) and r.get("name")]
-            if not recs:
-                continue
-            far = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
-            rec = min(recs, key=lambda r: abs(((parse_time(r.get("startTime")) or far) - start).total_seconds()))
-            name, began = rec["name"], parse_time(rec.get("startTime")) or start
-            ps = _get(d, API + f"{name}/participants?pageSize=100").get("participants") or []
-            names = {p["name"]: display_name(p) for p in ps if isinstance(p, dict) and isinstance(p.get("name"), str)}
+            o = _get(drives(email), API + "conferenceRecords?pageSize=100&filter=" + _q(f))
+            found += conferences(o.get("conferenceRecords") or [], email)
+        except (MeetError, gcal.GoogleError) as e:
+            last = e
+    kind, val = choose(found, bool(code), start, end, complete=last is None)
+    if kind == "none" and last:
+        raise last
+    return kind, val, drives
+
+
+def _names(d: gdrive.Drive, name: str) -> Dict[str, str]:
+    ps = _get(d, API + f"{name}/participants?pageSize=100").get("participants") or []
+    return {p["name"]: display_name(p) for p in ps if isinstance(p, dict) and isinstance(p.get("name"), str)}
+
+
+def _people(names: Dict[str, str]) -> List[str]:
+    return sorted({n for n in names.values() if n != "?"})
+
+
+def record(drives: _Drives, c: dict) -> dict:
+    """The record of one conference, through the first account that can read it: participants always, the transcript
+    only when someone turned it on in Meet."""
+    last: Exception = MeetError(0, "google")
+    for email in c["accounts"]:
+        d = drives(email)
+        try:
+            names = _names(d, c["name"])
             text, spk = "", []
-            trs = _get(d, API + f"{name}/transcripts").get("transcripts") or []
+            trs = _get(d, API + f"{c['name']}/transcripts").get("transcripts") or []
             tr = trs[0].get("name") if trs and isinstance(trs[0], dict) else None
             if tr:
                 entries, page = [], ""
                 for _ in range(40):
-                    e = _get(d, API + f"{tr}/entries?pageSize=100" + (f"&pageToken={q(page)}" if page else ""))
+                    e = _get(d, API + f"{tr}/entries?pageSize=100" + (f"&pageToken={_q(page)}" if page else ""))
                     entries += [x for x in e.get("transcriptEntries") or [] if isinstance(x, dict)]
                     page = e.get("nextPageToken") or ""
                     if not page:
                         break
-                text, spk = transcript_text(entries, names, began), spoken(entries, names)
-            return {"participants": sorted({n for n in names.values() if n != "?"}), "transcript": text,
-                    "account": a.get("email", ""), "started": began, "spoken": spk}
+                text, spk = transcript_text(entries, names, c["start"]), spoken(entries, names)
+            return {"participants": _people(names), "transcript": text, "account": email, "started": c["start"], "spoken": spk}
         except (MeetError, gcal.GoogleError) as e:
             last = e
-    if last:
-        raise last
-    return None
+    raise last
+
+
+def people(drives: _Drives, c: dict) -> List[str]:
+    """Who was there, for the question which meeting it was; empty when it cannot be read."""
+    for email in c["accounts"]:
+        try:
+            return _people(_names(drives(email), c["name"]))
+        except (MeetError, gcal.GoogleError):
+            continue
+    return []
+
+
+def read(client: dict, accounts: list, code: Optional[str], start: dt.datetime, end: dt.datetime,
+         http=None, post=None) -> Optional[dict]:
+    """The record of a call only when it is sure which conference it was (MeetPick); None otherwise."""
+    kind, c, drives = find(client, accounts, code, start, end, http=http, post=post)
+    return record(drives, c) if kind == "one" else None
+
+
+def calendar_code(client: dict, accounts: list, title: str, start: dt.datetime, end: dt.datetime,
+                  get=None, post=None) -> Optional[str]:
+    """CalendarService.meetCode: the code of a past call from the ticked Google calendars of its day. Errors give no
+    code (the read then goes on without one)."""
+    get, post = get or gcal._get, post or gcal._post
+    evs: List[dict] = []
+    for acc in accounts or []:
+        if not isinstance(acc, dict) or not acc.get("refresh_token") or \
+                not all(s in (acc.get("scopes") or []) for s in gcal.CALENDAR):
+            continue
+        try:
+            token = gcal.access_token(client, acc["refresh_token"], post=post)
+            for c in get(gcal.API + "/users/me/calendarList?minAccessRole=reader&maxResults=250", token).get("items") or []:
+                cal = {"id": c.get("id", ""), "primary": bool(c.get("primary"))}
+                if not cal["id"] or not gcal.calendar_on(cal, acc.get("calendars") or {}):
+                    continue
+                q = urllib.parse.urlencode({"timeMin": iso(start - dt.timedelta(seconds=CODE_NEAR)),
+                                            "timeMax": iso(start + dt.timedelta(seconds=CODE_NEAR)),
+                                            "singleEvents": "true", "orderBy": "startTime", "maxResults": "50"})
+                for o in get(f"{gcal.API}/calendars/{_q(cal['id'])}/events?{q}", token).get("items") or []:
+                    ev = gcal.parse_event(o, acc.get("email", ""), cal["id"])
+                    if ev:
+                        evs.append(ev)
+        except (gcal.GoogleError, OSError, KeyError, ValueError):
+            continue
+    rows = [{"title": e["title"], "start": parse_time(e["start"]), "end": parse_time(e["end"]), "code": e.get("meet")}
+            for e in gcal.merge(evs)]
+    return code_of([r for r in rows if r["start"] and r["end"]], title, start, end)
 
 
 # --- the call's files (MeetAfterCall.apply) ---
@@ -349,8 +505,26 @@ def call_times(md: Path) -> Tuple[Optional[dt.datetime], Optional[dt.datetime]]:
     return start, start + dt.timedelta(seconds=last + (86400 if last < 0 else 0))
 
 
+def _errors(e: Exception) -> dict:
+    if isinstance(e, gcal.GoogleError):
+        return {"ok": False, "error": "reconnect" if e.kind == "invalid_grant" else "google", "status": e.status}
+    return {"ok": False, "error": e.kind, "status": e.status}
+
+
+def _saved(md: Path, m: dict, title: str, lang: str, data: Optional[Path]) -> dict:
+    if not m["participants"]:
+        return {"ok": True, "found": False, "reason": "no_record"}
+    n = apply(Path(md), m, title=title, lang=lang, data=data)
+    return {"ok": True, "found": True, "participants": len(m["participants"]), "named": n,
+            "transcript": bool(m["spoken"]), "file": str(call_layout.sidecar_of(Path(md), ".meet.md"))}
+
+
 def run(req: dict, md: Path, link: Optional[str], code: Optional[str], start: Optional[str], end: Optional[str],
-        title: str = "", lang: str = "en", data: Optional[Path] = None, http=gdrive._http, post=gcal._post) -> dict:
+        title: str = "", lang: str = "en", data: Optional[Path] = None, auto: bool = False,
+        http=None, post=None, get=None) -> dict:
+    """`auto`: the read after End call, which writes only a sure conference ("unclear" otherwise, the call page asks).
+    The call page's click without a kept code first takes it from the calendars of the call's day; when it is still
+    not clear the answer lists the meetings to ask about (`ask`) and nothing is written."""
     if link and not is_meet(link):
         return {"ok": True, "found": False, "reason": "not_meet"}
     accounts = meet_accounts(req.get("accounts") or [])
@@ -364,22 +538,47 @@ def run(req: dict, md: Path, link: Optional[str], code: Optional[str], start: Op
     if a is None:
         return {"ok": False, "error": "no_start"}
     b = max(b or a + dt.timedelta(hours=1), a)
+    if not code and not auto:
+        code = calendar_code(req["client"], req.get("accounts") or [], title, a, b, get=get, post=post)
     try:
-        m = read(req["client"], accounts, code, a, b, http=http, post=post)
-    except gcal.GoogleError as e:
-        return {"ok": False, "error": "reconnect" if e.kind == "invalid_grant" else "google", "status": e.status}
-    except MeetError as e:
-        return {"ok": False, "error": e.kind, "status": e.status}
-    if not m or not m["participants"]:
-        return {"ok": True, "found": False, "reason": "no_record"}
-    n = apply(Path(md), m, title=title, lang=lang, data=data)
-    return {"ok": True, "found": True, "participants": len(m["participants"]), "named": n,
-            "transcript": bool(m["spoken"]), "file": str(call_layout.sidecar_of(Path(md), ".meet.md"))}
+        kind, c, drives = find(req["client"], accounts, code, a, b, http=http, post=post)
+        if kind == "none":
+            return {"ok": True, "found": False, "reason": "no_record"}
+        if kind == "ask":
+            if auto:
+                return {"ok": True, "found": False, "reason": "unclear"}
+            return {"ok": True, "found": False, "reason": "ask",
+                    "ask": [{"conference": x["name"], "label": label(x, people(drives, x))} for x in c[:ASK_MAX]]}
+        m = record(drives, c)
+    except (MeetError, gcal.GoogleError) as e:
+        return _errors(e)
+    return _saved(md, m, title, lang, data)
+
+
+def pick(req: dict, md: Path, conference: str, title: str = "", lang: str = "en", data: Optional[Path] = None,
+         http=None, post=None) -> dict:
+    """The PM's answer to the question which meeting it was: that conference's record, then the same files."""
+    if not NAME_RE.match(conference or ""):
+        return {"ok": False, "error": "bad_conference"}
+    accounts = meet_accounts(req.get("accounts") or [])
+    if not accounts or not req.get("client"):
+        return {"ok": True, "found": False, "reason": "no_account"}
+    drives = _Drives(req["client"], accounts, http or gdrive._http, post or gcal._post)
+    last: Exception = MeetError(404, "google")
+    for email in drives.by:
+        try:
+            got = conferences([_get(drives(email), API + conference)], email)
+            if not got:
+                continue
+            return _saved(md, record(drives, got[0]), title, lang, data)
+        except (MeetError, gcal.GoogleError) as e:
+            last = e
+    return _errors(last)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="livetips_m0.gmeet")
-    ap.add_argument("op", choices=["read"])
+    ap.add_argument("op", choices=["read", "pick"])
     ap.add_argument("--transcript", required=True)
     ap.add_argument("--link")
     ap.add_argument("--code")
@@ -388,13 +587,19 @@ def main(argv=None) -> int:
     ap.add_argument("--title", default="")
     ap.add_argument("--lang", default="en")
     ap.add_argument("--data")
+    ap.add_argument("--auto", action="store_true")
+    ap.add_argument("--conference")
     a = ap.parse_args(argv)
     try:
         req = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         req = {}
-    out = run(req if isinstance(req, dict) else {}, Path(a.transcript), a.link, a.code, a.start, a.end, a.title,
-              a.lang, Path(a.data) if a.data else None)
+    req = req if isinstance(req, dict) else {}
+    data = Path(a.data) if a.data else None
+    if a.op == "pick":
+        out = pick(req, Path(a.transcript), a.conference or "", a.title, a.lang, data)
+    else:
+        out = run(req, Path(a.transcript), a.link, a.code, a.start, a.end, a.title, a.lang, data, auto=a.auto)
     sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
     sys.stdout.flush()
     return 0

@@ -246,8 +246,11 @@ if let i = args.firstIndex(of: "--google-selftest") {
             }
             if let st = meetStart {
                 do {
-                    let m = try await g.meet(code: nil, start: st, end: st.addingTimeInterval(meetMin * 60))
-                    out["meet"] = m.map { ["participants": $0.participants.count, "transcriptLines": $0.transcript.split(separator: "\n").count] } ?? "none"
+                    switch try await g.meet(code: nil, start: st, end: st.addingTimeInterval(meetMin * 60)) {
+                    case .none: out["meet"] = "none"
+                    case .one(let m): out["meet"] = ["participants": m.participants.count, "transcriptLines": m.transcript.split(separator: "\n").count]
+                    case .ask(let list): out["meet"] = ["ask": list.count]
+                    }
                 } catch { out["meet"] = "error: " + error.localizedDescription }
             }
             let d = (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])) ?? Data()

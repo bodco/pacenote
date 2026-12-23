@@ -99,7 +99,14 @@ export:
   where: My Drive of the chosen account; the doc opens in the browser
   scope: drive.file only (the app sees only the files it created)
 meet:
-  when: on the past call's page, on the PM's click (More > Google Meet record)
-  find: by the meeting code of the calendar event, otherwise the conference that started closest to the call (from 1 h before)
+  when: by itself after End call for a calendar event with a Meet link (rules/voices.yaml > meet has the times), and on the past call's page on the PM's click (More > Google Meet record)
+  find: >-
+    by the meeting code of the calendar event, kept with the call (history.json meetCode) at its end; a call without a
+    kept code takes it from the calendars of its day (the event with the call's title, else the only event of that time).
+    Without a code a conference is taken only when it is the only one from 1 h before the call to its end, started
+    within 10 minutes of the call and overlaps it (LiveTipsCore.MeetPick)
+  ask: >-
+    otherwise the click asks which meeting it was (time and participants, or None of these) and writes nothing before the
+    answer; the read after End call writes nothing and leaves the question to the click
   gives: the participants with their names; the transcript only when someone turned on transcription in Meet (Workspace)
-  file: <stem>.meet.md next to the transcript; the call's own transcript is not changed
+  file: <stem>.meet.md with the call's service files (.work/ of a call folder, next to the transcript of an old flat call); the call's own transcript is not changed, its unnamed voices get the Meet names (rules/voices.yaml > meet)

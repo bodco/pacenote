@@ -61,6 +61,7 @@
     "usageLog": {"type": "boolean", "default": true, "description": "Writes the usage log in the logs folder."},
     "shareUsage": {"type": "boolean", "default": true, "description": "Product analytics (rules/analytics.yaml), only when signed in."},
     "shareQuality": {"type": "boolean", "default": true, "description": "PB-93: Rate tips on some calls. With Help improve Pacenote the quality judge runs after a call and its scores may go (AppConfig.shareQuality)."},
+    "analysisAuto": {"type": "boolean", "default": null, "description": "PB-15 A7 (C13): Analyze each call after it ends. Unset (null) until the person changes it: then the default follows the organization (CallAnalysisJob.autoDefault over the last /v1/me)."},
     "qualityEveryCall": {"type": "boolean", "default": false, "description": "PB-257: the quality judge after every own call of 5 minutes or more. On the Mac a hidden defaults key (QualityJudge.ownerKey), not AppConfig."},
     "hotkeys": {
       "type": "object",

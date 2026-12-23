@@ -36,6 +36,8 @@ def schema() -> dict:
 
 def _valid(v, s: dict) -> bool:
     t = s.get("type")
+    if v is None and "default" in s and s["default"] is None:
+        return True                     # a setting whose default is "not set yet" (analysisAuto) may stay unset
     if t == "boolean" and not isinstance(v, bool):
         return False
     if t == "string":

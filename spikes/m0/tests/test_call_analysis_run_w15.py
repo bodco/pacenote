@@ -66,7 +66,8 @@ def test_no_request_for_a_short_call_or_over_the_cap_and_one_retry(tmp_path):
     bad = iter(["no", "still no"])
     assert J.run(md, ask=lambda s, u: {"ok": True, "text": next(bad), "route": "code"}, route="code")["code"] == "invalid_answer"
     assert J.run(md, ask=lambda s, u: {"ok": False, "error": "401 invalid x-api-key"}, route="code")["code"] == "key_rejected"
-    assert J.run(md, preset="sales", ask=never)["code"] == "no_method_criteria"
+    # C13: Sales takes its method's criteria now; without them it makes no request (test_call_analysis_team_win)
+    assert J.run(md, preset="sales", ask=never, method_key="general", method=[{"key": "", "name": ""}])["code"] == "no_method_criteria"
 
 
 def test_the_runs_file_keeps_five_and_an_unreadable_one_is_never_replaced(tmp_path):

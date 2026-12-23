@@ -36,6 +36,8 @@ describe("Windows lines", () => {
     expect(shellValues(prod).api).toBe(prod.variant.urls.api);
     expect(shellValues(dev).api).toBe(dev.variant.urls.api);
     expect(shellValues(dev).api).not.toBe(shellValues(prod).api);
+    expect(shellValues(prod).telemetry).toBe(prod.variant.urls.telemetry ?? "");
+    expect(shellValues(dev).telemetry).toBe(dev.variant.urls.telemetry ?? "");
   });
 
   it("the data folder is the last part of the Mac support folder name, never a path", () => {

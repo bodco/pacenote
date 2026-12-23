@@ -69,10 +69,9 @@ pub fn clean_id(s: &str) -> Result<String, String> {
     }
 }
 
-/// The core's answer, split: the record, the session to keep (rotated or ended) and the rest for the page.
+/// The core's answer, split: the record and the rest for the page.
 pub struct Split {
     pub record: Option<String>,
-    pub session: crate::account::Keep,
     pub page: Value,
 }
 
@@ -81,9 +80,9 @@ pub fn split(mut answer: Value) -> Split {
     if let Some(o) = answer.as_object_mut() {
         o.remove("record");
         o.remove("token");
+        o.remove("session");
     }
-    let (session, page) = crate::account::outcome(answer);
-    Split { record, session, page }
+    Split { record, page: answer }
 }
 
 /// Only Notion's own consent page opens in the browser.
@@ -172,26 +171,28 @@ fn del(_t: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Keeps what an answer of the core carries: a new pair, a rotated or ended Pacenote session.
+/// Keeps what an answer of the core carries: a new pair (the Pacenote session is `session.rs`'s).
 fn keep(s: &Split) -> Result<(), String> {
     let line = crate::line::current();
     if let Some(r) = &s.record {
         set(&oauth_target(&line.credential_target), r)?;
     }
-    let st = crate::account::session_target(&line.credential_target);
-    match &s.session {
-        crate::account::Keep::Save(v) => set(&st, v)?,
-        crate::account::Keep::Forget => del(&st)?,
-        crate::account::Keep::Leave => {}
-    }
     Ok(())
 }
 
-fn request(extra: Value) -> Value {
+/// Connect or token (`sub`) with the saved session, which asks for its access token while it runs (`session.rs`).
+fn run_signed(python: &Path, root: &Path, data: &Path, sub: &str, extra: Value, on_line: impl FnMut(&Value)) -> Result<Value, String> {
+    let line = crate::line::current();
+    let ctx = crate::session::Ctx { python, core: root, data, line: &line, version: "windows" };
+    let (mut step, saved) = crate::session::begin(&line)?;
+    let answer = crate::session::run(&ctx, "notion", core_cmd(python, root, data, &line.api, sub), &request(extra, saved), &mut step, on_line)?;
+    Ok(crate::session::settle(&line, &step, answer))
+}
+
+fn request(extra: Value, session: Option<Value>) -> Value {
     let line = crate::line::current();
     let mut r = extra.as_object().cloned().unwrap_or_default();
-    let session = get(&crate::account::session_target(&line.credential_target)).and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    if let Some(s) = session.filter(|v| v.is_object()) {
+    if let Some(s) = session {
         r.insert("session".into(), s);
     }
     if let Some(rec) = get(&oauth_target(&line.credential_target)).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
@@ -244,11 +245,9 @@ pub async fn pn_notion_connect(bundled: tauri::State<'_, crate::Bundled>) -> Res
     tauri::async_runtime::spawn_blocking(move || {
         let core = crate::sidecar::probe_here(bundled)?;
         let data = data_dir()?;
-        let line = crate::line::current();
         let mut c = load(&data);
-        let req = request(json!({ "meetings_db": c.meetings_db }));
         let mut open_err = None;
-        let r = crate::gcal::run_core(core_cmd(&core.python, &core.root, &data, &line.api, "connect"), &req, |v| {
+        let r = run_signed(&core.python, &core.root, &data, "connect", json!({ "meetings_db": c.meetings_db }), |v| {
             if let Some(u) = v.get("open").and_then(|u| u.as_str()) {
                 open_err = if notion_url(u) { crate::gcal::open_url(u).err() } else { Some("refused to open a non-Notion page".into()) };
             }
@@ -297,8 +296,7 @@ pub async fn pn_notion_key(bundled: tauri::State<'_, crate::Bundled>, key: Strin
 
 /// A token for a Notion step now: the OAuth one (checked, refreshed through the server) or the pasted key.
 pub fn token_now(python: &Path, root: &Path, data: &Path) -> Result<(String, bool), String> {
-    let line = crate::line::current();
-    let r = crate::gcal::run_core(core_cmd(python, root, data, &line.api, "token"), &request(json!({})), |_| {})?;
+    let r = run_signed(python, root, data, "token", json!({}), |_| {})?;
     let tok = r.get("token").and_then(|t| t.as_str()).map(String::from);
     let oauth = r.get("source").and_then(|s| s.as_str()) == Some("oauth");
     let s = split(r);
@@ -478,10 +476,9 @@ mod tests {
     fn the_page_never_sees_the_pair_or_the_session() {
         let s = split(json!({"ok": true, "record": {"access_token": "ntn_a", "refresh_token": "r"}, "session": {"refresh_token": "pnr_2"}, "token": "ntn_a", "workspace": "Acme"}));
         assert!(s.record.unwrap().contains("ntn_a"));
-        assert_eq!(s.session, crate::account::Keep::Save(json!({"refresh_token": "pnr_2"}).to_string()));
         assert_eq!(s.page, json!({"ok": true, "workspace": "Acme"}));
         let s = split(json!({"ok": false, "error": "sign_in", "ended": true}));
-        assert!(s.record.is_none() && s.session == crate::account::Keep::Forget);
+        assert!(s.record.is_none() && s.page["error"] == "sign_in");
     }
 
     #[test]

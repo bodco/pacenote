@@ -58,8 +58,11 @@ class FakeMeet:
             return 200, {}, json.dumps({"transcripts": self.transcripts}).encode()
         if "/participants" in url:
             return 200, {}, json.dumps({"participants": self.participants}).encode()
-        if "conferenceRecords?filter=" in url:
+        if "conferenceRecords?" in url and "filter=" in url:
             return 200, {}, json.dumps({"conferenceRecords": self.records} if self.records else {}).encode()
+        for r in self.records:          # conferenceRecords.get, for the PM's answer
+            if url.endswith("/" + r["name"]):
+                return 200, {}, json.dumps(r).encode()
         return 404, {}, b"{}"
 
 
@@ -252,7 +255,7 @@ def test_missing_scope(call):
                   "2026-12-21T10:00:00Z", None, data=data, http=f.http, post=post)
     assert r == {"ok": True, "found": False, "reason": "no_account"} and f.urls == []
     # the scope was taken back in Google: 403 on the read
-    f = FakeMeet(status={"conferenceRecords?filter=": 403})
+    f = FakeMeet(status={"filter=": 403})
     r = gmeet.run({"client": CLIENT, "accounts": [acct()]}, md, "https://meet.google.com/abc-defg-hij", None,
                   "2026-12-21T10:00:00Z", None, data=data, http=f.http, post=post)
     assert r == {"ok": False, "error": "no_scope", "status": 403}
@@ -287,13 +290,142 @@ def test_second_account_finds_the_record():
     assert m["account"] == "emily@example.com" and len(m["participants"]) == 4
 
 
-def test_closest_conference_when_no_code():
-    recs = [{"name": "conferenceRecords/far", "startTime": "2026-12-21T09:05:00Z"},
-            {"name": REC, "startTime": "2026-12-21T10:02:00Z"}]
+def test_closest_conference_without_a_code_is_only_a_question(call):
+    """The Mac took the conference that started closest to the call; another meeting's record then named the voices
+    (rules/google.yaml > meet.find, MeetPick). Now two conferences are a question and nothing is written."""
+    md, sp, data = call
+    recs = [{"name": "conferenceRecords/far", "startTime": "2026-12-21T09:05:00Z", "endTime": "2026-12-21T09:55:00Z"},
+            {"name": REC, "startTime": "2026-12-21T10:02:00Z", "endTime": "2026-12-21T10:30:00Z"}]
     f = FakeMeet(records=recs)
-    m = gmeet.read(CLIENT, [acct()], None, at("2026-12-21T10:00:00Z"), at("2026-12-21T10:30:00Z"), http=f.http, post=post)
-    assert m["started"] == at("2026-12-21T10:02:00Z")
-    assert "meeting_code" not in urllib.parse.unquote(f.urls[0])
+    req = {"client": CLIENT, "accounts": [acct()]}
+    auto = gmeet.run(req, md, "https://meet.google.com/lookup/abc", None, "2026-12-21T10:00:00Z", "2026-12-21T10:30:00Z",
+                     data=data, auto=True, http=f.http, post=post)
+    assert auto == {"ok": True, "found": False, "reason": "unclear"}, "the read after End call writes only a sure one"
+    assert "meeting_code" not in urllib.parse.unquote(f.urls[0]) and "pageSize=100" in f.urls[0]
+    f = FakeMeet(records=recs)
+    ask = gmeet.run(req, md, None, None, "2026-12-21T10:00:00Z", "2026-12-21T10:30:00Z", title="Weekly sync",
+                    data=data, http=f.http, post=post, get=no_calendar)
+    assert ask["ok"] and ask["found"] is False and ask["reason"] == "ask"
+    assert [x["conference"] for x in ask["ask"]] == [REC, "conferenceRecords/far"], "the closest first"
+    assert ask["ask"][0]["label"].endswith(" · +1 555 0100, Emily Clark, Mike Brown, Mike Turner")
+    assert speakers(sp)["rev"] == 4 and not list(md.parent.rglob("*.meet.md")), "nothing is written before the answer"
+
+
+def no_calendar(url, token):
+    return {"items": []}
+
+
+def conf(n, a, b, acc="mike@example.com"):
+    t0 = at("2027-01-15T08:00:00Z")
+    return {"name": n, "start": t0 + dt.timedelta(minutes=a), "end": None if b is None else t0 + dt.timedelta(minutes=b),
+            "accounts": [acc]}
+
+
+def pick(c, code=False, complete=True):
+    t0 = at("2027-01-15T08:00:00Z")
+    return gmeet.choose(c, by_code=code, start=t0, end=t0 + dt.timedelta(minutes=30), complete=complete)
+
+
+def test_meet_pick_as_corechecks():
+    own, before = conf("a", 2, 29), conf("b", -50, -5)
+    assert pick([]) == ("none", None), "nothing found"
+    assert pick([own]) == ("one", own), "the only conference, at the call's time"
+    assert pick([conf("a", 10, 29)]) == ("one", conf("a", 10, 29)) and pick([conf("a", 11, 29)]) == ("ask", [conf("a", 11, 29)])
+    assert pick([conf("a", -8, -1)]) == ("ask", [conf("a", -8, -1)]), "one that ended before the call is a question"
+    assert pick([conf("a", 1, None)]) == ("one", conf("a", 1, None)), "one still running"
+    assert pick([before, own]) == ("ask", [own, before]), "two conferences are a question, the closest first"
+    assert pick([own], complete=False) == ("ask", [own]), "an account not read is a question"
+    assert pick([before, own], code=True, complete=False) == ("one", own) and pick([before], code=True) == ("one", before)
+    both = {**own, "accounts": ["mike@example.com", "emily@example.com"]}
+    assert pick([own, conf("a", 2, 29, "emily@example.com")]) == ("one", both), "one conference in two accounts"
+    items = [{"name": "conferenceRecords/x", "startTime": "2027-01-15T08:02:00.123Z", "endTime": "2027-01-15T08:29:00Z"},
+             {"name": "conferenceRecords/y"}]
+    read = gmeet.conferences(items, "m")
+    assert len(read) == 1 and read[0]["end"] is not None
+    assert abs((read[0]["start"] - at("2027-01-15T08:00:00Z")).total_seconds() - 120.123) < 0.01
+
+
+def test_meet_code_from_the_calendar_as_corechecks():
+    t0 = at("2027-01-15T08:00:00Z")
+
+    def ev(t, a, code):
+        s = t0 + dt.timedelta(minutes=a)
+        return {"title": t, "start": s, "end": s + dt.timedelta(minutes=30), "code": code}
+
+    def code(e, title="Weekly sync"):
+        return gmeet.code_of(e, title, t0, t0 + dt.timedelta(minutes=30))
+    assert code([ev("Weekly sync", 0, "abc-defg-hij"), ev("Demo", 0, "xyz-abcd-efg")]) == "abc-defg-hij", "the call's title"
+    assert code([ev("Weekly sync", 0, None), ev("Demo", 0, "xyz-abcd-efg")]) is None, "the call's own event is not a Meet"
+    assert code([ev("Demo", 5, "xyz-abcd-efg")]) == "xyz-abcd-efg", "the only event of that time"
+    assert code([ev("Demo", 0, "xyz-abcd-efg"), ev("Review", 0, None)]) is None
+    assert code([ev("Demo", 0, "a"), ev("Review", 0, "b")]) is None, "two events, not clear"
+    assert code([ev("Weekly sync", 40, "abc-defg-hij")]) is None and code([]) is None, "only the call's time"
+    assert code([ev("Weekly sync", -29.9, "abc-defg-hij")]) == "abc-defg-hij"
+
+
+def test_meet_pick_label_as_corechecks():
+    own = conf("a", 2, 29)
+    assert gmeet.label(own, ["Mike Brown", "Emily Clark"], tz=UTC) == "08:02-08:29 · Mike Brown, Emily Clark"
+    assert gmeet.label(conf("a", 2, None), [], tz=UTC) == "08:02"
+    assert gmeet.label(own, ["A", "B", "C", "D", "E", "F"], tz=UTC).endswith("A, B, C, D +2")
+
+
+def test_an_account_not_read_is_a_question_unless_the_code_decides(call):
+    md, sp, data = call
+    req = {"client": CLIENT, "accounts": [acct("mike@example.com"), acct("emily@example.com")]}
+
+    def http(method, url, headers, body):
+        if headers["Authorization"].endswith("mike@example.com") and "filter=" in url:
+            return 500, {}, b"{}"
+        return FakeMeet().http(method, url, headers, body)
+    r = gmeet.run(req, md, None, None, "2026-12-21T10:00:00Z", "2026-12-21T10:31:00Z", data=data, http=http,
+                  post=post, get=no_calendar)
+    assert r["reason"] == "ask" and [x["conference"] for x in r["ask"]] == [REC]
+    r = gmeet.run(req, md, "https://meet.google.com/abc-defg-hij", None, "2026-12-21T10:00:00Z", "2026-12-21T10:31:00Z",
+                  data=data, http=http, post=post)
+    assert r["found"] and r["participants"] == 4, "with the code one account is enough"
+
+
+def test_the_answer_writes_the_chosen_conference(call):
+    md, sp, data = call
+    f = FakeMeet(records=[{"name": "conferenceRecords/far", "startTime": "2026-12-21T09:05:00Z"},
+                          {"name": REC, "startTime": "2026-12-21T10:02:00Z", "endTime": "2026-12-21T10:30:00Z"}])
+    req = {"client": CLIENT, "accounts": [acct()]}
+    r = gmeet.pick(req, md, REC, title="Weekly sync", data=data, http=f.http, post=post)
+    assert r["found"] and r["participants"] == 4 and Path(r["file"]).name.endswith(".meet.md")
+    assert f.urls[0].endswith("/v2/" + REC) and speakers(sp)["rev"] == 5
+    bad = gmeet.pick(req, md, "conferenceRecords/../x", data=data, http=f.http, post=post)
+    assert bad == {"ok": False, "error": "bad_conference"}
+
+
+def test_a_call_without_a_kept_code_takes_it_from_its_days_calendar(call):
+    md, sp, data = call
+    full = gcal.CALENDAR + [MEET]
+    req = {"client": CLIENT, "accounts": [acct(scopes=full)]}
+    seen = []
+
+    def get(url, token):
+        seen.append(url)
+        if "calendarList" in url:
+            return {"items": [{"id": "primary@x", "summary": "Emily", "primary": True}, {"id": "off@x", "summary": "Off"}]}
+        return {"items": [
+            {"id": "e1", "summary": "Weekly sync", "start": {"dateTime": "2026-12-21T10:00:00Z"},
+             "end": {"dateTime": "2026-12-21T10:30:00Z"}, "hangoutLink": "https://meet.google.com/abc-defg-hij"},
+            {"id": "e2", "summary": "Demo", "start": {"dateTime": "2026-12-21T10:00:00Z"},
+             "end": {"dateTime": "2026-12-21T10:30:00Z"}, "hangoutLink": "https://meet.google.com/xyz-abcd-efg"}]}
+    f = FakeMeet()
+    r = gmeet.run(req, md, None, None, "2026-12-21T10:00:00Z", "2026-12-21T10:31:00Z", title="Weekly sync",
+                  data=data, http=f.http, post=post, get=get)
+    assert r["found"]
+    assert 'space.meeting_code="abc-defg-hij"' in urllib.parse.unquote(f.urls[0])
+    assert len([u for u in seen if "/events?" in u]) == 1 and "off%40x" not in " ".join(seen), "only the ticked calendars"
+    q = urllib.parse.parse_qs(seen[1].split("?", 1)[1])
+    assert q["timeMin"] == ["2026-12-21T09:30:00Z"] and q["timeMax"] == ["2026-12-21T10:30:00Z"]
+    # the read after End call keeps to the event it had: no calendar read
+    seen.clear()
+    gmeet.run(req, md, None, None, "2026-12-21T10:00:00Z", "2026-12-21T10:31:00Z", data=data, auto=True,
+              http=FakeMeet().http, post=post, get=get)
+    assert seen == []
 
 
 def test_call_page_read_takes_the_transcripts_own_times(call):
@@ -301,7 +433,8 @@ def test_call_page_read_takes_the_transcripts_own_times(call):
     start, end = gmeet.call_times(md)
     assert (start.hour, start.minute) == (10, 0) and (end - start).total_seconds() == 50
     f = FakeMeet(records=[])
-    r = gmeet.run({"client": CLIENT, "accounts": [acct()]}, md, None, None, None, None, data=data, http=f.http, post=post)
+    r = gmeet.run({"client": CLIENT, "accounts": [acct()]}, md, None, None, None, None, data=data, http=f.http, post=post,
+                  get=no_calendar)
     assert r["reason"] == "no_record" and "meeting_code" not in urllib.parse.unquote(f.urls[0])
 
 
@@ -325,8 +458,6 @@ def test_cli_prints_counts_only(call, monkeypatch, capsys):
     monkeypatch.setattr(gmeet.gdrive, "_http", FakeMeet().http)
     monkeypatch.setattr(gmeet.gcal, "_post", post)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"client": CLIENT, "accounts": [acct()]})))
-    # read() takes its http and post defaults at definition time: patch them through run's arguments
-    monkeypatch.setattr(gmeet, "read", lambda *a, **k: _real_read(*a, **{**k, "http": FakeMeet().http, "post": post}))
     assert gmeet.main(["read", "--transcript", str(md), "--link", "https://meet.google.com/abc-defg-hij",
                        "--start", "2026-12-21T10:00:00Z", "--data", str(data)]) == 0
     out = capsys.readouterr().out
@@ -334,8 +465,6 @@ def test_cli_prints_counts_only(call, monkeypatch, capsys):
     assert o["found"] and o["participants"] == 4
     assert "rt-" not in out and "at-" not in out and "Mike Brown" not in out, "no tokens or names in the answer"
 
-
-_real_read = gmeet.read
 
 
 def test_signin_reports_the_meet_scope():

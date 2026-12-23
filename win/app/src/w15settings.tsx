@@ -1,6 +1,7 @@
 // W15 (parity H3, B9, B13, H9, H13): the Settings cards past slice 1, over the shared settings (settingsmodel.ts).
 import { useEffect, useState, type ReactNode } from "react";
 import type { Lang, T } from "./i18n";
+import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { action } from "./screenview";
 import { aliases, amount, AGENT_MODELS, FREQUENCIES, type Settings, type SettingsView } from "./settingsmodel";
@@ -103,11 +104,14 @@ export function PrivacyCard({ t }: { t: T }) {
   const [shown, setShown] = useState<number | null>(null);
   // G7 (D45, AnalyticsOrgLine): organizations whose signed policy shares usage for work there, whatever the switch says
   const [orgs, setOrgs] = useState<string[]>([]);
+  const account = useAccountChanges();
   useEffect(() => {
     optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent" }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
+  }, []);
+  useEffect(() => {
     optional<{ ok: boolean; rights?: { analytics_orgs?: string[] } }>("pn_account", { req: { op: "rights" } })
       .then((r) => r.available && r.value.ok && setOrgs(r.value.rights?.analytics_orgs ?? []), () => {});
-  }, []);
+  }, [account]);
   if (on === null) return null;
   const set = (v: boolean) => optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent", on: v }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
   const preview = () => (action("show_what_is_sent", "settings"), optional<{ ok: boolean; batches: number }>("pn_analytics", { op: "preview" }).then((r) => r.available && r.value.ok && setShown(r.value.batches), () => {}));

@@ -23,13 +23,16 @@ import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
+import { TrackerScreen } from "./tracker";
+import { TasksAddedToast } from "./taskflow";
+import { useAccountChanges } from "./account";
 import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
 import { action, screenView } from "./screenview";
 import { allow } from "./gate";
 import { GateHost } from "./plans";
 
-type Screen = "home" | "settings" | "stats" | "team";
+type Screen = "home" | "settings" | "stats" | "team" | "tracker";
 
 type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
 const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
@@ -70,7 +73,8 @@ export function App() {
   const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
   // E7: the Team tab shows for a team lead or C-level (the organizations whose team they see)
   const [teamOrgsList, setTeamOrgs] = useState<Org[]>([]);
-  useEffect(() => { teamOrgs().then(setTeamOrgs); }, [screen]);
+  const account = useAccountChanges();
+  useEffect(() => { teamOrgs().then(setTeamOrgs); }, [screen, account]);
   // W15 (D1): a regular meeting starts with the setup of its last call (type, audience, interview role)
   useEffect(() => {
     const name = title.trim();
@@ -393,6 +397,8 @@ export function App() {
     body = <Settings key="settings" c={ctx} />;
   } else if (screen === "team" && teamOrgsList.length > 0) {
     body = <TeamScreen key="team" t={t} lang={lang} orgs={teamOrgsList} />;
+  } else if (screen === "tracker") {
+    body = <TrackerScreen key="tracker" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else if (screen === "stats") {
     body = <StatsScreen key="stats" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else {
@@ -408,6 +414,7 @@ export function App() {
         {showNav && (
           <nav aria-label={t("nav.label")}>
             <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
+            <button aria-current={screen === "tracker" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("tracker"); }}>{t("home.nav.tracker")}</button>
             {teamOrgsList.length > 0 && (
               <button aria-current={screen === "team" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("team"); }}>{t("team.tab")}</button>
             )}
@@ -422,6 +429,7 @@ export function App() {
         </div>
       )}
       <NoticeBar t={t} view={noticeView} />
+      <TasksAddedToast t={t} report={report} />
       {body}
       <RecPicker t={t} m={modes} report={report} />
       <GateHost t={t} lang={lang} goSettings={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }} />

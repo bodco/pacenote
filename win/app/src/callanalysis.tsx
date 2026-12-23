@@ -1,7 +1,9 @@
 // W15 (parity C13, own analysis): the call page's Analysis, the Mac's CallAnalysisSectionView. The call is analyzed
 // against a standard on a click (Analyse with...), on the person's own AI (the key or Claude Code); the runs live in
 // <stem>.analysis.json with the call. The job and its rules are the core's (`pn_call_analysis`,
-// livetips_m0.call_analysis_run).
+// livetips_m0.call_analysis_run). C13: Sales takes the call's method, Delete analysis takes every run of the call, and
+// "Analyze each call after it ends" is the person's after-call switch (analysisAuto in settings.json; unset, the
+// organization decides).
 import { useEffect, useState } from "react";
 import type { T } from "./i18n";
 import { optional } from "./optional";
@@ -10,13 +12,14 @@ type Crit = { criterion: string; name: string; level: number | string; explanati
 export type AnalysisRun = { id: string; at: string; preset: string; preset_name: string; for_me_only: boolean; state: string; score: number | null;
   summary: string; went_well: string[]; next_time: string[]; criteria: Crit[] };
 export type AnalysisView = { runs: AnalysisRun[]; presets: { key: string; name: string; needs_method: boolean }[]; default: string;
-  too_short: boolean; unreadable: boolean; code?: string; why?: string };
+  too_short: boolean; unreadable: boolean; code?: string; why?: string; auto?: boolean; auto_setting?: boolean | null };
 
 export function analysisOf(v: unknown): AnalysisView | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Partial<AnalysisView>;
   return { runs: Array.isArray(o.runs) ? o.runs : [], presets: Array.isArray(o.presets) ? o.presets : [], default: String(o.default ?? "regular"),
-    too_short: !!o.too_short, unreadable: !!o.unreadable, code: o.code, why: o.why };
+    too_short: !!o.too_short, unreadable: !!o.unreadable, code: o.code, why: o.why,
+    auto: typeof o.auto === "boolean" ? o.auto : undefined, auto_setting: typeof o.auto_setting === "boolean" ? o.auto_setting : null };
 }
 
 function level(t: T, l: number | string): string {
@@ -30,6 +33,9 @@ function outcome(t: T, a: AnalysisView): string {
   switch (a.code) {
     case undefined: case "ok": return "";
     case "too_short": return t("analysis.too_short");
+    case "deleted": return "";
+    case "running": return t("analysiswin.running_wait");
+    case "no_method_criteria": return t("analysiswin.no_method");
     case "key_rejected": case "no_credit": case "route_failed": return a.why ? t("analysis.failed", { why: a.why }) : t("analysis.failed_plain");
     default: return t("analysis.failed_plain");
   }
@@ -51,8 +57,22 @@ export function CallAnalysis({ t, id, report }: { t: T; id: string; report: (wha
       (e) => report("problem.analysis", e),
     ).finally(() => setBusy(false));
   };
+  const remove = () => {
+    if (!window.confirm(t("analysiswin.delete.confirm"))) return;
+    setBusy(true);
+    optional<unknown>("pn_call_analysis", { id, op: "delete" }).then(
+      (r) => { if (r.available) { setA(analysisOf(r.value)); setShown(0); } },
+      (e) => report("problem.analysis", e),
+    ).finally(() => setBusy(false));
+  };
+  const setAuto = (on: boolean) => {
+    optional<{ settings?: { analysisAuto?: boolean | null } }>("pn_settings_set", { patch: { analysisAuto: on } }).then(
+      (r) => { if (r.available) setA((x) => (x ? { ...x, auto: on, auto_setting: on } : x)); },
+      (e) => report("problem.analysis", e),
+    );
+  };
   const run = a.runs[shown];
-  const choices = a.presets.filter((p) => !p.needs_method);
+  const choices = a.presets;
   const msg = outcome(t, a);
   return (
     <section aria-labelledby="h-analysis" data-testid="analysis">
@@ -94,6 +114,15 @@ export function CallAnalysis({ t, id, report }: { t: T; id: string; report: (wha
           <select aria-label={t("analysis.title")} value={pick || a.default} onChange={(e) => setPick(e.target.value)}>
             {choices.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
           </select>
+          {a.runs.length > 0 && <button type="button" disabled={busy} data-testid="analysis-delete" onClick={remove}>{t("analysis.delete")}</button>}
+        </p>
+      )}
+      {a.auto !== undefined && (
+        <p>
+          <label>
+            <input type="checkbox" checked={a.auto} data-testid="analysis-auto" onChange={(e) => setAuto(e.target.checked)} /> {t("analysis.auto")}
+          </label>
+          <br /><span className="muted">{t("analysis.auto.help")}</span>
         </p>
       )}
     </section>

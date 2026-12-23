@@ -28,7 +28,8 @@ MAX_DONE = 10
 def _item(i: dict) -> dict:
     return {"id": i["id"], "text": i.get("text", ""), "owner": i.get("owner") or "me", "due": i.get("due", ""),
             "call": i.get("call", ""), "created": i.get("created", ""), "status": i.get("status", ""),
-            "proposal": i.get("status") == "proposal"}
+            "proposal": i.get("status") == "proposal",
+            "notion_page": i.get("notion_page", ""), "crm_task": i.get("crm_task", "")}   # E4: shown once, as its task
 
 
 def registers(folder) -> list:

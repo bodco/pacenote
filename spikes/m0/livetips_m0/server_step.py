@@ -1,5 +1,6 @@
-"""One authorized step against the Pacenote server for a thin shell (Windows): the account's session comes on stdin,
-the turned-over session goes back in the answer, as `call_sync` does it (the shell saves it in Credential Manager).
+"""One authorized step against the Pacenote server for a thin shell (Windows): the account's session comes on stdin
+without its refresh token, and the step asks the shell for an access token when it needs one (`shell_access`). With a
+session that has its own refresh token the turned-over session goes back in the answer, as `call_sync` does it.
 
     out = run_step(req, api, version, handler, http=None)
 
@@ -14,6 +15,7 @@ import json
 from typing import Any, Callable, Optional, Tuple
 
 from . import call_sync as CS
+from . import shell_access
 
 
 class StepError(Exception):
@@ -47,7 +49,7 @@ def send_json(api: "CS.Api", method: str, path: str, body: Any, ok=(200, 201, 20
 def run_step(req: dict, api_url: str, version: str, handler: Callable[["CS.Api", dict], dict],
              http: Optional[CS.Http] = None, now: Optional[float] = None) -> dict:
     session = req.get("session") if isinstance(req.get("session"), dict) else None
-    if not session or not session.get("refresh_token"):
+    if not shell_access.signed(session):
         return {"ok": False, "error": "not signed in", "signed_in": False}
     try:
         api = CS.Api(api_url, session, http or CS.urllib_http(), version, now)

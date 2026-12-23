@@ -245,6 +245,17 @@ def test_logout_tells_the_server_and_forgets(server, tmp_path):
     assert not (tmp_path / "state" / "entitlements.json").exists()
 
 
+def test_the_account_keeps_the_trimmed_me_for_call_analysis_and_logout_drops_it(server, tmp_path):
+    # C13 (CallAnalysisMeCache): the after-call switch's default reads it offline, for this person only
+    from livetips_m0 import call_analysis_team as CAT
+    s = run(server, tmp_path, op="login", email="mike@example.com", password="correct horse battery")["session"]
+    cache = tmp_path / "state" / CAT.CACHE
+    assert cache.exists() and "mike@example.com" not in cache.read_text(encoding="utf-8")
+    assert CAT.read_cache(tmp_path / "state", USER)["organizations"][0]["kind"] == "personal"
+    run(server, tmp_path, op="logout", session=s)
+    assert not cache.exists()
+
+
 def test_resolve_trusts_only_this_person_this_device_and_the_variant_key(tmp_path):
     now = time.time()
     good = {"orgs": [jws(ent_record())], "fetched_at": A.iso(now)}

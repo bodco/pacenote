@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import call_sync as CS
 from . import server_step as SS
+from . import shell_access
 
 OPS = ("list", "open", "close", "sweep")
 PREFIX = "open/"
@@ -307,7 +308,7 @@ def main(argv=None) -> int:
     ap.add_argument("--app-version", default="dev")
     a = ap.parse_args(argv)
     try:
-        req = json.loads(sys.stdin.read() or "{}")
+        req = shell_access.read_request()       # the shell keeps stdin open for the access token (session.rs)
     except ValueError:
         req = {}
     if not isinstance(req, dict) or req.get("op") not in OPS:

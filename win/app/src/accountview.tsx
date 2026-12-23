@@ -1,10 +1,10 @@
 // W12 (slice 5): Settings > Pacenote account (sign in with email and password, a new account with the emailed code,
 // a forgotten password, the two-step code), the plan and what it keeps closed, how the AI is reached, and a short
 // note on Home. The password lives only in its field and in the one request; it is never kept.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { forgetRights, rememberRights, type GateRights } from "./gate";
 import { openPlans } from "./plans";
-import { account, googleInBuild, googleSignIn, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
+import { account, accountChanged, googleInBuild, googleSignIn, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
 import { action, track } from "./screenview";
 import type { T } from "./i18n";
@@ -111,6 +111,8 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [pending, setPending] = useState<{ id: string; resendIn: number }>({ id: "", resendIn: 0 });
+  // G7: how the sign-in began, so a two-step code after Continue with Google still says method google
+  const began = useRef<"google" | "password">("password");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<AccountError | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -124,6 +126,14 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
 
   const load = () => account({ op: "status" }).then((a) => { if (a?.rights) rememberRights(a.rights as GateRights); setState(a); }, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
   useEffect(() => { load(); }, []);
+  // The first answer is what the other cards already read for themselves; every later change is news to them.
+  const who = state ? (state.signed_in && state.account ? state.account.email : "") : null;
+  const known = useRef<string | null>(null);
+  useEffect(() => {
+    if (who === null || who === known.current) return;
+    if (known.current !== null) accountChanged();
+    known.current = who;
+  }, [who]);
 
   if (state === undefined) return <section className="card"><h2>{t("account.title")}</h2><p className="muted">{t("account.loading")}</p></section>;
   if (state === null) return null; // a build without pn_account
@@ -152,6 +162,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         return;
       }
       if (req.op === "register" && a.signup_id) track("signup_started", {});
+      if (req.op !== "two_factor") began.current = req.op === "google" || req.op === "google_link" ? "google" : "password";
       if (a.two_factor) {
         setPending({ id: a.two_factor.challenge_id, resendIn: 0 });
         setCode("");
@@ -160,7 +171,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
       }
       if (signedIn(a)) {
         // G7 (PacenoteAccount.adopt): sign_in with its method, never the address
-        const method = req.op === "google" || req.op === "google_link" ? "google" : "password";
+        const method = req.op === "two_factor" ? began.current : req.op === "google" || req.op === "google_link" ? "google" : "password";
         track("sign_in", req.op === "verify" ? { method, new_account: true } : { method });
         if (req.op === "reset") track("password_reset_done", {});
         setPassword("");

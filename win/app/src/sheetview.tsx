@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { Markdown } from "./markdown";
 import { SheetExport } from "./sheetexport";
+import { OrgCardChangedLine } from "./orgctx";
 import { setPrepared, type Prepared } from "./prep";
 import {
   ageText, checklist, dayOfBase, hiddenBlocks, readinessText, shownBlocks, type Fresh, type Gap, type Sheet,
@@ -48,6 +49,7 @@ export function SheetView({ c, prepared, refresh, busy, joins = true }: { c: Ctx
   const tabs: Tab[] = prepared.sheet ? ["sheet", "readiness", "brief", "versions", "export"] : ["brief"];
   return (
     <div className="sheet" data-testid="sheet-view">
+      <OrgCardChangedLine t={t} root={prepared.base.replace(/[\\/]live[\\/].*$/, "")} />
       <p className={fresh?.stale || !joins ? "note" : "muted"} data-testid="prep-joins">
         {joins ? t("prep.joins", { title: prepared.title }) : t("prep.otherTitle", { title: prepared.title })}
         {prepared.readiness ? ` ${readinessText(t, prepared.readiness)}.` : ""}

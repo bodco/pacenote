@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional
 
 from . import call_sync as CSY
 from . import server_step as SS
+from . import shell_access
 from . import team_calls as TC
 
 OPS = ("settings", "set", "sync", "signout", "home")
@@ -670,7 +671,7 @@ def main(argv=None) -> int:
     ap.add_argument("--app-version", default="dev")
     a = ap.parse_args(argv)
     try:
-        req = json.loads(sys.stdin.read() or "{}")
+        req = shell_access.read_request()
     except ValueError:
         req = {}
     if not isinstance(req, dict) or req.get("op") not in OPS:

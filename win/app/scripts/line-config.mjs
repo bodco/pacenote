@@ -55,6 +55,8 @@ export function shellValues({ line, variant }) {
     credentialTarget: line.credentialTarget,
     api: variant.urls?.api ?? "",
     console: variant.urls?.console ?? "",
+    // G7: the Worker the weekly schema 1 batch falls back to when the server is down (PB-23: empty = the server only)
+    telemetry: variant.urls?.telemetry ?? "",
     updates: line.updates,
     support: variant.support ?? "",
     // W15 (E8, PB-278): the small label on Home (app/variants > badge, "Dev" for the Dev line, empty for Prod)

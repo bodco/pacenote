@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import call_sync as CS
 from . import server_step as SS
+from . import shell_access
 from . import sx3_local as L
 from . import workspace_m2 as W
 
@@ -232,7 +233,7 @@ class Host:
     def on_event(self, e: dict) -> None:
         name = e.get("event")
         if name == "need_token":
-            self.api.access = None
+            self.api.access = None                              # a 401: refresh, or on Windows ask the shell (shell_access)
             try:
                 self.send({"op": "token", "token": self.api.token()})
             except (CS.NotSignedIn, CS.Offline, CS.ServerError):
@@ -553,7 +554,7 @@ def main(argv=None) -> int:
             out.write(json.dumps(e, ensure_ascii=False, default=str) + "\n")
             out.flush()
     try:
-        req = json.loads(sys.stdin.read() or "{}")
+        req = shell_access.read_request()
     except ValueError:
         req = {}
     if isinstance(req, dict) and req.get("op") == "mint":    # the shell keeps the key; this is only its first value

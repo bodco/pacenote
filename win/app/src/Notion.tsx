@@ -2,8 +2,10 @@
 // Mac's way; the consent happens in the default browser, the token pair stays in Credential Manager), or a pasted
 // integration key under Advanced; the Meetings database the call's page goes to; write after the call on or off.
 import { NotionMirrorRow } from "./NotionMirror";
+import { NotionTasksRow } from "./tasksources";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { useAccountChanges } from "./account";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 
@@ -32,11 +34,12 @@ export function NotionCard({ c }: { c: Ctx }) {
   const [key, setKey] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const account = useAccountChanges();
 
   const load = () => {
     optional<NotionStatus>("pn_notion_status").then((r) => (r.available ? setSt(r.value) : setOff(true)), (e) => c.report("problem.notion", e));
   };
-  useEffect(load, []);
+  useEffect(load, [account]);
   if (off || !st) return null;
 
   const fail = (e: unknown) => {
@@ -148,6 +151,7 @@ export function NotionCard({ c }: { c: Ctx }) {
       )}
       {busy && <p aria-live="polite">{t("notion.waiting")}</p>}
       {msg && <p aria-live="polite">{msg}</p>}
+      <NotionTasksRow c={c} connected={connected} />
       <NotionMirrorRow c={c} connected={connected} />
     </section>
   );

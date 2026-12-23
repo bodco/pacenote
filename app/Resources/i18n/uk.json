@@ -2418,6 +2418,8 @@
  "meet.get": "Запис Google Meet",
  "meet.looking": "Шукаю запис Google Meet…",
  "meet.none": "Для цього дзвінка немає запису Google Meet",
+ "meet.which": "Точного збігу з цим дзвінком у Google немає. Яка це була зустріч?",
+ "meet.noneOfThese": "Жодна з них",
  "meet.participants": "Учасники",
  "meet.transcript": "Транскрипт Meet",
  "meet.noTranscript": "Для цього дзвінка в Meet не вмикали транскрипцію.",

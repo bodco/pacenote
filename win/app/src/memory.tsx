@@ -1,6 +1,7 @@
 // B16: Settings > Project memory, the Mac's EvidenceSettingsView in the window. Everything comes from the core
 // (livetips_m0.evidence.app through pn_memory): the switch, each project's state, Update now, Pause and Delete.
-// The words are the Mac's `mem.*` keys (shared.json).
+// The words are the Mac's `mem.*` keys (shared.json). B16, C6: the calls removed from Home (Show again) and the
+// project index behind Ask (Reindex now) are Windows words (`memwin.*`).
 import { useEffect, useState } from "react";
 import { optional } from "./optional";
 import { invoke } from "@tauri-apps/api/core";
@@ -31,6 +32,21 @@ export function projectLine(t: T, p: MemProject, lang: string): string {
   return t("mem.p.ready", { when: when(last, lang) });
 }
 
+export type IndexStatus = { index: boolean; retry: { failures?: number; next_at?: string; signature?: string } | null };
+export type IndexRun = { status: string; log?: string; until?: string };
+
+/** The project index's line: ready, not built yet, waiting after a failure, or stopped until the components change. */
+export function indexLine(t: T, s: IndexStatus | null, run: IndexRun | null): string {
+  const st = run?.status;
+  if (st === "call") return t("memwin.index.call");
+  if (st === "stopped" || (s?.retry?.failures ?? 0) > 3) return t("memwin.index.stopped");
+  if (st === "wait" || st === "failed" || s?.retry) return t("memwin.index.wait");
+  if (st === "no_lt" || st === "no_folder") return t("memwin.index.none");
+  return s?.index || st === "done" ? t("memwin.index.ready") : t("memwin.index.none");
+}
+
+export const callId = (file: string) => file.replace(/\\/g, "/").split("/").pop() ?? file;
+
 export function summary(t: T, s: MemStatus): string {
   if (!s.on) return t("mem.line.off");
   const done = s.projects.filter((p) => !p.failed && (p.store?.last_pass ?? p.last_pass)).length;
@@ -43,7 +59,24 @@ export function MemoryCard({ t, lang }: { t: T; lang: string }) {
   const [err, setErr] = useState<string | null>(null);
   const load = () =>
     optional<MemStatus>("pn_memory", { op: "status" }).then((r) => setS(r.available ? r.value : null), (e) => { setS(null); setErr(String(e)); });
-  useEffect(() => { load(); }, []);
+  const [hidden, setHidden] = useState<{ file: string }[]>([]);
+  const [ix, setIx] = useState<IndexStatus | null>(null);
+  const [ixRun, setIxRun] = useState<IndexRun | null>(null);
+  const loadMore = () => {
+    invoke<{ calls: { file: string }[] }>("pn_memory", { op: "hidden" }).then((r) => setHidden(r.calls ?? []), () => {});
+    invoke<IndexStatus>("pn_memory", { op: "index_status" }).then(setIx, () => {});
+  };
+  useEffect(() => { load(); loadMore(); }, []);
+  const reindex = () => {
+    setBusy("index");
+    invoke<IndexRun>("pn_memory", { op: "index" }).then((r) => setIxRun(r), (e) => setIxRun({ status: "failed", log: String(e) }))
+      .finally(() => { setBusy(null); loadMore(); });
+  };
+  const showAgain = (file: string) => {
+    setBusy("show:" + file);
+    invoke("pn_memory", { op: "hide", args: { id: callId(file), hidden: false } }).catch((e) => setErr(String(e)))
+      .finally(() => { setBusy(null); loadMore(); });
+  };
   const step = async (op: string, args: Record<string, unknown>, mark: string) => {
     setBusy(mark);
     setErr(null);
@@ -91,6 +124,23 @@ export function MemoryCard({ t, lang }: { t: T; lang: string }) {
             </>
           )}
           {s.orphans.length > 0 && <p className="muted">{t("mem.orphans", { count: s.orphans.length })}</p>}
+          <div className="row" data-testid="index-row">
+            <span className="grow"><strong>{t("memwin.index.title")}</strong> <span className="muted">{indexLine(t, ix, ixRun)}</span></span>
+            <button disabled={!!busy} onClick={reindex}>{t("set.reindexNow")}</button>
+          </div>
+          {hidden.length > 0 && (
+            <>
+              <h3>{t("memwin.hidden.title", { count: hidden.length })}</h3>
+              <ul className="plain" data-testid="hidden-calls">
+                {hidden.map((h) => (
+                  <li key={h.file} className="row">
+                    <span className="grow">{callId(h.file)}</span>
+                    <button disabled={!!busy} onClick={() => showAgain(h.file)}>{t("memwin.hidden.show")}</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </>
       )}
       {err && <p className="error">{err}</p>}

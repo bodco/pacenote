@@ -1,7 +1,8 @@
 //! W12 (slice 5, parity G1 and G3): the Pacenote account, the shell's half. The logic (requests, tokens, signed
 //! entitlements) is the core's `livetips_m0.pn_account`; this file only keeps the session in Credential Manager
 //! (`<credentialTarget>/pacenote_session`, like the Keychain item on the Mac) and runs the core with one JSON request.
-//! The password and the refresh token go to the core over stdin only; the page never sees the session.
+//! The password goes to the core over stdin only. The refresh token and the access tokens are `session.rs`'s: no request
+//! here carries them and the page never sees the session.
 //!
 //! Parity G1: Continue with Google (`google`). The core's `livetips_m0.gcal idtoken` opens Google in the browser with
 //! only `openid email profile` (no refresh token, apart from the calendar's Google accounts, as on the Mac), the shell
@@ -11,6 +12,8 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+use crate::session;
 
 /// The requests the page may send; anything else is refused before Python starts.
 pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout", "console_handoff",
@@ -116,46 +119,31 @@ pub fn session_target(identifier: &str) -> String {
 
 /// The request as the core gets it: the page's fields, with the saved session and this computer's name added. A
 /// `session` the page sends is never trusted (it is replaced or removed).
-pub fn request(page: &Value, session: Option<&str>, device_name: &str) -> Result<Value, String> {
+pub fn request(page: &Value, session: Option<&Value>, device_name: &str) -> Result<Value, String> {
     request_from(page, session, device_name, false)
 }
 
 /// `internal`: a request the shell itself built (G1 op google with the ID token), never one from the page.
-fn request_from(page: &Value, session: Option<&str>, device_name: &str, internal: bool) -> Result<Value, String> {
+fn request_from(page: &Value, session: Option<&Value>, device_name: &str, internal: bool) -> Result<Value, String> {
     let mut r = page.as_object().cloned().ok_or("bad request")?;
     let op = r.get("op").and_then(|v| v.as_str()).unwrap_or("");
     if !OPS.contains(&op) && !(internal && op == "google") {
         return Err(format!("unknown account request: {op}"));
     }
     r.remove("session");
-    if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
-        r.insert("session".into(), s);
+    if let Some(s) = session {
+        r.insert("session".into(), s.clone());
     }
     r.insert("device_name".into(), json!(device_name));
     Ok(Value::Object(r))
 }
 
-/// What to do with the saved session after the core's answer, and the answer for the page (without the session).
-#[derive(Debug, PartialEq)]
-pub enum Keep {
-    Save(String),
-    Forget,
-    Leave,
-}
-
-pub fn outcome(mut answer: Value) -> (Keep, Value) {
-    let keep = if answer.get("ended").and_then(|v| v.as_bool()) == Some(true) {
-        Keep::Forget
-    } else {
-        match answer.get("session") {
-            Some(s) if s.get("refresh_token").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty()) => Keep::Save(s.to_string()),
-            _ => Keep::Leave,
-        }
-    };
-    if let Some(o) = answer.as_object_mut() {
-        o.remove("session");
-    }
-    (keep, answer)
+/// A new sign-in's session, taken out of the answer: only that one carries a refresh token (session.rs keeps the rest).
+/// The other answers go on to `session::settle`, which takes their session part out.
+pub fn outcome(mut answer: Value) -> (Option<Value>, Value) {
+    let new = answer["session"]["refresh_token"].as_str().is_some_and(|t| !t.is_empty()) && answer["ended"] != true;
+    let s = if new { answer.as_object_mut().and_then(|o| o.remove("session")) } else { None };
+    (s, answer)
 }
 
 /// `python -m livetips_m0.pn_account --api <line server> --keys <variant keys> --app-version <v>`, nothing else.
@@ -175,53 +163,47 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
 }
 
 fn run_inner(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, page: &Value, internal: bool) -> Result<Value, String> {
-    let target = session_target(&line.credential_target);
-    #[cfg(windows)]
-    let saved = crate::secret::get(&target)?;
-    #[cfg(not(windows))]
-    let saved: Option<String> = None;
     let op = page.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    // W15 (G2): with the Windows Hello lock on, the saved session waits until it is unlocked in this run
-    if crate::hello::waits(&op, crate::hello::lock_on(&line.credential_target), crate::hello::unlocked(), saved.is_some()) {
-        let email = saved.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get("email").and_then(|e| e.as_str()).map(str::to_string)).unwrap_or_default();
-        return Ok(json!({ "ok": false, "locked": true, "email": email }));
+    let ctx = session::Ctx { python, core, data, line, version };
+    let (mut answer, step) = one(&ctx, &op, page, internal)?;
+    if op == "status" && !step.ended && session::moved_on(line, &step) {
+        answer = one(&ctx, &op, page, internal)?.0; // signed in or out while it ran: the page gets the account of now
     }
-    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let mut req = request_from(page, saved.as_deref(), &name, internal)?;
-    if req.get("op").and_then(|v| v.as_str()) == Some("console_handoff") {
-        req["console"] = serde_json::json!(line.console); // only the line's own console host is ever opened
-    }
-    let keys = serde_json::to_value(&line.entitlement_keys).unwrap_or_default();
-    let mut child = command(python, core, data, &line.api, &keys, version).spawn().map_err(|e| format!("account: {e}"))?;
-    let _ = crate::job::adopt(&child);
-    if let Some(mut i) = child.stdin.take() {
-        i.write_all(req.to_string().as_bytes()).map_err(|e| format!("account: {e}"))?;
-    }
-    let out = child.wait_with_output().map_err(|e| format!("account: {e}"))?;
-    let answer: Value = serde_json::from_slice(&out.stdout).map_err(|_| {
-        // stderr may hold a Python trace: it names files, never the request
-        let err = String::from_utf8_lossy(&out.stderr);
-        format!("account: the core did not answer ({})", err.lines().last().unwrap_or("no output"))
-    })?;
-    let (keep, page_answer) = outcome(answer);
-    if matches!(keep, Keep::Save(_)) && !crate::hello::uses_session(&op) {
-        crate::hello::set_unlocked(true); // a new sign-in (password, code, Google) is proof too
-    }
-    #[cfg(windows)]
-    match keep {
-        Keep::Save(s) => crate::secret::set(&target, &line.product_name, &s)?,
-        Keep::Forget => crate::secret::delete(&target)?,
-        Keep::Leave => {}
-    }
-    #[cfg(not(windows))]
-    let _ = (keep, target);
     // G7 (D45): the signed analytics policy of the organizations goes to every analytics child of this run
-    if page_answer.get("ended").and_then(|v| v.as_bool()) == Some(true) {
+    if answer.get("ended").and_then(|v| v.as_bool()) == Some(true) {
         crate::analytics::remember_policy(&json!({}));
-    } else if let Some(r) = page_answer.get("rights") {
+    } else if let Some(r) = answer.get("rights") {
         crate::analytics::remember_policy(r);
     }
-    Ok(page_answer)
+    Ok(answer)
+}
+
+fn one(ctx: &session::Ctx, op: &str, page: &Value, internal: bool) -> Result<(Value, session::Step), String> {
+    let line = ctx.line;
+    let (mut step, saved) = session::begin(line)?;
+    // W15 (G2): with the Windows Hello lock on, the saved session waits until it is unlocked in this run
+    if crate::hello::waits(op, crate::hello::lock_on(&line.credential_target), crate::hello::unlocked(), saved.is_some()) {
+        let email = saved.as_ref().and_then(|v| v["email"].as_str()).unwrap_or_default();
+        return Ok((json!({ "ok": false, "locked": true, "email": email }), step));
+    }
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let mut req = request_from(page, saved.as_ref(), &name, internal)?;
+    if op == "console_handoff" {
+        req["console"] = json!(line.console); // only the line's own console host is ever opened
+    }
+    let keys = serde_json::to_value(&line.entitlement_keys).unwrap_or_default();
+    let cmd = command(ctx.python, ctx.core, ctx.data, &line.api, &keys, ctx.version);
+    let answer = session::run(ctx, "account", cmd, &req, &mut step, |_| {})?;
+    let (signed_in, answer) = outcome(answer);
+    if let Some(s) = signed_in {
+        session::sign_in(line, &s)?;
+        if !crate::hello::uses_session(op) {
+            crate::hello::set_unlocked(true); // a new sign-in (password, code, Google) is proof too
+        }
+    } else if op == "logout" {
+        session::sign_out(line, &step)?;
+    }
+    Ok((session::settle(line, &step, answer), step))
 }
 
 #[cfg(test)]
@@ -247,24 +229,22 @@ mod tests {
         let r = request(&json!({"op": "status", "session": {"refresh_token": "forged"}}), None, "MIKE-PC").unwrap();
         assert!(r.get("session").is_none());
         assert_eq!(r["device_name"], "MIKE-PC");
-        let r = request(&json!({"op": "status"}), Some(r#"{"refresh_token":"pnr_1"}"#), "").unwrap();
-        assert_eq!(r["session"]["refresh_token"], "pnr_1");
+        let r = request(&json!({"op": "status", "session": {"email": "emily@example.com"}}), Some(&json!({"email": "mike@example.com", "access": "shell"})), "").unwrap();
+        assert_eq!(r["session"]["email"], "mike@example.com");
+        assert!(request(&json!({"op": "refresh"}), None, "").is_err(), "the refresh is the shell's own");
         assert!(request(&json!({"op": "drop_tables"}), None, "").is_err());
         assert!(request(&json!("login"), None, "").is_err());
-        // a broken saved value is left out, not sent
-        assert!(request(&json!({"op": "status"}), Some("not json"), "").unwrap().get("session").is_none());
     }
 
     #[test]
-    fn the_answer_saves_rotates_or_forgets_and_the_page_never_sees_the_token() {
-        let (k, a) = outcome(json!({"ok": true, "session": {"refresh_token": "pnr_2", "email": "mike@example.com"}, "account": {}}));
-        assert!(matches!(k, Keep::Save(ref s) if s.contains("pnr_2")));
+    fn only_a_sign_in_brings_a_new_session_and_it_leaves_the_answer() {
+        let (s, a) = outcome(json!({"ok": true, "session": {"refresh_token": "pnr_2", "email": "mike@example.com"}, "account": {}}));
+        assert_eq!(s.unwrap()["refresh_token"], "pnr_2");
         assert!(a.get("session").is_none() && a["ok"] == true);
-        let (k, a) = outcome(json!({"ok": true, "ended": true, "session": {"refresh_token": "pnr_3"}}));
-        assert_eq!(k, Keep::Forget);
-        assert!(!a.to_string().contains("pnr_3"));
-        assert_eq!(outcome(json!({"ok": false, "error": {"key": "account.err.network"}})).0, Keep::Leave);
-        assert_eq!(outcome(json!({"ok": true, "session": {"refresh_token": ""}})).0, Keep::Leave);
+        assert!(outcome(json!({"ok": true, "session": {"email": "mike@example.com", "access": "shell"}})).0.is_none());
+        assert!(outcome(json!({"ok": true, "session": {"refresh_token": ""}})).0.is_none());
+        assert!(outcome(json!({"ok": false, "error": {"key": "account.err.network"}})).0.is_none());
+        assert!(outcome(json!({"ok": true, "ended": true, "session": {"refresh_token": "pnr_3"}})).0.is_none());
     }
 
     #[test]

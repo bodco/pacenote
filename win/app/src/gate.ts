@@ -83,7 +83,8 @@ export function forgetRights(): void {
   last = { r: null, at: 0 };
 }
 
-async function rights(): Promise<GateRights | null> {
+/** The rights a gate decides on: the last ones the window saw, asked again after a minute. */
+export async function rights(): Promise<GateRights | null> {
   if (last.r && Date.now() - last.at < 60_000) return last.r;
   try {
     const a = await account({ op: "rights" });

@@ -18,8 +18,9 @@ import LiveTipsCore
             var applied = false
             for (i, w) in waits.enumerated() {
                 try? await Task.sleep(nanoseconds: w * 1_000_000_000)
-                guard let m = try? await GoogleService.shared.meet(code: code, start: e.start, end: end), !m.participants.isEmpty else { continue }
-                let n = apply(stem: stem, meet: m)
+                // not clear which meeting it was: nothing is written, the call page's Google Meet record asks (MeetPick)
+                guard case .one(let m)? = try? await GoogleService.shared.meet(code: code, start: e.start, end: end), !m.participants.isEmpty else { continue }
+                let n = await save(stem: stem, meet: m)
                 if !applied { UsageLog.log("meet_participants", ["n": m.participants.count, "named": n]) }
                 applied = true
                 if !m.spoken.isEmpty || i == waits.count - 1 { return }   // the transcript may come later than the participants
@@ -27,8 +28,16 @@ import LiveTipsCore
         }
     }
 
+    /// `apply` off the main thread.
+    @discardableResult static func save(stem: String, meet m: GoogleService.MeetResult, title: String = "") async -> Int {
+        let root = CallEngine.shared.appRoot
+        return await withCheckedContinuation { c in
+            BackgroundIO.saveQueue.async { c.resume(returning: apply(stem: stem, meet: m, title: title, appRoot: root)) }
+        }
+    }
+
     /// Writes <stem>.meet.md and names the voices in <stem>.speakers.json. Returns how many voices were named.
-    @discardableResult static func apply(stem: String, meet m: GoogleService.MeetResult, title: String = "") -> Int {
+    nonisolated private static func apply(stem: String, meet m: GoogleService.MeetResult, title: String, appRoot: String) -> Int {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
         var md = "# Google Meet" + (title.isEmpty ? "" : ": " + title) + "\n\n" + f.string(from: m.started) + " · " + m.account + "\n\n## " + L("meet.participants") + "\n\n"
         md += m.participants.map { "- " + $0 }.joined(separator: "\n") + "\n"
@@ -40,7 +49,7 @@ import LiveTipsCore
               var clusters = o["clusters"] as? [String: Any],
               let text = try? String(contentsOfFile: stem + ".md", encoding: .utf8) else { return 0 }
         let lib: [String: Any] = {
-            let p = (CallEngine.shared.appRoot as NSString).appendingPathComponent("voices/voices.json")
+            let p = (appRoot as NSString).appendingPathComponent("voices/voices.json")
             return FileManager.default.contents(atPath: p).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
         }()
         var named: [String: String] = [:]

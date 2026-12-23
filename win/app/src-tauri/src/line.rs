@@ -15,6 +15,9 @@ pub struct Line {
     pub credential_target: String,
     pub api: String,
     pub console: String,
+    /// G7: the variant's Worker for the weekly schema 1 batch when the server is down; empty: the server only.
+    #[serde(default)]
+    pub telemetry: String,
     pub updates: String,
     pub support: String,
     /// W15 (E8, PB-278): the variant's label on Home ("Dev"), empty for Prod.
@@ -67,6 +70,7 @@ mod tests {
             credential_target: "Pacenote Dev".into(),
             api: String::new(),
             console: String::new(),
+            telemetry: String::new(),
             updates: String::new(),
             support: String::new(),
             badge: "Dev".into(),

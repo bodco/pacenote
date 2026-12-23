@@ -9,7 +9,8 @@ const sent: { cmd: string; args?: Record<string, unknown> }[] = [];
 let rightsNow: Record<string, unknown> | null = null;
 let reply: (req: Record<string, unknown>) => unknown = () => ({ ok: true });
 
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+const heard: Record<string, (e: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({ listen: async (n: string, f: (e: { payload: unknown }) => void) => { heard[n] = f; return () => {}; } }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args?: Record<string, unknown>) => {
     sent.push({ cmd, args });
@@ -106,6 +107,14 @@ describe("the gate in the window", () => {
     expect(await screen.findByTestId("plans")).toBeTruthy();
     expect(screen.queryByTestId("module-locked")).toBeNull();
     expect(sent.some((s) => s.cmd === "pn_analytics" && s.args?.event === "plans_opened" && (s.args.props as { from: string }).from === "lock")).toBe(true);
+  });
+
+  it("a Notion tick in the call window the plan keeps closed opens the same panel here", async () => {
+    rightsNow = base({ levels: { ...base().levels, notion: "read" }, ranks: { ...base().ranks, notion: ["off", "read", "write"] } });
+    render(<GateHost t={t} lang="en" goSettings={() => {}} />);
+    await act(async () => { heard["pn://module-locked"]!({ payload: { module: "notion", level: "write" } }); });
+    expect(await screen.findByTestId("module-locked")).toBeTruthy();
+    expect(sent.find((s) => s.args?.event === "module_locked")?.args?.props).toEqual({ module: "notion", state: "plan" });
   });
 
   it("a build or a person without rights never closes anything", async () => {

@@ -154,7 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                              project: CallReassignService.shared.pendingName(for: file) ?? self?.lastStatus.project ?? (root as NSString).lastPathComponent,
                                              lines: n.userInfo?["lines"] as? Int ?? 0, cost: ce.lastCall["tips_usd"] as? Double,
                                              recordedSeconds: n.userInfo?["recorded_seconds"] as? Double,     // PB-130: a continued call
-                                             resumed: n.userInfo?["resumed"] as? Int)
+                                             resumed: n.userInfo?["resumed"] as? Int,
+                                             meetCode: ce.liveEventID.flatMap { CalendarService.shared.event($0)?.meetCode })
                 // PB-130: this part's spend only (a continued call's total already counted part 1)
                 SpendDays.add(n.userInfo?["part_tips_usd"] as? Double ?? ce.lastCall["tips_usd"] as? Double ?? 0)
                 self?.finishSwitch()
