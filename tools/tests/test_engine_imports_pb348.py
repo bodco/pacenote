@@ -118,3 +118,31 @@ def test_the_artifact_gate_check_passes_and_fails(tmp_path):
     assert not ok and "cryptography" in why
     src = (Path(ei.__file__).parent / "release" / "artifact_gate.py").read_text(encoding="utf-8")
     assert 'guarded("engine-imports", check_engine_imports, app)' in src
+
+
+def test_python_39_without_stdlib_names_gives_the_same_answer(monkeypatch):
+    """Round 1: the artifact gate runs on the Mac's system python3 (3.9), which has no sys.stdlib_module_names; the
+    check used to pass there as skipped. The fallback must see the same packages and the same gaps."""
+    want_worker = ei.third_party("livetips_m0.sx3.worker")
+    want_judge = ei.third_party("livetips_m0.quality_judge")
+    broken = without(lock("mac"), "cryptography")
+    want_gaps = ei.static_gaps(broken)
+    monkeypatch.delattr(sys, "stdlib_module_names")
+    assert ei.is_stdlib("json") and ei.is_stdlib("sys") and ei.is_stdlib("concurrent")
+    assert not ei.is_stdlib("cryptography") and not ei.is_stdlib("not_a_module_pb348")
+    assert ei.third_party("livetips_m0.sx3.worker") == want_worker
+    assert ei.third_party("livetips_m0.quality_judge") == want_judge
+    assert ei.static_gaps(broken) == want_gaps and want_gaps
+    assert ei.static_gaps(lock("mac")) == [] and ei.static_gaps(lock("win")) == []
+
+
+def test_engine_parses_as_python_39():
+    """The artifact gate reads the engine with the Mac's system python3 (3.9): newer syntax would break the check."""
+    import ast
+    bad = []
+    for f in (ei.CORE / "livetips_m0").rglob("*.py"):
+        try:
+            ast.parse(f.read_text(encoding="utf-8"), feature_version=(3, 9))
+        except SyntaxError as e:
+            bad.append(f"{f.name}:{e.lineno}")
+    assert bad == []

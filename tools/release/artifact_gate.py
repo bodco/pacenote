@@ -273,8 +273,6 @@ def check_files(app):
 
 def check_engine_imports(app):
     """PB-348: every engine entry module's top-level imports are in the tips.lock the app installs from."""
-    if not hasattr(sys, "stdlib_module_names"):
-        return True, "skipped: this python3 is older than 3.10 (run tools/engine_imports.py on a newer one)"
     spec = importlib.util.spec_from_file_location("engine_imports", os.path.join(ROOT, "tools", "engine_imports.py"))
     ei = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ei)

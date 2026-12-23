@@ -249,7 +249,8 @@ final class SX3Service: ObservableObject {
             if startError == nil { startError = "exit \(code)" }     // the call page says why its files wait
             guard notify else { return }
             AppLog.app("sx3 worker: ended right after its start \(SX3RestartGate.restartsAllowed + 1) times (\(code)), not started again")
-            NoticeCenter.shared.post(L("sx3.worker.gaveUp"), level: .warning, retry: { [weak self] in
+            // the action makes the Try again button: a retry closure alone shows none (NoticeCenter.post)
+            NoticeCenter.shared.post(L("sx3.worker.gaveUp"), level: .warning, action: .retry, retry: { [weak self] in
                 MainActor.assumeIsolated { self?.reopen() }
             })
         }

@@ -460,4 +460,12 @@ func sx3IntPRestartGate() {
     let svc = (try? String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("LiveTips/SX3Service.swift").path, encoding: .utf8)) ?? ""
     expect(svc.contains("if gate.closed { throw"), "PB-348: ensureStarted spawns nothing while the gate is closed (the lazy op path)")
+    // round 1: a retry closure without `action: .retry` gives a notice with no button, so the gate never reopened
+    expect(svc.contains("post(L(\"sx3.worker.gaveUp\"), level: .warning, action: .retry, retry:") && svc.contains("self?.reopen()"),
+           "PB-348: the gave-up notice has a Try again button that reopens the gate")
+    let center = (try? String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("LiveTips/NoticeCenter.swift").path, encoding: .utf8)) ?? ""
+    expect(center.contains("action: action == .retry && retry == nil ? nil : action") && center.contains("case .retry: retry?()"),
+           "PB-348: a notice's Try again runs its retry closure only when the action is .retry")
+    expect(NoticeLevel.warning.autoDismissSeconds == nil, "PB-348: the gave-up warning stays until the person acts on it")
 }

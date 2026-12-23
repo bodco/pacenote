@@ -16,8 +16,10 @@ Exit 0 when clean, 1 with one line per gap. No secrets are read.
 import argparse
 import ast
 import re
+import importlib.util
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,6 +68,31 @@ def _imports(path: Path, module: str):
             yield from (base + "." + a.name for a in n.names)
 
 
+def is_stdlib(top: str) -> bool:
+    """A module of the Python that runs this check. 3.10+ names them; 3.9 (the Mac's system python3, which runs the
+    artifact gate) is asked where the module lives: built in, frozen or in the stdlib folder outside site-packages."""
+    names = getattr(sys, "stdlib_module_names", None)
+    if names is not None:
+        return top in names
+    if top in sys.builtin_module_names:
+        return True
+    try:
+        spec = importlib.util.find_spec(top)
+    except (ImportError, ValueError):
+        return False
+    if spec is None:
+        return False
+    origin = spec.origin or ""
+    if origin in ("built-in", "frozen"):
+        return True
+    try:
+        here = Path(origin).resolve()
+        homes = {Path(sysconfig.get_paths()["stdlib"]).resolve(), Path(sys.base_prefix).resolve()}   # Windows: DLLs
+    except (OSError, ValueError):
+        return False
+    return any(h in here.parents for h in homes) and "site-packages" not in here.parts and "dist-packages" not in here.parts
+
+
 def third_party(start: str, core: Path = CORE) -> set:
     seen, todo, out = set(), [start], set()
     while todo:
@@ -80,7 +107,7 @@ def third_party(start: str, core: Path = CORE) -> set:
                 todo += list(_imports(f, m))
                 if "." in m:
                     todo.append(m.rpartition(".")[0])
-        elif top and top not in sys.stdlib_module_names:
+        elif top and not is_stdlib(top):
             out.add(top)
     return out
 
