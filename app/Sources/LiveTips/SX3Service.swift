@@ -33,6 +33,9 @@ final class SX3Service: ObservableObject {
     private var generation = 0
     private var sessionWatch: AnyCancellable?
     private var conditions: SX3Engine.Conditions?
+    /// PB-279: a metered or constrained network (NWPath.isExpensive / isConstrained), set by the call engine's path monitor.
+    private var metered = false
+    private var conditionTimer: Timer?
 
     private init() {
         let current = self.current
@@ -89,8 +92,40 @@ final class SX3Service: ObservableObject {
     /// Pause or resume from the Mac's state (a call, the battery, a metered network); nothing when no worker runs.
     /// Kept, so a worker started later (lazily, or the restart) pauses at once during a call.
     func update(_ c: SX3Engine.Conditions) {
+        let was = conditions.flatMap { SX3Engine.pauseReason($0) }
         conditions = c
         current.worker?.update(c)
+        // PB-279: an upload pass a pause stopped is tried again as soon as the pause ends (the 5 minute pass is the fallback)
+        if was != nil && SX3Engine.pauseReason(c) == nil { CallEngine.shared.workspaceKick("pause ended", after: 5) }
+    }
+
+    /// PB-279: all three conditions of the Mac, read now (a call, the power source and level, the network); the worker is
+    /// told only when the pause reason changes.
+    func refreshConditions() {
+        update(SX3Engine.Conditions(inCall: CallEngine.shared.isRunning, onBattery: PowerState.onBattery,
+                                    batteryPercent: PowerWatch.percent, metered: metered))
+    }
+
+    /// The network changed (from the call engine's path monitor).
+    func setMetered(_ m: Bool) {
+        guard m != metered else { return }
+        metered = m
+        refreshConditions()
+    }
+
+    /// For the life of the worker: a call has no event to hear, so it is read every 3 seconds (a memory read); the power
+    /// source and the network report their own changes.
+    private func startConditionWatch() {
+        PowerWatch.start()
+        CallEngine.shared.workspaceWatchNetwork()
+        conditionTimer?.invalidate()
+        let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            let span = ActionTrail.span(UITimerPolicy.tickName("sx3_conditions")); defer { span.end() }
+            MainActor.assumeIsolated { self?.refreshConditions() }
+        }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        conditionTimer = t
     }
 
     /// Stops the worker (sign-out, quit); the next op starts it again.
@@ -176,6 +211,8 @@ final class SX3Service: ObservableObject {
             onStatus: { [weak self] s in MainActor.assumeIsolated { self?.status = s } },
             onEvent: { id, e in hub.receive(id: id, event: e) },
             onExit: { [weak self] code in MainActor.assumeIsolated { self?.exited(code, generation: gen) } })
+        startConditionWatch()
+        refreshConditions()                                // PB-279: the Mac's state is known before the first op
         current.worker = w
         if let conditions { w.update(conditions) }        // sent right after the hello
         do {
@@ -190,6 +227,7 @@ final class SX3Service: ObservableObject {
     private func exited(_ code: Int32, generation gen: Int) {
         guard gen == generation else { return }
         hub.exited()
+        conditionTimer?.invalidate(); conditionTimer = nil
         // the next start builds a worker from the engine and the key as they are then
         current.worker = nil
         if stopping { stopping = false; return }

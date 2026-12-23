@@ -2236,7 +2236,7 @@ extension CallEngine {
             known = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.refresh(root: root, bridge: bridge)) } }
             workspaceNote("refresh", known)
         }
-        var reachable = u.pathUp, stoppedEarly = false
+        var reachable = u.pathUp, stoppedEarly = false, pausedPass = false
         if known.error == nil {
             let projects = ProjectRegistryStore.shared.registry.projects
             for folder in WorkspaceService.pendingFolders(known.entries) {
@@ -2248,7 +2248,12 @@ extension CallEngine {
                     await svc.configureGraph(for: p, serverID: sid)        // PB-285: the call's graph follows its files in the worker
                     let ev = try await svc.request(.uploadPending(id: svc.newID(), project: sid, workspace: WorkspaceService.projectDir(p, support: support)),
                                                    timeout: WorkspaceUploads.passTimeout)
-                    if case let .pending(r) = ev { AppLog.app("workspace: upload pass (\(why)) confirmed=\(r.confirmed) waiting=\(r.files)") }
+                    if case let .pending(r) = ev {
+                        AppLog.app("workspace: upload pass (\(why)) confirmed=\(r.confirmed) waiting=\(r.files)" + (r.paused.map { " paused=\($0)" } ?? ""))
+                        // PB-279: a pause (call, battery under 20%, metered network): nothing more starts. SX3Service asks for a
+                        // new pass when it ends; the 5 minute pass below is the fallback
+                        if r.paused != nil { pausedPass = true; break }
+                    }
                 } catch {
                     // only the kind of error goes to the log: a message could carry a server answer
                     AppLog.app("workspace: upload pass (\(why)) stopped (\(type(of: error)))")
@@ -2256,7 +2261,7 @@ extension CallEngine {
                     break
                 }
             }
-            if !stoppedEarly && !workspaceAfterCallWork() {
+            if !stoppedEarly && !pausedPass && !workspaceAfterCallWork() {      // a paused pass wipes nothing: the next one does
                 let after = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
                 if after.error == nil {
                     for call in WorkspaceService.confirmedCalls(after.entries) {
@@ -2282,8 +2287,10 @@ extension CallEngine {
                 let m = NWPathMonitor()
                 m.pathUpdateHandler = { path in
                     let up = path.status == .satisfied
+                    let metered = path.isExpensive || path.isConstrained
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
+                            SX3Service.shared.setMetered(metered)          // PB-279: a metered network pauses the uploads
                             let u = WorkspaceUploads.shared, was = u.pathUp
                             u.pathUp = up
                             if !up { WorkspacePending.shared.reachable = false }

@@ -93,6 +93,7 @@ class Worker:
         self._token_lock = threading.Lock()
         self._token_event = threading.Event()
         self._paused: Optional[str] = None
+        self._graph_owed: set = set()                           # PB-279: files confirmed in a pass a pause ended
         self._resumed = threading.Event()
         self._stopping = threading.Event()
         self._acks: Dict[str, dict] = {}
@@ -637,7 +638,10 @@ class Worker:
         ph = self._project_of(op)
         if not op.get("workspace"):
             raise ValueError("workspace is required")
+        ph.pending_conditions = self._conditions                 # PB-279: the pass reads the pauses before each file
         r = ph.upload_pending(op["workspace"])
+        if self._stopping.is_set():
+            raise _Stopping()                                    # a stop ends the pass; a pause is not an answer then
         if r.get("stopped") == "unauthorized":
             raise NeedToken()
         if r.get("stopped") == "not_enabled":
@@ -650,12 +654,20 @@ class Worker:
         except (A.ApiError, A.NetworkError):
             reported = False                                    # the next pass reports again
         self.emit("pending", id=op.get("id"), project=ph.project_id, files=r["files"], calls=r["calls"],
-                  confirmed=r["confirmed"], oldest=r["oldest"], reported=reported)
+                  confirmed=r["confirmed"], oldest=r["oldest"], reported=reported,
+                  **({"paused": r["paused"]} if r.get("paused") else {}))
+        if r.get("paused"):
+            # PB-279: a pause (call, battery, metered network) is an answer, not an error. The app asks again when it ends
+            # (and every 5 minutes); the graph of files confirmed before the pause follows in that pass, not now.
+            if r.get("confirmed"):
+                self._graph_owed.add(ph.project_id)
+            return
         if r.get("stopped"):
             self.error("offline" if r["stopped"] == "offline" else r["stopped"], "files stay pending",
                        id=op.get("id"))
         else:
-            if r.get("confirmed"):
+            if r.get("confirmed") or ph.project_id in self._graph_owed:
+                self._graph_owed.discard(ph.project_id)
                 self._graph_after(op, ph)
             # a backfill that never ran (the store was busy, the app closed before it started, the project moved before
             # PB-285) or stopped (the allowance, a call) is queued again by every upload pass until it is done
