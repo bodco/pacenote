@@ -187,6 +187,22 @@ func clockDeviceForTap() -> (AudioDeviceID, String)? {
 
 var systemExpectedRate: Double = 0      // tap rate, for the health check
 var systemCallbacks: Int64 = 0
+var systemBuilds: Int64 = 0            // PB-357: tap builds so far (the first one and every rebuild)
+
+// PB-357 rule begin (identical in LiveTipsCore/SystemAudioHealth.swift, recorder/src/audiocap.swift and app/Helpers/audiocap.swift)
+/// What one 10 s health window of system audio says. 10 s at 16 kHz is 160000 frames; below 130000 is partial.
+/// Only a partial window right after a full one, with no tap build in it, means frames were lost. The first window
+/// after a pause or a (re)build is partial by nature (the audio starts in the middle of it). A pause wins over a
+/// build: the first window of a run, which has both, is "started".
+public enum SystemAudioWindow: Equatable { case silent, full, started, rebuilt, lost }
+public func systemAudioWindow(frames: Int64, previousFrames: Int64, builtInWindow: Bool) -> SystemAudioWindow {
+    if frames <= 0 { return .silent }
+    if frames >= 130000 { return .full }
+    if previousFrames <= 0 { return .started }
+    if builtInWindow { return .rebuilt }
+    return .lost
+}
+// PB-357 rule end
 
 // MARK: - System audio (process tap)
 
@@ -205,11 +221,11 @@ final class SystemCapture {
         if forceDeviceClock {
             log("test: forcing a device clock")
             withOutputSubdevice = true
-            try build()
+            try build(cause: "start with a device clock")
             installOutputListener()
             return
         }
-        try build()
+        try build(cause: "start")
         // A tap-only aggregate normally runs on its own clock. If no IO arrives,
         // rebuild it with the default output device as clock source.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -218,13 +234,15 @@ final class SystemCapture {
                 log("no IO from tap-only aggregate, retrying with output device as clock")
                 self.withOutputSubdevice = true
                 self.teardown()
-                do { try self.build() } catch { log("rebuild failed: \(error)"); exit(3) }
+                do { try self.build(cause: "no IO in 3 s") } catch { log("rebuild failed: \(error)"); exit(3) }
                 self.installOutputListener()
             }
         }
     }
 
-    private func build() throws {
+    private func build(cause: String) throws {
+        systemBuilds += 1
+        log("system tap build #\(systemBuilds): \(cause)")
         let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         desc.uuid = UUID()
         desc.isPrivate = true
@@ -303,7 +321,7 @@ final class SystemCapture {
             log("aggregate sample rate changed to \(nominalRate(watched) ?? 0) Hz, rebuilding tap")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.teardown()
-                do { try self.build() } catch { log("rebuild failed: \(error)") }
+                do { try self.build(cause: "rate change") } catch { log("rebuild failed: \(error)") }
             }
         }
     }
@@ -317,7 +335,7 @@ final class SystemCapture {
             log("default output changed, rebuilding tap")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.teardown()
-                do { try self.build() } catch { log("rebuild failed: \(error)") }
+                do { try self.build(cause: "output change") } catch { log("rebuild failed: \(error)") }
             }
         }
     }
@@ -784,11 +802,15 @@ default:
 
 // Health line every 10 s: frames written and peak level. Peak 0 for a long time = silence or no permission.
 var lastHealthFrames: Int64 = 0
+var prevHealthDelta: Int64 = 0
+var lastHealthBuilds: Int64 = 0
+var lastHealthCallbacks: Int64 = 0
 let health = DispatchSource.makeTimerSource(queue: .main)
 health.schedule(deadline: .now() + 10, repeating: 10)
 health.setEventHandler {
     writeQueue.async {
         log(String(format: "health source=%@ frames=%lld peak=%.4f restarts=%lld", source, framesWritten, peakSinceReport, micRestarts))
+        let windowPeak = peakSinceReport
         peakSinceReport = 0
         // 10 s at 16 kHz = 160000 frames. Much less while IO runs = part of the audio is lost.
         let delta = framesWritten - lastHealthFrames
@@ -807,9 +829,22 @@ health.setEventHandler {
                 }
             }
         }
-        if source == "system" && delta > 0 && delta < 130000 {
-            log(String(format: "WARNING system audio at %.0f%% of real time (%lld frames in 10 s), speech will be chopped",
-                       Double(delta) / 1600.0, delta))
+        if source == "system" {
+            let built = systemBuilds != lastHealthBuilds
+            lastHealthBuilds = systemBuilds
+            let windowCallbacks = systemCallbacks - lastHealthCallbacks
+            lastHealthCallbacks = systemCallbacks
+            switch systemAudioWindow(frames: delta, previousFrames: prevHealthDelta, builtInWindow: built) {
+            case .lost:
+                log(String(format: "WARNING system audio at %.0f%% of real time for 10 s (frames=%lld, callbacks=%lld, expected rate=%.0f Hz, peak=%.4f): part of the call audio is lost",
+                           Double(delta) / 1600.0, delta, windowCallbacks, systemExpectedRate, windowPeak))
+            case .started:
+                log(String(format: "system audio started (%.1f s in this window)", Double(delta) / 16000.0))
+            case .rebuilt:
+                log(String(format: "system audio after a tap build (%.1f s in this window)", Double(delta) / 16000.0))
+            default: break
+            }
+            prevHealthDelta = delta
         }
     }
 }

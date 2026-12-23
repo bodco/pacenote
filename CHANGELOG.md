@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: the system audio warning no longer fires on the first partial window.** The audio helper warned "system audio at N% of real time" whenever a 10 s window held less than 130000 frames, which also hit the first window after a pause or a tap rebuild (all six warnings of a research run were such windows). It now warns only when the previous window also had frames and no tap build fell in the window, with the text "WARNING system audio at N% of real time for 10 s (frames, callbacks, expected rate, peak): part of the call audio is lost"; the first window is an info line "system audio started (N s in this window)", and every tap build logs its cause (PB-357).
+
 ## 0.35.1 (2026-12-24)
 
 - **Diagnostics: the Mac's hardware and a performance log during calls.** The export's versions.txt now names the Mac (model, chip, memory, cores, Low Power Mode). During a call logs/perf.jsonl gets a line every 5 seconds with CPU and memory per part of Pacenote, the load, power source, thermal state and memory pressure (numbers and fixed part names only, never a process name or a path), End call writes the call's average energy to app.log, and an unresponsive stretch over 30 seconds logs the top frames of the main thread once. Windows follows in a later card (PB-344).
