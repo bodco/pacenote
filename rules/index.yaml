@@ -20,7 +20,9 @@ checkpoint_s: 300                 # lt index commits every 5 min, so a stopped f
 skip_hidden: true
 secret_name_regex: "(secret|credential|password|token|\\.env$|apikey|api_key)"
 call_artefacts: only transcripts (<stem>.md); never tips, state, timing, prep, named or clean copies
-during_call: incremental, changed files only, small batches, only while the ASR queue is empty
+# PB-339 (owner, 23.12): the recorder never writes the index during a call; it only reads it (SOS snippets, search).
+# Files changed before or during the call are indexed by the app's lt index right after End call.
+during_call: never
 # 0.8.7 (H5, rules/sales.yaml > answer_cards): a document source of its own, same format of the index
 answer_cards: {file: pacenote/answer-cards.md, where: "the project root and each extra folder", always: "indexed even when its folder is excluded; secrets and size rules still apply"}
 # PB-166 (owner, 02.12): project memory runs gently. Slower is fine; the PM must not feel it. One table for the
