@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
+import { forgetRights } from "../src/gate";
 import { extraNames, notionDeletes, serverCopy, type NotionExtra } from "../src/w15callpage";
 import { day, filterLines, followupOf, hitsOf, pageOf, qualityOf, weekStats } from "../src/history";
 import type { CallRow } from "../src/ctx";
@@ -37,6 +38,7 @@ const PAGE = {
 
 beforeEach(() => {
   calls.length = 0;
+  forgetRights();
   localStorage.clear();
   localStorage.setItem("pn.firstrun.done", "1");
   localStorage.setItem("pn.lang", "en");
@@ -137,6 +139,53 @@ describe("Home", () => {
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_page")).toBe(true));
   });
 
+  it("transcribes a link once the Link downloader is installed, and says why one failed (A17)", async () => {
+    const url = "https://www.youtube.com/watch?v=abc";
+    answers.pn_linkdl = { state: "missing", version: "2026.12.12", sizeMb: 24 };
+    answers.pn_linkdl_change = "installed";
+    answers.pn_transcribe_start = { stage: "error", error: "getaddrinfo failed", code: "network" };
+    render(<App />);
+    const card = await screen.findByTestId("transcribe");
+    const field = (await within(card).findByLabelText("Link")) as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    fireEvent.click(within(card).getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(field.disabled).toBe(false));
+    expect(calls.find((x) => x.cmd === "pn_linkdl_change")?.args).toEqual({ remove: false });
+    expect(within(card).getByTestId("linkdl").textContent).toContain("Installed, 2026.12.12");
+    fireEvent.change(field, { target: { value: "not a link" } });
+    expect(within(card).queryByRole("button", { name: "Transcribe" })).toBeNull();
+    fireEvent.change(field, { target: { value: url } });
+    expect(within(card).getByTestId("tr-src").textContent).toContain("YouTube");
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    expect((await within(card).findByRole("alert")).textContent).toContain("The link could not be reached");
+    expect(calls.find((x) => x.cmd === "pn_transcribe_start")?.args).toEqual({ path: "", link: url, title: "", langs: ["uk", "en"], speakers: null });
+    answers.pn_transcribe_start = { stage: "stopped" };
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(within(card).queryByRole("alert")).toBeNull());
+    expect((within(card).getByLabelText("Link") as HTMLInputElement).value).toBe(url);
+  });
+
+  it("a plan without Transcribe closes a link too: nothing is downloaded (A17 with G3)", async () => {
+    let level = "off";
+    answers.pn_linkdl = { state: "installed", version: "2026.12.12", sizeMb: 24 };
+    answers.pn_transcribe_start = { stage: "stopped" };
+    answers.pn_account = () => ({ ok: true, rights: { basis: "live", stale_days: 0, org: "o1", plan: "Solo", trial_days_left: null, locked: [],
+      quotas_exhausted: [], all_plans_free: true, plan_id: "solo", can_request_plan: true, levels: { live_tips: "on", transcribe: level },
+      ranks: { live_tips: ["off", "on"], transcribe: ["off", "on"] }, required_plan: { transcribe: "team" }, quotas: {}, quota_module: {} } });
+    render(<App />);
+    const card = await screen.findByTestId("transcribe");
+    const field = (await within(card).findByLabelText("Link")) as HTMLInputElement;
+    await waitFor(() => expect(field.disabled).toBe(false));
+    fireEvent.change(field, { target: { value: "https://www.youtube.com/watch?v=abc" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_analytics" && JSON.stringify(x.args).includes("module_locked"))).toBe(true));
+    expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(false);
+    level = "on";
+    forgetRights();
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(true));
+  });
+
   it("transcribes a chosen recording into a call and opens its page (A17)", async () => {
     answers.pn_transcribe_pick = "C:\\Users\\Mike\\Music\\Interview with Emily.m4a";
     answers.pn_transcribe_start = { stage: "done", id: ROW.id, md: "x" };
@@ -147,7 +196,7 @@ describe("Home", () => {
     expect((within(card).getByLabelText("Title") as HTMLInputElement).value).toBe("Interview with Emily");
     fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(true));
-    expect(calls.find((x) => x.cmd === "pn_transcribe_start")?.args).toEqual({ path: "C:\\Users\\Mike\\Music\\Interview with Emily.m4a", title: "Interview with Emily", langs: ["uk", "en"], speakers: null });
+    expect(calls.find((x) => x.cmd === "pn_transcribe_start")?.args).toEqual({ path: "C:\\Users\\Mike\\Music\\Interview with Emily.m4a", link: null, title: "Interview with Emily", langs: ["uk", "en"], speakers: null });
     fireEvent.click(await within(card).findByRole("button", { name: "Open the call" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });

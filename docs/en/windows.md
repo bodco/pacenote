@@ -192,8 +192,17 @@ webm, avi, wmv) into a transcript like a call's, with the same speech model and 
 the languages spoken (Ukrainian and English together by default, so the speech engine decides) and how many people
 speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
 Everything runs on this PC; the source file is not changed. The transcript joins your calls in `Documents\Pacenote`
-(Open the call opens its page). Not while a call runs; links (YouTube, Google Drive and the like) are not on Windows
-yet.
+(Open the call opens its page). Not while a call runs.
+
+A link works too, once the optional Link downloader is installed: Install in the same card downloads yt-dlp's own
+Windows build from GitHub (24 MB) and refuses it when its checksum is not the one Pacenote was built
+with; the same check runs before every use, and Remove deletes it. Then paste a YouTube, Google Drive, Dropbox or direct
+link into Link. An empty title takes the link's own, the call gets the link's upload date, only the sound is downloaded
+when the site offers it apart, and the download is deleted after the transcript. The first start of the downloader can
+take half a minute while Windows checks the file. A link that needs a sign-in (a private video, a Drive file that is not
+shared, most Vimeo videos at the moment) cannot be downloaded: share it with Anyone with the link, or download the file
+yourself and use Choose file. A live stream is refused. Sites change, so an older downloader stops reading some of them:
+the card then says so, a newer Pacenote brings a newer downloader, and Update in the card replaces it.
 
 ## Continuing a call
 
@@ -289,11 +298,24 @@ spend against your monthly limit. Sales calls only narrows it to calls with a sa
 
 Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
 the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit
-code of your authenticator app (or a recovery code) when two-step sign-in is on. Google sign-in is not on Windows yet:
-an account that only has Google gets a password on the Mac first. The card then shows your plan, a trial's days left
+code of your authenticator app (or a recovery code) when two-step sign-in is on. Continue with Google signs you in
+with Google, as on the Mac: the browser opens Google, Pacenote gets only your email, name and picture (no access to your
+calendar or files, which stay with Settings > Google Calendar), and the Pacenote server gets Google's answer once.
+When the email already has an account with a password, the card asks for that password once to connect Google to the
+same account; after that both ways work. Google sign-in needs a build with the line's Google client. The card then shows your plan, a trial's days left
 and what the plan keeps closed; Home says so in one line when you are signed out or the plan has no live tips. The
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
+
+Compare plans (in the card, and from a closed feature) shows every plan you can choose with its planned price (during
+the beta struck through, free now), trial, what it includes and its limits, as on the Mac. An owner or admin switches
+an organization to another plan there after a confirm step that says what is added and what turns off; a downgrade
+that does not fit names what to make room for. From the personal space a plan with teams starts a team organization.
+A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, a call series,
+the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
+plan, compare plans, or use your own API key when tip time ran out), and nothing starts. Recording or Sales that the
+plan closes leave the call to start without them. Without a checked plan (signed out, or this build has no account)
+nothing is closed.
 
 Two-factor sign-in is set up there too, as on the Mac: Turn on two-factor sign-in shows the key to type into an
 authenticator app (or a link that opens one on this PC), asks for its first code and then shows 10 recovery codes once,
@@ -308,7 +330,12 @@ Settings > Privacy > Help improve Pacenote is the Mac's switch, on by default as
 use, errors by code, how fast things are and, per call, how many tips came and how they were rated (numbers only),
 never the words of a call, names, titles or files. Show what is sent writes the batches waiting to
 `usage\next-batch.json` in the app's folder and shows the file in Explorer. With the switch off nothing is kept or
-sent, and what was waiting is removed.
+sent, and what was waiting is removed. An organization whose admins share usage (its plan comes signed by the
+server, as on the Mac) is named under the switch: for work in that organization usage goes whatever the switch says;
+for anything else the switch decides. Once a day, at the first start of the day, a settings snapshot says how the app
+is set up as types and counts only (which AI for which job, theme, language, how many projects and calendars, whether
+Google, Notion or HubSpot is connected), never a name, an address or a key. Signing in and out, and a failed sign-in
+by the server's reason, are counted the same way, never with your email.
 
 Rate tips on some calls (under it, on by default as on the Mac) lets your AI (the Claude key or Claude Code) score up
 to 20 tips of a prepared call of 10 minutes or more against its transcript, a few times a week. It runs a minute after
@@ -331,7 +358,9 @@ project, with status, owner and due date where the server lets you change them, 
 Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
 this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
 first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,
-and then project memory reads your own calls of the last 90 days in the background, within your daily limit. After each
+and then project memory reads your own calls of the last 90 days in the background, within your daily limit. The move
+waits during a call, while the battery is under 20% (20% and an unknown level go on) and on a metered network, says
+so in the window and goes on by itself when the pause ends. After each
 call of a project on the server, the copy is checked and the call's memory goes to the server. Export builds a zip of
 your calls and files of the project from the server, where you choose. Pacenote server alone, the first-run choice,
 Delete everywhere and opening a call from the server are not on Windows yet.
@@ -570,7 +599,18 @@ to Docs, Sheets and Slides. Then Prepare reads the Google Docs, Sheets and Slide
 sources and the invitation through that account before it builds the Meeting Sheet, keeps their text in the project's
 `live\google` folder and uses those copies as sources. A link no account can open shows in Readiness as No access;
 an uploaded Word or Excel file behind a Docs link shows as not a Google file. Google Picker (Confirm in Google for a
-Drive file) and the Meet record are not on Windows yet.
+Drive file) is not on Windows yet.
+
+The Google Meet record: under each account, Allow Meet record asks Google once more, for read-only access to the
+account's Meet records. After a call you started from a calendar event with a Google Meet link, Pacenote asks Google
+for the meeting's record 1.5, 4, 10 and 20 minutes after the end (Meet writes it a few minutes late) and stops once
+Meet's transcript is there. It saves the participants and, when someone turned on transcription in Meet, Meet's
+transcript in a `.meet.md` file next to the call. The unnamed voices of your transcript get the Meet names: with
+Meet's transcript, the person who spoke at the same time (3 or more of the voice's lines, 70 percent of them); without
+it, only one unnamed voice and one participant. Your own names are never given, and the voice library does not learn
+from these names. Every other unnamed voice offers the participants as one-click names. A call on Zoom or Teams, or
+without an event, asks nothing. If you close Pacenote before the 20 minutes, the call page's Google Meet record reads
+it on a click and opens the file.
 
 ## Notion
 
@@ -644,7 +684,7 @@ local build without a key says so. The installer itself is on the download page,
 ## Not on Windows yet
 
 Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, Google sign-in, the company playbook and moving a project to another organization,
+tips (it skips browser meetings), `lt digest` and `lt prep-check`, confirming Google for the console's Platform zone, the company playbook and moving a project to another organization,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 
 ## Files and logs

@@ -18,6 +18,7 @@ pub mod analytics;
 pub mod history;
 pub mod hello;
 pub mod gcal;
+pub mod gmeet;
 pub mod notion;
 pub mod drive;
 pub mod sheetexport;
@@ -369,6 +370,52 @@ fn pn_local_ai_install(app: AppHandle, bundled: State<'_, Bundled>, installing: 
         let _ = app.emit("pn://localai-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
+}
+
+/// W15 (parity A17): the optional Link downloader (win/component/ytdlp.json): its state on this PC and the pin.
+#[tauri::command]
+async fn pn_linkdl(bundled: State<'_, Bundled>) -> Result<serde_json::Value, String> {
+    let core = bundled.0.clone().ok_or("This build carries no speech engine")?;
+    let pin = setup::read_linkdl_pin(&core).ok_or("This build carries no Link downloader")?;
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        serde_json::json!({ "state": setup::linkdl_state(&data, &pin), "version": pin.version, "sizeMb": pin.size.div_ceil(1_000_000) })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// W15 (A17): Install, Update or Remove of the Link downloader, never during a call or a transcription
+/// (rules/components.yaml > during_a_call); lines stream as `pn://linkdl-line`. The answer is the new state.
+#[tauri::command]
+async fn pn_linkdl_change(app: AppHandle, bundled: State<'_, Bundled>, call: State<'_, Call>, job: State<'_, transcribe::Job>, remove: bool) -> Result<String, String> {
+    if call.0.lock().map(|mut g| g.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))).unwrap_or(true) {
+        return Err("Wait for the call to end".into());
+    }
+    if job.0.lock().map(|g| g.is_some()).unwrap_or(true) {
+        return Err("A recording is being transcribed".into());
+    }
+    let core = bundled.0.clone().ok_or("This build carries no speech engine")?;
+    let pin = setup::read_linkdl_pin(&core).ok_or("This build carries no Link downloader")?;
+    let data = line::data_dir(&line::current(), line::appdata())?;
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("The Link downloader is being installed already".into());
+    }
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        if remove {
+            setup::remove_linkdl(&data)?;
+        } else {
+            setup::install_linkdl(&data, &pin, &mut |l| {
+                let _ = app.emit("pn://linkdl-line", BenchLine { text: l });
+            })?;
+        }
+        Ok(setup::linkdl_state(&data, &pin).to_string())
+    })
+    .await
+    .map_err(|e| e.to_string());
+    BUSY.store(false, Ordering::SeqCst);
+    r?
 }
 
 /// The call agent's component (agent.rs): pinned in this build, installed, its version.
@@ -806,6 +853,11 @@ fn pn_call_start(
                 }
                 // slice 4 (A21): the recording's copy in Google Drive when Settings say so (a thread of its own, 40 s later)
                 drive::after_call(&app, &data, &md);
+                // C9: the Google Meet record names the voices 1.5 to 20 minutes after the call (a Meet link and a
+                // Google account that allowed it; nothing otherwise)
+                let meet_ev = args.event_id.as_ref().map(|_| gmeet::CallEvent {
+                    link: args.meet_link.clone(), start_ms: args.event_start_ms, end_ms: args.event_end_ms });
+                gmeet::after_call(&app, &data, &md, meet_ev, part_req["title"].as_str().unwrap_or(""), &strip_lang);
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
                 let slug = sheet::current_slug(&data);
@@ -819,9 +871,17 @@ fn pn_call_start(
                 // G8, G9: a project kept on the server: its copy's check (M3), then the graph of this call and the backfill
                 if let Some(s) = slug.as_deref().filter(|s| sx3::on_server(&data, s)) {
                     let a = &app;
-                    if let Err(e) = sx3::run(&python, &core_root, &data, &line::current(), &sync_version, "after_call", s, &serde_json::json!({}),
+                    match sx3::run(&python, &core_root, &data, &line::current(), &sync_version, "after_call", s, &serde_json::json!({}),
                         |ev| { let _ = a.emit("pn://sx3", serde_json::json!({ "slug": s, "event": ev })); }) {
-                        tips::log_window(&data, &format!("storage: {e}"));
+                        Err(e) => { tips::log_window(&data, &format!("storage: {e}")); }
+                        // PB-279: paused (a call began, battery under 20%, a metered network): the files stay pending, asked again by itself
+                        Ok(ans) if sx3::paused_of(&ans).is_some() => {
+                            let (app2, slug2) = (app.clone(), s.to_string());
+                            let slug3 = slug2.clone();
+                            sx3::retry_paused(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2, serde_json::json!({}),
+                                move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
+                        }
+                        Ok(_) => {}
                     }
                 }
             }
@@ -1837,6 +1897,28 @@ fn pn_key_clear() -> Result<(), String> {
 }
 
 /// W12 (slice 5): one Pacenote account request through the core (account.rs); the session stays in Credential Manager.
+/// Parity G1: Continue with Google for the Pacenote account (the browser, then the server). Answers like pn_account.
+#[tauri::command]
+async fn pn_account_google(app: AppHandle, bundled: State<'_, Bundled>, hint: Option<String>) -> Result<serde_json::Value, String> {
+    let bundled = bundled.0.clone();
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = sidecar::probe_here(bundled)?;
+        let l = line::current();
+        let data = line::data_dir(&l, line::appdata())?;
+        std::fs::create_dir_all(data.join("state")).map_err(|e| e.to_string())?;
+        account::google(&core.python, &core.root, &data, &l, &version, hint)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// G1: Cancel while the browser waits for Google.
+#[tauri::command]
+fn pn_account_google_cancel() {
+    account::cancel_google();
+}
+
 #[tauri::command]
 async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
     let bundled = bundled.0.clone();
@@ -1886,6 +1968,16 @@ pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
 /// app_launch now, then this week's calls of every project and a send after 60 s and every hour (AnalyticsTracker).
 fn analytics_loop(app: AppHandle) {
     analytics_step(&app, &["launch".into()]);
+    // G7: settings_snapshot once a day at the first launch of the day (the core keeps the day)
+    if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+        let cred = line::current().credential_target;
+        #[cfg(windows)]
+        let has = |t: String| secret::get(&t).ok().flatten().is_some();
+        #[cfg(not(windows))]
+        let has = |_t: String| false;
+        let facts = analytics::snapshot_facts(&gcal::load(&data), has(notion::oauth_target(&cred)) || has(notion::key_target(&cred)), has(hubspot::key_target(&cred)));
+        analytics_step(&app, &["snapshot".into(), "--props".into(), facts.to_string()]);
+    }
     std::thread::sleep(std::time::Duration::from_secs(60));
     loop {
         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
@@ -3006,7 +3098,7 @@ async fn pn_transcribe_pick(app: AppHandle, title: String) -> Result<Option<Stri
         .map_err(|e| e.to_string())
 }
 
-/// W15 (A17): transcribes the recording `path` into a call of the project folder; progress as `pn://transcribe`,
+/// W15 (A17): transcribes the recording `path`, or the `link`, into a call of the project folder; progress as `pn://transcribe`,
 /// the result (done with the call's id, or error) as the answer. Never during a call, one job at a time.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -3016,6 +3108,7 @@ async fn pn_transcribe_start(
     call: State<'_, Call>,
     job: State<'_, transcribe::Job>,
     path: String,
+    link: Option<String>,
     title: String,
     langs: Vec<String>,
     speakers: Option<u32>,
@@ -3028,8 +3121,11 @@ async fn pn_transcribe_start(
         return Err("A recording is being transcribed".into());
     }
     let input = PathBuf::from(&path);
-    if !input.is_absolute() || !input.is_file() {
-        return Err("The file is not there".into());
+    let link = link.map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+    match &link {
+        Some(l) if !transcribe::link_ok(l) => return Err("Type a web address (http or https)".into()),
+        None if !input.is_absolute() || !input.is_file() => return Err("The file is not there".into()),
+        _ => {}
     }
     let langs = transcribe::langs_arg(&langs).unwrap_or_else(|| "uk+en".into());
     let project = project_dir(&app)?;
@@ -3037,14 +3133,27 @@ async fn pn_transcribe_start(
     if !data.join("src").join("transcriber.py").exists() {
         return Err("The recorder is not installed yet: update the speech engine".into());
     }
+    let linkdl = match &link {
+        Some(_) => {
+            let root = bundled.0.clone().ok_or("This build carries no speech engine")?;
+            let pin = setup::read_linkdl_pin(&root).ok_or("This build carries no Link downloader")?;
+            Some((setup::linkdl_exe(&data, &pin), root.join(setup::LINKDL_PIN)))
+        }
+        None => None,
+    };
     let slot = transcribe::Job(job.0.clone());
     let ui = ui_lang();
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let c = transcribe::command(&core.python, &core.root, &data, &project, &input, &title, &langs, speakers.unwrap_or(0), &ui);
+        let source = match (&link, &linkdl) {
+            (Some(url), Some((exe, pin))) => transcribe::Source::Link { url, exe, pin },
+            _ => transcribe::Source::File(&input),
+        };
+        let c = transcribe::command(&core.python, &core.root, &data, &project, &source, &title, &langs, speakers.unwrap_or(0), &ui);
         let last = transcribe::run(&slot, c, |v| {
             let _ = app2.emit("pn://transcribe", v);
         });
+        transcribe::clean(&data);
         tips::log_window(&data, &format!("transcribe: {}", last["stage"].as_str().unwrap_or("?")));
         Ok(last)
     })
@@ -3540,7 +3649,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

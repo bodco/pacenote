@@ -12,6 +12,7 @@ import {
   type Method, type Part, type Question, type RecKind, type RecSettingsAnswer, type RecView, type RehearsalResult, type SalesSummary,
   type Scored, type Sources, type StartOpts, type Talk,
 } from "./modes";
+import { allow } from "./gate";
 
 type Report = (what: string, e: unknown) => void;
 export type Pick = { kind: "audio" | "video"; change?: boolean; forStart?: boolean };
@@ -242,7 +243,7 @@ export function StartOptions({ t, lang, m, report }: { t: T; lang: Lang; m: Mode
               <div className="row">
                 <button type="button" disabled={made} onClick={() => o.deck && makeTalk(o.deck.id, o.minutes)}>{t("m.deck.update")}</button>
                 <button type="button" onClick={() => o.deck && m.openTalk(o.deck.id, "edit")}>{t("m.talk.open")}</button>
-                <button type="button" onClick={() => o.deck && m.openTalk(o.deck.id, "rehearse")}>{t("m.rehearse.open")}</button>
+                <button type="button" onClick={() => o.deck && allow("presentation").then((ok) => ok && o.deck && m.openTalk(o.deck.id, "rehearse"), () => {})}>{t("m.rehearse.open")}</button>
               </div>
             </>
           )}
@@ -267,7 +268,7 @@ export function StartOptions({ t, lang, m, report }: { t: T; lang: Lang; m: Mode
 
 export function RecLine({ t, m, report }: { t: T; m: ModesCtx; report: Report }) {
   const r = m.rec;
-  const act = (a: string, kind?: string) => invoke("pn_tips_action", { msg: { action: "rec", a, ...(kind ? { kind } : {}) } }).catch((e) => report("m.problem.recStart", e));
+  const act = (a: string, kind?: string) => (a === "start" && kind ? allow("recording", kind) : Promise.resolve(true)).then((ok) => ok && invoke("pn_tips_action", { msg: { action: "rec", a, ...(kind ? { kind } : {}) } })).catch((e) => report("m.problem.recStart", e));
   if (r.state === "off") {
     return (
       <div className="row" data-testid="rec-line">
@@ -508,7 +509,7 @@ export function TalkScreen({ t, lang, m, report }: { t: T; lang: Lang; m: ModesC
           </ol>
           <div className="row actions">
             <button onClick={m.closeTalk}>{t("app.back")}</button>
-            <button className="primary" onClick={() => setMode("rehearse")}>{t("m.rehearse.open")}</button>
+            <button className="primary" onClick={() => { allow("presentation").then((ok) => ok && setMode("rehearse"), () => setMode("rehearse")); }}>{t("m.rehearse.open")}</button>
           </div>
         </>
       ) : (
