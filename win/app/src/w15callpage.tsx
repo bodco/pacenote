@@ -13,6 +13,8 @@ import "./w15.css";
 export type Draft = { title: string; sections: string[]; text: string; notes: boolean };
 export type Selection = { key: string; files: string[]; folder: string | null; bytes: number; mode?: string };
 
+const COPY_WHY = new Set(["offline", "server", "busy", "copy_unreadable", "not_signed_in", "locked"]);
+
 /** G8 (SX3Delete.needsChoice): the server holds the only copy (M2) or the copy here follows it (M3). */
 export function needsChoice(mode: string | undefined): boolean {
   return mode === "server" || mode === "server_copy";
@@ -157,8 +159,20 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
       () => {},
     );
   }, [id]);
-  const local = () => invoke<{ state: string }>("pn_call_delete", { id, op: "delete" }).then(
-    () => deleted(),
+  // G8 (M3): in a copy on this PC the core deletes the call's objects on the server and its entries in the copy first,
+  // or the copy brings the files back from the server; a refusal keeps every file here
+  const copy = sel?.mode === "server_copy";
+  const local = () => invoke<{ state?: string; ok?: boolean; error?: string }>("pn_call_delete", { id, op: copy ? "copy_delete" : "delete" }).then(
+    (r) => {
+      if (copy && r?.ok !== true) {
+        const e = r?.error === "not signed in" ? "not_signed_in" : r?.error;
+        const why = e && COPY_WHY.has(e) ? t(`storageWin.delete.why.${e}`) : (e ?? "");
+        setMsg(t("storageWin.delete.copyFailed", { why }));
+        setBusy(false);
+        return;
+      }
+      deleted();
+    },
     (e) => { setMsg(String(e)); setBusy(false); },
   );
   const withPage = () => {

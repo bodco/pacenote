@@ -403,7 +403,9 @@ when you click Move now; a project whose organization keeps projects on the serv
 only. Settings > Storage changes the default for new projects (it is kept on your Pacenote account, so another computer
 sees it; chosen without network, it is sent at the next start) and shows a project another computer moved, with Move here
 too or Not now. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
-and opens Settings) or Delete everywhere.
+and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
+on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
+server refuses, nothing is deleted on this PC and you can try again.
 
 A project another computer put on Pacenote server alone records its calls into a temporary folder in Pacenote's data
 folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.

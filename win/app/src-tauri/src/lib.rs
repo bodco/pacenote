@@ -2762,7 +2762,7 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if !["select", "delete", "notion_plan", "notion", "notion_extras", "hubspot_plan", "hubspot", "hubspot_extras"].contains(&op.as_str()) {
+    if !["select", "delete", "copy_delete", "notion_plan", "notion", "notion_extras", "hubspot_plan", "hubspot", "hubspot_extras"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
     if (op == "delete" || !op.ends_with("_plan") && op != "select") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
@@ -2770,7 +2770,14 @@ async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String,
     }
     let md = calls::local_transcript(&project_dir(&app)?, &id)?; // G8 (M2): never a workspace copy
     let (core, data) = core_and_data(&bundled)?;
+    let version = app.package_info().version.to_string();
     off_main(move || match op.as_str() {
+        // G8 (M3): the call's objects on the server, its entries in the copy and its files, under the copy's lock
+        "copy_delete" => {
+            let slug = sheet::current_slug(&data).ok_or("No project")?;
+            sx3::run(&core.python, &core.root, &data, &line::current(), &version, "delete_call", &slug,
+                &serde_json::json!({ "file": md.to_string_lossy() }), |_| {})
+        }
         // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
         "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
         "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, "delete", &md)),

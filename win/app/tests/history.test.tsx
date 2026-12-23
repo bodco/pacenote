@@ -595,6 +595,22 @@ describe("the call page", () => {
     expect(serverCopy("waiting")).toBe(false);
   });
 
+  it("G8 (M3): Delete everywhere in a copy on this PC runs the copy's delete, and a refusal says why and keeps the call", async () => {
+    let copy: unknown = { ok: false, error: "offline" };
+    answers.pn_call_delete = (a: unknown) => (a as { op: string }).op === "copy_delete" ? copy
+      : { key: "k", files: ["a"], folder: "", bytes: 1000, mode: "server_copy", state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
+    expect(await screen.findByText(/nothing was deleted on this PC \(no connection to the Pacenote server\)/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    copy = { ok: true, state: "deleted", objects: 3 };
+    answers.pn_calls_list = [];
+    fireEvent.click(screen.getByRole("button", { name: "Delete everywhere" }));
+    await screen.findByRole("heading", { name: "Start a call" });
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+  });
+
   it("W15 (C11): the call's own Notion page goes to Notion's trash before the files, and a refusal deletes nothing", async () => {
     let notionAnswer: unknown = "no_access";
     answers.pn_call_delete = (a: unknown) => {

@@ -23,6 +23,7 @@ the mirror check; M2: the workspace upload; then the graph of the new calls), `b
 G8: `mirror {trigger}` (M3: one pass of the copy, the folder watcher's and the app start's, under the same pauses as the
 upload after a call), and the local ops `exclusions {action, ...}`, `copy`, `own_keep {rel}`, `notice_dismiss {file}`
 (`sx3_local`: the project's exclusion list, sent with every worker op, and the copy's removed list and notices).
+G8 (M3): `delete_call {file}`, the local step of Delete everywhere in a copy on this PC (see `delete_call`).
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ from . import sx3_local as L
 from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
-       "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start")
+       "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
@@ -479,7 +480,75 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
                 "copy": L.apply_pass(data, slug, a)}
     if op == "export":
         return export(api, api_url, p, sid, me, str(args.get("dest") or ""))
+    if op == "delete_call":
+        if cur != "server_copy":
+            return {"ok": False, "error": "not_m3", "mode": cur}
+        return delete_call(api, data, p, sid, Path(str(args.get("file") or "")))
     return {"ok": False, "error": "unknown op"}
+
+
+# ---------------------------------------------------------------- G8 (M3): Delete everywhere in a copy on this PC
+# QA on Dev: after the server delete the copy's watcher brought the call's `.work` files back. Its archive object has no
+# call id (the server's call delete does not mark it) and the copy manifest still listed the call's files, so the mirror
+# restored every missing one. This step deletes every object of the call on the server, then, under the copy's run lock
+# (the mirror's), drops the call's entries and moves its files to the Recycle Bin. Any server failure changes nothing
+# here; a second run finishes (an object already gone, 404 or 410, counts as gone).
+DELETE_WAIT_S = 30
+
+
+def _call_rels(entries: Dict[str, dict], root: Path, k: str) -> List[str]:
+    from . import call_files as F
+    out = []
+    for rel in entries:
+        parts = rel.split("/")
+        name = parts[-1]
+        if parts[0] == "video" and len(parts) == 2:
+            ok = F.belongs(name, k, video=True)
+        else:
+            ok = parts[0] == "live" and F.belongs(name, k)
+        if ok:
+            out.append(rel)
+    return out
+
+
+def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: float = DELETE_WAIT_S) -> dict:
+    from . import call_files as F
+    from . import filelock
+    from .sx3.migrate import MigrationManifest
+    root = Path(p.get("root") or p.get("path") or "")
+    k = F.key(md)
+    try:
+        inside = bool(k) and str(root) and Path(os.path.realpath(md)).is_relative_to(Path(os.path.realpath(root)) / "live")
+    except (OSError, ValueError):
+        inside = False
+    if not inside:
+        return {"ok": False, "error": "not_of_project"}
+    man = MigrationManifest(data / "sx3" / sid / "switch.json", root)
+    with filelock.locked(str(man.path) + ".run", timeout=wait) as got:
+        if got is None:
+            return {"ok": False, "error": "busy"}
+        try:
+            entries = man.entries() if man.path.exists() else {}
+        except Exception:  # noqa: BLE001 (an unreadable copy manifest deletes nothing)
+            return {"ok": False, "error": "copy_unreadable"}
+        rels = _call_rels(entries, root, k)
+        oids = sorted({str(entries[r]["object_id"]) for r in rels if entries[r].get("object_id")})
+        for oid in oids:
+            try:
+                code, _ = api.call("DELETE", "/v1/objects/" + oid)
+            except CS.Offline:
+                return {"ok": False, "error": "offline", "objects": oids.index(oid)}
+            except Exception:  # noqa: BLE001 (a refused or failed answer keeps every file)
+                return {"ok": False, "error": "server", "objects": oids.index(oid)}
+            if code not in (200, 204, 404, 410):
+                return {"ok": False, "error": "server", "status": code, "objects": oids.index(oid)}
+        if rels:
+            with man.txn() as doc:
+                for r in rels:
+                    doc["entries"].pop(r, None)
+                man.save(doc)
+        files = F.delete(md, trash=trash or F.recycle)
+    return {**files, "objects": len(oids), "entries": len(rels)}
 
 
 def verify_of(key: str) -> Optional[Callable]:

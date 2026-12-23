@@ -18,6 +18,9 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     "mirror", "exclusions", "copy", "own_keep", "notice_dismiss",
     // G8 (M2): the crash scan and the start cleanup of the temporary workspace
     "workspace_start"];
+/// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere
+/// of a call in a copy on this PC, from `pn_call_delete`).
+pub const SHELL_OPS: &[&str] = &["delete_call"];
 /// Steps that ask the server nothing and run signed out too (the core's NO_SESSION_OPS): no session goes to them.
 pub const NO_SESSION_OPS: &[&str] = &["workspace_start"];
 
@@ -142,7 +145,7 @@ pub fn retry_paused(python: PathBuf, core: PathBuf, data: PathBuf, version: Stri
 }
 
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, slug: &str, args: &Value, mut on_event: impl FnMut(Value)) -> Result<Value, String> {
-    if !OPS.contains(&op) {
+    if !OPS.contains(&op) && !SHELL_OPS.contains(&op) {
         return Err("Unknown step".into());
     }
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
@@ -190,8 +193,14 @@ mod tests {
         let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         assert!(steps.len() > 10, "{steps:?}");
         for s in steps {
-            assert!(OPS.contains(&s), "{s}");
+            assert!(OPS.contains(&s) || SHELL_OPS.contains(&s), "{s}");
         }
+    }
+
+    #[test]
+    fn the_page_cannot_start_the_copy_delete() {
+        // G8 (M3): the delete names a file; only pn_call_delete starts it, with the transcript the shell found
+        assert!(!OPS.contains(&"delete_call") && SHELL_OPS.contains(&"delete_call") && needs_session("delete_call"));
     }
 
     #[test]
