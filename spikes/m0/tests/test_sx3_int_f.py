@@ -194,6 +194,7 @@ def test_a_call_not_synced_yet_stays_pending_with_no_request_then_goes(tmp_path)
     register(ws, wsroot, wsdir / TRANSCRIPT, key)
     r = s.project(PID).upload_pending(wsdir)
     assert r["stopped"] is None and r["files"] == 4                    # transcript, notes, recording and its metadata
+    assert r["waiting"] == 0 and r["not_synced"] == 4                  # PB-332: held, not what the 5 minute pass waits for
     sent = {o["kind"] for o in fake.objects.values()}
     assert not sent & H.CALL_KINDS                                     # no init for a call kind without its call
     side = json.loads((tmp_path / "support" / "sx3" / PID / "uploads.json").read_text())
@@ -307,6 +308,9 @@ def test_an_archive_the_server_lost_is_uploaded_again(tmp_path):
     s.project(PID).upload_pending(wsdir)
     oid = next(o["object_id"] for o in fake.objects.values() if o["kind"] == "work_archive")
     assert s.api.delete_object(oid)
+    # PB-332: the scratch file is held (never in an archive), so the next pass that builds the archive is the one after a
+    # member is pending again; the deleted object must not stand for the same bytes then
+    ws.mark_pending("orbit/" + WORK[0], call=key)
     s.project(PID).upload_pending(wsdir)
     live = [o for o in fake.objects.values() if o["kind"] == "work_archive" and o["state"] == "confirmed"]
     assert len(live) == 1 and live[0]["object_id"] != oid           # a deleted object never stands for the bytes

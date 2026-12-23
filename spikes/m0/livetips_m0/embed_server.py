@@ -48,6 +48,8 @@ try:
     import resource
 except ImportError:                 # Windows
     resource = None
+import select
+import socket
 import sys
 import threading
 import time
@@ -67,6 +69,21 @@ VERSION = "livetips-embedded-4"     # 2: /api/version gives pid and idle_exit_s,
                                     # 4 (PB-272): /api/release, /api/hold
 MODEL_NAME = "bge-m3"
 BATCH = 16
+
+
+class ClientLeft(Exception):
+    """PB-350: the client of this request closed its connection (it timed out); the rest of the work is not done."""
+
+
+_probe = threading.local()          # the request thread's "has the client left" check (set by the handler)
+
+
+def check_client() -> None:
+    """Raises ClientLeft when the request being served by this thread has no client any more. Called before each model
+    batch, the point where it can be known; no probe (a script, a test) never raises."""
+    fn = getattr(_probe, "fn", None)
+    if fn is not None and fn():
+        raise ClientLeft()
 
 
 class Engine:
@@ -115,6 +132,7 @@ class Engine:
         for s in range(0, len(order), BATCH):
             idx = order[s:s + BATCH]
             with self.lock:                 # PB-166: per batch, so a live or preparation line never waits for a bulk request
+                check_client()              # PB-350: the client may have timed out while this waited for the lock
                 vec = self._run([texts[i] or " " for i in idx])
             for j, i in enumerate(idx):
                 res[i] = vec[j]
@@ -125,6 +143,13 @@ class ThreadingHTTPServer(_ThreadingHTTPServer):
     # W3: on Windows SO_REUSEADDR lets a second copy bind a port that is in use; the port check below relies on the bind
     # failing, as it does on macOS
     allow_reuse_address = os.name != "nt"
+
+    def handle_error(self, request, client_address):
+        # PB-350: a client that left (timeout) is not an error worth a traceback; others keep the default report
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            GONE.count("late")
+            return
+        super().handle_error(request, client_address)
 
 
 def _win_peak_working_set() -> int:
@@ -371,6 +396,8 @@ class SwitchEngine:
         if a is not None:
             try:
                 return a.embed(texts)
+            except ClientLeft:          # PB-350: not an engine failure: the CoreML engine stays
+                raise
             except Exception as e:  # noqa: BLE001
                 first = False
                 with self.lock:
@@ -569,7 +596,52 @@ def upgrade_when_quiet(sw, name: str, make, prio: Priority, activity: Activity, 
         sleep(poll_s)
 
 
-def make_handler(engine, activity: "Activity | None" = None, priority: "Priority | None" = None):
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+def client_gone(sock) -> bool:
+    """PB-350: True when the client closed its end (a timed-out request): a readable socket that gives no bytes.
+    Never blocks and never takes a byte of a pipelined request."""
+    try:
+        r, _, _ = select.select([sock], [], [], 0)
+        if not r:
+            return False
+        return sock.recv(1, socket.MSG_PEEK) == b""
+    except CLIENT_GONE:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+class Gone:
+    """PB-350: requests whose client left before the answer: `dropped` before the model ran, `late` when the answer
+    could not be written. One summary line (summary()), not a traceback for each."""
+
+    def __init__(self):
+        self.n = {"dropped": 0, "late": 0}
+        self._lock = threading.Lock()
+
+    def count(self, kind: str) -> None:
+        with self._lock:
+            self.n[kind] += 1
+
+    def summary(self) -> "dict | None":
+        with self._lock:
+            total = self.n["dropped"] + self.n["late"]
+            return {"client_gone": total, **self.n} if total else None
+
+
+GONE = Gone()
+
+
+def print_gone_summary() -> None:
+    s = GONE.summary()
+    if s:
+        print(json.dumps(s), flush=True)
+
+
+def make_handler(engine, activity: "Activity | None" = None, priority: "Priority | None" = None, gone=None):
+    gone = gone or GONE
     act = activity or Activity()
     prio = priority or Priority(apply=lambda bg: None)
 
@@ -577,7 +649,7 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
         def log_message(self, *a):  # quiet: no request text in logs
             pass
 
-        def _send(self, code: int, obj: dict):
+        def _write(self, code: int, obj: dict):
             b = json.dumps(obj).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
@@ -612,11 +684,27 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
             get = GET_ROUTES.get(self.path)
             return self._send(200, get()) if get else self._send(404, {"error": "not found"})
 
+        def _send(self, code: int, obj: dict):
+            try:
+                self._write(code, obj)
+            except CLIENT_GONE:             # PB-350: the client timed out and left; nothing to tell, no traceback
+                self.close_connection = True
+                gone.count("late")
+
         def do_POST(self):
             act.begin()
+            _probe.fn = lambda: client_gone(self.connection)    # PB-350: checked before every model batch
             try:
-                code, obj = post_reply(engine, self.path, self._body())
+                body = self._body()
+                try:
+                    check_client()          # asked and left already: the model does not run for it
+                    code, obj = post_reply(engine, self.path, body)
+                except ClientLeft:
+                    self.close_connection = True
+                    gone.count("dropped")
+                    return None
             finally:
+                _probe.fn = None
                 act.end()                   # a long batch counts until it ends (PB-272: and is never cut off)
             return self._send(code, obj)
 
@@ -656,7 +744,7 @@ def watch_idle(srv, activity: Activity, check_s: float = 5.0) -> threading.Threa
             if activity.expired():
                 print(json.dumps({"idle_exit": True, "idle_s": round(activity.idle_for()),
                                   "released": activity.released_s is not None}), flush=True)
-                srv.shutdown()
+                srv.shutdown()              # main prints the client_gone summary once, after serve_forever returns
                 return
     t = threading.Thread(target=loop, daemon=True)
     t.start()
@@ -729,6 +817,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         pass
     srv.server_close()
+    print_gone_summary()
     return 0
 
 

@@ -1597,7 +1597,10 @@ struct PastCallsView: View {
 
     var shown: [CallHistory.Record] {
         let q = find.lowercased()
-        return CallFilter.apply(history.visible, org: filterOrg, project: filterProject)
+        // PB-328: a remembered project that is not among these calls filters nothing (as Recent calls does), so it
+        // never empties the list behind a menu that says All projects
+        let project = CallFilter.projects(in: history.visible).contains { $0.root == filterProject } ? filterProject : ""
+        return CallFilter.apply(history.visible, org: filterOrg, project: project)
             .filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.project.lowercased().contains(q) }
     }
 

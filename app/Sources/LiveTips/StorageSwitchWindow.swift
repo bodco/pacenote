@@ -402,16 +402,21 @@ final class StorageSwitchHost: ObservableObject {
         flow = f
         running = false
         StorageSwitchWindow.releaseRun(slug)
-        AppLog.app("sx3 switch: \(slug) \(kind.rawValue) ended \(r.status) (\(r.reason ?? "-")), mode now \(f.mode.rawValue)")
+        // PB-331: a failed end names its step (a code, never a file or a name); nothing retries by itself
+        let failedStep = r.status == "done" ? "" : ", step \(StorageSwitchFailure.step(for: r.reason))"
+        AppLog.app("sx3 switch: \(slug) \(kind.rawValue) ended \(r.status) (\(r.reason ?? "-"))\(failedStep), mode now \(f.mode.rawValue)")
         StorageSwitchWindow.tell(slug, mode: f.mode)
         switch f.phase {
         case .done(let k):
             answered = true
             StorageSwitchWindow.clearRequest(slug)
+            StorageSwitchWindow.setFailure(slug, nil)
+            if !firstRun { StorageServerSyncService.switchDone(slug, k.target) }
             if k.usesMigration { await afterMove() } else { stage = .result(doneText(k), ok: true) }
         case .choosing:
             refuse(f.refusal ?? .noPlan)
         case .interrupted(let k, let why):
+            StorageSwitchWindow.setFailure(slug, StorageSwitchFailure(target: k.target, kind: k.rawValue, reason: why, at: Date()))
             stage = .result(k.usesMigration ? MigrationText("storage.migrate.failed", ["reason": why]) : (f.message ?? MigrationText("storage.switch.interrupted")), ok: false)
         case .finishing:
             stage = .result(MigrationText("storage.migrate.finishing"), ok: false)
@@ -553,7 +558,8 @@ struct StorageSwitchView: View {
             frame { Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) } buttons: {
                 closeButton
                 if host.flow?.canContinue == true && !host.running {
-                    Button(L("common.continue")) { host.resumeRun() }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+                    // PB-331: no default-key shortcut, so a held Enter never starts a stopped move again within seconds
+                    Button(L("common.continue")) { host.resumeRun() }.buttonStyle(.pnPrimary)
                 }
             }
         }
@@ -649,13 +655,25 @@ enum StorageSwitchWindow {
         }.value
     }
 
-    /// Drops the project's mode request (`sx3.projectModeRequests`).
+    /// Drops the project's mode request (`sx3.projectModeRequests`) of the account signed in (PB-331: requests are kept per
+    /// account and project, StorageServerSyncService.setRequest writes ProjectModeChoice.requestsKey).
     static func clearRequest(_ slug: String) {
+        guard StorageServerSyncService.requests[slug] != nil else { return }
+        StorageServerSyncService.setRequest(slug, nil)
+    }
+
+    /// PB-331: the last failed move or switch of each project (Settings > Storage shows it with Try again).
+    static var failures: [String: StorageSwitchFailure] {
+        StorageSwitchFailure.decode(UserDefaults.standard.dictionary(forKey: StorageSwitchFailure.defaultsKey) as? [String: String] ?? [:])
+    }
+
+    static func setFailure(_ slug: String, _ f: StorageSwitchFailure?) {
         let d = UserDefaults.standard
-        var all = d.dictionary(forKey: ProjectModeChoice.requestsKey) as? [String: String] ?? [:]
-        guard all[slug] != nil else { return }
-        all[slug] = nil
-        d.set(all, forKey: ProjectModeChoice.requestsKey)
+        let all = d.dictionary(forKey: StorageSwitchFailure.defaultsKey) as? [String: String] ?? [:]
+        let next = StorageSwitchFailure.setting(all, slug: slug, f)
+        guard next != all else { return }
+        d.set(next, forKey: StorageSwitchFailure.defaultsKey)
+        NotificationCenter.default.post(name: StorageServerSyncService.requestsChanged, object: nil)
     }
 
     static func tell(_ slug: String, mode: StorageMode) {
