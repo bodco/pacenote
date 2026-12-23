@@ -474,6 +474,8 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     private var monitor: Any?
     private var closedAt = Date.distantPast
     weak var button: NSStatusBarButton?
+    /// PB-346: the app fills the panel from its last status when it opens (it does not fill a closed panel).
+    var fillOnShow: (() -> Void)?
 
     init(app: AppDelegate, button: NSStatusBarButton?) {
         self.button = button
@@ -492,9 +494,11 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
 
     func show() {
         AnalyticsTracker.shared.screen("menu_bar_panel")      // 0.19.0 (S4)
+        AnalyticsTracker.shared.markShown("menu_bar_panel")   // PB-346: left again in close()
         model.showDev = NSEvent.modifierFlags.contains(.option)
         let p = panel ?? make()
         NoticeCenter.shared.panelOpened()      // 0.26.0: the notices in the panel have been seen, the icon's dot goes
+        fillOnShow?()                        // PB-346: the panel is not filled while closed; fill it from the last status
         place(p)
         p.makeKeyAndOrderFront(nil)
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -505,6 +509,7 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     func close() {
         guard let p = panel, p.isVisible else { return }
         p.orderOut(nil)
+        AnalyticsTracker.shared.screenClosed("menu_bar_panel")      // PB-346: the stall log names a visible screen
         closedAt = Date()
         AskCenter.shared.panelClosed()        // 0.26.0: a question asked in the panel goes with it (as Cancel)
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }

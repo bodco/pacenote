@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- Fewer short freezes of the app with the tips window open after a call: the menu bar panel is no longer laid out while closed, the calendar is read off the main thread, the meeting-end check runs only during a call, an open Meeting Sheet no longer re-reads its file every 5 seconds, and the freeze log names the screen that is really on show.
+
 ## 0.35.1 (2026-12-24)
 
 - **Diagnostics: the Mac's hardware and a performance log during calls.** The export's versions.txt now names the Mac (model, chip, memory, cores, Low Power Mode). During a call logs/perf.jsonl gets a line every 5 seconds with CPU and memory per part of Pacenote, the load, power source, thermal state and memory pressure (numbers and fixed part names only, never a process name or a path), End call writes the call's average energy to app.log, and an unresponsive stretch over 30 seconds logs the top frames of the main thread once. Windows follows in a later card (PB-344).

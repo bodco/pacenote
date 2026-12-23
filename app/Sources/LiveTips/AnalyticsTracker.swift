@@ -21,7 +21,18 @@ final class AnalyticsTracker {
     private var nextTry = Date.distantPast
     private var sending = false
     private var lastSend = Date.distantPast
-    private(set) var lastScreen = "launch"
+    /// The last screen opened: what `from` and the page events' organization use (it stays after the screen closes).
+    private var openedScreen = "launch"
+    /// PB-346: the screens on show now, in the order they appeared. The stall log names `lastScreen`, so it must be a
+    /// screen that is visible, or "none" (it named the last one opened, also when that window had long been closed).
+    private var shownScreens: [String] = []
+    /// A screen with a probe (an AppKit window the app can ask) is on show only while its probe says yes, read at the
+    /// moment the log asks. A screen without one counts only if a view or the owner of its window marked it (`markShown`)
+    /// and told when it closed (`screenClosed`); a direct `screen()` call alone never makes it the visible one.
+    nonisolated(unsafe) static var visibilityProbes: [String: () -> Bool] = [:]
+    var lastScreen: String { shownScreens.last { Self.visibilityProbes[$0]?() ?? true } ?? "none" }
+    func screenClosed(_ scr: String) { shownScreens.removeAll { $0 == scr } }
+    func markShown(_ scr: String) { guard !scr.isEmpty else { return }; shownScreens.removeAll { $0 == scr }; shownScreens.append(scr) }
 
     static var queueDir: URL { FeatureRegistry.usageDir.appendingPathComponent("queue", isDirectory: true) }
     var queue: Analytics.Queue { Analytics.Queue(dir: Self.queueDir) }
@@ -89,7 +100,7 @@ final class AnalyticsTracker {
         // review 17.11: the call's organization stays a while after it ends (rec_saved and ratings come later), and only
         // for events of the call; page events only while that page is the screen in front
         if let c = callOrg, Self.liveEvents.contains(e), CallEngine.shared.isRunning || Date().timeIntervalSince(callEndedAt) < 600 { return c }
-        if Self.pageEvents.contains(e), ["call_page", "upcoming_page"].contains(lastScreen) { return lastScreenOrg }
+        if Self.pageEvents.contains(e), ["call_page", "upcoming_page"].contains(openedScreen) { return lastScreenOrg }
         return nil
     }
     private var lastScreenOrg: String?
@@ -121,7 +132,7 @@ final class AnalyticsTracker {
         record(e, p, scr: scr, ms: ms, o: o, at: Date())
         // the button behind a feature event, on the screen it was pressed on ("seen but not pressed", spec 5)
         if let a = Self.actionFor[e], !(e == "rec_uploaded" && (p["auto"] as? Bool) == true) {
-            track("action", ["name": a], scr: lastScreen, o: o)
+            track("action", ["name": a], scr: openedScreen, o: o)
         }
     }
 
@@ -171,14 +182,15 @@ final class AnalyticsTracker {
     func screen(_ scr: String, sub: String? = nil, o: String? = nil) {
         guard !scr.isEmpty else { return }          // a view shown inside another screen (the Setup tab of a call page)
         let sub = sub.map(Analytics.snake)
+        if Self.visibilityProbes[scr] != nil { markShown(scr) }      // PB-346: a window the app can ask (also a repeat within 2 s)
         // SwiftUI can call onAppear twice for one view; the same screen and part within 2 seconds is one view
         if let l = lastView, l.scr == scr, l.sub == sub, Date().timeIntervalSince(l.at) < 2 { return }
         lastView = (scr, sub, Date())
-        var p: [String: Any] = ["from": lastScreen]
+        var p: [String: Any] = ["from": openedScreen]
         if let sub { p["sub"] = sub }
         // review 17.11: the screen in front changes whether or not its event may go (D45), so a page's organization never
         // sticks to events done elsewhere
-        lastScreen = scr; lastScreenOrg = (o?.isEmpty ?? true) ? nil : o
+        openedScreen = scr; lastScreenOrg = (o?.isEmpty ?? true) ? nil : o
         track("screen_view", p, scr: scr, o: o)
     }
     private var lastView: (scr: String, sub: String?, at: Date)?
@@ -593,8 +605,9 @@ struct ScreenTrack: ViewModifier {
     var on = true
     func body(content: Content) -> some View {
         content
-            .onAppear { if on { AnalyticsTracker.shared.screen(scr, sub: sub, o: o) } }
+            .onAppear { if on { AnalyticsTracker.shared.screen(scr, sub: sub, o: o); AnalyticsTracker.shared.markShown(scr) } }
             .onChange(of: sub) { _, new in if on { AnalyticsTracker.shared.screen(scr, sub: new, o: o) } }
+            .onDisappear { if on { AnalyticsTracker.shared.screenClosed(scr) } }      // PB-346
     }
 }
 

@@ -106,9 +106,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item = it
         MainActor.assumeIsolated {
             panel = MenuBarPanelController(app: self, button: it.button)
+            panel?.fillOnShow = { [weak self] in      // PB-346: fill from the last status when the panel opens
+                MainActor.assumeIsolated {
+                    guard let self, let f = self.lastPanelFill else { return }
+                    self.fillPanel(f.st, isLive: f.live, month: f.month, cfg: f.cfg, opening: true)
+                }
+            }
             floatingControls = FloatingCallController(app: self)
             // 0.26.0 (block 1): the app's notices: the tips window shows them during a call, the icon gets a dot otherwise
             NoticeCenter.tipsVisible = { [weak self] in self?.tips?.window?.isVisible == true }
+            // PB-346: the stall log names a screen only while it is on show; the tips window and Home are asked at that moment
+            AnalyticsTracker.visibilityProbes["tips_window"] = { [weak self] in MainActor.assumeIsolated { self?.tips?.window?.isVisible == true } }
+            AnalyticsTracker.visibilityProbes["home"] = { MainActor.assumeIsolated { HomeWindow.window?.isVisible == true } }
             NoticeCenter.unmuteMic = { [weak self] in self?.unmuteMic() }
             NoticeCenter.changed = { [weak self] in
                 self?.tips?.pushNotice()
@@ -529,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.lastStatus = st
                 self.statusPolled = true
                 self.armMenuTimer()          // PB-274: a call that started or ended, or the panel, changes the interval
+                MeetingEndWatch.shared.sync()      // PB-346: the meeting-end timer runs only while a call may be live
                 self.warnIfNoAudio(st)
                 self.warnIfMicMuted(st)
                 if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
@@ -566,11 +576,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// PB-346: the last status the panel was offered; it is shown from this when it opens, before the next poll lands.
+    var lastPanelFill: (st: EngineStatus, live: Bool, month: Double, cfg: AppConfig)?
+
     /// The menu bar panel's data (Pacenote 0.8, F1).
-    @MainActor func fillPanel(_ st: EngineStatus, isLive: Bool? = nil, month: Double, cfg: AppConfig) {
+    @MainActor func fillPanel(_ st: EngineStatus, isLive: Bool? = nil, month: Double, cfg: AppConfig, opening: Bool = false) {
         guard let m = panel?.model else { return }
         let ce = CallEngine.shared
         let live = isLive ?? CallLiveState.isLive(engineRunning: ce.isRunning, statusState: st.state)
+        // PB-346: a closed panel is not drawn, so its ~25 fields, the Up next list and the layout (fittingSize, setFrame)
+        // are not worked out every 2 s. The floating controls read `warning` while it is closed, so that one stays current;
+        // the panel is filled from this status when it opens (`fillOnShow`).
+        lastPanelFill = (st, live, month, cfg)
+        guard opening || panel?.isOpen == true else {
+            let failing = noAudioWarned != nil && noAudioWarned == st.file && st.lines == 0 && ["recording", "standby"].contains(st.state)
+            if m.warning != failing { m.warning = failing }
+            return
+        }
         m.isRecording = st.state == "recording"
         m.isLive = live
         m.elapsed = Self.elapsed(st)
