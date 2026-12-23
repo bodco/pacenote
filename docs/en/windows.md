@@ -658,8 +658,21 @@ After a call, once its notes are written, Pacenote puts the call's page into the
 decisions, action items and the transcript as a sub-page, or adds them to the page your calendar already made for the
 meeting. Home then shows Open in Notion, or why the page was not written. Untick "Write the call's page to Notion after
 the call" to stop it. Only text goes to Notion. Disconnect forgets Notion on this PC; to end Pacenote's access in
-Notion too, open Settings > Connections in Notion. The decisions and risks registers and the Tasks database are not on
-Windows yet.
+Notion too, open Settings > Connections in Notion. The decisions and risks registers are not on Windows yet.
+
+Your Notion tasks in On you: under Notion in Settings, tick "Show my Notion tasks in On you" and Choose the tasks
+database (share it with Pacenote's connection in Notion first). Pacenote takes what the Mac would pick by default from
+the database: tasks whose status is outside its Complete group are shown, a tick sets the first Complete value (such
+as Done), the first date property is the due date, and the project property is matched to your projects by name.
+Settings lists what it took, how many tasks match now and when they were last read, with Refresh. Home's On you then
+shows the open tasks of every project next to your commitments, with an N badge, the project, the status and the due
+date, late ones first. A tick writes to Notion at once, and Undo for 8 seconds writes the value before back. Remove
+moves the page to the Notion trash (Notion keeps it 30 days) with Undo; a task Pacenote did not make asks first. A
+commitment linked to a Notion task shows once, as the task, and follows Notion both ways: closed there, it is done
+here; reopened there, it is open again; a removed page leaves the item open without the link. A tick made offline is
+sent when Notion answers. The list is read when Home opens and every 5 minutes while it is open. Choosing the person,
+the conditions and the project values one by one, Add to Tracker and the automatic add after a call are not on Windows
+yet.
 
 Local copy of Notion: Turn on the local copy (under Notion in Settings) finds the databases Pacenote's connection can
 see and makes a read-only Markdown copy of them and of the pages shared with Pacenote in your work folder's `_notion`
@@ -706,6 +719,17 @@ written to another portal than the one the call was linked in. Undo the last upd
 the note and the task are deleted, the deal's next step and an updated Call get their old values back. Each write is
 a line in the call's `.crm-log.json`; the link is `.crm.json` and the brief's page `.crm.md`, next to the call.
 
+Your HubSpot tasks in On you: under HubSpot in Settings, tick "Show my HubSpot tasks in On you". Whose tasks is Mine
+(the HubSpot user with the email of one of your Google accounts, found once and kept) or Anyone's. On you then shows
+the open tasks with an HS badge, the status and the due date, and Open in HubSpot opens the task. A tick sets
+Completed at once, and Undo for 8 seconds writes the status before back. Remove takes the task out of the list and
+deletes it in HubSpot (its recycling bin) after the 8 seconds, so Undo writes nothing; a task Pacenote did not make asks
+first. A commitment linked to a HubSpot task shows once, as the task, and follows HubSpot: completed there, it is done
+here; deleted there, the item stays without the link. A tick or Remove made offline waits and is sent in order when
+HubSpot answers; one HubSpot refuses comes back with the reason. When the key opens another HubSpot account, the list
+and the waiting changes of the old one are dropped and nothing is written there. The queue, the type, priority and
+due date of new tasks, Add to HubSpot tasks and the automatic add after a call are not on Windows yet.
+
 ## Updates
 
 Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
@@ -716,7 +740,7 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
+Notion's decisions and risks registers, adding a commitment to Notion or HubSpot tasks, HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, confirming Google for the console's Platform zone, the company playbook and moving a project to another organization,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 

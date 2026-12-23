@@ -449,5 +449,19 @@
   "pb.filesWin": "{n} files on this PC.",
   "pb.helpWin": "What Pacenote may say about your company in every call of an organization: case studies, services, rates, standard answers and links to your site. Owners and admins manage it in the console; Pacenote keeps a text copy on this PC, updated in the background every hour and never during a call. HELP NOW, typed questions and tips search that copy before they say there is no data, and say so plainly when it holds nothing. Nothing is read from the internet during a call.",
   "pb.notSyncedWin": "Not on this PC yet.",
-  "proj.org.move.mWin": "Its earlier calls on the Pacenote server move with it, not only the new ones, and from now on follow the rules of {org} on who can see calls. Private calls stay private. The files on this PC do not change."
+  "proj.org.move.mWin": "Its earlier calls on the Pacenote server move with it, not only the new ones, and from now on follow the rules of {org} on who can see calls. Private calls stay private. The files on this PC do not change.",
+  "problem.tasks": "Your Notion or HubSpot tasks could not be read or changed.",
+  "tasks.queued": "Waiting for an answer: the change is sent when the service answers again.",
+  "tasks.ago.now": "just now",
+  "tasks.ago.min": "{n} min ago",
+  "tasks.ago.h": "{n} h ago",
+  "tasks.error.offline": "Tasks: no connection, the list is the last one read.",
+  "tasks.error.no_access": "Notion tasks: Pacenote cannot open the tasks database. Share it with the Pacenote connection in Notion.",
+  "tasks.error.notion": "Notion tasks: Notion did not answer as expected.",
+  "tasks.error.hubspot": "HubSpot tasks: HubSpot did not answer as expected.",
+  "tasks.error.no_owner": "HubSpot tasks: no HubSpot user has the email of your Google accounts, so Mine shows nothing. Choose Anyone's.",
+  "tasks.mapped": "{n} projects matched by name",
+  "tasks.macOnly": "Pacenote took these from the database: the status values outside its Complete group, the first Complete value, the first date and the project property matched to your projects by name. Choosing them one by one, a person and Add to Tracker are not on Windows yet.",
+  "tasks.hubspot.enable": "Show my HubSpot tasks in On you",
+  "tasks.whose.me": "Mine (the HubSpot user with the email of your Google account)"
 }
