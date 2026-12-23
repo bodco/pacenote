@@ -538,5 +538,8 @@
   "call.delete.notionSection",
   "call.delete.notionUnconfirmed",
   "callEdit.err.noAccess",
-  "auto.title"
+  "auto.title",
+  "storage.delete.choose",
+  "storage.delete.everywhere",
+  "storage.delete.exportFirst"
 ]
