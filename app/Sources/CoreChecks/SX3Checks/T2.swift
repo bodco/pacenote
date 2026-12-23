@@ -9,6 +9,7 @@ func sx3CheckT2() async {
     sx3T2SpawnHasNoSecret()
     sx3T2Protocol()
     sx3T2PauseRules()
+    sx3T2UploadPauses()
     sx3T2DedupKey()
     await sx3T2TokenAccessor()
     await sx3T2Refusals()
@@ -108,6 +109,34 @@ func sx3T2PauseRules() {
     expect(SX3Engine.pauseReason(C(metered: true)) == .metered, "SX3 T2: a metered network pauses")
     expect(SX3Engine.pauseReason(C(inCall: true, onBattery: true, batteryPercent: 3, metered: true)) == .call
            && SX3Engine.pauseReason(C(onBattery: true, batteryPercent: 3, metered: true)) == .battery, "SX3 T2: call, then battery, then network")
+}
+
+/// PB-279: the pauses reach the upload pass. The level, the `paused` answer and the app feeding all three conditions.
+func sx3T2UploadPauses() {
+    expect(SX3Engine.batteryPercent(current: 19, max: 100) == 19 && SX3Engine.batteryPercent(current: 4000, max: 8000) == 50
+           && SX3Engine.batteryPercent(current: 120, max: 100) == 100, "SX3 T2 PB-279: the level is a whole percent of the capacity")
+    expect(SX3Engine.batteryPercent(current: nil, max: 100) == nil && SX3Engine.batteryPercent(current: 5, max: nil) == nil
+           && SX3Engine.batteryPercent(current: 5, max: 0) == nil && SX3Engine.batteryPercent(current: -1, max: 100) == nil,
+           "SX3 T2 PB-279: an unknown level is nil, so it never pauses")
+    func msg(_ s: String) -> SX3Engine.Message? { SX3Engine.message(Data(s.utf8)) }
+    if case let .pending(p)? = msg(#"{"event":"pending","id":"u1","project":"srv-1","files":4,"calls":1,"confirmed":0,"oldest":null,"paused":"battery"}"#)?.event {
+        expect(p.paused == SX3Engine.PauseReason.battery.rawValue && p.files == 4 && p.confirmed == 0, "SX3 T2 PB-279: a paused pass answer carries the reason")
+    } else { expect(false, "SX3 T2 PB-279: a paused pending answer decodes") }
+    if case let .pending(p)? = msg(#"{"event":"pending","id":"u1","project":"srv-1","files":0,"calls":0,"confirmed":2,"oldest":null}"#)?.event {
+        expect(p.paused == nil, "SX3 T2 PB-279: a pass that ran has no pause")
+    } else { expect(false, "SX3 T2 PB-279: a normal pending answer decodes") }
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ f: String) -> String { (try? String(contentsOf: root.appendingPathComponent("LiveTips/\(f)"), encoding: .utf8)) ?? "" }
+    let svc = src("SX3Service.swift"), win = src("StorageSwitchWindow.swift"), power = src("PowerWatch.swift"), engine = src("CallEngine.swift")
+    expect(svc.contains("SX3Engine.Conditions(inCall: CallEngine.shared.isRunning, onBattery: PowerState.onBattery")
+           && svc.contains("batteryPercent: PowerWatch.percent, metered: metered") && svc.contains("startConditionWatch()")
+           && svc.contains("func setMetered(_ m: Bool)"), "SX3 T2 PB-279: the service feeds the call, the battery with its level and the network")
+    expect(power.contains("SX3Service.shared.refreshConditions()") && power.contains("kIOPSCurrentCapacityKey"),
+           "SX3 T2 PB-279: a change of the power source or of the level reaches the worker")
+    expect(engine.contains("SX3Service.shared.setMetered(metered)") && engine.contains("path.isExpensive || path.isConstrained")
+           && engine.contains("if r.paused != nil { pausedPass = true; break }"), "SX3 T2 PB-279: a metered network pauses; a paused pass stops the loop")
+    expect(!win.contains("SX3Engine.Conditions()") && !win.contains("feedConditions"),
+           "SX3 T2 PB-279: the end of a move never clears a pause that still holds")
 }
 
 func sx3T2DedupKey() {

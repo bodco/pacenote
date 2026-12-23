@@ -55,7 +55,7 @@ from . import speakers as S
 from .graph import GraphSync
 from .localdelete import LocalDelete
 from .migrate import (CALL_NOT_SYNCED, SPLIT_SUFFIX, STOP_REASONS, WORK_DIR, Migration, MigrationManifest, _safe_rel,
-                      is_voice_print, is_work_lock, is_work_path, work_unit)
+                      is_voice_print, is_work_lock, is_work_path, pause_reason, work_unit)
 from .mirror import Mirror
 from .switch import Switcher
 from .transfer import RetryPolicy, Transfer, UploadOutcome, UploadSpec
@@ -602,11 +602,23 @@ class ProjectHost:
                     if isinstance(e, dict) and e.get("state") == PENDING and not never_sent(r)]
         return None if anything else []
 
-    def upload_pending(self, wsdir) -> dict:
+    def upload_pending(self, wsdir, conditions=None) -> dict:
         """D6: one pass over the project's pending workspace files. Each is stamped, uploaded and confirmed in the
         workspace manifest only when the server confirmed exactly the stamped bytes. `.work` files go only inside
         the call's archive, voice prints never. A call whose every file is confirmed is wiped (`wipe_call`).
-        Returns `files`, `calls`, `confirmed`, `oldest`, `stopped` (a STOP_REASONS code or None)."""
+        Returns `files`, `calls`, `confirmed`, `oldest`, `stopped` (a STOP_REASONS code or None).
+        PB-279: `conditions` (as for the migration) is read before each new file and each call archive; on a pause
+        (call, battery under 20%, metered network) nothing new starts, what is confirmed stays, the rest stays pending, the
+        call wipe is skipped and the answer carries `paused` (the reason). A pause is not a stop."""
+        paused: List[str] = []
+        conditions = conditions or getattr(self, "pending_conditions", None)    # the worker sets the attribute
+
+        def halt() -> bool:
+            why = pause_reason(conditions)
+            if why:
+                paused.append(why)
+            return bool(why)
+
         ws, prefix = self._workspace(wsdir)
         side = self.manifest("uploads.json")
         tr = self.transfer(side, "uploads")
@@ -630,26 +642,35 @@ class ProjectHost:
                 continue
             raw.append(rel)
         for rel in raw:
+            if halt():
+                break
             out = self._upload_ws_file(ws, tr, side, rel, rel[len(prefix) + 1:], names)
             if out is not None and out.state == CONFIRMED:
                 confirmed_now.append(rel)
             elif out is not None and out.reason in STOP_REASONS:
                 stopped = out.reason
                 break
-        if stopped is None:
+        if stopped is None and not paused:
             for unit, rels in sorted(units.items()):
-                got, why = self._upload_ws_unit(ws, tr, side, prefix, Path(wsdir), unit, rels)
+                if halt():
+                    break
+                got, why = self._upload_ws_unit(ws, tr, side, prefix, Path(wsdir), unit, rels, halt)
                 confirmed_now += got
+                if paused:
+                    break
                 if why is not None:
                     stopped = why
                     break
         calls = {mine[r].get("call") for r in confirmed_now if mine[r].get("call")}
         after = ws.entries()
-        for call in sorted(calls):
+        for call in sorted(calls) if not paused else ():
             group = [e for r, e in after.items() if isinstance(e, dict) and e.get("call") == call]
             if group and all(e.get("state") in WIPEABLE for e in group):
                 ws.wipe_call(call)
-        return dict(self.pending_summary(ws, prefix), confirmed=len(confirmed_now), stopped=stopped)
+        out = dict(self.pending_summary(ws, prefix), confirmed=len(confirmed_now), stopped=stopped)
+        if paused:
+            out["paused"] = paused[0]
+        return out
 
     @staticmethod
     def pending_summary(ws: Workspace, prefix: str) -> dict:
@@ -713,7 +734,7 @@ class ProjectHost:
         return out
 
     def _upload_ws_unit(self, ws: Workspace, tr: Transfer, side, prefix: str, wsdir: Path, unit: str,
-                        rels: List[str]) -> tuple:
+                        rels: List[str], halt=None) -> tuple:
         """The `.work` files of one call folder: stamped first, then the call's archive (and its researched pages)
         uploaded; a member is confirmed only when every object of the folder was."""
         hashes = {}
@@ -724,6 +745,8 @@ class ProjectHost:
         objs = self.build_archives(wsdir, unit)
         covered: Dict[str, str] = {}
         for o in objs:
+            if halt is not None and halt():
+                return [], None                                # a pause: no member is confirmed, the next pass redoes it
             key = prefix + "/" + o.rel
             src = self._built_source(key, o.data)
             try:

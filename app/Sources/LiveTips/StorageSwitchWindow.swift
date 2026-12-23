@@ -60,7 +60,6 @@ final class StorageSwitchHost: ObservableObject {
     private var watch: Set<AnyCancellable> = []
     /// PB-285: the backfill of the project's graph runs after the move has ended, so its progress has its own subscription.
     private var graphWatch: Set<AnyCancellable> = []
-    private var callTimer: Timer?
 
     init(project: Project, target: StorageMode, firstRun: Bool = false) {
         self.project = project; self.target = target; self.firstRun = firstRun; shot = false
@@ -316,34 +315,14 @@ final class StorageSwitchHost: ObservableObject {
                 .sink { [weak self] e in MainActor.assumeIsolated { self?.graphEvent(e) } }
                 .store(in: &graphWatch)
         }
-        feedConditions()
-        callTimer?.invalidate()
-        callTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            let span = ActionTrail.span(UITimerPolicy.tickName("storage_switch_conditions")); defer { span.end() }
-            MainActor.assumeIsolated { self?.feedConditions() }
-        }
+        // PB-279: the worker's pauses (a call, the battery, a metered network) are fed by SX3Service for the whole life of the
+        // worker, not by this window; the move only reads the worker's paused and running states below.
+        SX3Service.shared.refreshConditions()
     }
 
-    /// The run ended. The worker must not stay paused for a call that is over (it serves other ops too): with no call
-    /// the pause is cleared now, during a call once the call ended.
+    /// The run ended. Nothing is cleared here: a pause that still holds (a call, a low battery, a metered network) stays.
     private func stopFollowing() {
         watch = []
-        callTimer?.invalidate(); callTimer = nil
-        guard CallEngine.shared.isRunning else { SX3Service.shared.update(SX3Engine.Conditions()); return }
-        callTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
-            let span = ActionTrail.span(UITimerPolicy.tickName("storage_switch_call_end")); defer { span.end() }
-            MainActor.assumeIsolated {
-                guard !CallEngine.shared.isRunning else { return }
-                SX3Service.shared.update(SX3Engine.Conditions())
-                t.invalidate()
-                if self?.running == false { self?.callTimer = nil }
-            }
-        }
-    }
-
-    /// Spec 8.2 step 2: the upload pauses during a call (read only from the call engine).
-    private func feedConditions() {
-        SX3Service.shared.update(SX3Engine.Conditions(inCall: CallEngine.shared.isRunning))
     }
 
     /// PB-285: "Project memory: N of M recent calls" on the migration screen while the 90-day backfill reads and uploads them

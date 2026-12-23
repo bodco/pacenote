@@ -1704,6 +1704,11 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     nothing is lost: every upload after a call starts it again until it is done, also for a project moved
     earlier. Older calls are read only when you ask, with the estimated cost shown first. After every call its
     graph follows the call's files to the server. The local store is not removed yet.
+  - **When the upload of a call waits (PB-279).** For a project kept on the server the upload of a call's files waits
+    during a call, on battery under 20% (20% itself runs; an unknown level runs) and on a metered or low data mode network.
+    No new file starts, what is already confirmed stays, the rest stays pending and nothing is deleted; the next pass starts
+    by itself when the pause ends (or at the 5 minute pass) and sends the rest. The move between storage modes pauses
+    for the same reasons and shows the same texts.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
   meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips

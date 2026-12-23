@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: the upload of a call waits during a call, on low battery and on a metered network.** For a project kept on the server, no new file or call archive starts during a call, on battery under 20% (20% and an unknown level run) or on a metered network; what is confirmed stays, the rest stays pending and is sent by the next pass when the pause ends. The app tells the worker all three conditions for as long as it runs, so the move between storage modes pauses for them too (PB-279).
 - **A tip that updates an earlier one keeps its place.** The new tip now takes the old card's place instead of appearing as a new card at the bottom, and "The search found otherwise" waits while the answer it disputes is still on screen (PB-316).
 - **A thread's search no longer fails when the local model is not running.** If the preparation way is a model on your computer (Ollama) and it cannot be reached, the search tries the next way switched on in Settings > AI, and the search's record keeps which way it switched to (the tips window does not show it yet). When only the local model is switched on, it never goes to an API.
 - **Windows: the Correct context button in the tips window.** The strip under the header shows it during a call, as on the Mac: it puts `/context` in the question field and Enter sends the correction (PB-312).

@@ -257,6 +257,8 @@ public enum SX3Engine {
         public var id = "", project = "", files = 0, calls = 0, confirmed = 0
         /// ISO 8601 time of the oldest waiting file; nil when nothing waits.
         public var oldest: String?
+        /// PB-279: why the pass started nothing (a `PauseReason` raw value: call, battery, metered); nil when it ran.
+        public var paused: String?
         public init() {}
     }
     public struct FailedItem: Equatable {
@@ -373,6 +375,7 @@ public enum SX3Engine {
             var p = Pending(); p.id = id; p.project = (o["project"] as? String) ?? ""
             p.files = count(o["files"]); p.calls = count(o["calls"]); p.confirmed = count(o["confirmed"])
             p.oldest = (o["oldest"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            p.paused = (o["paused"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return .pending(p)
         case "fetched_items":
             var f = FetchedItems(); f.id = id; f.done = strings(o["done"])
@@ -483,6 +486,13 @@ public enum SX3Engine {
     }
 
     public static let batteryFloor = 20
+
+    /// PB-279: the battery level in whole percent from the power source's current and maximum capacity; nil when either
+    /// is not known (a Mac without a battery), so an unknown level never pauses.
+    public static func batteryPercent(current: Int?, max: Int?) -> Int? {
+        guard let current, let max, max > 0, current >= 0 else { return nil }
+        return Swift.min(100, current * 100 / max)
+    }
 
     /// Paused during a call, on battery under 20% and on a metered network; nil = may run. A call wins (it is the
     /// product), then the battery, then the network.

@@ -11,6 +11,11 @@ import SwiftUI
 /// Reads the power source at launch and again on every change IOKit reports (no polling).
 enum PowerWatch {
     nonisolated(unsafe) private static var source: CFRunLoopSource?
+    nonisolated(unsafe) private static var level: Int?
+    private static let levelLock = NSLock()
+
+    /// PB-279: the internal battery's level in percent; nil on a Mac without one or when it cannot be read.
+    static var percent: Int? { levelLock.lock(); defer { levelLock.unlock() }; return level }
 
     static func start() {
         guard source == nil else { return }
@@ -27,9 +32,23 @@ enum PowerWatch {
            let t = IOPSGetProvidingPowerSourceType(snap)?.takeUnretainedValue() {
             type = t as String
         }
-        if PowerState.set(onBattery: PowerState.isBattery(providingType: type)) {
-            AppLog.app("power: " + (PowerState.onBattery ? "battery" : "power"))
+        let now = readPercent()
+        levelLock.lock(); let moved = level != now; level = now; levelLock.unlock()
+        let changed = PowerState.set(onBattery: PowerState.isBattery(providingType: type))
+        if changed { AppLog.app("power: " + (PowerState.onBattery ? "battery" : "power")) }
+        // PB-279: the storage worker pauses on battery under 20%: it learns of a change of the source or of the level
+        if changed || moved { Task { @MainActor in SX3Service.shared.refreshConditions() } }
+    }
+
+    private static func readPercent() -> Int? {
+        guard let snap = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(snap)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        for ps in list {
+            guard let d = IOPSGetPowerSourceDescription(snap, ps)?.takeUnretainedValue() as? [String: Any],
+                  (d[kIOPSTypeKey] as? String) == kIOPSInternalBatteryType else { continue }
+            return SX3Engine.batteryPercent(current: d[kIOPSCurrentCapacityKey] as? Int, max: d[kIOPSMaxCapacityKey] as? Int)
         }
+        return nil
     }
 }
 
