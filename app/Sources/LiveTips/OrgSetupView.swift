@@ -270,7 +270,7 @@ struct OrgSetupView: View {
     }
 
     @ViewBuilder var inviteStep: some View {
-        TextField(L("orgsetup.invite.emails"), text: $m.inviteText, prompt: Text("mike@example.com\nemily@example.com admin"), axis: .vertical)
+        TextField(L("orgsetup.invite.emails"), text: $m.inviteText, prompt: setPrompt("mike@example.com\nemily@example.com admin"), axis: .vertical)
             .lineLimit(3...6).textFieldStyle(.roundedBorder)
         HStack {
             Picker(L("orgsetup.invite.role"), selection: $m.inviteRole) {
@@ -313,7 +313,7 @@ struct OrgSetupView: View {
             }
         }
         HStack {
-            TextField(L("orgsetup.teams.name"), text: $m.teamName, prompt: Text("Sales")).textFieldStyle(.roundedBorder)
+            TextField(L("orgsetup.teams.name"), text: $m.teamName, prompt: setPrompt("Sales")).textFieldStyle(.roundedBorder)
             Picker(L("orgsetup.teams.leadPick"), selection: $m.teamLead) {
                 Text(L("orgsetup.teams.noLead")).tag("")
                 if let me = acct.me?.userID, !me.isEmpty { Text(L("orgcard.you")).tag(me) }

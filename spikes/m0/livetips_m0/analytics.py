@@ -73,7 +73,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
 
-from . import call_layout, filelock
+from . import call_layout, filelock, shell_access
 
 RULES = Path(__file__).resolve().parents[3] / "rules"
 PLATFORM = "windows"
@@ -1468,16 +1468,16 @@ class _Account:
         self.session, self.access, self.ended = session, None, False
 
     def signed_in(self) -> bool:
-        return bool(not self.ended and isinstance(self.session, dict) and self.session.get("refresh_token"))
+        return not self.ended and shell_access.signed(self.session)
 
-    def _refresh(self) -> bool:
+    def _refresh(self, stale: bool = False) -> bool:
         try:
-            s2, access, early = self.pn.refreshed(self.srv, self.session, self.now)
+            s2, access, early = self.pn.refreshed(self.srv, self.session, self.now, stale)
         except self.pn.Offline:
             return False
         if early is not None:
-            if early.get("ended"):
-                self.ended, self.session = True, None
+            if early.get("ended") or early.get("signed_in") is False:
+                self.ended, self.session = bool(early.get("ended")), None
             return False
         self.session, self.access = s2, access
         return True
@@ -1489,7 +1489,7 @@ class _Account:
             st, _, _ = self.srv.call("POST", "/v1/telemetry/events", b, token=self.access)
             if st == 401:
                 self.access = None
-                if not self._refresh():
+                if not self._refresh(stale=True):
                     return 401
                 st, _, _ = self.srv.call("POST", "/v1/telemetry/events", b, token=self.access)
             return st
@@ -1542,7 +1542,7 @@ def flush(data: Path, api: str, session: Optional[dict], h: dict, version: str =
                     res["signed_out"] += 1          # waits for sign-in (spec 8.1)
                     continue
                 status = acct.post(bd)
-                if acct.ended:                      # the server ended the session: the batch waits for a sign-in
+                if not acct.signed_in():            # the session ended or was signed out: the batch waits for a sign-in
                     res["signed_out"] += 1
                     continue
             else:
@@ -1669,7 +1669,7 @@ def main(argv=None) -> int:
                               o=a.org or None, signed_in=a.signed_in, policy=policy, default_org=dorg, now=now)
     elif a.op == "flush":
         try:
-            req = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+            req = shell_access.read_request()
         except ValueError:
             req = None
         if not isinstance(req, dict):

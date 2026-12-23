@@ -147,6 +147,8 @@ final class CallEngine {
         guard let tips = d["tips_usd"] as? Double, let notes = d["notes_usd"] as? Double, notes > 0 else { return nil }
         return L("menubar.lastCall.detail", ["tips": String(format: "%.2f", tips), "notes": String(format: "%.2f", notes)])
     }
+    /// A call begins: posted on the main thread before the recorder runs, by the one step every start goes through.
+    static let callStarting = Notification.Name("LiveTipsCallStarting")
     static let callEnded = Notification.Name("LiveTipsCallEnded")
     /// PB-262: the call is saved and over for the PM (tips window, menu, history, Up next switch); callEnded follows
     /// when the transcript is complete (at once when nothing was left to transcribe).
@@ -468,6 +470,8 @@ final class CallEngine {
         stopAt = nil; loadingSince = nil; sawLoading = false; sawRecording = false; lastLines = 0
         lastAsrRtf = nil; lastQueuePeak = nil                                // PB-271
         let p = files.process
+        NotificationCenter.default.post(name: CallEngine.callStarting, object: nil)       // the player of a past call stops
+        MainActor.assumeIsolated { if PNThemeModel.shared.style == .daybook { RecordingPlayerWindow.pauseAll() } }
         liveRetrieveSlug = project?.slug      // PB-280: read by the tips engine's launch (the workspace folder is not the project's root)
         do { try p.run() } catch {
             BackgroundIO.saveQueue.async { EvidenceService.callEnded() }      // the file step wrote call-active.json

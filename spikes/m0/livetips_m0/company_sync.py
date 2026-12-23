@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import server_step as SS
+from . import shell_access
 
 OPS = ("sync", "status")
 TEXT_TYPES = {"md", "markdown", "txt", "csv"}
@@ -362,7 +363,7 @@ def main(argv=None) -> int:
     ap.add_argument("--app-version", default="dev")
     a = ap.parse_args(argv)
     try:
-        req = json.loads(sys.stdin.read() or "{}")
+        req = shell_access.read_request()
     except ValueError:
         req = {}
     if not isinstance(req, dict) or req.get("op") not in OPS:

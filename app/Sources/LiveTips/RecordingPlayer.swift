@@ -22,6 +22,9 @@ final class RecordingPlayerWindow: NSObject, NSWindowDelegate {
         w.player.play()
     }
 
+    /// Daybook: a call begins, no recording is heard in it.
+    static func pauseAll() { for w in windows.values { w.player.pause() } }
+
     private init(path: String) {
         self.path = path
         player = AVPlayer(url: URL(fileURLWithPath: path))

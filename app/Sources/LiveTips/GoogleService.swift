@@ -253,7 +253,8 @@ final class GoogleService: ObservableObject {
     func accessToken(_ email: String) async throws -> String {
         if let (t, exp) = tokens[email], exp > Date() { return t }
         guard let a = accounts.first(where: { $0.email == email }) else { throw GoogleError.noAccount }
-        guard let client = GoogleClientConfig.load() else { throw GoogleError.noClient }
+        // PB-164: the client file is read off the main thread (the Day screen and the timers renew the sign-in here)
+        guard let client = await Task.detached(operation: { GoogleClientConfig.load() }).value else { throw GoogleError.noClient }
         do {
             let o = try await tokenCall(["grant_type": "refresh_token", "refresh_token": a.refreshToken,
                                          "client_id": client.clientID, "client_secret": client.clientSecret])
@@ -318,19 +319,22 @@ final class GoogleService: ObservableObject {
         CalendarService.shared.refresh()
     }
 
-    func fetch(from: Date, to: Date) async -> [CalendarService.CalEvent] {
+    func fetch(from: Date, to: Date) async -> [CalendarService.CalEvent] { await fetchChecked(from: from, to: to).events }
+
+    /// The same, and whether every calendar answered: the Day screen keeps the week it has when one did not (offline).
+    func fetchChecked(from: Date, to: Date) async -> (events: [CalendarService.CalEvent], complete: Bool) {
         let f = ISO8601DateFormatter()
-        var out: [CalendarService.CalEvent] = []
+        var out: [CalendarService.CalEvent] = [], complete = true
         for c in calendars where isOn(c) {
             let url = "https://www.googleapis.com/calendar/v3/calendars/\(Self.q(c.calendarID))/events?singleEvents=true&orderBy=startTime&maxResults=250"
                 + "&timeMin=\(Self.q(f.string(from: from)))&timeMax=\(Self.q(f.string(from: to)))"
-            guard let o = try? await call(c.account, url) else { continue }
+            guard let o = try? await call(c.account, url) else { complete = false; continue }
             for item in (o["items"] as? [[String: Any]]) ?? [] {
                 guard let e = GoogleEvent.parse(item), !e.allDay, !e.cancelled, !e.declined else { continue }
                 out.append(Self.calEvent(e, calendar: c))
             }
         }
-        return out.sorted { $0.start < $1.start }
+        return (out.sorted { $0.start < $1.start }, complete)
     }
 
     static func calEvent(_ e: GoogleEvent, calendar c: GoogleCalendarInfo) -> CalendarService.CalEvent {
@@ -569,45 +573,69 @@ final class GoogleService: ObservableObject {
         var spoken: [MeetSpeakers.Spoken] = []   // 0.9.4: who spoke when (Meet transcript entries), to name the voices
     }
 
-    /// The Google Meet record of a call: by its meeting code when the calendar gave one, otherwise the conference that
-    /// started closest to `start`. Participants always; the transcript only when someone turned it on in Meet.
-    func meet(code: String?, start: Date, end: Date) async throws -> MeetResult? {
+    enum MeetFound { case none, one(MeetResult), ask([MeetPick.Conference]) }
+
+    /// The Google Meet record of a call: by its meeting code when it is known, otherwise only a conference that can be
+    /// no other meeting (MeetPick); `ask` when it is not clear. Participants always; the transcript only when someone
+    /// turned it on in Meet.
+    func meet(code: String?, start: Date, end: Date) async throws -> MeetFound {
         let f = ISO8601DateFormatter()
-        var lastErr: Error?
+        let known = !(code ?? "").isEmpty
+        var found: [MeetPick.Conference] = [], lastErr: Error?
         for a in accounts where a.has(GoogleScopes.meet) {
             do {
                 var filter = "start_time>=\"\(f.string(from: start.addingTimeInterval(-3600)))\" AND start_time<=\"\(f.string(from: end))\""
-                if let c = code, !c.isEmpty { filter = "space.meeting_code=\"\(c)\" AND " + filter }
-                let o = try await call(a.email, "https://meet.googleapis.com/v2/conferenceRecords?filter=" + Self.q(filter))
-                let recs = (o["conferenceRecords"] as? [[String: Any]]) ?? []
-                let g = ISO8601DateFormatter(); g.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                func t(_ r: [String: Any]) -> Date? { (r["startTime"] as? String).flatMap { g.date(from: $0) ?? f.date(from: $0) } }
-                guard let rec = recs.min(by: { abs((t($0) ?? .distantPast).timeIntervalSince(start)) < abs((t($1) ?? .distantPast).timeIntervalSince(start)) }),
-                      let name = rec["name"] as? String else { continue }
-                let began = t(rec) ?? start
-                let ps = try await call(a.email, "https://meet.googleapis.com/v2/\(name)/participants?pageSize=100")
-                var names: [String: String] = [:]
-                for p in (ps["participants"] as? [[String: Any]]) ?? [] { if let n = p["name"] as? String { names[n] = GoogleMeetText.name(p) } }
+                if known, let c = code { filter = "space.meeting_code=\"\(c)\" AND " + filter }
+                let o = try await call(a.email, "https://meet.googleapis.com/v2/conferenceRecords?pageSize=100&filter=" + Self.q(filter))
+                found += MeetPick.conferences((o["conferenceRecords"] as? [[String: Any]]) ?? [], account: a.email)
+            } catch { lastErr = error }
+        }
+        switch MeetPick.choose(found, byCode: known, start: start, end: end, complete: lastErr == nil) {
+        case .none: if let e = lastErr { throw e }; return .none
+        case .one(let c): return .one(try await meet(c))
+        case .ask(let list): return .ask(list)
+        }
+    }
+
+    /// The record of one conference, through the first account that can read it.
+    func meet(_ c: MeetPick.Conference) async throws -> MeetResult {
+        var lastErr: Error = GoogleError.http(0, "")
+        for email in c.accounts {
+            do {
+                let names = try await meetNames(c, email)
                 var text = "", spoken: [MeetSpeakers.Spoken] = []
-                let ts = try await call(a.email, "https://meet.googleapis.com/v2/\(name)/transcripts")
+                let ts = try await call(email, "https://meet.googleapis.com/v2/\(c.name)/transcripts")
                 if let tr = ((ts["transcripts"] as? [[String: Any]]) ?? []).first?["name"] as? String {
                     var entries: [[String: Any]] = [], page = ""
                     for _ in 0..<40 {
-                        let e = try await call(a.email, "https://meet.googleapis.com/v2/\(tr)/entries?pageSize=100" + (page.isEmpty ? "" : "&pageToken=" + Self.q(page)))
+                        let e = try await call(email, "https://meet.googleapis.com/v2/\(tr)/entries?pageSize=100" + (page.isEmpty ? "" : "&pageToken=" + Self.q(page)))
                         entries += (e["transcriptEntries"] as? [[String: Any]]) ?? []
                         page = (e["nextPageToken"] as? String) ?? ""
                         if page.isEmpty { break }
                     }
-                    text = GoogleMeetText.transcript(entries: entries, names: names, start: began)
+                    text = GoogleMeetText.transcript(entries: entries, names: names, start: c.start)
                     spoken = MeetSpeakers.spoken(entries: entries, names: names)
                 }
-                return MeetResult(participants: Array(Set(names.values)).filter { $0 != "?" }.sorted(), transcript: text, account: a.email,
-                                  started: began, spoken: spoken)
+                return MeetResult(participants: Self.people(names), transcript: text, account: email, started: c.start, spoken: spoken)
             } catch { lastErr = error }
         }
-        if let e = lastErr { throw e }
-        return nil
+        throw lastErr
     }
+
+    /// Who was there, for the question which meeting it was; empty when it cannot be read.
+    func meetPeople(_ c: MeetPick.Conference) async -> [String] {
+        for email in c.accounts { if let n = try? await meetNames(c, email) { return Self.people(n) } }
+        return []
+    }
+
+    private func meetNames(_ c: MeetPick.Conference, _ email: String) async throws -> [String: String] {
+        let ps = try await call(email, "https://meet.googleapis.com/v2/\(c.name)/participants?pageSize=100")
+        var names: [String: String] = [:]
+        for p in (ps["participants"] as? [[String: Any]]) ?? [] { if let n = p["name"] as? String { names[n] = GoogleMeetText.name(p) } }
+        return names
+    }
+
+    private static func people(_ names: [String: String]) -> [String] { Array(Set(names.values)).filter { $0 != "?" }.sorted() }
 }
 
 extension NSColor {

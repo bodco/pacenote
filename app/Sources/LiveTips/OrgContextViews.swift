@@ -322,7 +322,7 @@ struct OrgStateSection: View {
             } else {
                 HStack(spacing: 8) { PNSpinner(size: 16); Text(L("orgcard.loading")).foregroundStyle(PN.C.text3) }
             }
-        } header: { Text(L("orgctx.state.head")).settingsAnchor("pr.orgState") }
+        } header: { DaySetHead(L("orgctx.state.head")).settingsAnchor("pr.orgState") }
         .task(id: project.orgProjectID) { await store.loadState(project) }
         .sheet(item: Binding(get: { editing.map { IdentifiedState(s: $0) } }, set: { if $0 == nil { editing = nil } })) { e in
             StateEditSheet(project: project, start: e.s, draft: e.s.body) { ok in editing = nil; saved = ok }
@@ -364,7 +364,7 @@ struct OrgSourcesSection: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField(L("orgctx.src.link"), text: $link, prompt: Text("https://drive.google.com/…"))
+                TextField(L("orgctx.src.link"), text: $link, prompt: setPrompt("https://drive.google.com/…"))
                 TextField(L("orgctx.src.title"), text: $title).frame(maxWidth: 160)
                 Button(L("orgctx.src.add")) {
                     Task {
@@ -377,8 +377,8 @@ struct OrgSourcesSection: View {
             if !note.isEmpty || store.problem(project, "sources") != nil {
                 Text(note.isEmpty ? store.problem(project, "sources") ?? "" : note).font(PN.Font.caption).foregroundStyle(PN.C.pending)
             }
-            Text(L("orgctx.src.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        } header: { Text(L("orgctx.src.head")).settingsAnchor("pr.orgSources") }
+            DaySetFoot(L("orgctx.src.help"))
+        } header: { DaySetHead(L("orgctx.src.head"), note: L("orgctx.src.help")).settingsAnchor("pr.orgSources") }
         .task(id: project.orgProjectID) { await store.loadSources(project) }
     }
 
@@ -437,7 +437,7 @@ struct OrgIndexSection: View {
                     .buttonStyle(.pnSecondary).help(L("orgctx.idx.build.help")).disabled(store.indexing[project.orgProjectID] != nil)
             }
             if let e = store.problem(project, "index") { Text(e).font(PN.Font.caption).foregroundStyle(PN.C.pending) }
-        } header: { Text(L("orgctx.idx.head")).settingsAnchor("pr.orgIndex") }
+        } header: { DaySetHead(L("orgctx.idx.head")).settingsAnchor("pr.orgIndex") }
         .task(id: project.orgProjectID) { await store.loadFiles(project) }
     }
 
@@ -475,7 +475,7 @@ struct OrgHistorySection: View {
             }
             if !note.isEmpty { Text(note).font(PN.Font.caption).foregroundStyle(PN.C.pending) }
             HStack { Spacer(); Button(L("orgcard.reload")) { Task { await store.loadHistory(project) } }.buttonStyle(.pnTertiary) }
-        } header: { Text(L("orgctx.hist.head")).settingsAnchor("pr.orgHistory") }
+        } header: { DaySetHead(L("orgctx.hist.head")).settingsAnchor("pr.orgHistory") }
         .task(id: project.orgProjectID) { await store.loadHistory(project) }
         .confirmationDialog(L("orgctx.hist.confirm"), isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button(L("orgctx.hist.restore")) { if let c = confirm { Task { note = await store.restore(project, c, old: true) ?? "" } } }

@@ -392,10 +392,7 @@ struct NotionConnectSection: View {
                     if auth.state == .waiting { Text(L("ntauth.waiting")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("ntauth.workspace", ["ws": r.workspaceName.isEmpty ? "Notion" : r.workspaceName]))
-                    Text(L("ntauth.connected.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                }
+                DaySetLabel(L("ntauth.workspace", ["ws": r.workspaceName.isEmpty ? "Notion" : r.workspaceName]), L("ntauth.connected.hint"))
             }
             .settingsAnchor("int.notion.token")
             if auth.needsReconnect {

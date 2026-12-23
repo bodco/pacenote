@@ -6,14 +6,15 @@ the shell only stores the session in Credential Manager and runs this module:
 
     python -m livetips_m0.pn_account --api https://<line server> [--keys '<kid -> key json>']
 
-One JSON request on stdin, one JSON answer on stdout. The password and the refresh token travel only over stdin and
+One JSON request on stdin, one JSON answer on stdout. The Windows shell keeps the refresh token to itself: only op
+`refresh` gets it, any other op asks the shell for an access token (shell_access). Secrets travel only over stdin and
 are never printed or logged. Requests: `{"op": ..., ...}`; the shell adds `session` (the saved one, if any),
 `device_name` and `app_version`.
 
 ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout, console_handoff,
 google, google_link;
 W15 (G2), two-factor sign-in in Settings: two_factor_status, two_factor_setup, two_factor_confirm,
-two_factor_recovery, two_factor_off.
+two_factor_recovery, two_factor_off; refresh (only the shell's session.rs: a new token pair).
 
 The answer: `{"ok": bool, ...}`. `session` in an answer is the new session to save (the refresh token rotates on every
 use), `ended: true` means forget the saved session (signed out, or the server ended it). `error` is
@@ -43,7 +44,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from . import ed25519_pure
+from . import ed25519_pure, shell_access
 
 PROBLEMS_HEADER = ("Pacenote-Problems", "2")
 REFRESH_EVERY_S = 6 * 3600
@@ -569,17 +570,63 @@ def fetch_entitlements(srv: Server, data: Path, keys: dict, access: str, c: dict
     return c
 
 
-def refreshed(srv: Server, s: Optional[dict], now: float) -> Tuple[Optional[dict], Optional[str], Optional[dict]]:
-    """(new session, access token, answer to return instead). 401 ends the session; anything else keeps it."""
-    if not s or not s.get("refresh_token"):
-        return None, None, {"ok": True, "signed_in": False}
+def turn_over(srv: Server, s: dict, now: float) -> Tuple[Optional[dict], Optional[dict]]:
+    """Spends the refresh token: (the new token pair, answer to return instead). 401 ends the session."""
     st, o, h = srv.call("POST", "/v1/auth/refresh", {"refresh_token": s["refresh_token"]})
     if st == 401:
-        return None, None, {"ok": True, "signed_in": False, "ended": True}
+        return None, {"ok": True, "signed_in": False, "ended": True}
     t = tokens(o, now) if st == 200 and isinstance(o, dict) else None
-    if t is None:
-        return None, None, fail(st, o, h)
+    return (t, None) if t is not None else (None, fail(st, o, h))
+
+
+def refreshed(srv: Server, s: Optional[dict], now: float, stale: bool = False) -> Tuple[Optional[dict], Optional[str], Optional[dict]]:
+    """(new session, access token, answer to return instead). 401 ends the session; anything else keeps it.
+    A session whose refresh token the Windows shell keeps (shell_access) is never refreshed here: the shell is asked,
+    and the session stays as it is. `stale`: the server refused the last access token."""
+    if shell_access.held(s):
+        a = shell_access.ask(stale)
+        if a.get("access_token"):
+            return s, a["access_token"], None
+        if a.get("ended"):
+            return None, None, {"ok": True, "signed_in": False, "ended": True}
+        if a.get("signed_in") is False:
+            return None, None, {"ok": True, "signed_in": False}
+        if a.get("offline"):
+            raise Offline(str(a["offline"])[:200])
+        if isinstance(a.get("answer"), dict):
+            return None, None, a["answer"]
+        return None, None, local_error("account.err.server", code=0, msg=str(a.get("error") or "")[:200])
+    if not s or not s.get("refresh_token"):
+        return None, None, {"ok": True, "signed_in": False}
+    t, early = turn_over(srv, s, now)
+    if early is not None:
+        return None, None, early
     return session_from(t, "", "", now, s), t["access"], None
+
+
+def refresh_op(srv: Server, data: Path, s: Optional[dict], now: float) -> dict:
+    """Op `refresh`, only for the shell (session.rs), which runs one at a time and saves the session at once: the new
+    session, an access token and for how many seconds it is good. `offline`: nothing was refreshed as far as we know."""
+    if not s or not s.get("refresh_token"):
+        return {"ok": True, "signed_in": False}
+    try:
+        t, early = turn_over(srv, s, now)
+    except Offline as e:
+        return {"ok": False, "offline": str(e) or "offline"}
+    if early is not None:
+        if early.get("ended"):
+            forget_rights(data)
+        return early
+    return {"ok": True, "session": session_from(t, "", "", now, s), "access_token": t["access"],
+            "for": int(t["access_expires"] - now)}
+
+
+def forget_rights(data: Path) -> None:
+    """The session is over: its cached rights go too."""
+    try:
+        cache_path(data).unlink()
+    except OSError:
+        pass
 
 
 def console_path(me: Optional[dict]) -> str:
@@ -717,7 +764,7 @@ def authed(srv: "Server", s: Optional[dict], now: float, method: str, path: str,
     try:
         r = srv.call(method, path, body, token=access)
         if r[0] == 401:
-            s3, access, early = refreshed(srv, s2, now)
+            s3, access, early = refreshed(srv, s2, now, stale=True)
             if early is not None:
                 if early.get("ended"):
                     return None, None, dict(early, ok=False, error={"key": "account.err.notSignedIn", "args": {},
@@ -871,14 +918,13 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             if ch:
                 return {"ok": True, "two_factor": ch}
             return adopt(srv, data, keys, o, email, now) if st == 200 else fail(st, o, h, "reset")
+        if op == "refresh":
+            return refresh_op(srv, data, s, now)
         if op == "status":
             s2, access, early = refreshed(srv, s, now)
             if early is not None:
                 if early.get("ended"):
-                    try:
-                        cache_path(data).unlink()
-                    except OSError:
-                        pass
+                    forget_rights(data)
                 return early
             out = account_and_rights(srv, data, keys, access, s2, now)
             out["signed_in"] = True
@@ -1066,7 +1112,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         keys = json.loads(a.keys)
-        req = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+        req = shell_access.read_request()
     except ValueError:
         print(json.dumps(local_error("account.err.badRequest")))
         return 2

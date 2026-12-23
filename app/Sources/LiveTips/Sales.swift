@@ -146,7 +146,7 @@ struct SalesRecommendedBadge: View {
 /// when a client asks something like it.
 @MainActor
 enum AnswerCards {
-    static func url(root: String) -> URL { URL(fileURLWithPath: root).appendingPathComponent("pacenote/answer-cards.md") }
+    nonisolated static func url(root: String) -> URL { URL(fileURLWithPath: root).appendingPathComponent("pacenote/answer-cards.md") }
 
     static let template = """
     # Answer cards
@@ -160,8 +160,8 @@ enum AnswerCards {
     About two weeks from the signed order to the first working version.
     """
 
-    static func count(root: String) -> Int {
-        guard let t = try? String(contentsOf: url(root: root), encoding: .utf8) else { return 0 }
+    nonisolated static func count(root: String) -> Int {
+        guard !root.isEmpty, let t = try? String(contentsOf: url(root: root), encoding: .utf8) else { return 0 }
         return t.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }.count
     }
 

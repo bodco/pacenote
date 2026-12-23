@@ -41,6 +41,16 @@ final class LocalAIService: @unchecked Sendable {
         writeCoreConfig()
     }
 
+    /// The same from a field of Settings: the files and the question to an old server stay off the main thread.
+    func applyInBackground() {
+        let on = embedded
+        if !on { stop() }
+        Self.startQueue.async {
+            if on { self.writeLauncher(); self.retireOldServer() } else { try? FileManager.default.removeItem(atPath: self.launcherPath) }
+            self.writeCoreConfig()
+        }
+    }
+
     /// Starts the built-in engine when Local AI uses it (index, prep). No-op otherwise. Waits up to a second for the
     /// server to answer (`ping`) and checks the model files: never on the main thread (`ensureInBackground`).
     func ensure() { if embedded { start() } }
