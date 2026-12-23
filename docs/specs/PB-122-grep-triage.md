@@ -205,6 +205,8 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `storage.flagged.sub` | stays true | same |
 | `storage.quota.hit` | stays true | same |
 | `storage.failed.step.files` | stays true | PB-331: the switch stopped because files were kept in the project folder (`kept_files`, `conflict`); nothing was removed or overwritten |
+| `lead.err.later` | stays true | PB-330: the lead's own unsent text stays in `lead-items-outbox.json` on this Mac, for that account only, and `LeadItemsStore.load` sends it when the call is opened |
+| `lead.notSent` | stays true | PB-330: the state of that text until the server has it |
 | `storage.notSynced.now` | stays true | PB-332: a true count of files the server has not confirmed (UK "Не синхронізовано") |
 | `storage.notSynced.reason.call_not_synced` | stays true | PB-332: a held file stays `pending` in the workspace manifest and the wipe takes only `downloaded` and `confirmed` entries (`Workspace._wipe`), so it is on this Mac until the server confirms it |
 | `storage.notSynced.reason.flagged` | stays true | PB-332: same (a flagged file stays `pending` and is never wiped) |
