@@ -21,8 +21,6 @@ struct CallAnalysisSectionView: View {
     let runs: [CallAnalysisRuns.Stored]
     let rules: CallAnalysisPresets.File
     let status: CallAnalysisSection.Text?
-    /// PB-336: the limit the call misses for an automatic run (nil: none); an own-lines miss offers "Analyze anyway".
-    var short: CallAnalysisJob.Transcript.Short?
     /// A quote's time: the transcript at that line.
     let jump: (String) -> Void
     @ObservedObject private var sm = SalesMethods.shared
@@ -66,6 +64,35 @@ struct CallAnalysisSectionView: View {
                                         apiAllowed: project?.apiAllowed ?? false, start: start, noticeConfirmed: confirmed, rules: rules)
     }
 
+    /// PB-336: the limit this call misses for an automatic run, with its measured value (nil: it passes, it has a run,
+    /// or it is not read yet); an own-lines miss offers "Analyze anyway".
+    @State private var short: CallAnalysisJob.Transcript.Short?
+
+    private var callOn: Bool { CallEngine.shared.isRunning && CallEngine.shared.lastFile == file }
+
+    /// The page's state line with the missed limit and its measured value; nothing new while the call is on.
+    private var shownStatus: CallAnalysisSection.Text? {
+        callOn ? status : CallAnalysisSection.withLimit(status, short: short, hasRuns: !runs.isEmpty)
+    }
+
+    /// Reads the transcript and its speakers.json off the main thread, counted as the job counts it.
+    private func loadShort() async {
+        if SheetShots.active || ShotDemo.active || !runs.isEmpty { short = nil; return }     // offscreen pictures: a fixed page
+        let f = file, me = PyTool.meLabel
+        let (s, facts) = await Task.detached(priority: .utility) { () -> (CallAnalysisJob.Transcript.Short?, String) in
+            guard let tr = CallAnalysisJob.Transcript.load(path: f, me: me), !tr.lines.isEmpty else { return (nil, "") }
+            return (tr.shortReason(manual: false), tr.logFacts)
+        }.value
+        short = s
+        // the measured values and the limits in the app log when the page says why there is no run
+        if s != nil { AppLog.app("call analysis: limits \(facts) call=\(AppLog.stem(f))") }
+    }
+
+    /// Reads again when this call's job starts or ends (a page open during the call read it short of minutes).
+    private var shortKey: String {
+        "\(file)|\(runs.count)|\(service.runningFile == file)|\(service.last[file]?.code ?? "")|\(callOn)"
+    }
+
     /// The Sales method's criterion names by their run key ("method.<method>.<key>").
     private var methodNames: [String: String] {
         var m: [String: String] = [:]
@@ -75,11 +102,11 @@ struct CallAnalysisSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let s = status {
+            if let s = shownStatus {
                 Text(L(s)).font(t.homeText(14)).foregroundStyle(PN.C.text2)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
             }
-            if CallAnalysisSection.canRunAnyway(short, hasRuns: !runs.isEmpty) {
+            if !callOn && CallAnalysisSection.canRunAnyway(short, hasRuns: !runs.isEmpty) {
                 Button(L("analysis.run_anyway")) { service.again(file: file, preset: service.resolution(file).resolved.preset) }
                     .disabled(busy || rules.presets.isEmpty).padding(.bottom, 16)
             }
@@ -102,6 +129,7 @@ struct CallAnalysisSectionView: View {
         }
         .frame(maxWidth: 760, alignment: .leading)
         .onAppear { if runs.contains(where: { $0.preset == "sales" }) { sm.load() } }
+        .task(id: shortKey) { await loadShort() }       // PB-336: a new call, a run added or deleted, the job or the call
         .onChange(of: runs.first?.id) { _, _ in       // a new run or a delete: the latest; a Sales rerun needs the method's names
             picked = nil; open = []
             if runs.first?.preset == "sales" { sm.load() }

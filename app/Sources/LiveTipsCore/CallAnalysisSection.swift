@@ -192,7 +192,8 @@ public enum CallAnalysisSection {
     public static func limitNote(_ s: CallAnalysisJob.Transcript.Short?) -> Text? {
         switch s {
         case .duration(let sec)?:
-            return Text("analysis.too_short.duration", ["min": String(format: "%.1f", sec / 60), "limit": String(Int(CallAnalysis.minDurationS / 60))])
+            // floored, so 179 s reads 2.9 and never "3.0 of 3"
+            return Text("analysis.too_short.duration", ["min": String(format: "%.1f", (sec / 6).rounded(.down) / 10), "limit": String(Int(CallAnalysis.minDurationS / 60))])
         case .ownLines(let n)?:
             return Text("analysis.too_short.own", ["n": "\(n)", "limit": "\(CallAnalysis.minOwnLines)"])
         case nil: return nil
@@ -224,6 +225,14 @@ public enum CallAnalysisSection {
         case .skipped(let c)? where c == "too_short": return limitNote(short) ?? Text("analysis.too_short")
         default: return hasRuns ? nil : limitNote(short)
         }
+    }
+
+    /// The section's own upgrade of the page's state line (the page passes `status` without the measured values): a bare
+    /// "too short" names the missed limit, and a call with no run and no state says which limit kept it from a run.
+    public static func withLimit(_ status: Text?, short: CallAnalysisJob.Transcript.Short?, hasRuns: Bool) -> Text? {
+        if status?.key == "analysis.too_short" { return limitNote(short) ?? status }
+        if status == nil && !hasRuns { return limitNote(short) }
+        return status
     }
 
     /// Skips that end a rerun with no run and no text of their own.

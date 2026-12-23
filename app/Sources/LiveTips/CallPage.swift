@@ -53,8 +53,6 @@ final class CallPageModel: ObservableObject {
     /// PB-15 A8: the call's analysis runs (<stem>.analysis.json, latest first) and the rules they are read with.
     @Published private(set) var analysisRuns: [CallAnalysisRuns.Stored] = []
     @Published private(set) var analysisRules = CallAnalysisPresets.File()
-    /// PB-336: the limit this call misses for an automatic analysis, with its measured value (nil: it passes).
-    @Published private(set) var analysisShort: CallAnalysisJob.Transcript.Short?
 
     private var seq = 0
     private var agendaWrite = 0
@@ -126,9 +124,6 @@ final class CallPageModel: ObservableObject {
             let aRuns: [CallAnalysisRuns.Stored]
             if case .runs(let r) = CallAnalysisRuns.load(path: CallAnalysisRuns.path(transcript: path)) { aRuns = r } else { aRuns = [] }
             let aRules = callAnalysisRules      // PB-15 A9: also without a run, for "Analyse with..."
-            let aShort: CallAnalysisJob.Transcript.Short? = aRuns.isEmpty && !transcriptText.isEmpty
-                ? CallAnalysisJob.Transcript.parse(md: transcriptText, me: PyTool.meLabel, speakers: (FileManager.default.contents(atPath: CallLayout.sidecar(stem, ".speakers.json"))
-                    .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] })).shortReason(manual: false) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.seq == mySeq else { return }
@@ -155,7 +150,6 @@ final class CallPageModel: ObservableObject {
                     self.notionLinks = nLinks
                     self.analysisRuns = aRuns
                     self.analysisRules = aRules
-                    self.analysisShort = aShort
                     self.loaded = true
                     if logFirst {
                         let shown = ProcessInfo.processInfo.systemUptime
@@ -348,7 +342,7 @@ struct CallPageView: View {
                         case "sales":
                             salesSection(cardRoot(proj, ws))
                         case "analysis":
-                            CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus, short: page.analysisShort) { at in
+                            CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in
                                 transcriptAt = at; tab = "transcript"
                             }
                         case "discussed":
@@ -766,11 +760,8 @@ struct CallPageView: View {
     }
 
     /// PB-15 A8: the analysis job's state line for this call (running, or how the last run of this session ended).
-    private var callIsOn: Bool { CallEngine.shared.isRunning && CallEngine.shared.lastFile == file }
-
     private var analysisStatus: CallAnalysisSection.Text? {
-        CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file], rerun: analysis.lastRerun.contains(file),
-                                   short: callIsOn ? nil : page.analysisShort, hasRuns: !page.analysisRuns.isEmpty)
+        CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file], rerun: analysis.lastRerun.contains(file))
     }
 
     /// "2/4": the criteria of the sales method known so far (board SL).

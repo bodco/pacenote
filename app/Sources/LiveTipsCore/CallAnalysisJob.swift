@@ -91,6 +91,25 @@ public enum CallAnalysisJob {
             return Transcript(lines: sp.lines.map { Line(t: $0.t, text: $0.text, me: labels.contains($0.label) && sp.overrides[$0.t] == nil, lang: $0.lang) })
         }
 
+        /// The call's speakers.json next to the transcript (nil: none or unreadable).
+        public static func speakers(of transcriptPath: String, fm: FileManager = .default) -> [String: Any]? {
+            fm.contents(atPath: CallLayout.sidecar(of: transcriptPath, ".speakers.json"))
+                .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        }
+
+        /// The transcript as the job and the call page count it: the file with its speakers.json (nil: no file).
+        public static func load(path: String, me: String, fm: FileManager = .default) -> Transcript? {
+            guard let d = fm.contents(atPath: path), let md = String(data: d, encoding: .utf8) else { return nil }
+            return parse(md: md, me: me, speakers: speakers(of: path, fm: fm))
+        }
+
+        /// The same lines with the person's moves applied: a line moved to another speaker is not their own.
+        public func applying(speakers: [String: Any]?) -> Transcript {
+            let o = (speakers?["overrides"] as? [String: String]) ?? [:]
+            if o.isEmpty { return self }
+            return Transcript(lines: lines.map { x in var l = x; if o[l.t] != nil { l.me = false }; return l })
+        }
+
         /// The lines the A3 validator searches quotes in (the whole transcript, not only the cut sent).
         public var validatorLines: [CallAnalysis.Line] { lines.map { CallAnalysis.Line(t: $0.t, text: $0.text) } }
 
@@ -349,11 +368,13 @@ public enum CallAnalysisJob {
         default: break
         }
         let manual = i.trigger == .rerun        // the person asked: only the duration limit stops it
-        if i.transcript.shortReason(manual: manual) != nil { return .skipped("too_short") }
-        let lang = i.transcript.lang
+        // PB-336: the person's moves in speakers.json count, as on the call page (the caller may parse without them)
+        let tr = i.transcript.applying(speakers: Transcript.speakers(of: i.transcriptPath, fm: fm))
+        if tr.shortReason(manual: manual) != nil { return .skipped("too_short") }
+        let lang = tr.lang
         guard let items = items(i.preset, methodKey: i.methodKey, method: i.method, lang: lang) else { return .skipped("no_method_criteria") }
         guard case .routes(let routes) = i.plan else { return .state(i.plan) }
-        let p = prompt(preset: i.preset, items: items, transcript: i.transcript, maxChars: i.maxChars, anchors: i.anchors)
+        let p = prompt(preset: i.preset, items: items, transcript: tr, maxChars: i.maxChars, anchors: i.anchors)
         var spend = i.spend, malformed = 0, capped = false, lastWhy = ""
         for route in routes {
             while true {
@@ -366,8 +387,8 @@ public enum CallAnalysisJob {
                     if let usd, usd > 0, meteredRoutes.contains(route) { spend = spend.adding(usd, now: i.now); spent(spend) }
                     if let a = CallAnalysis.parseAnswer(text),
                        let run = CallAnalysis.validate(a, criteria: items.map(\.spec), lines: i.transcript.validatorLines, roles: i.roles,
-                                                       durationS: i.transcript.durationS,
-                                                       ownLines: manual ? max(i.transcript.ownLines, CallAnalysis.minOwnLines) : i.transcript.ownLines) {
+                                                       durationS: tr.durationS,
+                                                       ownLines: manual ? max(tr.ownLines, CallAnalysis.minOwnLines) : tr.ownLines) {
                         let stored = CallAnalysisRuns.Stored(preset: i.preset.key, resolved: i.resolved, teamPresets: i.teamPresets,
                                                              route: route, model: model.isEmpty ? route : model, result: run, at: i.now)
                         do { try CallAnalysisRuns.add(stored, transcript: i.transcriptPath, fm: fm) }

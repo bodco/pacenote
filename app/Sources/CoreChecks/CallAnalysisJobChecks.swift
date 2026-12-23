@@ -196,7 +196,7 @@ func callAnalysisJobPB15() {
     expect(short.shortReason(manual: false) == .ownLines(short.ownLines) && short.shortReason(manual: true) == nil,
            "PB-336: a call of minutes with few own lines misses the own-lines limit only")
     let s2r = Stub(); s2r.answers["api"] = [.text(good, model: "m", usd: nil)]
-    let r2r = J.run(input(f2, trigger: .rerun, tr: short), ask: s2r.ask)
+    let r2r = J.run(input(newCall(), trigger: .rerun, tr: short), ask: s2r.ask)      // its own call: f2 stays without a run
     if case .written(let st) = r2r {
         expect(s2r.asked == ["api"] && (st.result["state"] as? String) != "too_short", "PB-336: a re-analysis of a call with few own lines runs and is not too_short: \(st.result["state"] ?? "")")
     } else { expect(false, "PB-336: a re-analysis of a call with few own lines runs: \(r2r)") }
@@ -225,7 +225,7 @@ func callAnalysisJobPB15() {
     // what the page says: the limit missed and the measured value, with the button only for the own-lines limit
     let sec = CallAnalysisSection.self
     expect(sec.limitNote(shapeA.shortReason(manual: false)) == CallAnalysisSection.Text("analysis.too_short.own", ["n": "7", "limit": "10"])
-           && sec.limitNote(brief.shortReason(manual: false)) == CallAnalysisSection.Text("analysis.too_short.duration", ["min": "1.5", "limit": "3"])
+           && sec.limitNote(brief.shortReason(manual: false)) == CallAnalysisSection.Text("analysis.too_short.duration", ["min": "1.4", "limit": "3"])
            && sec.limitNote(shapeB.shortReason(manual: false)) == nil,
            "PB-336: the page names the limit and the measured value")
     expect(sec.status(running: false, last: .skipped("too_short"), short: shapeA.shortReason(manual: false)) == sec.limitNote(.ownLines(7))
@@ -251,6 +251,31 @@ func callAnalysisJobPB15() {
                                 "overrides": ["00:00:00": "S2", "00:01:16": "S2"], "edited_at": 1.0]
     expect(J.Transcript.parse(md: shapeMD(lines: 69, seconds: 522, mineEvery: 10), me: "Me", speakers: moved).ownLines == 5,
            "PB-336: a line moved to another speaker is not counted as the person's")
+    // the job reads the call's speakers.json itself (the app parses the file without it): 12 own lines, 3 moved, 9 left
+    let fMoved = live + "/2026-12-05-1130-weekly-sync.app.md"
+    let mdB = shapeMD(lines: 71, seconds: 402, mineEvery: 6)
+    fm.createFile(atPath: fMoved, contents: Data(mdB.utf8))
+    let spPath = CallLayout.sidecar(of: fMoved, ".speakers.json")
+    try? fm.createDirectory(atPath: (spPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    var movedB: [String: String] = [:]
+    for l in shapeB.lines.filter(\.me).prefix(3) { movedB[l.t] = "S1" }
+    let movedSnap: [String: Any] = ["clusters": [String: Any](), "merged": [String: String](), "overrides": movedB, "edited_at": 1.0]
+    fm.createFile(atPath: spPath, contents: try? JSONSerialization.data(withJSONObject: movedSnap))
+    let sMoved = Stub(); sMoved.answers["api"] = [.text(good, model: "m", usd: nil)]
+    expect(J.run(input(fMoved, tr: shapeB), ask: sMoved.ask) == .skipped("too_short") && sMoved.asked.isEmpty,
+           "PB-336: the job counts the moves in speakers.json, 12 own lines with 3 moved miss the limit")
+    expect(J.Transcript.load(path: fMoved, me: "Me")?.ownLines == 9 && J.Transcript.load(path: fMoved, me: "Me")?.shortReason(manual: false) == .ownLines(9)
+           && J.Transcript.load(path: live + "/none.app.md", me: "Me") == nil,
+           "PB-336: the call page reads the same count as the job")
+    // the section upgrades the page's plain state line with the measured value; 179 s never reads as 3.0 of 3
+    expect(sec.withLimit(CallAnalysisSection.Text("analysis.too_short"), short: .ownLines(7), hasRuns: false) == sec.limitNote(.ownLines(7))
+           && sec.withLimit(nil, short: .ownLines(7), hasRuns: false) == sec.limitNote(.ownLines(7))
+           && sec.withLimit(nil, short: .ownLines(7), hasRuns: true) == nil
+           && sec.withLimit(CallAnalysisSection.Text("analysis.running"), short: .ownLines(7), hasRuns: false) == CallAnalysisSection.Text("analysis.running")
+           && sec.withLimit(CallAnalysisSection.Text("analysis.too_short"), short: nil, hasRuns: false) == CallAnalysisSection.Text("analysis.too_short"),
+           "PB-336: the page's state line names the limit")
+    expect(sec.limitNote(.duration(seconds: 179)) == CallAnalysisSection.Text("analysis.too_short.duration", ["min": "2.9", "limit": "3"]),
+           "PB-336: the shown minutes are floored")
     expect(J.run(input(f2, preset: sales), ask: s2.ask) == .skipped("no_method_criteria"), "PB-15 A7: Sales without its method, no request")
     expect(J.run(input(f2, plan: .noAI), ask: s2.ask) == .state(.noAI) && J.run(input(f2, plan: .localOnly), ask: s2.ask) == .state(.localOnly),
            "PB-15 A7: no AI allowed, the A6 state and no request")
