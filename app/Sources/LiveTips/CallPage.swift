@@ -1289,17 +1289,17 @@ struct CallPageView: View {
         }
     }
 
-    /// <stem>.meet.md next to the transcript; the call's own transcript is not changed, its unnamed voices get Meet names (0.9.4).
+    /// <stem>.meet.md as a sidecar of the call (CallLayout); the call's own transcript is not changed, its unnamed voices get Meet names (0.9.4).
     private func getMeet(_ r: CallHistory.Record) {
         meetNote = L("meet.looking")
         let end = r.end ?? r.start.addingTimeInterval((r.minutes ?? 60) * 60)
         let code = CalendarService.shared.events.first { abs($0.start.timeIntervalSince(r.start)) < 1800 && $0.meetCode != nil }?.meetCode
-        let out = CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".meet.md")
+        let stem = CallSync.stem(file), out = CallLayout.sidecar(stem, ".meet.md")
         Task {
             do {
                 guard let m = try await GoogleService.shared.meet(code: code, start: r.start, end: end) else { meetNote = L("meet.none"); return }
                 // 0.9.4: the same as after End call: <stem>.meet.md and the voices named from Meet
-                MeetAfterCall.apply(stem: String(out.dropLast(8)), meet: m, title: r.title)
+                MeetAfterCall.apply(stem: stem, meet: m, title: r.title)
                 UsageLog.log("google_meet", ["transcript": !m.transcript.isEmpty])
                 meetNote = m.transcript.isEmpty ? L("meet.savedNoTranscript", ["n": "\(m.participants.count)"]) : L("meet.saved")
                 NSWorkspace.shared.open(URL(fileURLWithPath: out))

@@ -99,7 +99,7 @@ export:
   where: My Drive of the chosen account; the doc opens in the browser
   scope: drive.file only (the app sees only the files it created)
 meet:
-  when: on the past call's page, on the PM's click (More > Google Meet record)
+  when: by itself after End call for a calendar event with a Meet link (rules/voices.yaml > meet has the times), and on the past call's page on the PM's click (More > Google Meet record)
   find: by the meeting code of the calendar event, otherwise the conference that started closest to the call (from 1 h before)
   gives: the participants with their names; the transcript only when someone turned on transcription in Meet (Workspace)
-  file: <stem>.meet.md next to the transcript; the call's own transcript is not changed
+  file: <stem>.meet.md with the call's service files (.work/ of a call folder, next to the transcript of an old flat call); the call's own transcript is not changed, its unnamed voices get the Meet names (rules/voices.yaml > meet)
