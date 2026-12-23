@@ -69,14 +69,14 @@ func leadItemsPB330() {
 
     // 5) retry: kept first, the same id never twice; sent, network, 5xx, off, refused
     var box = LeadItems.Outbox()
-    var own = d
-    own.by = "u-emily"
-    box.keep(own); box.keep(own)
+    var unsentDraft = d
+    unsentDraft.by = "u-emily"
+    box.keep(unsentDraft); box.keep(unsentDraft)
     expect(box.drafts.count == 1 && box.pending(call: pb330Call, me: "u-emily").map(\.id) == ["draft-1"], "PB-330: a retry keeps one entry")
     // two accounts on one Mac: the other one neither sees nor sends it, and it waits for its author
     expect(box.pending(call: pb330Call, me: "u-mike").isEmpty && box.pending(call: pb330Call, me: "").isEmpty, "PB-330: another account never gets a lead's unsent text")
     expect(LeadItems.Outbox.decode(box.encode()).pending(call: pb330Call, me: "u-emily").count == 1, "PB-330: the author still has it after a restart")
-    expect(LeadItems.postBody(own) == LeadItems.postBody(d), "PB-330: the account id stays on this Mac, never in the request")
+    expect(LeadItems.postBody(unsentDraft) == LeadItems.postBody(d), "PB-330: the account id stays on this Mac, never in the request")
     let again = LeadItems.Outbox.decode(box.encode())
     expect(again == box && LeadItems.postBody(again.drafts[0]) == LeadItems.postBody(d), "PB-330: the draft survives a quit with the same id and body")
     expect(LeadItems.Outbox.decode(nil) == LeadItems.Outbox() && LeadItems.Outbox.decode(Data("x".utf8)).drafts.isEmpty, "PB-330: no file, no drafts")
