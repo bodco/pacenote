@@ -209,7 +209,9 @@ def _raw(port, payload, wait_reply=True):
     if not wait_reply:
         s.close()
         return None
-    data = s.recv(65536)
+    data = b""
+    while chunk := s.recv(65536):   # headers and body are two writes; HTTP/1.0 closes after the answer
+        data += chunk
     s.close()
     return data
 
@@ -221,10 +223,13 @@ def _post_bytes(body):
 
 
 def _served(gone):
+    """The port listens at once; requests wait in the queue until _start()."""
     eng = FakeEngine()
-    srv = E.ThreadingHTTPServer(("127.0.0.1", 0), E.make_handler(eng, gone=gone))
+    return E.ThreadingHTTPServer(("127.0.0.1", 0), E.make_handler(eng, gone=gone)), eng
+
+
+def _start(srv):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, eng
 
 
 def _wait(cond, secs=3.0):
@@ -238,8 +243,9 @@ def _wait(cond, secs=3.0):
 def test_closed_client_is_dropped_before_the_model_and_counted(capsys):
     gone = E.Gone()
     srv, eng = _served(gone)
+    _raw(srv.server_address[1], _post_bytes({"input": "abc"}), wait_reply=False)   # asked and left before it is served
+    _start(srv)
     try:
-        _raw(srv.server_address[1], _post_bytes({"input": "abc"}), wait_reply=False)
         assert _wait(lambda: gone.summary() is not None)
         assert eng.seen == [] and gone.n["dropped"] == 1
         assert capsys.readouterr().err == ""             # no traceback

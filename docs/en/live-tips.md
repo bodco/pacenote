@@ -4323,7 +4323,15 @@ account, and you see it in Who viewed my calls). The organization is responsible
   the call, in short and topics), What was discussed (the rest of the notes), Decisions, Tasks, Risks, Meeting Sheet
   and Analysis (the call's numbers and, where your organization shows it, the call analysis), and **Open the recording
   in Drive** / **Open the transcript in Drive** when the call has them (they open if the person shared the Drive folder
-  with you). Older notes without Meeting notes show as formatted text. **Overview** shows numbers by person and by week: calls,
+  with you). Older notes without Meeting notes show as formatted text. When your organization allows it (on by default;
+  the owner turns it off in Settings > Team > **Lead's tasks**), the tasks block of a colleague's call has **Add task**
+  (the text, an owner and a date) and **Comment** under each task; the rest of the page stays read only and the header
+  says so. You can change your own task's text, owner and date until the person edits or declines it. Without a
+  connection your text is kept and sent again later, never twice. On your own call page a lead's task stands in the
+  tasks block with "Added by" and the lead's name, comments under their task; you can edit it, tick it or decline it
+  (a declined item is folded away under **Show declined**, never deleted, and **Bring back** restores it). A lead's item
+  never changes your notes, transcript or own tasks, and every change is in the server's audit log.
+  **Overview** shows numbers by person and by week: calls,
   hours, calls with a Meeting Sheet, tips shown and the share rated useful, Ask now, talk share, Sheet topics
   covered, decisions, tasks, risks and recorded calls; private calls count only in calls and hours. The search box
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
