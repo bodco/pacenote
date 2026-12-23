@@ -35,7 +35,7 @@ struct DayRailItem: View {
     }
 }
 
-/// Console for whoever runs something, and Platform as its own row for Pacenote staff. Both open the same tab.
+/// Console for everyone signed in (who runs nothing sees their own page), and Platform as its own row for Pacenote staff. Both open the same tab.
 struct DayConsoleRows: View {
     let open: Bool
     let staff: Bool
@@ -46,7 +46,7 @@ struct DayConsoleRows: View {
         let platform = staff && (session.zone == .platform || session.platformBusy)
         DayRailItem(symbol: "building.2", title: L("console.tab"), on: open && !platform) { session.showOrganization(); go() }
         if staff {
-            DayRailItem(symbol: "square.3.layers.3d", title: L("console.zone.platform"), on: open && platform) { session.showPlatform(); go() }
+            DayRailItem(symbol: "square.3.layers.3d", title: L("day.nav.platform"), on: open && platform) { session.showPlatform(); go() }
                 .overlay(alignment: .topTrailing) { PlatformHealthBadge().padding(8) }
         }
     }

@@ -325,7 +325,7 @@ struct ConsoleTabView: View {
         Group {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(t.style == .daybook && session.zone == .platform ? L("console.zone.platform") : L("console.tab"))
+                Text(t.style == .daybook && session.zone == .platform ? L("day.nav.platform") : L("console.tab"))
                     .font(PN.sys(15, .semibold)).foregroundStyle(PN.C.text)
                 if t.style == .daybook, acct.me?.staff == true {
                     EmptyView()      // the side menu has a row for each zone

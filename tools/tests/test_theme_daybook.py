@@ -108,7 +108,9 @@ def test_console_and_platform_are_rows_of_the_side_menu():
     day = (SRC / "Daybook" / "DayHome.swift").read_text()
     assert "if acct.me?.showsConsole == true {\n                DayConsoleRows(" in day
     rows = day.split("struct DayConsoleRows", 1)[1].split("extension HomeView", 1)[0]
-    assert rows.index('L("console.tab")') < rows.index("if staff {") < rows.index('L("console.zone.platform")')
+    assert rows.index('L("console.tab")') < rows.index("if staff {") < rows.index('L("day.nav.platform")')
     tab = (SRC / "ConsoleTab.swift").read_text()
     # the switch between the two zones stays in every other style
     assert "if t.style == .daybook, acct.me?.staff == true {" in tab and "} else if acct.me?.staff == true {" in tab
+    nav = (SRC / "HomeNav.swift").read_text()
+    assert "!(t.style == .daybook && i == 0 && (route == .console || route == .team))" in nav
