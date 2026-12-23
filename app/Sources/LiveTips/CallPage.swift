@@ -170,6 +170,7 @@ struct CallPageView: View {
     @ObservedObject private var serverSync = CallSyncService.shared
     @ObservedObject private var analysis = CallAnalysisService.shared     // PB-15 A8: running, the last outcome
     @ObservedObject private var regStore = ProjectRegistryStore.shared
+    @ObservedObject private var leadStore = LeadItemsStore.shared       // PB-330: a lead's tasks and comments
     @State private var note = ""
     @State private var added: [String: String] = [:]     // risk text -> its Notion page URL ("" when none came back)
     @State private var tick = 0
@@ -815,13 +816,51 @@ struct CallPageView: View {
 
     /// PB-329: the blocks are CallNotesListBlocks (shared); the register's tasks of this call stand for Next steps.
     @ViewBuilder private func summaryLists(_ m: MeetingNotes.Notes, _ lists: CallLists.Lists) -> some View {
-        CallNotesListBlocks(m: m, lists: lists, hasOwnTasks: !items.isEmpty, onTime: { at in transcriptAt = at; tab = "transcript" }) {
+        let lc = leadCall
+        CallNotesListBlocks(m: m, lists: lists, hasOwnTasks: !items.isEmpty, onTime: { at in transcriptAt = at; tab = "transcript" },
+                            leadTasks: leadMember(lc)) {
             let open = items.filter { $0.status != "done" }.count
             VStack(alignment: .leading, spacing: 0) {
                 PageSectionHead(title: L("page.tab.nextSteps"), count: open > 0 ? L("page.tasks.open", ["n": "\(open)"]) : "", warn: open > 0)
-                ForEach(items.filter(\.mine) + items.filter { !$0.mine }) { c in summaryTask(c) }
+                ForEach(items.filter(\.mine) + items.filter { !$0.mine }) { c in
+                    summaryTask(c)
+                    if let lc { LeadCommentsView(call: lc.call, org: lc.org, taskID: leadTaskID(c)) }     // PB-330: the lead's comments
+                }
             }
         }
+        .task(id: lc?.call ?? "") { await loadLead(lc) }
+    }
+
+    // MARK: PB-330: a lead's tasks and comments on this call (the server's; the notes and the register stay as they are)
+
+    /// The call's server id and organization (from its sync state), nil before the call was sent.
+    private var leadCall: (call: String, org: String)? {
+        if let s = LeadItemsStore.shotMemberCall { return (s, "") }
+        guard let st = serverSync.cachedState(for: file), LeadItems.safeID(st.callID) else { return nil }
+        return (st.callID, st.orgID)
+    }
+
+    /// The server task id of a register item of this call, for the lead's comments on it.
+    private func leadTaskID(_ c: Commitment) -> String? {
+        if LeadItemsStore.shotMemberCall != nil { return "shot-" + c.id }
+        return LeadItems.serverTaskID(register: c.id, text: c.text, state: serverSync.cachedState(for: file))
+    }
+
+    private func loadLead(_ lc: (call: String, org: String)?) async {
+        guard let lc else { return }
+        let pw = PyTool.project(of: file)
+        let slug = pw.project?.slug ?? pw.workspace?.name ?? record?.project ?? ""
+        await leadStore.load(call: lc.call, org: lc.org, place: .init(org: lc.org, file: file, folder: folder, project: slug))
+    }
+
+    /// The lead's tasks in the tasks block, with "Added by", and their comments on tasks this page no longer has.
+    private func leadMember(_ lc: (call: String, org: String)?) -> AnyView? {
+        guard let lc, let l = leadStore.list(lc.call), !l.items.isEmpty else { return nil }
+        let known = Set(items.compactMap { leadTaskID($0) })
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
+            LeadTasksMemberView(call: lc.call)
+            LeadLooseCommentsView(call: lc.call, known: known)
+        })
     }
 
     /// The people of the call from its calendar event (the follow-up goes to them).
@@ -1110,7 +1149,19 @@ struct CallPageView: View {
         let isMine: (CallLists.Task) -> Bool = { CommitmentRegister.legacyOwner($0, them: "").lowercased() == "me" }
         let mine = PageCard { commitments(items.filter { $0.mine }, mine: true, legacy: old.filter(isMine), proj, ws) }
         let theirs = PageCard { commitments(items.filter { !$0.mine }, mine: false, legacy: old.filter { !isMine($0) }, proj, ws) }
-        PageColumns { mine } right: { theirs }      // 0.25 (R2, board CT row 3)
+        let lc = leadCall
+        VStack(alignment: .leading, spacing: 20) {
+            PageColumns { mine } right: { theirs }      // 0.25 (R2, board CT row 3)
+            if let lead = leadMember(lc) {             // PB-330: the lead's tasks of this call
+                PageCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageSectionHead(title: L("lead.member.head"))
+                        lead
+                    }
+                }
+            }
+        }
+        .task(id: lc?.call ?? "") { await loadLead(lc) }
     }
 
     /// The actions of the bar (board CP): Ask about this call, Export, the rest in "...". 0.25 (R2): the follow-up
@@ -1253,7 +1304,10 @@ struct CallPageView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
                 }
-                ForEach(list.filter { mine || $0.owner == who }) { c in commitmentRow(c, section: section) }
+                ForEach(list.filter { mine || $0.owner == who }) { c in
+                    commitmentRow(c, section: section)
+                    if let lc = leadCall { LeadCommentsView(call: lc.call, org: lc.org, taskID: leadTaskID(c)) }     // PB-330
+                }
             }
             ForEach(Array(legacy.enumerated()), id: \.offset) { _, t in
                 let shown = mine ? t.text : t.line

@@ -668,6 +668,9 @@ struct TeamCallPage: View {
     @State private var detail: TeamCalls.Detail?
     /// PB-329: the notes read once into the owner's blocks when the call is loaded (never in `body`)
     @State private var notes = TeamCallNotes.Page()
+    /// PB-330: the server id of each task row of `notes.lists.tasks` (nil: no real id, no Comment)
+    @State private var taskIDs: [String?] = []
+    @ObservedObject private var lead = LeadItemsStore.shared
     @State private var owner = ""
     @State private var problem: String?
     @State private var width: CGFloat = 1000
@@ -791,11 +794,28 @@ struct TeamCallPage: View {
                 let name = await ownerName(x.ownerID)
                 // PB-329: the notes are parsed once, off the main thread, before the page shows them
                 notes = await Task.detached { TeamCallNotes.page(x, owner: name) }.value
+                taskIDs = LeadItems.taskIDs(x)
                 owner = name; detail = x
             } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
         if let d = detail, !sections(d).contains(section) { section = "summary" }
         if section == "analysis" { await loadAnalysis() }
+        // PB-330: the lead's tasks and comments; an older server (404), off or no right shows nothing, no error
+        if let d = detail, !(d.isPrivate && d.title == nil) { await lead.load(call: callID, org: orgID) }
+    }
+
+    /// PB-330: the lead's tasks and Add task at the end of the tasks block (nil: the server offers nothing here). Items
+    /// added before the right was switched off stay visible.
+    private var leadTasks: AnyView? {
+        guard let l = lead.list(callID), l.enabled || !l.items.isEmpty else { return nil }
+        return AnyView(LeadTasksLeadView(call: callID, org: orgID))
+    }
+
+    /// PB-330: the comments under a task of the call, and Comment where the task has a server id.
+    private var taskFooter: ((Int) -> AnyView)? {
+        guard lead.list(callID) != nil else { return nil }
+        let ids = taskIDs, call = callID, org = orgID
+        return { i in AnyView(LeadCommentsView(call: call, org: org, taskID: i < ids.count ? ids[i] : nil)) }
     }
 
     /// PB-329: the name of the person whose call it is. The call detail has only owner_id: the Team tab's people when
@@ -810,7 +830,7 @@ struct TeamCallPage: View {
     }
 
     private func show(_ x: TeamCalls.Detail, owner name: String) {
-        notes = TeamCallNotes.page(x, owner: name); owner = name; detail = x
+        notes = TeamCallNotes.page(x, owner: name); taskIDs = LeadItems.taskIDs(x); owner = name; detail = x
         if !sections(x).contains(section) { section = "summary" }
     }
 
@@ -870,7 +890,8 @@ struct TeamCallPage: View {
                 if let s = d.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
                 if notes.minutes > 0 { Text(TeamCalls.length(d.durationS)) }     // the same rounded words as the list row
                 if !d.callType.isEmpty { Text(d.callType) }
-                Text(L("team.readonly"))
+                // PB-330: honest when the lead may add tasks and comments (the rest stays read only)
+                Text(L(lead.list(callID)?.offersAdd == true ? "lead.readonlyExceptTasks" : "team.readonly"))
             }
             .font(PN.Font.caption).foregroundStyle(PN.C.text3)
             if !(d.isPrivate && d.title == nil) {
@@ -933,7 +954,9 @@ struct TeamCallPage: View {
     @ViewBuilder private func summary() -> some View {
         if let m = notes.notes {
             PageColumns(side: 380) {
-                VStack(alignment: .leading, spacing: 26) { CallNotesListBlocks(m: m, lists: notes.lists, taskDone: notes.taskDone) }
+                VStack(alignment: .leading, spacing: 26) {
+                    CallNotesListBlocks(m: m, lists: notes.lists, taskDone: notes.taskDone, leadTasks: leadTasks, taskFooter: taskFooter)
+                }
             } right: {
                 VStack(alignment: .leading, spacing: 26) {
                     CallNotesSummaryBlocks(m: m, onTopics: notes.rest.isEmpty ? nil : { section = "discussed" })
@@ -941,19 +964,23 @@ struct TeamCallPage: View {
             }
         } else if !notes.rest.isEmpty {
             VStack(alignment: .leading, spacing: 26) {
-                if !notes.lists.isEmpty { CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone) }
+                if !notes.lists.isEmpty || leadTasks != nil {
+                    CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone, leadTasks: leadTasks, taskFooter: taskFooter)
+                }
                 CallNotesTextBlocks(blocks: notes.rest)
             }
-        } else if !notes.lists.isEmpty {
-            CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone)
+        } else if !notes.lists.isEmpty || leadTasks != nil {
+            CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone, leadTasks: leadTasks, taskFooter: taskFooter)
         } else {
             muted(L("team.none"))
         }
     }
 
-    /// One list of the page (the server's rows, else the notes'), in the owner's rows.
+    /// One list of the page (the server's rows, else the notes'), in the owner's rows. PB-330: the tasks list has the
+    /// lead's tasks, Add task and the comments.
     private func list(_ part: String) -> some View {
-        CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone, parts: [part], emptyText: L("team.none"))
+        CallNotesListBlocks(m: nil, lists: notes.lists, taskDone: notes.taskDone, parts: [part], emptyText: L("team.none"),
+                            leadTasks: part == "tasks" ? leadTasks : nil, taskFooter: part == "tasks" ? taskFooter : nil)
     }
 
     private func muted(_ s: String) -> some View { Text(s).font(PN.Font.body).foregroundStyle(PN.C.text3) }
