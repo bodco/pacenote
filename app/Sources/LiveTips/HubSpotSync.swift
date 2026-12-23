@@ -219,9 +219,7 @@ struct HubSpotSyncSection: View {
                 Text(L("int.hubspot.sync.unverified", ["list": crm.unverifiedScopes.joined(separator: ", ")])).foregroundStyle(PN.C.notreadyText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        } header: { Text(L("int.hubspot.sync.live")).settingsAnchor("int.hubspot.sync") } footer: {
-            Text(L("int.hubspot.sync.liveFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("int.hubspot.sync.live"), note: L("int.hubspot.sync.liveFooter")).settingsAnchor("int.hubspot.sync") } footer: { DaySetFoot(L("int.hubspot.sync.liveFooter")) }
         .font(PN.Font.caption)
     }
 
@@ -241,9 +239,7 @@ struct HubSpotSyncSection: View {
                     }
                 }
             }
-        } header: { Text(L("int.hubspot.sync.autoTitle")) } footer: {
-            Text(L("int.hubspot.sync.autoFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("int.hubspot.sync.autoTitle")) } footer: { DaySetFoot(L("int.hubspot.sync.autoFooter"), keep: true) }
     }
 
     private var fieldMapping: some View {
@@ -270,9 +266,7 @@ struct HubSpotSyncSection: View {
             if !cfg.sync.fields.isEmpty {
                 HStack { Spacer(); Button(L("int.hubspot.sync.reset")) { model.config.crm.sync.fields = [:] }.buttonStyle(.pnTertiary) }
             }
-        } header: { Text(L("int.hubspot.sync.fieldsTitle")) } footer: {
-            Text(L("int.hubspot.sync.fieldsFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("int.hubspot.sync.fieldsTitle"), note: L("int.hubspot.sync.fieldsFooter")) } footer: { DaySetFoot(L("int.hubspot.sync.fieldsFooter")) }
     }
 
     private var ownerMapping: some View {
@@ -291,15 +285,13 @@ struct HubSpotSyncSection: View {
                 }
             }
             HStack {
-                TextField(L("int.hubspot.sync.addUser"), text: $newUser, prompt: Text("emily.clark@example.com"))
+                TextField(L("int.hubspot.sync.addUser"), text: $newUser, prompt: setPrompt("emily.clark@example.com"))
                 Button(L("int.hubspot.sync.add")) {
                     let k = CRMSyncSettings.key(newUser)
                     if k.contains("@") { model.config.crm.sync.owners[k] = CRMOwner.pick(owners, emails: [k])?.id ?? ""; newUser = "" }
                 }.buttonStyle(.pnSecondary).disabled(!newUser.contains("@"))
             }
-        } header: { Text(L("int.hubspot.sync.ownersTitle")) } footer: {
-            Text(L("int.hubspot.sync.ownersFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("int.hubspot.sync.ownersTitle"), note: L("int.hubspot.sync.ownersFooter")) } footer: { DaySetFoot(L("int.hubspot.sync.ownersFooter")) }
     }
 
     @ViewBuilder private func ownerOptions(current: String, name: String, none: String) -> some View {

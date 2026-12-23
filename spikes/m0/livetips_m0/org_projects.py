@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import call_sync as CSY
 from . import org_context as OC
 from . import server_step as SS
+from . import shell_access
 
 OPS = ("section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete", "move",
        "card_local", "state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index",
@@ -629,7 +630,7 @@ def main(argv=None) -> int:
     ap.add_argument("--app-version", default="dev")
     a = ap.parse_args(argv)
     try:
-        req = json.loads(sys.stdin.read() or "{}")
+        req = shell_access.read_request()
     except ValueError:
         req = {}
     if not isinstance(req, dict) or req.get("op") not in OPS:

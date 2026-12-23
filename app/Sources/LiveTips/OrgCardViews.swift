@@ -125,12 +125,12 @@ struct OrgCardSection: View {
                 TextField(L("wiz.card.about"), text: $description, axis: .vertical).lineLimit(2...6)
                 TextField(L("wiz.card.goal"), text: $goal, axis: .vertical).lineLimit(1...3)
                 TextField(L("orgcard.client"), text: $clientName)
-                TextField(L("orgcard.site"), text: $clientSite, prompt: Text("https://"))
-                TextField(L("orgcard.people"), text: $people, prompt: Text(L("orgcard.peoplePrompt")), axis: .vertical).lineLimit(1...6)
-                TextField(L("wiz.card.glossary"), text: $glossary, prompt: Text(L("orgcard.glossaryPrompt")), axis: .vertical).lineLimit(1...6)
-                TextField(L("orgcard.rules"), text: $rules, prompt: Text(L("orgcard.rulesPrompt")), axis: .vertical).lineLimit(1...6)
-                TextField(L("orgcard.languages"), text: $languages, prompt: Text("en, uk"))
-                TextField(L("orgcard.audience"), text: $audience, prompt: Text(L("orgcard.audiencePrompt")))
+                TextField(L("orgcard.site"), text: $clientSite, prompt: setPrompt("https://"))
+                TextField(L("orgcard.people"), text: $people, prompt: setPrompt(L("orgcard.peoplePrompt")), axis: .vertical).lineLimit(1...6)
+                TextField(L("wiz.card.glossary"), text: $glossary, prompt: setPrompt(L("orgcard.glossaryPrompt")), axis: .vertical).lineLimit(1...6)
+                TextField(L("orgcard.rules"), text: $rules, prompt: setPrompt(L("orgcard.rulesPrompt")), axis: .vertical).lineLimit(1...6)
+                TextField(L("orgcard.languages"), text: $languages, prompt: setPrompt("en, uk"))
+                TextField(L("orgcard.audience"), text: $audience, prompt: setPrompt(L("orgcard.audiencePrompt")))
                 if !b.members.isEmpty {
                     LabeledContent(L("orgcard.members")) {
                         Text(b.members.map { $0.name.isEmpty ? "?" : $0.name }.joined(separator: ", "))

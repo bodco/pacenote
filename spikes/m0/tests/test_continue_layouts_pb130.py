@@ -54,6 +54,11 @@ def test_every_call_page_header_has_continue():
             if ASK_BUTTON.search(line) and "Button" in line:
                 found += 1
                 near = "\n".join(lines[max(0, i - WINDOW):i + WINDOW])
+                # Daybook keeps Ask in the "..." menu, a function of its own: look around the place that shows it
+                menu = next((m.group(1) for m in (re.search(r"private func (\w+More)\(", x) for x in lines[max(0, i - 8):i]) if m), None)
+                if menu:
+                    at = next(k for k, x in enumerate(lines) if re.search(r"^\s*" + menu + r"\(", x))
+                    near = "\n".join(lines[max(0, at - WINDOW):at + WINDOW])
                 assert "continueOffer(page:" in near, \
                     f"{f.relative_to(SRC)}:{i + 1}: a call page header has Ask without Continue call"
     assert found >= 1

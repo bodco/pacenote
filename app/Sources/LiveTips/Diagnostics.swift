@@ -78,6 +78,7 @@ enum Diagnostics {
 
     static func summary(_ setup: SetupModel) -> String {
         var lines = [LogFile.header("diagnostics", app: AppLog.appVersion, build: AppLog.build, os: AppLog.macOS, extra: AppLog.runtimeExtra)]
+        lines.append(HardwareFacts.line(HardwareFacts.read()))      // PB-344: the Mac model, chip, memory, cores, Low Power Mode
         lines.append("components:")
         for s in setup.steps + setup.tools { lines.append("  \(s.id): \(s.state) \(s.detail)") }
         lines.append("base missing (files): " + CallEngine.shared.baseMissing.joined(separator: ","))
@@ -103,8 +104,8 @@ enum Diagnostics {
                 let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                 guard v?.isRegularFile == true, (v?.fileSize ?? 0) <= maxFile else { continue }
                 let ext = u.pathExtension.lowercased(), base = u.lastPathComponent
-                // rotated logs (app.log.1) are text too
-                let isText = textExt.contains(ext) || base.range(of: #"\.log\.\d+$"#, options: .regularExpression) != nil
+                // rotated logs (app.log.1, perf.jsonl.1) are text too
+                let isText = textExt.contains(ext) || base.range(of: #"\.(log|jsonl)\.\d+$"#, options: .regularExpression) != nil
                 guard isText, !skip.contains(base), let t = try? String(contentsOf: u, encoding: .utf8) else { continue }
                 let rel = u.path.replacingOccurrences(of: src.path + "/", with: "")
                 let dst = tmp.appendingPathComponent(sub).appendingPathComponent(rel)

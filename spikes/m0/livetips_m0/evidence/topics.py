@@ -38,6 +38,25 @@ INPUT_TOKENS = 6000       # the facts of one summary request (section 8.7)
 MAX_SENTENCES = 12
 SENTENCE_CHARS = 400
 OVERLAP = 0.5             # a re-detected community keeps the stored topic it shares at least half its entities with
+CHECK_EVERY = 2048        # PB-347: steps of the graph and label loops between two stop() checks
+
+
+class Stopped(Exception):
+    """PB-347: detect gave up at a hold before its write; the stored topics stay as they were."""
+
+
+class _Check:
+    """Calls stop() once every CHECK_EVERY steps and raises Stopped when it says so (None: never)."""
+
+    def __init__(self, stop: Optional[Callable[[], bool]]):
+        self.stop, self.n = stop, 0
+
+    def __call__(self) -> None:
+        if self.stop is None:
+            return
+        self.n += 1
+        if self.n % CHECK_EVERY == 0 and self.stop():
+            raise Stopped()
 
 
 # ---------------------------------------------------------------- the facts topics are built from
@@ -75,7 +94,7 @@ def _root(store: S.Store, eid: str) -> str:
     return eid
 
 
-def facts(store: S.Store) -> Dict[Tuple[str, int], dict]:
+def facts(store: S.Store, chk: Optional[Callable[[], None]] = None) -> Dict[Tuple[str, int], dict]:
     """Every accepted, not rejected claim and edge with its usable rows: (target, id) -> {key, ends, rows: [(snippet,
     client_set, source, said_at, quote)], sets}. A fact with a denied row anywhere is left out (strict, like search)."""
     denied = _denied_sources(store)
@@ -96,6 +115,8 @@ def facts(store: S.Store) -> Dict[Tuple[str, int], dict]:
                      " rv.superseded_at, s.id AS src, s.state FROM evidence ev JOIN snippet sn ON sn.id=ev.snippet_id"
                      " JOIN revision rv ON rv.id=sn.revision_id JOIN source s ON s.id=rv.source_id"
                      " ORDER BY ev.target, ev.target_id, sn.said_at, ev.snippet_id"):
+        if chk:
+            chk()
         k = (r["target"], r["target_id"])
         if k not in out:
             continue
@@ -117,7 +138,7 @@ def facts(store: S.Store) -> Dict[Tuple[str, int], dict]:
 
 # ---------------------------------------------------------------- communities
 
-def _graph(fs: Dict[Tuple[str, int], dict], label: str):
+def _graph(fs: Dict[Tuple[str, int], dict], label: str, chk: Optional[Callable[[], None]] = None):
     """Weighted adjacency over the facts of one partition: the label's own facts and shared ones ('' = shared only)."""
     adj: Dict[str, Dict[str, float]] = {}
     per_snip: Dict[int, set] = {}
@@ -140,12 +161,15 @@ def _graph(fs: Dict[Tuple[str, int], dict], label: str):
         ents = sorted(per_snip[sid])
         for i, a in enumerate(ents):
             for b in ents[i + 1:]:
+                if chk:
+                    chk()
                 adj[a][b] = adj[a].get(b, 0.0) + CO_W
                 adj[b][a] = adj[b].get(a, 0.0) + CO_W
     return adj, own
 
 
-def communities(adj: Dict[str, Dict[str, float]], seed: int = SEED) -> List[List[str]]:
+def communities(adj: Dict[str, Dict[str, float]], seed: int = SEED,
+                chk: Optional[Callable[[], None]] = None) -> List[List[str]]:
     """Label propagation: each node takes the label its neighbours weigh most (ties: the smallest label), in an order
     shuffled by a fixed seed, until nothing changes. Groups above CAP are cut by weighted degree inside the group."""
     order = sorted(adj)
@@ -156,6 +180,8 @@ def communities(adj: Dict[str, Dict[str, float]], seed: int = SEED) -> List[List
         rng.shuffle(seq)
         changed = False
         for n in seq:
+            if chk:
+                chk()
             if not adj[n]:
                 continue
             score: Dict[str, float] = {}
@@ -192,17 +218,20 @@ def member_hash(label: str, members: List[str], keys: List[str]) -> str:
     return hashlib.sha256(json.dumps([label, sorted(members), sorted(keys)], ensure_ascii=False).encode("utf-8")).hexdigest()[:20]
 
 
-def detect(store: S.Store, seed: int = SEED) -> dict:
+def detect(store: S.Store, seed: int = SEED, stop: Optional[Callable[[], bool]] = None) -> dict:
     """Topics of the store now, written in one transaction. A community with the member_hash of a stored topic keeps it
     (and its summary); one that shares at least half its entities with a stored topic of the same label takes that row
     over as `pending` (its old sentences stay, filtered per sentence, until the re-summarise); a new one is `pending`;
-    a stored topic matched by nothing is deleted with its sentences."""
-    fs = facts(store)
+    a stored topic matched by nothing is deleted with its sentences. stop (PB-347, a pass's hold check): asked during
+    the graph work, before the write; when it says so, Stopped is raised and nothing is written (the next detect
+    starts again from the store)."""
+    chk = _Check(stop) if stop is not None else None
+    fs = facts(store, chk)
     labels = sorted({f["client"] for f in fs.values() if f["client"]})
     found = []                                      # (label, members, keys, weights)
     for label in labels + [""]:
-        adj, own = _graph(fs, label)
-        for g in communities(adj, seed):
+        adj, own = _graph(fs, label, chk)
+        for g in communities(adj, seed, chk):
             if len(g) < MIN_SIZE or (label and not (set(g) & own)):
                 continue
             ks = _topic_facts(fs, g, label)
@@ -210,6 +239,8 @@ def detect(store: S.Store, seed: int = SEED) -> dict:
                 continue                            # all shared: the shared partition has it
             w = {n: round(sum(adj[n].values()), 6) for n in g}
             found.append((label, g, sorted(fs[k]["key"] for k in ks), w))
+    if stop is not None and stop():
+        raise Stopped()
     rep = {"topics": 0, "kept": 0, "changed": 0, "new": 0, "deleted": 0}
     with store.conn:
         old = [dict(r) for r in store.q("SELECT id, client_set, member_hash, state FROM topic ORDER BY id")]

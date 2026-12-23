@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import WebKit
 import LiveTipsCore
@@ -146,6 +147,10 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "codriver" { codriverShots(theme); continue }
             if env["LT_SHOTS_ONLY"] == "site023" { siteShots(theme); continue }   // 0.23.0: the site pictures in Roadbook
             if env["LT_SHOTS_ONLY"] == "home024" { if lang == "en" { home024(theme) }; continue }   // 0.24 (R1): Home by the boards HM, HS, HB
+            if env["LT_SHOTS_ONLY"] == "day" { if lang == "en" || theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the Day screen (style Daybook)
+            if env["LT_SHOTS_ONLY"] == "day-tabs" { if theme == "light", lang == "en" { dayShots(theme) }; continue }   // Decisions and Risks alone
+            if env["LT_SHOTS_ONLY"] == "day-lists" { if theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the same, light only
+            if env["LT_SHOTS_ONLY"] == "dayset" { if theme == "light" || (lang == "en" && env["LT_SHOTS_LIGHT"] != "1") { daySettingsShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // Daybook: Settings, a project, the wizard, first run
             if env["LT_SHOTS_ONLY"] == "r5" { if lang == "en" || theme == "light" { r5(theme, uk: lang == "uk") }; continue }   // 0.25 (R5): Settings with Advanced closed and open
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
             if env["LT_SHOTS_ONLY"] == "r4" { if lang == "en" { r4(theme) }; continue }   // 0.25 (R4): Tracker and All past calls by the boards TR, TX, PC
@@ -517,6 +522,268 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             }
         }
         steps.append { [unowned self] in HomeView.shotState = ""; PNThemeModel.shared.style = PNStyle.buildDefault; self.next() }
+    }
+
+    /// The Day screen (style Daybook) on a full demo week: the next call, two calls at the same time, a recorded call,
+    /// a free day and the narrow window. Files: day-<state>-<theme>.png.
+    func dayShots(_ theme: String) {
+        let orbit = "Orbit SaaS Launch", play = "Internal Delivery Playbook", cal = Calendar.current
+        let monday = cal.date(byAdding: .day, value: -2, to: cal.startOfDay(for: ShotDemo.now)) ?? ShotDemo.now     // the frozen day is a Wednesday
+        func ev(_ id: String, _ t: String, _ day: Int, _ h: Double, _ mins: Double, _ project: String, _ who: [String]) -> CalendarService.CalEvent {
+            let s = monday.addingTimeInterval(Double(day) * 86400 + h * 3600)
+            return .init(id: id, seriesKey: "title:" + StartCallModel.slugify(t), title: t, start: s, end: s.addingTimeInterval(mins * 60),
+                         calendar: project.isEmpty ? "Work" : project, account: "mike@northwind.example", color: .systemBlue, attendees: who, link: nil, recurring: false)
+        }
+        let evs = [ev("m1", "Team sync", 0, 9, 30, play, ["Emily Ross"]), ev("m2", "Orbit pilot planning", 0, 11, 60, orbit, ["Emily Clark"]),
+                   ev("m3", "Hiring call", 0, 15, 45, "", ["David Kim"]),
+                   ev("t1", "Team sync", 1, 9, 30, play, ["Emily Ross"]), ev("t2", "Design review", 1, 13, 60, orbit, ["David Kim"]),
+                   ev("t3", "Release checklist review", 1, 15.5, 25, play, ["Sarah Lee"]),
+                   ev("w1", "Team sync", 2, 9, 25, play, ["Emily Ross"]),
+                   ev("w2", "Orbit weekly with the client", 2, 10, 20, orbit, ["Emily Clark", "David Kim"]),
+                   ev("w3", "Orbit weekly with the client", 2, 11, 60, orbit, ["Emily Clark", "David Kim", "Sarah Lee"]),
+                   ev("w4", "Hiring call", 2, 12.5, 30, "", ["Chris Hall"]),
+                   ev("w5", "Roadmap session", 2, 14, 60, play, ["Sarah Lee", "Emily Ross"]),
+                   ev("w6", "Orbit support call", 2, 14.5, 30, orbit, ["Emily Clark"]),
+                   ev("w7", "1:1 with Emily", 2, 16.5, 30, play, ["Emily Ross"]),
+                   ev("h1", "Team sync", 3, 9, 30, play, ["Emily Ross"]), ev("h2", "Pilot scoping", 3, 15, 60, orbit, ["Emily Clark"])]
+        let only = ProcessInfo.processInfo.environment["LT_SHOTS_DAY"]      // =team: only the team's pictures, light
+        if only != nil, theme.hasPrefix("dark") { return }
+        func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, _ set: @escaping () -> Void) {
+            if let only, !name.hasPrefix(only) { return }
+            steps.append { [unowned self] in
+                set()
+                HomeWindow.window?.setContentSize(NSSize(width: w, height: h))
+                ShotDemoState.settle(after: 1.2) { [self] in
+                    if let win = HomeWindow.window { capture(win.attachedSheet ?? win, "day-\(name)-\(theme)") }
+                    next()
+                }
+            }
+        }
+        steps.append { [unowned self] in
+            _ = PNFonts.once
+            PNThemeModel.shared.style = .daybook
+            HomeView.shotState = ""
+            CalendarService.shared.useDemo(evs)
+            CallHistory.shared.scanSync()
+            HomeNav.shared.path = []
+            DayModel.shared.today()
+            HomeWindow.window?.close(); HomeWindow.window = nil
+            HomeWindow.show(delegate: AppDelegate())
+            self.next(after: 1.6)
+        }
+        // LT_SHOTS_ONLY=day-lists: Tasks, Statistics and a series alone, one picture of each
+        let part = ProcessInfo.processInfo.environment["LT_SHOTS_ONLY"] ?? ""
+        if part == "day-lists" || part == "day-tabs" {
+            dayListShots(shot, only: part == "day-tabs" ? ["tasks-decisions", "tasks-risks"] : ["tasks", "stats", "series"])
+            steps.append { [unowned self] in
+                HomeNav.shared.path = []; HomeWindow.window?.close(); HomeWindow.window = nil
+                PNThemeModel.shared.style = PNStyle.buildDefault
+                self.next()
+            }
+            return
+        }
+        shot("next", 1280, 860) {}
+        shot("overlap", 1280, 860) { DayModel.shared.selected = "w5" }
+        shot("recorded", 1280, 860) { DayModel.shared.selected = "w2" }
+        shot("missed", 1280, 860) { DayModel.shared.selected = "w1" }
+        shot("narrow", 820, 860) { DayModel.shared.selected = nil }
+        shot("friday", 1280, 860) { DayModel.shared.open(monday.addingTimeInterval(4 * 86400)) }
+        shot("calls", 1280, 860) { DayModel.shared.today(); HomeNav.shared.path = [.pastCalls] }
+        DayTeamShots.add(shot)
+        // the preparation in the main window: Quick next to the day, Expert part by part
+        func draft(_ mode: SheetMode, _ step: Int, much: Bool = false) {
+            SheetShots.active = true                    // the pictures never start the sidecar
+            let m = StartCallModel()
+            m.applyEvent(evs.first { $0.id == "w3" } ?? evs[0])
+            let d = SheetDraft(model: m)
+            d.mode = mode; d.step = step
+            if let p = m.registry.projects.first(where: { $0.name == orbit }) { d.daySetProject("project:" + p.slug) }
+            d.pickPreset("sales_intro")
+            func src(_ type: String, _ title: String, _ access: String = "ok", fix: String? = nil, tokens: Int = 900) -> DraftSource {
+                DraftSource(type: type, title: title, access: access, reason: access == "ok" ? nil : "No access with the connected Google account", fix: fix, tokens: tokens)
+            }
+            d.sources = [src("folder", "Orbit folder", tokens: much ? 190_000 : 12_000), src("gdoc", "Export plan", "denied", fix: "connect_google"),
+                         src("web", "northwind.example"), src("text", "Email from Monday", tokens: 300)]
+            d.candidates = [src("folder_file", "Pilot scope draft.md"), src("folder_file", "Security questionnaire.md")]
+            d.candidates[0].why = ["changed yesterday"]; d.candidates[1].why = ["same client"]
+            DayPrep.shared.show(d)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { d.checking = false }     // the check does not run here
+        }
+        shot("prep-quick", 1280, 860) { draft(.quick, 1) }
+        shot("prep-meeting", 1280, 1000) { draft(.expert, 1) }
+        shot("prep-sources", 1280, 860) { draft(.expert, 3, much: true) }
+        shot("prep-sections", 1280, 1100) { draft(.expert, 2) }
+        shot("prep-narrow", 820, 860) { draft(.expert, 1) }
+        steps.append { [unowned self] in
+            if let m = DayPrep.shared.draft?.model { DayPrep.shared.close(m) }
+            SheetShots.active = false
+            self.next()
+        }
+        // a past call: the notes, the conversation and the recording
+        var kept: (file: String, talk: Data?, notes: Data?)?
+        steps.append { [unowned self] in
+            guard let f = self.demoCall?.file else { self.next(); return }
+            let fm = FileManager.default
+            kept = (f, fm.contents(atPath: f), fm.contents(atPath: CallNotes.path(f)))
+            Self.writeDemoNotes(f); Self.r2Demo(f); Self.writeDemoRecording(f)
+            HomeNav.shared.path = []
+            self.next(after: 0.4)
+        }
+        func page(_ tab: String) {
+            CallPageView.shotTab = tab
+            HomeNav.shared.path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if let f = kept?.file { HomeNav.shared.path = [.call(f)] } }
+        }
+        // the page is on screen: its places are switched as a click does, without a new page
+        func place(_ tab: String) { NotificationCenter.default.post(name: .pnShotTab, object: tab) }
+        shot("page", 1280, 860) { page("summary") }
+        shot("page-followup", 1280, 860) { place("followup") }
+        shot("page-details", 1280, 860) { place("details") }
+        shot("page-discussed", 1280, 860) { place("discussed") }
+        shot("page-risks", 1280, 860) { place("risks") }
+        shot("page-narrow", 820, 860) { place("summary") }
+        shot("page-narrow-talk", 820, 860) { place("transcript") }
+        DayTeamShots.addOwn(shot) { page("summary") }
+        shot("page-again", 1280, 860) { page("discussed") }        // opened again: the conversation and the player are there at once
+        steps.append { [unowned self] in
+            if let k = kept {
+                try? FileManager.default.removeItem(atPath: RecordingFiles.metaPath(transcript: k.file))
+                try? k.talk?.write(to: URL(fileURLWithPath: k.file))
+                if let n = k.notes { try? n.write(to: URL(fileURLWithPath: CallNotes.path(k.file))) } else { try? FileManager.default.removeItem(atPath: CallNotes.path(k.file)) }
+            }
+            CallPageView.shotTab = nil
+            HomeNav.shared.path = []
+            self.next()
+        }
+        dayListShots(shot)
+        steps.append { [unowned self] in
+            HomeNav.shared.path = []
+            HomeWindow.window?.close(); HomeWindow.window = nil
+            PNThemeModel.shared.style = PNStyle.buildDefault
+            self.next()
+        }
+    }
+
+    /// Daybook: Tasks on the demo mirror, Statistics and a series. The PM's own filters come back at the end.
+    private func dayListShots(_ take: (String, CGFloat, CGFloat, @escaping () -> Void) -> Void, only: Set<String> = []) {
+        func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, _ set: @escaping () -> Void) {
+            if only.isEmpty || only.contains(name) { take(name, w, h, set) }
+        }
+        let ud = UserDefaults.standard
+        let texts = ["trackerTab", "trackerWS", "trackerProject", "trackerCall", "trackerOwner", "trackerStatus", "statsPeriod", "statsScope2", "statsSales"]
+        let keep = texts.map { ($0, ud.object(forKey: $0)) }
+        func tasks(_ tab: String, _ owner: String = "anyone") {
+            for k in ["trackerWS", "trackerProject", "trackerCall"] { ud.set("", forKey: k) }
+            ud.set(tab, forKey: "trackerTab"); ud.set(owner, forKey: "trackerOwner"); ud.set("open", forKey: "trackerStatus")
+            HomeNav.shared.path = [.tracker]
+        }
+        func stats(_ day: Date?) {
+            ud.set("week", forKey: "statsPeriod"); ud.set("", forKey: "statsScope2"); ud.set(false, forKey: "statsSales")
+            StatsScreen.shotDay = day
+            HomeNav.shared.path = [.pastCalls, .stats]
+            NotificationCenter.default.post(name: StatsScreen.shotNote, object: nil)
+        }
+        steps.append { [unowned self] in
+            Self.writeDemoMirror(); TrackerModel.shotNotion = true; TrackerModel.shared.reload()
+            AIStatusModel.shot = (.ok, [.init(id: "claude", name: "Claude", jobs: "", status: "OK", usage: "62% used", state: "ok")], [])
+            AIStatusModel.shared.refresh(force: true)
+            self.next(after: 1)
+        }
+        shot("tasks", 1280, 860) { tasks("tasks") }
+        shot("tasks-decisions", 1280, 860) { tasks("decisions") }
+        shot("tasks-risks", 1280, 860) { tasks("risks") }
+        shot("tasks-narrow", 820, 860) { tasks("tasks") }
+        shot("stats", 1280, 860) { stats(nil) }
+        shot("stats-day", 1280, 860) { stats(Self.busyDay()) }
+        shot("stats-narrow", 820, 860) { stats(nil) }
+        shot("series", 1280, 1000) { [unowned self] in if let r = demoCall { HomeNav.shared.path = [.series(r.file)] } }
+        shot("series-narrow", 820, 1000) {}
+        steps.append { [unowned self] in
+            Self.removeDemoMirror(); TrackerModel.shotNotion = false; StatsScreen.shotDay = nil
+            for (k, v) in keep { if let v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } }
+            self.next()
+        }
+    }
+
+    /// Daybook: Settings pane by pane (as it opens, then with Advanced open), the narrow window, a project's page, the
+    /// steps of New project and first run. Files: dayset-<screen>-<theme>.png. The Advanced flags are put back after.
+    func daySettingsShots(_ theme: String) {
+        let panes = ["general", "ai", "projects", "recording", "transcription", "sheet", "integrations", "account", "components"]
+        let keys = panes.map { SettingsSearch.advancedKey($0) }
+        let saved = keys.map { UserDefaults.standard.string(forKey: $0) }
+        let model = SettingsWindow.model, registry = model.registry, look = model.config.appearanceStyle
+        let only = ProcessInfo.processInfo.environment["LT_SHOTS_DAY"]?.split(separator: ",").map(String.init)      // =first,recording: only those
+        func shot(_ name: String, _ window: @escaping () -> NSWindow?, _ size: NSSize?, _ set: @escaping () -> Void) {
+            if let only, !only.contains(where: { name.hasPrefix($0) }) { return }
+            steps.append { [unowned self] in
+                set()
+                if let size { window()?.setContentSize(size) }
+                ShotDemoState.settle(after: 1.3) { [self] in
+                    if let w = window() { capture(w, "dayset-\(name)-\(theme)") }
+                    next()
+                }
+            }
+        }
+        let settings: () -> NSWindow? = { SettingsWindow.window }
+        steps.append { [unowned self] in
+            _ = PNFonts.once
+            PNThemeModel.shared.style = .daybook
+            model.config.appearanceStyle = PNStyle.daybook.rawValue
+            for k in keys { UserDefaults.standard.set("0", forKey: k) }
+            SettingsWindow.show(tab: "general")
+            self.next(after: 1)
+        }
+        for p in panes { shot(p, settings, NSSize(width: 1000, height: 760)) { SettingsWindow.show(tab: p) } }
+        for p in ["general", "ai", "recording"] {
+            shot(p + "-more", settings, NSSize(width: 1000, height: 1500)) {
+                UserDefaults.standard.set("1", forKey: SettingsSearch.advancedKey(p)); SettingsWindow.show(tab: p)
+            }
+        }
+        shot("narrow", settings, NSSize(width: 900, height: 600)) {
+            UserDefaults.standard.set("0", forKey: SettingsSearch.advancedKey("general")); SettingsWindow.show(tab: "general")
+        }
+        shot("search", settings, NSSize(width: 1000, height: 760)) { model.search = "notion" }
+        shot("project", settings, NSSize(width: 1000, height: 1100)) {
+            model.search = ""; SettingsWindow.show(tab: "projects")
+            model.projectDetail = model.registry.projects.first { $0.name.hasPrefix("Orbit") }?.slug
+        }
+        var wizard: NSWindow?
+        for st in [ProjectWizardCore.Step.name, .folder, .card, .sources] {
+            shot("wizard-\(st)", { wizard }, nil) {
+                SettingsWindow.window?.orderOut(nil); wizard?.close()
+                let m = ProjectWizardModel(settings: model)
+                m.name = "Orbit SaaS Launch"; m.step = st
+                m.about = "A pilot of the export for five users"; m.client = "Northwind Studio"
+                m.language = "en+uk+es"; m.clientLanguage = "de"
+                let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { ProjectWizardView(model: m, done: { _ in }) }))
+                w.isReleasedWhenClosed = false; w.title = L("wiz.title")
+                wizard = w; w.center(); w.makeKeyAndOrderFront(nil)
+            }
+        }
+        steps.append { [unowned self] in wizard?.close(); wizard = nil; self.next() }
+        for st in OnboardingModel.Step.allCases {
+            shot("first-\(st)", { OnboardingWindow.window }, nil) { OnboardingWindow.show(); OnboardingWindow.model.step = st }
+        }
+        let first = OnboardingWindow.model, given = (first.micState, first.sysAudio, first.screen)
+        for end in [false, true] {      // with the buttons: the top of the step and its end
+            shot("first-permissions-off" + (end ? "-end" : ""), { OnboardingWindow.window }, nil) {
+                OnboardingWindow.show(); first.step = .permissions; first.micState = .denied; first.sysAudio = false; first.screen = false
+                guard end else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    func list(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap(list).first }
+                    guard let s = OnboardingWindow.window?.contentView.flatMap(list), let d = s.documentView else { return }
+                    s.contentView.scroll(to: NSPoint(x: 0, y: d.isFlipped ? max(0, d.frame.height - s.contentView.bounds.height) : 0))
+                    s.reflectScrolledClipView(s.contentView)
+                }
+            }
+        }
+        steps.append { [unowned self] in (first.micState, first.sysAudio, first.screen) = given; self.next() }
+        steps.append { [unowned self] in
+            OnboardingWindow.window?.close(); SettingsWindow.window?.close()
+            for (k, v) in zip(keys, saved) { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } }
+            model.registry = registry; model.config.appearanceStyle = look
+            PNThemeModel.shared.style = PNStyle.buildDefault; self.next()
+        }
     }
 
     /// 0.25 (R2): the past and the upcoming call page by the boards CP, CT, UP, UT, SL, once per style and mode (English).
@@ -1176,7 +1443,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let base = "window.setStatus({state:'recording',title:'Orbit weekly with the client',started_at:new Date(Date.now()-18*60000).toISOString()";
         // The Ukrainian pass hung twice right after Roadbook (18.11, cause not found): it covers Classic and Roadbook only
         // (Roadbook is where Barlow falls back for Cyrillic), so Broadsheet and Volya are skipped there.
-        for st in PNStyle.allCases where !(uk && (st == .broadsheet || st == .volya)) {
+        for st in PNStyle.allCases where !(uk && (st == .broadsheet || st == .volya || st == .daybook)) {
             let t = st.rawValue + "-" + theme
             steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
             steps.append { [unowned self] in HomeView.shotState = ""; self.home(t) }
@@ -1696,6 +1963,26 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                     ("10:18:02", "Emily Clark", "They asked for a CSV download. They do not want to open the report in the browser.")]
         let body = "# Live Transcript: Orbit weekly with the client\n\n- Project: demo\n\n" + talk.map { "[\($0.0)] \($0.1) (en): \($0.2)" }.joined(separator: "\n") + "\n"
         try? body.write(toFile: transcript, atomically: true, encoding: .utf8)
+    }
+
+    /// A silent recording of the demo call (25 minutes), so the page of the call has its player.
+    static func writeDemoRecording(_ transcript: String) {
+        let folder = RecordingFiles.folder(transcript: transcript), name = RecordingFiles.stem(transcript: transcript) + ".m4a"
+        guard let day = CallHistory.shared.records.first(where: { $0.file == transcript })?.start,
+              let start = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: day),
+              let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
+              let second = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000) else { return }
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        second.frameLength = 16000
+        let path = (folder as NSString).appendingPathComponent(name)
+        if let f = try? AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1]) {
+            for _ in 0..<1500 { try? f.write(from: second) }
+        }
+        var part = RecordingMeta.Part(file: name, kind: "audio", started: start)
+        part.seconds = 1500; part.bytes = 6_000_000
+        var m = RecordingMeta()
+        m.title = "Orbit weekly with the client"; m.parts = [part]
+        m.save(RecordingFiles.metaPath(transcript: transcript))
     }
 
     func homePage(_ name: String, open: () -> Void) {

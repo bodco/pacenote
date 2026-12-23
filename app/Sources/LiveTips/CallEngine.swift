@@ -147,6 +147,8 @@ final class CallEngine {
         guard let tips = d["tips_usd"] as? Double, let notes = d["notes_usd"] as? Double, notes > 0 else { return nil }
         return L("menubar.lastCall.detail", ["tips": String(format: "%.2f", tips), "notes": String(format: "%.2f", notes)])
     }
+    /// A call begins: posted on the main thread before the recorder runs, by the one step every start goes through.
+    static let callStarting = Notification.Name("LiveTipsCallStarting")
     static let callEnded = Notification.Name("LiveTipsCallEnded")
     /// PB-262: the call is saved and over for the PM (tips window, menu, history, Up next switch); callEnded follows
     /// when the transcript is complete (at once when nothing was left to transcribe).
@@ -468,6 +470,8 @@ final class CallEngine {
         stopAt = nil; loadingSince = nil; sawLoading = false; sawRecording = false; lastLines = 0
         lastAsrRtf = nil; lastQueuePeak = nil                                // PB-271
         let p = files.process
+        NotificationCenter.default.post(name: CallEngine.callStarting, object: nil)       // the player of a past call stops
+        MainActor.assumeIsolated { if PNThemeModel.shared.style == .daybook { RecordingPlayerWindow.pauseAll() } }
         liveRetrieveSlug = project?.slug      // PB-280: read by the tips engine's launch (the workspace folder is not the project's root)
         do { try p.run() } catch {
             BackgroundIO.saveQueue.async { EvidenceService.callEnded() }      // the file step wrote call-active.json
@@ -475,6 +479,7 @@ final class CallEngine {
         }
         recorder = p
         CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])     // PB-274: call_ended on_battery and energy_mw
+        PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) })     // PB-344: logs/perf.jsonl every 5 s
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
@@ -2077,6 +2082,8 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             let power = CallEnergy.shared.end()       // PB-274: on_battery and energy_mw of this call, before a next start
+            PerfSampler.shared.stop()                 // PB-344
+            if let power { AppLog.app(PerfSampler.energyLine(power)) }      // PB-344: the same energy in app.log
             // PB-130: the quality facts and the judge of a continued part read the whole call's minutes (call_ended: this part's)
             let callMins = resumed > 0 ? ResumableCall.wholeCallMinutes(partSeconds: Date().timeIntervalSince(s), priorSeconds: priorSeconds)
                                        : min(max(mins, 0), 1440)

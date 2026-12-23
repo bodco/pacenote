@@ -72,7 +72,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import call_layout, call_lists, call_stats, commitments
-from . import pn_account
+from . import pn_account, shell_access
 
 PROBLEMS_HEADER = ("Pacenote-Problems", "2")
 UPDATE_REQUIRED_TEXT = "Update Pacenote"
@@ -978,6 +978,7 @@ class Api:
         self.base, self.http, self.version = base, http, version
         self.session = dict(session) if isinstance(session, dict) else None
         self.access: Optional[str] = None
+        self.asked = False              # the shell gave this step an access token before: no token now means a 401
         self.ended = False
         self.last_headers: Dict[str, str] = {}
         self.now = now if now is not None else time.time()
@@ -1002,9 +1003,11 @@ class Api:
         return code, d
 
     def token(self) -> str:
-        if self.access:
+        if self.access and not (shell_access.held(self.session) and shell_access.expired()):
             return self.access
         s = self.session
+        if shell_access.held(s) and not self.ended:
+            return self.from_shell()
         if not s or not s.get("refresh_token") or self.ended:
             raise NotSignedIn()
         code, d = self.raw("POST", "/v1/auth/refresh", json_bytes({"refresh_token": s["refresh_token"]}), None)
@@ -1017,6 +1020,23 @@ class Api:
         self.session = pn_account.session_from(t, "", "", self.now, s)
         self.access = t["access"]
         return self.access
+
+    def from_shell(self) -> str:
+        """The refresh token stays with the Windows shell (shell_access): it gives the access token, also the next one
+        when a long step outlives the first."""
+        a = shell_access.ask(stale=self.asked and self.access is None)
+        self.access = a.get("access_token") or None
+        if self.access:
+            self.asked = True
+            return self.access
+        if a.get("ended") or a.get("signed_in") is False:
+            self.ended, self.session = bool(a.get("ended")), None
+            raise NotSignedIn()
+        if a.get("offline"):
+            raise Offline(str(a["offline"])[:200])
+        e = a["answer"].get("error") if isinstance(a.get("answer"), dict) else None
+        code = e.get("status") if isinstance(e, dict) and isinstance(e.get("status"), int) else 0
+        raise ServerError(code, problem_text(b"", code) if code else str(a.get("error") or "server"))
 
     def call(self, method: str, path: str, body: Optional[bytes] = None,
              allowed: Optional[Callable[[], bool]] = None, headers: Optional[Dict[str, str]] = None) -> Tuple[int, bytes]:
@@ -1378,7 +1398,7 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
         res["ok"] = not res.get("error") and res.get("outcome") not in ("unreadable", "not_saved")
         return res
 
-    if not session or not session.get("refresh_token"):
+    if not shell_access.signed(session):
         return finish(dict(out, outcome="not_signed_in", error="not_signed_in", state=load_state(path)))
     if not project_syncs(project, sx3):
         return finish(dict(out, outcome="not_syncing", state=load_state(path)))
@@ -1538,7 +1558,7 @@ def main(argv=None) -> int:
     req: dict = {}
     if a.op in ("sync", "remove"):
         try:
-            req = json.loads(sys.stdin.buffer.read().decode("utf-8") or "{}")
+            req = shell_access.read_request()
         except ValueError:
             sys.stdout.write(json.dumps({"ok": False, "error": "bad_request"}) + "\n")
             return 2

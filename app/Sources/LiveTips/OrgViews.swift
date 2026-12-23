@@ -119,9 +119,7 @@ struct AccountOrgsSection: View {
                     }
                 }
                 if let p = acct.inviteProblem { Text(p).font(PN.Font.caption).foregroundStyle(PN.C.pending) }
-            } header: { Text(L("org.head")).settingsAnchor("acc.orgs") } footer: {
-                Text(L("org.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("org.head"), note: L("org.foot")).settingsAnchor("acc.orgs") } footer: { DaySetFoot(L("org.foot"), fixed: false) }
             .sheet(item: $joining) { inv in InviteJoinSheet(invite: inv) { joining = nil } }
         }
     }
@@ -133,12 +131,13 @@ struct CallFilters: View {
     @Binding var org: String          // "" all
     @Binding var project: String      // "" all, else a project root
     let records: [CallHistory.Record]
+    var showsOrg = true               // Daybook has the organization on top of its side menu
     @ObservedObject private var acct = PacenoteAccount.shared
 
     var body: some View {
         let projects = CallFilter.projects(in: records)
         HStack(spacing: 8) {
-            if let me = acct.me, me.showsOrgFilter {
+            if showsOrg, let me = acct.me, me.showsOrgFilter {
                 Menu {
                     Button(L("org.filter.all")) { org = "" }
                     Divider()
@@ -307,14 +306,10 @@ struct ProjectOrgSection: View {
                 }
                 let allowed = target.map { $0.isPersonal || $0.allowPrivateCalls } ?? true
                 Toggle(isOn: model.projectBinding(slug, \.privateByDefault, false)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("proj.org.private"))
-                        Text(allowed ? L("proj.org.privateSub") : L("org.privateOff", ["org": target?.name ?? ""]))
-                            .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                    }
+                    DaySetLabel(L("proj.org.private"), allowed ? L("proj.org.privateSub") : L("org.privateOff", ["org": target?.name ?? ""]), fixed: false, keep: true)
                 }
                 .disabled(!allowed && !p.privateByDefault)
-            } header: { Text(L("proj.org.head")) }
+            } header: { DaySetHead(L("proj.org.head")) }
             .task { for o in linkable { await acct.loadOrgProjects(o.id) } }
             .alert(L("proj.org.move.q", ["project": p.name, "org": moveTo?.name ?? ""]),
                    isPresented: Binding(get: { moveTo != nil }, set: { if !$0 { moveTo = nil } })) {

@@ -54,16 +54,16 @@ extension PNTheme {
     }
     /// Weight of the big numbers (board heroW: Roadbook 800, Broadsheet 900).
     /// PB-74: Volya sets headings in Hanken Grotesk 600 and labels in 600 (Volya spec 3.5).
-    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : style == .volya ? .semibold : .bold }
+    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : style == .volya || style == .daybook ? .semibold : .bold }
     /// Weight of the call title (board tW: Roadbook 700, Broadsheet 800).
-    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : style == .volya ? .semibold : .bold }
+    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : style == .volya || style == .daybook ? .semibold : .bold }
     /// Weight of mono labels (board lblW: Roadbook 600, Broadsheet 400).
     var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
-    var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic ? -0.02 : 0 }
+    var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic || style == .daybook ? -0.02 : 0 }
     /// Size of a number set in the display face. PB-74 (Volya spec 4.2): no big highlighted numbers, so Volya caps
     /// every number at its bigNum (title size); the other styles keep the size the call site asks for.
-    func numSize(_ size: CGFloat) -> CGFloat { style == .volya ? min(size, bigNum) : size }
+    func numSize(_ size: CGFloat) -> CGFloat { style == .volya || style == .daybook ? min(size, bigNum) : size }
     /// Side padding of text on the highlight plate (board hlPad).
     var plateInset: CGFloat { hlBg != nil ? 10 : 0 }
 
@@ -77,6 +77,7 @@ extension PNTheme {
         case .classic: return Countdown(pre: 20, num: 96, unit: 32, preOwnLine: true)
         // PB-74 (Volya spec 4.2): no big highlighted numbers; the time is a title-sized line (display M)
         case .volya: return Countdown(pre: 20, num: 30, unit: 30, preOwnLine: true)
+        case .daybook: return Countdown(pre: 15, num: 34, unit: 20, preOwnLine: true)      // the Day screen has its own hero (Daybook/)
         }
     }
 }
@@ -195,7 +196,7 @@ struct HomeTagView: View {
                 .tracking(big && t.style != .classic ? t.bTrack * 20 : 0)
                 .foregroundStyle(kind.text(t))
                 .padding(.horizontal, plate == nil ? 0 : 5)
-                .background(plate ?? .clear, in: RoundedRectangle(cornerRadius: t.style == .volya ? t.radiusChip : 0))   // PB-74: round in Volya only
+                .background(plate ?? .clear, in: RoundedRectangle(cornerRadius: t.radiusChip))   // PB-74: round in Volya and Daybook (the others have 0)
                 .lineLimit(1).fixedSize()
             if big && !sub.isEmpty {
                 Text(sub).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -225,12 +226,13 @@ struct HomeLink: View {
     var color: Color? = nil
     let run: () -> Void
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     init(_ title: String, size: CGFloat = 14, color: Color? = nil, run: @escaping () -> Void) {
         self.title = title; self.size = size; self.color = color; self.run = run
     }
     var body: some View {
         Button(action: run) {
-            Text(title).font(t.homeText(size, .semibold)).foregroundStyle(color ?? PN.C.accent).underline(t.style != .classic)
+            Text(title).font(t.homeText(size, .semibold)).foregroundStyle(color ?? (day == nil ? PN.C.accent : PN.C.text2)).underline(t.style != .classic && t.style != .daybook)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -243,10 +245,24 @@ struct PNOutlineButtonStyle: ButtonStyle {
     var height: CGFloat = 32
     @Environment(\.isEnabled) private var enabled
     @Environment(\.pnTheme) private var t
+    @Environment(\.pageDay) private var day
     func makeBody(configuration: Configuration) -> some View {
+        if day != nil { quiet(configuration) } else { framed(configuration) }
+    }
+
+    /// Daybook's page of a past call: a plate without a line; 40 pt next to a field, 32 pt in a row.
+    private func quiet(_ configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: t.radiusButton)
+        return configuration.label.font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text).lineLimit(1)
+            .padding(.horizontal, 14).frame(height: height < 32 ? 32 : 40)
+            .background(PN.C.rule.opacity(configuration.isPressed ? 0.7 : 1), in: shape).contentShape(shape)
+            .opacity(enabled ? 1 : 0.45)
+    }
+
+    private func framed(_ configuration: Configuration) -> some View {
         let big = height >= 44
         let shape = PNRoundRect(radius: t.corner((big ? 12 : 7), .button))
-        configuration.label
+        return configuration.label
             .font(big ? t.heroFont : t.buttonFont)
             .tracking(t.style == .classic ? 0 : t.bTrack * (big ? t.bigBtn : t.bSize))
             .textCase(t.caps ? .uppercase : nil)
@@ -394,7 +410,7 @@ struct HomeBanner: View {
         HStack(alignment: .center, spacing: 14) {
             Text(icon).font(t.homeDisplay(16, .heavy)).foregroundStyle(iconInk)
                 .frame(width: 30, height: 30)
-                .background(iconFill, in: RoundedRectangle(cornerRadius: t.statusSquare || t.style != .classic ? 0 : 15))
+                .background(iconFill, in: RoundedRectangle(cornerRadius: t.style == .daybook ? t.radiusTile : t.statusSquare || t.style != .classic ? 0 : 15))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)

@@ -555,3 +555,51 @@ items:
     title_uk: "Додані люди лишаються в дзвінку"
     body_en: "A name you add to the other side or take off it is kept in the sheet, the preparation and Start call, also after a restart."
     body_uk: "Ім'я, яке ви додали до іншої сторони або прибрали з неї, зберігається в аркуші, підготовці та на старті дзвінка, також після перезапуску."
+  - id: daybook_look
+    version: 0.35.0
+    title_en: "Daybook, a new look (preview)"
+    title_uk: "Daybook, новий вигляд (попередній перегляд)"
+    body_en: "Your day as a time line with every call on it, one menu on the left and explanations behind hints. Turn it on in Settings > General > Appearance; your current style stays until you do."
+    body_uk: "Ваш день як стрічка часу з усіма дзвінками, одне меню ліворуч, а пояснення сховані в підказках. Увімкніть його в Налаштування > Загальні > Вигляд; доти лишається ваш поточний стиль."
+  - id: call_language_seen
+    version: 0.35.0
+    title_en: "The language of a call, before it starts"
+    title_uk: "Мова дзвінка ще до старту"
+    body_en: "The menu bar names the languages of the next call, and in Daybook they stand next to Start call. Pick up to five from the whole list, the main one first; during a call the language button is always in sight."
+    body_uk: "Рядок меню показує мови наступного дзвінка, а в Daybook вони стоять поруч із кнопкою старту. Оберіть до п'яти з повного списку, головна перша; під час дзвінка кнопка мови завжди на виду."
+  - id: team_call_blocks
+    version: 0.35.0
+    title_en: "A colleague's call reads like your own"
+    title_uk: "Дзвінок колеги читається як ваш"
+    body_en: "A team lead sees decisions, next steps, risks and open questions as blocks instead of raw text."
+    body_uk: "Лід бачить рішення, наступні кроки, ризики й відкриті питання блоками, а не сирим текстом."
+  - id: lead_adds_tasks
+    version: 0.35.0
+    title_en: "A lead can add tasks and comments"
+    title_uk: "Лід може додавати завдання й коментарі"
+    body_en: "On a colleague's call a team lead adds a task or comments on one. The member sees who added it and can edit, tick or decline it."
+    body_uk: "На сторінці дзвінка колеги лід додає завдання або коментує наявне. Власник дзвінка бачить, хто це додав, і може змінити, закрити або відхилити."
+  - id: meet_right_record
+    version: 0.35.0
+    title_en: "Voices named from the right meeting"
+    title_uk: "Імена голосів із правильної зустрічі"
+    body_en: "Pacenote keeps the Google Meet code with the call, so another meeting's record no longer names its voices."
+    body_uk: "Pacenote зберігає код Google Meet разом із дзвінком, тож запис іншої зустрічі більше не дає імена його голосам."
+  - id: crash_l10n
+    version: 0.35.0
+    title_en: "A rare crash is fixed"
+    title_uk: "Виправлено рідкісне аварійне закриття"
+    body_en: "Pacenote could close by itself while a window was drawn."
+    body_uk: "Pacenote міг сам закритися, поки малювалося вікно."
+  - id: call_no_indexing
+    version: 0.35.1
+    title_en: "Lighter work during a call"
+    title_uk: "Менше навантаження під час дзвінка"
+    body_en: "New project files are no longer indexed in the middle of a call. That happens after End call, once the Mac is on power."
+    body_uk: "Нові файли проєкту більше не індексуються посеред дзвінка. Це відбувається після його завершення, коли Мак підключено до живлення."
+  - id: project_memory_limits
+    version: 0.35.1
+    title_en: "Project memory works in short passes"
+    title_uk: "Памʼять проєкту оновлюється короткими проходами"
+    body_en: "A pass on a large project stops after 30 minutes or when a call starts, and the next one goes on from there."
+    body_uk: "Прохід великого проєкту зупиняється через 30 хвилин або коли починається дзвінок, а наступний продовжує з того самого місця."

@@ -153,11 +153,11 @@ struct TrackerScreen: View {
     @ObservedObject var htasks = HubSpotTasks.shared        // PB-17: the PM's HubSpot tasks
     @State var orgSheet: OrgItemSheet.Mode?
     @AppStorage("trackerTab") var tab = "tasks"
-    @AppStorage("trackerWS") private var ws = ""
-    @AppStorage("trackerProject") private var project = ""
-    @AppStorage("trackerCall") private var call = ""
-    @AppStorage("trackerOwner") private var owner = "me"
-    @AppStorage("trackerStatus") private var status = "open"
+    @AppStorage("trackerWS") var ws = ""
+    @AppStorage("trackerProject") var project = ""
+    @AppStorage("trackerCall") var call = ""
+    @AppStorage("trackerOwner") var owner = "me"
+    @AppStorage("trackerStatus") var status = "open"
     @State var find = ""
     @State var newOpen = false
     @State var newText = ""
@@ -190,13 +190,14 @@ struct TrackerScreen: View {
         return model.items.filter { $0.commitment.map { !shownIds.contains($0.crmTask) } ?? true } + org.trackerItems() + hs
     }
 
-    @Environment(\.pnTheme) private var t
+    @Environment(\.pnTheme) var t
 
     // 0.25 (R4, boards TR, TX): the bar, the sync line and the title with New on the right, the local banner, the tabs
     // with counts, a row of filter fields, then the table: a head row, groups under a heavy rule, a footnote.
     var body: some View {
         Group {
-        if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaTracker.swift
+        if t.style == .volya { volyaBody }      // PB-77: Volya/VolyaTracker.swift
+        else if t.style == .daybook { dayBody } else {      // Daybook/DayTasks.swift
         VStack(spacing: 0) {
             PageBackBar(crumb: L("home.nav.tracker"))
             ScrollView {
