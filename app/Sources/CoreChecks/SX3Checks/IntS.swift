@@ -317,7 +317,8 @@ func sx3IntSSources() {
     }
     expect(mig.contains("\"storage.delete.offer.title\""), "SX3 IntS: the delete confirmation has its title")
     // the request is cleared, the page and the picker follow the real mode
-    expect(win.contains("ProjectModeChoice.requestsKey") && win.contains("NotificationCenter.default.post(name: StorageSwitchWindow.changed"),
+    // PB-331: the request is cleared for the account signed in, through the service that keys it per account
+    expect(win.contains("StorageServerSyncService.setRequest(slug, nil)") && win.contains("NotificationCenter.default.post(name: StorageSwitchWindow.changed"),
            "SX3 IntS: the request is cleared and the page told the real mode")
     expect(page.contains("StorageSwitchWindow.open(project: p, target: m)") && page.contains("StorageSwitchWindow.changed"),
            "SX3 IntS: a mode choice opens the switch window and the page follows the result")

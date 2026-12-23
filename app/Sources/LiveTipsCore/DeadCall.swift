@@ -81,4 +81,26 @@ public enum DeadCall {
 
     /// A call with no transcript line has nothing for the notes after the call, the Notion page, the tasks or the judge.
     public static func skipsNotes(lines: Int) -> Bool { lines <= 0 }
+
+    /// PB-335: the recorder state that registers a call's files in the workspace at the start: only `recording`, the
+    /// same state that makes the reason `silence` (`NothingRecorded.reason`). The model load and standby register
+    /// nothing, so a call stopped there is never in the manifest and no upload pass sends it; the after-call register
+    /// still takes every call that recorded.
+    public static func registersAtStart(state: String) -> Bool { state == "recording" }
+
+    /// PB-335: a call that left no trace: the recorder ended before it recorded anything (the reason file says
+    /// `model_loading` or `not_started`), no recording file exists for it and its transcript was not written after the
+    /// reason. Such a call is not registered in the workspace and not sent to the server; its files stay on disk.
+    /// `silence` (audio, no speech), a missing or unreadable reason, a recording or a later write all mean: keep the call.
+    public static func leavesNoTrace(transcript: String, fm: FileManager = .default) -> Bool {
+        let norec = NothingRecorded.path(transcript: transcript)
+        guard let data = fm.contents(atPath: norec),
+              let why = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["reason"] as? String,
+              why == "model_loading" || why == "not_started" else { return false }
+        let video = RecordingFiles.folder(transcript: transcript), stem = RecordingFiles.stem(transcript: transcript)
+        if ((try? fm.contentsOfDirectory(atPath: video)) ?? []).contains(where: { $0.hasPrefix(stem + ".recording") }) { return false }
+        func modified(_ p: String) -> Date? { (try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date }
+        if let t = modified(transcript), let n = modified(norec), t.timeIntervalSince(n) > 2 { return false }
+        return true
+    }
 }

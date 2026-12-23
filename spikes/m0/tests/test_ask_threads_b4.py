@@ -132,8 +132,12 @@ def test_notion_page_has_the_questions_section():
 def test_swift_reads_and_shows_the_section():
     mn = (APP / "app/Sources/LiveTipsCore/MeetingNotes.swift").read_text(encoding="utf-8")
     assert '"questions during the call": "threads"' in mn and "public var threads: [Item]" in mn
-    page = (APP / "app/Sources/LiveTips/CallPage.swift").read_text(encoding="utf-8")
-    assert "m.threads" in page and 'L("page.mn.threads")' in page
+    # PB-329: the section moved into the shared CallNotesListBlocks, drawn by the owner's call page and the lead's
+    blocks = (APP / "app/Sources/LiveTips/CallNotesBlocks.swift").read_text(encoding="utf-8")
+    assert "m?.threads" in blocks and 'L("page.mn.threads")' in blocks
+    assert blocks.count('= ["decisions", "tasks", "risks", "open", "threads"]') == 2, "threads shown by default"
+    for f in ("CallPage.swift", "TeamTab.swift"):
+        assert "CallNotesListBlocks(" in (APP / "app/Sources/LiveTips" / f).read_text(encoding="utf-8"), f
     for lang in ("en", "uk"):
         d = json.loads((APP / f"app/Resources/i18n/{lang}.json").read_text(encoding="utf-8"))
         assert d.get("page.mn.threads"), lang

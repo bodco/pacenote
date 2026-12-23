@@ -8010,9 +8010,11 @@ def main() -> int:
     writer.on_row = publish_row if resume is None else resumed_rows(publish_row, call_layout.sidecar_of(out, ".named.md"))
     line_seq = itertools.count((resume or {}).get("last_seq", 0) + 1)   # PB-130: part 2 seqs follow part 1's
     tr_worker = None
+    translator = None
     behind = ASR.Behind()      # PB-271: far behind, secondary work waits (ASR.BEHIND, rules/asr.yaml > backlog)
     if cfg.get("translate", True):
-        tr_worker = TR.TranslateWorker(TR.Translator(cfg, translation_ok, log=log).translate, apply_translation, translation_ok,
+        translator = TR.Translator(cfg, translation_ok, log=log)
+        tr_worker = TR.TranslateWorker(translator.translate, apply_translation, translation_ok,
                                        maxlen=int(cfg.get("translate_queue", 16)), log=log, hold=behind.flag.is_set)
         tr_worker.start()
 
@@ -8706,6 +8708,7 @@ def main() -> int:
                           asr_lag_s=(round(sorted(talk["lags"])[len(talk["lags"]) // 2], 1)
                                      if talk["lags"] else None),
                           asr_longer_chunks=backlog.on,                       # PB-263
+                          translate_off=bool(translator is not None and translator.unavailable),   # PB-337: one quiet note
                           **ASR.call_numbers(asr_meter, behind))              # PB-271: asr_rtf, queue_peak, asr_behind
             if spk["worker"] is not None:
                 w = spk["worker"]

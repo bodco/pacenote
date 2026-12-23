@@ -257,7 +257,22 @@ def integrity_pass(st: S.Store) -> dict:
 def _progress(done: int, total: int) -> None:
     """PB-158 (--progress): a JSON line at most once per whole percent while a pass ingests; the result stays the
     last line."""
-    print(json.dumps({"progress": round(done / total, 3) if total else 1.0}), flush=True)
+    global _progress_closed
+    if _progress_closed:
+        return
+    try:
+        print(json.dumps({"progress": round(done / total, 3) if total else 1.0}), flush=True)
+    except (BrokenPipeError, ConnectionResetError, ValueError, OSError):
+        # PB-350: the app closed the channel; the pass goes on and only stops printing progress. Python's exit flush
+        # of the dead stdout would raise again, so point stdout at devnull.
+        _progress_closed = True
+        try:
+            sys.stdout = open(os.devnull, "w")
+        except OSError:
+            pass
+
+
+_progress_closed = False
 
 
 def cmd_meeting(a) -> dict:

@@ -16,4 +16,4 @@ migration:
   when: every launch, for every project's live/ and the app's own live/
   how: move (never copy, never delete); idempotent
   skip_if_written_within_s: 600        # a call that may still be writing
-  conflict: the file stays where it is and is reported (nothing overwritten)
+  conflict: the name is taken in the folder -> the file moves as <name>.conflict-N (N from 2, to .work/), nothing overwritten or deleted; left in live/ only when 99 suffixes are taken (PB-349)

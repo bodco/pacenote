@@ -41,7 +41,7 @@ from typing import Any, Callable, Dict, Optional
 from . import api as A
 from . import inventory as INV
 from .host import Session, decode_dedup_key, engine_mode, wire_mode
-from .migrate import EVENT_BAD_METADATA, EVENT_NEEDS_FETCH, SOURCE_ARCHIVE
+from .migrate import EVENT_BAD_METADATA, EVENT_NEEDS_FETCH, SOURCE_ARCHIVE, pause_reason
 from .mirror import EVENT_RESTORED, MirrorResult
 from .switch import M1, M2, M3, PH_DONE, PH_FLIPPED
 from .transfer import RetryPolicy
@@ -609,7 +609,23 @@ class Worker:
             self.emit("progress", id=oid, project=ph.project_id, files_done=done[0], files_total=plan.count,
                       bytes_done=0, bytes_total=plan.size)
 
-        sw = ph.switcher(frm, on_download=on_download)
+        def before_object() -> bool:
+            """PB-279: between objects, never inside one. Same events as `start`; the run lock stays held (a mirror
+            op for this project answers busy meanwhile, as during any switch); a stop ends the wait."""
+            if self._stopping.is_set():
+                raise _Stopping()
+            why = pause_reason(self._conditions)                 # the one rule: an unreadable condition pauses too
+            if why is None:
+                return False
+            self.emit("state", id=oid, project=ph.project_id, state="paused", reason=why)
+            while not self._stopping.is_set() and pause_reason(self._conditions) is not None:
+                self._resumed.wait(0.5)
+            if self._stopping.is_set():
+                raise _Stopping()
+            self.emit("state", id=oid, project=ph.project_id, state="running", reason=None)
+            return True
+
+        sw = ph.switcher(frm, on_download=on_download, before_object=before_object)
         self.emit("state", id=oid, project=ph.project_id, state="running", reason=None)
         if to == M3 and frm == M2:
             res = sw.to_copy()

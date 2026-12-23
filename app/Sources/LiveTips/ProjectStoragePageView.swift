@@ -30,6 +30,10 @@ struct ProjectStoragePageData {
     var copy: OwnFilesModel?
     /// How many files on the server the new list excludes and the old one did not; nil = not known.
     var uploadedMatches: (SyncExclusions, SyncExclusions) -> Int? = { _, _ in nil }
+    /// PB-331: the organization's mode of the project (`org_mode`) and whether this person may set it.
+    var orgMode: StorageMode?
+    var maySetOrgMode = false
+    var orgName = ""
 }
 
 /// The section on the project's page that opens the Storage page.
@@ -66,7 +70,8 @@ struct ProjectStoragePage: View {
     }
 
     static var store: ProjectExclusionStore { ProjectExclusionStore(file: ProjectExclusionStore.file(in: AppPaths.support)) }
-    static var requests: [String: String] { UserDefaults.standard.dictionary(forKey: ProjectModeChoice.requestsKey) as? [String: String] ?? [:] }
+    /// PB-331: the requests of the account signed in only.
+    static var requests: [String: String] { StorageServerSyncService.requests }
 
     static let sinceKey = "pn.sx3.orgNoLocalSince"
 
@@ -76,7 +81,10 @@ struct ProjectStoragePage: View {
                                       exclusions: store.list(for: p.slug),
                                       pending: ProjectModeChoice.pending(requests, slug: p.slug, current: p.storageMode),
                                       graceEnds: StorageServerSyncService.graceEnds[p.slug], since: since(p, policy),
-                                      copy: copyModel(slug: p.slug, mode: p.storageMode))
+                                      copy: copyModel(slug: p.slug, mode: p.storageMode),
+                                      orgMode: StorageServerSyncService.orgModes[p.slug]?.mode,
+                                      maySetOrgMode: StorageServerSyncService.orgModes[p.slug]?.maySet ?? false,
+                                      orgName: StorageServerSyncService.orgName(for: p))
     }
 
     /// The model M3Host feeds (the same object the copy service's notices go to); never built for a project outside M3.
@@ -95,7 +103,9 @@ struct ProjectStoragePage: View {
         return kept
     }
 
-    private var offered: [StorageMode] { ProjectModeChoice.offered(data.policy) }
+    private var offered: [StorageMode] {
+        ProjectModeChoice.offered(data.policy, orgMode: data.orgMode, maySet: data.maySetOrgMode, current: data.mode)
+    }
     /// The banner state of a project in M1 while its organization forbids M1 (PB-282); `.none` for everything else.
     private var grace: OrgNoLocalGrace {
         OrgNoLocalGrace.state(mode: data.mode, policy: data.policy, serverGraceEnds: data.graceEnds, since: data.since)
@@ -121,6 +131,11 @@ struct ProjectStoragePage: View {
                     StorageModePicker(offered: offered, suggested: nil,
                                       selection: Binding(get: { data.pending ?? data.mode }, set: { choose($0) }),
                                       policy: data.policy, graceDays: graceDays)
+                    if let line = ProjectModeChoice.orgLine(orgMode: data.orgMode, maySet: data.maySetOrgMode, orgName: data.orgName,
+                                                           modeName: StorageModeText.name) {
+                        Text(L(line.key, line.args)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if let copy = data.copy {
                     Section {
@@ -249,9 +264,14 @@ struct ProjectStoragePage: View {
         if m != data.mode, let p = SettingsWindow.model.registry.project(slug: data.slug) {
             StorageSwitchWindow.open(project: p, target: m)
         }
+        // PB-331: a person who may set the organization's mode picking the current one sets it for everyone at once
+        if m == data.mode, data.maySetOrgMode, data.orgMode != m {
+            StorageServerSyncService.setOrgMode(data.slug, m)
+            data.orgMode = m
+        }
         data.pending = m == data.mode ? nil : m
         let next = ProjectModeChoice.requests(Self.requests, slug: data.slug, current: data.mode, chosen: m)
-        UserDefaults.standard.set(next, forKey: ProjectModeChoice.requestsKey)
+        StorageServerSyncService.setRequest(data.slug, next[data.slug].flatMap { StorageMode(rawValue: $0) })
         AppLog.app("sx3 project storage: \(data.slug) requested \(m.rawValue) (now \(data.mode.rawValue))")
     }
 }

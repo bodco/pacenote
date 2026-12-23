@@ -173,3 +173,20 @@ def test_hubspot_link_of_another_call_is_not_carried(tmp_path):
     got = lt.adopt_prep(str(lone / "2026-11-22-1700-renewal.app"))
     assert got[".brief.md"] == "prep-2026-11-22-1500-acme-renewal.brief.md" and ".crm.json" not in got
     assert not (lone / ".work" / "2026-11-22-1700-renewal.app.crm.json").exists()
+
+
+def test_migrate_conflict_gets_a_suffix_pb349(tmp_path):
+    live = tmp_path / "live"
+    live.mkdir()
+    _touch(live / (K + ".tips.jsonl"))
+    L.migrate(live)
+    d = live / "2026-11-18-pacenote-sync" / ".work"
+    _touch(live / (K + ".tips.jsonl"))
+    (live / (K + ".tips.jsonl")).write_text("late", encoding="utf-8")
+    os.utime(live / (K + ".tips.jsonl"), (time.time() - 3600,) * 2)
+    rep = L.migrate(live)
+    assert not rep["conflicts"] and len(rep["renamed"]) == 1
+    assert not (live / (K + ".tips.jsonl")).exists()
+    assert (d / (K + ".tips.jsonl.conflict-2")).read_text("utf-8") == "late"
+    assert (d / (K + ".tips.jsonl")).read_text("utf-8") != "late"
+    assert not any(L.migrate(live, now=time.time() + 7200).values())

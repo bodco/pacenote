@@ -58,4 +58,44 @@ public enum CallHistoryPlaces {
     public static func places(_ projects: [Project], flagOn: Bool) -> [Place] {
         projects.map { Place(root: $0.root, folder: WorkspaceService.projectID($0), mode: CallSync.mode(of: $0, flagOn: flagOn)) }
     }
+
+    // MARK: PB-328: a member's own call of an organization project stays listed after the worker wiped its files
+
+    /// Does the history keep a record whose file is not on disk? A path under `<support>/workspace/` is a call that was
+    /// recorded for the server: once its files are wiped the server copy is the call, so it stays whatever mode the
+    /// registry says now (the registry is one per Mac, the server keeps the mode per member, and a mode read after an
+    /// account switch or a move back to M1 must not drop it; `moves` brings a record whose files are back in the project
+    /// folder there). Any other path stays only while a project of that name is on the server.
+    public static func keepsWithoutFile(_ file: String, project: String, places: [(name: String, mode: StorageMode)],
+                                        workspaceRoot: String) -> Bool {
+        if WorkspaceService.relative(file, root: workspaceRoot) != nil { return true }
+        return places.contains { $0.name == project && $0.mode.onServer }
+    }
+
+    /// The project of a call at a workspace path (`<workspace>/<folder>/...`): the one on the server first (the upload
+    /// and the restore pick that one), else any project with that folder. Nil for a path outside the workspace.
+    public static func workspaceProject(_ file: String, projects: [Project], workspaceRoot: String, flagOn: Bool) -> Project? {
+        guard let rel = WorkspaceService.relative(file, root: workspaceRoot),
+              let folder = rel.split(separator: "/").first.map(String.init) else { return nil }
+        let mine = projects.filter { WorkspaceService.projectID($0) == folder }
+        return mine.first { CallSync.mode(of: $0, flagOn: flagOn).onServer } ?? mine.first
+    }
+
+    /// The project folder a history record belongs to, for the project filter of Home and All past calls (the filter
+    /// keeps a project root). A call of M2 or M3 lies in `<workspace>/<folder>/live/...`, so its live folder's parent is
+    /// the workspace folder: it maps to the project's root. Any other call: its live folder's parent, as before.
+    public static func projectRoot(of file: String, projects: [Project], support: String) -> String {
+        let dir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
+        if let p = WorkspaceService.project(ofDir: dir, projects: projects, support: support), !p.root.isEmpty { return p.root }
+        return dir
+    }
+
+    /// The organization a history record is listed under. `stored`: the call's sync state (`<stem>.sync.json`, wiped
+    /// with the call's files, so it is "" for a wiped call); then the organization project the call's project is linked
+    /// to (`Project.homeOrg`) when this account is in it; else the personal space (a call that never went to the server).
+    public static func listOrg(stored: String, linkedOrg: String, personal: String, known: (String) -> Bool) -> String {
+        if !stored.isEmpty { return stored }
+        if !linkedOrg.isEmpty && known(linkedOrg) { return linkedOrg }
+        return personal
+    }
 }

@@ -250,8 +250,13 @@ extension PrompterController {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    let span = ActionTrail.span("tips_window.after_state")      // PB-333: the main-thread half is timed
+                    defer { span.end() }
                     let st = AfterCall.state(file: file, disk: disk)
-                    if let d = try? JSONSerialization.data(withJSONObject: st), let js = String(data: d, encoding: .utf8) {
+                    // PB-333: sorted keys, so the same screen is the same text; the web view gets it only on a change
+                    if let d = try? JSONSerialization.data(withJSONObject: st, options: [.sortedKeys]), let js = String(data: d, encoding: .utf8),
+                       js != self.lastAfterJS {
+                        self.lastAfterJS = js
                         self.push("window.LiveTips && LiveTips.setAfter(" + js + ")")
                     }
                 }

@@ -78,16 +78,58 @@ public enum CallAnalysisJob {
             lang = n.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.first?.key ?? "en"
         }
 
-        /// The raw transcript `<stem>.md` ("[10:00:01] Me (en): ..."); `me` is the person's label.
-        public static func parse(md: String, me: String) -> Transcript {
-            Transcript(lines: CallSpeakers.parse(md: md, snapshot: nil, voicesFile: nil, me: me).lines
-                .map { Line(t: $0.t, text: $0.text, me: $0.me, lang: $0.lang) })
+        /// The microphone labels the recorder has written ("Me", "Я"): a call recorded under the other interface language
+        /// still counts as the person's own, whatever `me_label` says now.
+        public static let meLabels: Set<String> = ["Me", "Я"]
+
+        /// The raw transcript `<stem>.md` ("[10:00:01] Me (en): ..."); `me` is the person's label. `speakers` is the
+        /// call's speakers.json: a line the person moved to another speaker is not their own, as on the call page
+        /// (CallSpeakers.isMe). Names, merges and voice prints change no label, so they change no count.
+        public static func parse(md: String, me: String, speakers: [String: Any]? = nil) -> Transcript {
+            let sp = CallSpeakers.parse(md: md, snapshot: speakers, voicesFile: nil, me: me)
+            let labels = meLabels.union([me])
+            return Transcript(lines: sp.lines.map { Line(t: $0.t, text: $0.text, me: labels.contains($0.label) && sp.overrides[$0.t] == nil, lang: $0.lang) })
+        }
+
+        /// The call's speakers.json next to the transcript (nil: none or unreadable).
+        public static func speakers(of transcriptPath: String, fm: FileManager = .default) -> [String: Any]? {
+            fm.contents(atPath: CallLayout.sidecar(of: transcriptPath, ".speakers.json"))
+                .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        }
+
+        /// The transcript as the job and the call page count it: the file with its speakers.json (nil: no file).
+        public static func load(path: String, me: String, fm: FileManager = .default) -> Transcript? {
+            guard let d = fm.contents(atPath: path), let md = String(data: d, encoding: .utf8) else { return nil }
+            return parse(md: md, me: me, speakers: speakers(of: path, fm: fm))
+        }
+
+        /// The same lines with the person's moves applied: a line moved to another speaker is not their own.
+        public func applying(speakers: [String: Any]?) -> Transcript {
+            let o = (speakers?["overrides"] as? [String: String]) ?? [:]
+            if o.isEmpty { return self }
+            return Transcript(lines: lines.map { x in var l = x; if o[l.t] != nil { l.me = false }; return l })
         }
 
         /// The lines the A3 validator searches quotes in (the whole transcript, not only the cut sent).
         public var validatorLines: [CallAnalysis.Line] { lines.map { CallAnalysis.Line(t: $0.t, text: $0.text) } }
 
-        public var tooShort: Bool { durationS < CallAnalysis.minDurationS || ownLines < CallAnalysis.minOwnLines }
+        public var tooShort: Bool { shortReason(manual: false) != nil }
+
+        /// The limit the call misses with its measured value, nil when it passes. The person's click (`manual`) is
+        /// stopped by the duration only: a call of 3 minutes or more is analyzed on request however few own lines it has.
+        public func shortReason(manual: Bool) -> Short? {
+            if durationS < CallAnalysis.minDurationS { return .duration(seconds: durationS) }
+            if !manual && ownLines < CallAnalysis.minOwnLines { return .ownLines(ownLines) }
+            return nil
+        }
+
+        /// What the call lacks for a run, as the page says it.
+        public enum Short: Equatable, Sendable { case duration(seconds: Double), ownLines(Int) }
+
+        /// "minutes=8.7 own_lines=7 limits=3.0min,10": the measured values and the limits, for the app log.
+        public var logFacts: String {
+            String(format: "minutes=%.1f own_lines=%d limits=%.1fmin,%d", durationS / 60, ownLines, CallAnalysis.minDurationS / 60, CallAnalysis.minOwnLines)
+        }
     }
 
     /// "HH:MM:SS" as seconds of the day.
@@ -325,11 +367,14 @@ public enum CallAnalysisJob {
         case .runs(let r) where !r.isEmpty && i.trigger == .auto && !i.wholeCall: return .skipped("has_run")
         default: break
         }
-        if i.transcript.tooShort { return .skipped("too_short") }
-        let lang = i.transcript.lang
+        let manual = i.trigger == .rerun        // the person asked: only the duration limit stops it
+        // PB-336: the person's moves in speakers.json count, as on the call page (the caller may parse without them)
+        let tr = i.transcript.applying(speakers: Transcript.speakers(of: i.transcriptPath, fm: fm))
+        if tr.shortReason(manual: manual) != nil { return .skipped("too_short") }
+        let lang = tr.lang
         guard let items = items(i.preset, methodKey: i.methodKey, method: i.method, lang: lang) else { return .skipped("no_method_criteria") }
         guard case .routes(let routes) = i.plan else { return .state(i.plan) }
-        let p = prompt(preset: i.preset, items: items, transcript: i.transcript, maxChars: i.maxChars, anchors: i.anchors)
+        let p = prompt(preset: i.preset, items: items, transcript: tr, maxChars: i.maxChars, anchors: i.anchors)
         var spend = i.spend, malformed = 0, capped = false, lastWhy = ""
         for route in routes {
             while true {
@@ -342,7 +387,8 @@ public enum CallAnalysisJob {
                     if let usd, usd > 0, meteredRoutes.contains(route) { spend = spend.adding(usd, now: i.now); spent(spend) }
                     if let a = CallAnalysis.parseAnswer(text),
                        let run = CallAnalysis.validate(a, criteria: items.map(\.spec), lines: i.transcript.validatorLines, roles: i.roles,
-                                                       durationS: i.transcript.durationS, ownLines: i.transcript.ownLines) {
+                                                       durationS: tr.durationS,
+                                                       ownLines: manual ? max(tr.ownLines, CallAnalysis.minOwnLines) : tr.ownLines) {
                         let stored = CallAnalysisRuns.Stored(preset: i.preset.key, resolved: i.resolved, teamPresets: i.teamPresets,
                                                              route: route, model: model.isEmpty ? route : model, result: run, at: i.now)
                         do { try CallAnalysisRuns.add(stored, transcript: i.transcriptPath, fm: fm) }

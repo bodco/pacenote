@@ -444,9 +444,11 @@ public enum TeamCalls {
         public var recording: URL?
         public var transcript: URL?
         public var sales: SalesScore.Card? = nil      // PB-113 (SX6): the scorecard of a sales call
+        /// PB-329: whose call it is (the server's owner_id; the name comes from the Team tab's people list)
+        public var ownerID = ""
 
         public static func == (a: Detail, b: Detail) -> Bool {
-            a.id == b.id && a.title == b.title && a.summary == b.summary && a.decisions == b.decisions && a.tasks == b.tasks
+            a.id == b.id && a.ownerID == b.ownerID && a.title == b.title && a.summary == b.summary && a.decisions == b.decisions && a.tasks == b.tasks
                 && a.risks == b.risks && a.sheet == b.sheet && a.recording == b.recording && a.transcript == b.transcript
                 && a.sales == b.sales
         }
@@ -492,7 +494,7 @@ public enum TeamCalls {
                           (($0["display_name"] as? String) ?? "", ($0["speaker_seconds"] as? Int) ?? 0, ($0["is_internal"] as? Bool) == true)
                       },
                       analysis: an, sheet: sheet, recording: driveURL(rec?["web_view_link"]), transcript: driveURL(tr?["web_view_link"]),
-                      sales: (o["sales"] as? [String: Any]).flatMap(SalesScore.fromTeam))
+                      sales: (o["sales"] as? [String: Any]).flatMap(SalesScore.fromTeam), ownerID: (o["owner_id"] as? String) ?? "")
     }
 
     // MARK: sales (PB-113, SX6)
@@ -539,9 +541,10 @@ public enum TeamCalls {
     /// 1.5 -> "1.5", 2.0 -> "2".
     public static func hours(_ v: Double) -> String { v == v.rounded() ? "\(Int(v))" : String(format: "%.1f", v) }
 
-    /// 1800 -> "30 min", 5400 -> "1 h 30 min".
+    /// 1800 -> "30 min", 5400 -> "1 h 30 min". PB-329: to the nearest minute (539 s is 9 min, as on the owner's call
+    /// page and in the notes header), so the lead's list and page never say 8 where the call says 9.
     public static func length(_ s: Int) -> String {
-        let m = s / 60, h = m / 60, r = m % 60
+        let m = TeamCallNotes.minutes(s), h = m / 60, r = m % 60
         return h == 0 ? "\(r) min" : (r == 0 ? "\(h) h" : "\(h) h \(r) min")
     }
 }
