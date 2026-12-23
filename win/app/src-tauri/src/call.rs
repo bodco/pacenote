@@ -35,6 +35,11 @@ pub struct StartArgs {
     /// W13 (B25): the event's end (ms since 1970), for the time coach's minutes left
     #[serde(default)]
     pub event_end_ms: Option<i64>,
+    /// C9: the event's start (ms since 1970) and its meeting link, for the Google Meet record after the call
+    #[serde(default)]
+    pub event_start_ms: Option<i64>,
+    #[serde(default)]
+    pub meet_link: Option<String>,
     /// W15 (A16, PB-130): continue the last ended call (its stored request plus `resume_file`, from the core).
     #[serde(default)]
     pub continue_call: bool,

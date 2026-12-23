@@ -213,6 +213,9 @@ pub struct AccountView {
     pub drive: bool,
     /// The account allowed reading Google Docs, Sheets and Slides links into a preparation (F1).
     pub links: bool,
+    /// C9: the account allowed reading the Google Meet record after a call (meetings.space.readonly).
+    #[serde(default)]
+    pub meet: bool,
 }
 
 #[derive(Serialize)]
@@ -263,6 +266,7 @@ pub fn view(a: &Account) -> AccountView {
         calendar: CALENDAR_SCOPES.iter().all(|s| a.scopes.iter().any(|x| x == s)),
         drive: a.scopes.iter().any(|x| x == DRIVE_SCOPE),
         links: has_links(a),
+        meet: crate::gmeet::has_meet(a),
     }
 }
 

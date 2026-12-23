@@ -623,5 +623,10 @@
   "plans.level.shared",
   "plans.level.index",
   "plans.compare.help",
-  "telemetry.orgOn"
+  "telemetry.orgOn",
+  "meet.get",
+  "meet.looking",
+  "meet.none",
+  "meet.saved",
+  "meet.savedNoTranscript"
 ]

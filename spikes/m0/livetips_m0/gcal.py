@@ -12,7 +12,7 @@ Secrets never touch a file here: the shell passes the client and the refresh tok
 tokens in Windows Credential Manager; access tokens live only in this process. Output is JSON on stdout, without any
 token except the one `signin` hands back to the shell.
 
-    python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?, "extra": ["drive", "links"]?}
+    python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?, "extra": ["drive", "links", "meet"]?}
                                          stdout {"open": url} then the result
     python -m livetips_m0.gcal events    stdin {"client", "accounts": [...], "started": [...], "now"?}
     python -m livetips_m0.gcal revoke    stdin {"token"}
@@ -50,12 +50,15 @@ SCOPES = IDENTITY + CALENDAR
 SIGN_IN = ["openid", "email", "profile"]
 # Extra groups asked only when the person turns on what needs them (a second consent with include_granted_scopes, so
 # the calendar stays): "drive" for the recording's copy and the Google Doc export (rules/google.yaml > scopes.export),
-# "links" for reading Google links of the call context into the brief (scopes.links). Never the restricted ones.
+# "links" for reading Google links of the call context into the brief (scopes.links), "meet" for the Google Meet
+# record after a call (scopes.meet). Never the restricted ones.
 EXTRA = {
     "drive": ["https://www.googleapis.com/auth/drive.file"],
     "links": ["https://www.googleapis.com/auth/documents.readonly",
               "https://www.googleapis.com/auth/spreadsheets.readonly",
               "https://www.googleapis.com/auth/presentations.readonly"],
+    # C9: the Google Meet record after a call (rules/google.yaml > scopes.meet, GoogleScopes.meet on the Mac)
+    "meet": ["https://www.googleapis.com/auth/meetings.space.readonly"],
 }
 
 # rules/google.yaml > calendar.window, the same as EventKit on the Mac
@@ -178,7 +181,7 @@ def exchange(client: dict, code: str, verifier: str, redirect: str, post=_post) 
     scopes = [s for s in o.get("scope", "").split() if s]
     return {"ok": True, "email": email, "refresh_token": o["refresh_token"], "scopes": scopes,
             "calendar": all(s in scopes for s in CALENDAR), "drive": all(s in scopes for s in EXTRA["drive"]),
-            "links": all(s in scopes for s in EXTRA["links"])}
+            "links": all(s in scopes for s in EXTRA["links"]), "meet": all(s in scopes for s in EXTRA["meet"])}
 
 
 def access_token(client: dict, refresh_token: str, post=_post) -> str:
