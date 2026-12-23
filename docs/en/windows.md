@@ -338,6 +338,20 @@ call of a project on the server, the copy is checked and the call's memory goes 
 your calls and files of the project from the server, where you choose. Pacenote server alone, the first-run choice,
 Delete everywhere and opening a call from the server are not on Windows yet.
 
+Not uploaded, in the same place, lists the folders and files of the project that stay on this PC: they are never
+uploaded, never searched on the server and never seen by your team. It starts with Pacenote's defaults (`.git/`,
+`node_modules/`, logs, files over 200 MB and archives over 50 MB); you can add a pattern (for example `aws-logs/` or
+`*.csv`), add a folder of the project, change or switch off the two size limits and restore the defaults. Calls cannot
+be excluded here. The list applies to the move and to every later upload of your own files. Excluding more in a project
+already on the server keeps the files that are there: Pacenote removes nothing from the server here.
+
+For a project kept as Pacenote server and a copy on this PC, Pacenote watches the project folder while it runs (and
+looks once at every start). A copy file changed outside Pacenote is restored from the server, and your changed version
+is kept for 30 days in Replaced versions; a notice says so. A new file of your own is uploaded. A file of your own that
+you removed from the folder stays on the server and is listed under Removed from your folder, still on the server; Keep
+takes it off the list. The watcher waits during a call, on battery under 20% and on a metered network, as the upload
+does.
+
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
 way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and

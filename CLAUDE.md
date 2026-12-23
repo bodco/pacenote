@@ -51,7 +51,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `livetips_m0.team_calls`; the team and phone calendars `src/teamcal.tsx` over `livetips_m0.calendar_share`, their 5-minute sync
     `start_calendar_worker`; an organization project's link, shared card and registers `src/orgs.tsx` over
     `livetips_m0.org_projects`), `sx3.rs` where a project is kept and its graph on the server (`livetips_m0.sx3_drive`, one SX3
-    worker op per run; the dedup key in `<credentialTarget>/sx3_dedup_key`; `src/storage.tsx`), `evidence.rs` runs project memory (the core's
+    worker op per run; the dedup key in `<credentialTarget>/sx3_dedup_key`; `src/storage.tsx`; the sync exclusions and the M3 copy's lists `livetips_m0.sx3_local` in `src/storagefiles.tsx`; the M3 folder watcher `m3watch.rs`), `evidence.rs` runs project memory (the core's
     `livetips_m0.evidence.app`: its passes, call-active.json, the live and notes blocks; Settings in `src/memory.tsx`), Local AI rows come
     from `livetips_m0.local_ai`; without a Claude key the AI goes through Claude Code (route `code`, `tips::ai_route`), `hotkeys.rs` holds the call's
     global shortcuts (Ctrl+Alt+H, P, M by default, changeable in Settings and kept in `<data>\state\shortcuts.json`,
