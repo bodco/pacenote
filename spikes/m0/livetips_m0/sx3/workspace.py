@@ -17,6 +17,7 @@ Stable API (other SX3 tasks import it; keep the names and signatures):
     .stamp(rel, hmac_plain, size=None, mtime_ns=None)  record the hmac_plain of a pending file written by someone else
     .confirm(rel, hmac_plain, object_id) -> bool  pending -> confirmed only if hmac_plain is still the current one
     .add_downloaded(rel, data_or_path, hmac_plain, object_id, call=None, now=None) -> bool
+    .note_upload(rel, kind, call_id, reason, retry_at, tries) -> bool   PB-332: why a pending file did not go (UPLOAD_NOTE)
     .wipe_call(call) / .wipe_expired(now) / .wipe_app_start(now, needed_calls)  -> report dict
 Report keys: wiped, blocked, failed, reclaimed, dropped, missing_pending (lists of rel paths).
 
@@ -65,6 +66,45 @@ LOCK_TIMEOUT = 30.0
 DOWNLOADED, PENDING, CONFIRMED = "downloaded", "pending", "confirmed"
 STATES = (DOWNLOADED, PENDING, CONFIRMED)
 WIPEABLE = (DOWNLOADED, CONFIRMED)
+
+# PB-332: what the last upload pass learned about a pending file, kept on its entry as `upload`:
+# {"kind", "call_id", "reason", "retry_at", "tries"}. Never a file name, a title or content. A pending entry with no
+# `reason` waits (the next pass sends it); one with a reason is held: a reason in NOT_SENT_REASONS means it must not go
+# up (it is not counted at all), any other reason means it keeps failing and shows as not synced, retried at `retry_at`.
+# The state stays `pending` either way, so the wipe rules still keep the file. WorkspaceService.swift has the same rule.
+UPLOAD_NOTE = "upload"
+# `not_in_archive`: a file in a call's `.work/` that is not Pacenote's, so no call archive holds it (decision PB-332: it
+# stays on this Mac like a voice print; it is not retried and not shown, and it keeps its call from being wiped)
+NOT_SENT_REASONS = frozenset(("never_sent", "no_call_folder", "link", "missing", "not_in_archive"))
+RETRY_FIRST = 300.0
+RETRY_MAX = 3600.0
+
+
+def upload_note(e) -> dict:
+    n = e.get(UPLOAD_NOTE) if isinstance(e, dict) else None
+    return n if isinstance(n, dict) else {}
+
+
+def held_reason(e):
+    """The reason a pending entry is held by the last pass, or None when it waits."""
+    r = upload_note(e).get("reason")
+    return r if isinstance(r, str) and r else None
+
+
+def is_waiting(e) -> bool:
+    """Pending and not held: the next upload pass sends it. Every waiting count uses this."""
+    return isinstance(e, dict) and e.get("state") == PENDING and held_reason(e) is None
+
+
+def is_not_synced(e) -> bool:
+    """Pending and held for a reason that is not `must not go up`: it keeps failing, the person sees it as not synced."""
+    r = held_reason(e) if isinstance(e, dict) and e.get("state") == PENDING else None
+    return r is not None and r not in NOT_SENT_REASONS
+
+
+def retry_delay(tries: int) -> float:
+    """5, 10, 20, 40 minutes, then every hour."""
+    return min(RETRY_MAX, RETRY_FIRST * (2 ** max(0, int(tries) - 1)))
 
 
 class ManifestError(RuntimeError):
@@ -242,6 +282,7 @@ class Workspace:
                 e = {"prepared_at": now}
             e.update(state=PENDING, hmac_plain=None, object_id=e.get("object_id"), updated_at=now,
                      rev=int(e.get("rev") or 0) + 1, size=None, mtime_ns=None)
+            e.pop(UPLOAD_NOTE, None)                           # new bytes: the next pass tries it at once
             if call is not None:
                 e["call"] = call
             e.setdefault("call", None)
@@ -293,6 +334,45 @@ class Workspace:
             if size is None or (e.get("size") is not None and e["size"] != size) or                     (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime):
                 return False                                # the bytes changed since the hash was recorded
             e.update(state=CONFIRMED, object_id=object_id, size=size, mtime_ns=mtime, updated_at=time.time())
+            e.pop(UPLOAD_NOTE, None)
+            self._save(doc)
+            return True
+
+    def clear_stale_holds(self) -> list:
+        """PB-332: a pending file held as `missing` or `link` whose regular file is there now waits again (the recorder
+        marks a path pending before its bytes exist, so a pass in between held it). Runs in the app's `refresh` before it
+        picks the projects to ask for. Returns the paths it cleared; never touches a file."""
+        cleared = []
+        with self._txn() as doc:
+            for rel, e in doc["entries"].items():
+                if not (isinstance(e, dict) and e.get("state") == PENDING and held_reason(e) in ("missing", "link")):
+                    continue
+                try:
+                    p = self._abs(rel)
+                except ValueError:
+                    continue
+                if not os.path.islink(p) and p.is_file():
+                    e.pop(UPLOAD_NOTE, None)
+                    cleared.append(rel)
+            if cleared:
+                self._save(doc)
+        return sorted(cleared)
+
+    def note_upload(self, rel: str, kind=None, call_id=None, reason=None, retry_at=None, tries=None) -> bool:
+        """PB-332: record what the upload pass learned about a pending file (see UPLOAD_NOTE). Only the codes and ids
+        given are kept, never a path or content; a value of the wrong shape is dropped. False, writing nothing, when the
+        entry is not pending or the note is unchanged. The state, the hash and the file are never touched."""
+        def code(v, n):
+            return v if isinstance(v, str) and 0 < len(v) <= n and all(c.isalnum() or c in "_-" for c in v) else None
+        note = {"kind": code(kind, 40), "call_id": code(call_id, 80), "reason": code(reason, 40),
+                "retry_at": float(retry_at) if isinstance(retry_at, (int, float)) and not isinstance(retry_at, bool) else None,
+                "tries": int(tries) if isinstance(tries, int) and not isinstance(tries, bool) and tries > 0 else 0}
+        self._check_rel(rel)
+        with self._txn() as doc:
+            e = doc["entries"].get(rel)
+            if not isinstance(e, dict) or e.get("state") != PENDING or e.get(UPLOAD_NOTE) == note:
+                return False
+            e[UPLOAD_NOTE] = note
             self._save(doc)
             return True
 
