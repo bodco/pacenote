@@ -348,6 +348,53 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`window.LiveTips.setView('window'); true`); await sleep(100);
       assert.strictEqual(await b.evaluate(`document.getElementById('langMenu').hidden`), false);
     });
+    // 23.12: Daybook, one view at a time under a coloured head; every function of the window stays reachable
+    const day = async (w, qs) => { await openQ(w, qs); await b.evaluate(`window.LiveTips.setStyle('daybook'); true`); await sleep(150); };
+    const seen = (sel) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden'; })()`);
+    const go = async (t) => { await b.evaluate(`document.querySelector('#dayTabs [data-tab="${t}"]').click(); true`); await sleep(120); };
+    for (const w of [300, 520, 1100]) {
+      await day(w, '?speech=1&call_lang=uk+en');
+      await test(`Daybook ${w} px: the tabs show one view at a time and the controls stay in the head`, async () => {
+        const views = { tips: '#hero', speech: '#daySpeech', brief: '#pane .brief', transcript: '#pane .tl', onme: '#pane .onme-item' };
+        for (const t of Object.keys(views)) {
+          await go(t);
+          for (const [k, sel] of Object.entries(views)) assert.strictEqual(await seen(sel), k === t, `${k} while ${t} is picked`);
+          for (const id of ['timer', 'langBtn', 'micBtn', 'pauseBtn', 'bulbBtn', 'recCtl', 'moreBtn', 'endBtn', 'askInput', 'helpBtn']) assert.ok(await seen('#' + id), `${id} on ${t}`);
+        }
+        assert.ok(await b.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'no horizontal overflow');
+        const out = await b.evaluate(`Array.from(document.querySelectorAll('header.bar button')).filter((e) => e.offsetWidth).filter((e) => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).map((e) => e.id || e.dataset.act)`);
+        assert.deepStrictEqual(out, [], 'cut head buttons');
+        assert.ok(!(await b.evaluate(`window.__posts.map((m) => m.action)`)).includes('transcript'), 'the window is never asked to grow');
+      });
+    }
+    await day(520, '?speech=1');
+    await test('Daybook: speakers, agenda, preparation, Cmd+Shift+T, Help and the menu work from their tabs', async () => {
+      await go('transcript'); assert.ok(await seen('#pane .spkbar'), 'speakers above the transcript');
+      await b.evaluate(`document.querySelector('#pane .tl [data-act="name"]').click(); true`); await sleep(100); assert.strictEqual(await b.evaluate(`document.getElementById('pop').hidden && document.getElementById('sheet').hidden && !document.querySelector('#spkCardName')`), false, 'a speaker can be changed');
+      await go('speech'); assert.ok(await seen('#agendaList li button'));
+      await go('brief'); assert.ok(await seen('#briefBar [data-act="liveprep"]')); assert.ok(await seen('#briefBar [data-act="correct-context"]'));
+      const T = `document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', metaKey: true, shiftKey: true, bubbles: true })); true`;
+      await b.evaluate(T); await sleep(100); assert.ok(await seen('#pane .tl')); await b.evaluate(T); await sleep(100); assert.ok(await seen('#hero'));
+      await go('onme'); await b.evaluate(`document.getElementById('helpBtn').click(); true`); await sleep(100); assert.ok(await seen('#hero'), 'Help shows the tip it asked for');
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`); await sleep(100);
+      const items = await b.evaluate(`Array.from(document.querySelectorAll('#menu [data-item]')).map((x) => x.dataset.item)`);
+      for (const i of ['present', 'hero', 'open-sheet', 'clear-speakers', 'switch-call', 'home', 'settings']) assert.ok(items.includes(i), i + ' in ' + items.join());
+      await go('speech'); await b.evaluate(`document.querySelector('#agendaList [data-act="agenda"]').click(); true`);   // last: the demo data leaves with the feed's redraw
+      assert.ok((await b.evaluate(`window.__posts.map((m) => m.action)`)).includes('agenda'));
+    });
+    await test('Daybook: one tip with the earlier ones folded, a rating, and a question that opens Questions', async () => {
+      await day(520, ''); assert.strictEqual(await b.evaluate(`document.querySelectorAll('#earlier .row').length`), 0);
+      await b.evaluate(`document.querySelector('[data-act="day-earlier"]').click(); true`); await sleep(100); assert.strictEqual(await b.evaluate(`document.querySelectorAll('#earlier .row').length`), 6);
+      await b.evaluate(`document.querySelector('#hero [data-act="rate"][data-v="not_useful"]').click(); true`); await sleep(100); assert.ok(await seen('#hero [data-act="rate-reason"][data-r="wrong_fact"]'));
+      await b.evaluate(`document.getElementById('askInput').value = 'Who tests?'; document.getElementById('ask').requestSubmit(); true`); await sleep(150);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [aria-selected=true]').dataset.tab`), 'questions'); assert.ok(await seen('#pane .th-wait'));
+      assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
+    });
+    await test('Daybook: another style puts every part back where it was', async () => {
+      await day(1100, ''); await go('transcript'); await b.evaluate(`window.LiveTips.setStyle('broadsheet'); true`); await sleep(150);
+      assert.deepStrictEqual(await b.evaluate(`[!!document.getElementById('dayTabs'), !!document.getElementById('daySpeech'), document.getElementById('pane').parentNode.id, document.getElementById('app').className, document.body.className]`), [false, false, 'app', 'app', '']);
+      assert.ok(await seen('#hero') && await seen('#pane .tl') && await seen('#trBtn'));
+    });
     await openQ(1100, '?state=ready&call_lang=uk+en');
     await test('Ready: the language chip is hidden', async () => {
       assert.strictEqual(await b.evaluate(`document.getElementById('langBtn').hidden`), true);

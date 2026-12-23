@@ -2217,7 +2217,15 @@ button at its end and Prepare after the last one. People stand in two columns: t
 remove, and the arrow or a drag to move a person to the other side. A click on a section sets it up, a drag changes the
 order. Day (or Esc in Expert) leads back, and the preparation stays as you left it. A preparation started during a call still opens in its own window next to the tips.
 
-The other screens, the tips window and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
+**The tips window** in Daybook shows one thing at a time. The coloured head has the time, the microphone, pause, proactive tips,
+the call language, the recording, the "..." menu (Home and the AI status are there) and End call; in a very narrow window it
+takes two rows. Under it are the tabs: **Tips** (one big tip, the earlier ones folded under it; Shorter, Pin, Edit and Hide
+appear when the pointer is on the tip), **Speech** (your prepared speech, the texts to read word for word and the agenda), **Brief**
+(with Prepare now, Correct context and the call's project), **Transcript** (with the speakers) and **Tasks**. Questions
+appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
+tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
+
+The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
 using them yet, so nothing you see changes: title with up to two accent words, panel (a deep blue panel on Light, a glass
