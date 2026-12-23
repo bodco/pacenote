@@ -10,7 +10,7 @@ func callLanguagePickChecks() {
     expect(P.toggle("fr", in: five) == five && P.full(five) && !P.full(["uk"]), "call language: no sixth")
     expect(P.toggle("de", in: five) == ["uk", "en", "pl", "es"], "call language: one of five can go")
     expect(P.main("en", in: ["uk", "pl", "en"]) == ["en", "uk", "pl"] && P.main("fr", in: ["uk"]) == ["uk"], "call language: make main")
-    expect(P.short(["en", "uk"]) == "EN + UK" && P.short(["en"]) == "EN" && P.short(["en", "uk", "pl"]) == "EN + 2", "call language: short form")
+    expect(P.short(["en", "uk"]) == "EN + UA" && P.short(["en"]) == "EN" && P.short(["en", "uk", "pl"]) == "EN + 2", "call language: short form")
 
     func s(_ picked: Bool = false, saved: Bool = false, series: Bool = false, newer: Bool = false, known: Bool = false, settings set: String = "") -> P.Source {
         P.source(picked: picked, saved: saved, series: series, tipsNewer: newer, tipsKnown: known, settings: set)

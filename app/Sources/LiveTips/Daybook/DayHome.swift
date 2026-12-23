@@ -74,7 +74,7 @@ struct DayOrgPicker: View {
             HStack(spacing: 4) {
                 Group {
                     if let o { Text(PeopleSides.initials(o.name)).font(t.homeText(13, .semibold)) }
-                    else { Image(systemName: "building.2").font(.system(size: 14, weight: .medium)) }
+                    else { Image(systemName: "square.stack").font(.system(size: 14, weight: .medium)) }
                 }
                 .foregroundStyle(PN.C.text).frame(width: 34, height: 34)
                 .background(PN.C.text.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))

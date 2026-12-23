@@ -133,14 +133,14 @@ struct DayList: View {
     }
 }
 
-/// The buttons of the head in a row; with less air where the row is tight, one under another only where even that does not fit.
+/// The buttons of the head in a row; with less air where the row is tight, in two rows where even that does not fit.
 struct DayButtons<V: View>: View {
     @ViewBuilder let content: () -> V
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10, content: content)
             HStack(spacing: 6, content: content).environment(\.dayTight, true)
-            VStack(alignment: .leading, spacing: 8, content: content)
+            FlowLayout(spacing: 6, lineSpacing: 8, content: content).environment(\.dayTight, true)
         }
     }
 }

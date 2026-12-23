@@ -18,9 +18,10 @@ public enum CallLanguagePick {
 
     public static func full(_ codes: [String]) -> Bool { codes.count >= maxLanguages }
 
-    /// "EN + UK", for a narrow row.
+    /// "EN + UA", for a narrow row. Ukrainian is UA here: "UK" next to "EN" reads as the United Kingdom.
     public static func short(_ codes: [String]) -> String {
-        codes.count > 2 ? codes[0].uppercased() + " + \(codes.count - 1)" : codes.map { $0.uppercased() }.joined(separator: " + ")
+        let s = codes.map { $0 == "uk" ? "UA" : $0.uppercased() }
+        return s.count > 2 ? s[0] + " + \(s.count - 1)" : s.joined(separator: " + ")
     }
 
     public enum Source: String, CaseIterable { case call, series, tips, settings, standard }
