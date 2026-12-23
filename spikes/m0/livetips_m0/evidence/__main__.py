@@ -46,6 +46,7 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import uuid
 from pathlib import Path
@@ -202,16 +203,22 @@ def cmd_ingest(a) -> dict:
             st.conn.commit()
             st.conn.execute("UPDATE run SET status='failed', error='killed' WHERE status='running' AND id<>?", (run,))
             st.conn.commit()
-            rep = IG.ingest(st, a.root, hidden_calls=_list(a.hidden_calls) if a.hidden_calls is not None else None,
-                            revoked=_list(a.revoked) if a.revoked is not None else None, web_dirs=_list(a.web_dirs),
-                            valid_from=S.utc(a.valid_from) if a.valid_from else None,
-                            embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(), tracker_path=a.tracker,
-                            quiet_s=float(a.quiet_seconds), slug=a.slug or "",
-                            progress=_progress if a.progress else None, settle_s=_settle_s())
-            with st.conn:
-                st.conn.execute("UPDATE run SET status='done', ended_at=? WHERE id=?", (S.now_utc(), run))
+            lim = _limits()         # PB-347: the hold, the wall time and the CPU budget, the evidence.log lines
+            lim.start()
+            try:
+                rep = IG.ingest(st, a.root, hidden_calls=_list(a.hidden_calls) if a.hidden_calls is not None else None,
+                                revoked=_list(a.revoked) if a.revoked is not None else None, web_dirs=_list(a.web_dirs),
+                                valid_from=S.utc(a.valid_from) if a.valid_from else None,
+                                embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(limits=lim),
+                                tracker_path=a.tracker, quiet_s=float(a.quiet_seconds), slug=a.slug or "",
+                                progress=_progress if a.progress else None, settle_s=_settle_s(), limits=lim)
+            except Exception as e:
+                lim.end("failed", error=type(e).__name__)
+                raise
             ext = None
-            if a.cmd == "pass" and not a.no_extract:
+            if lim.reason:
+                pass                        # held or out of budget: no extraction and no topics in this pass
+            elif a.cmd == "pass" and not a.no_extract:
                 from . import worker as W
                 s = dict(W.app_settings(), **_settings(a))
                 with st.conn:               # PB-158: readiness in a build (no app env) knows the app's mode
@@ -224,27 +231,68 @@ def cmd_ingest(a) -> dict:
                     ext = W.extract_pass(st, a.root, _settings(a))
                 elif s.get("mode") == "on_demand":
                     from . import topics as T
-                    T.detect(st)                # free and deterministic; summaries are not written in this mode
+                    lim.progress("topics", 0, 1)
+                    try:                        # free and deterministic; summaries are not written in this mode
+                        with lim.sql_guard(st.conn):
+                            T.detect(st, stop=lim.held)
+                    except (T.Stopped, sqlite3.OperationalError):
+                        if not lim.held():      # an interrupt is a hold; any other SQLite error stays an error
+                            raise
+                        lim.reason = "hold"
             if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
                 st.compact_log()                # under both locks (section 13.1)
-    integ = integrity_pass(st)
-    out = {"ok": True, "status": "done", "report": rep, "integrity": integ}
+    integ = {"ok": True, "ran": False}
+    if not lim.reason:                          # PB-347: a held or spent pass leaves the check to the next one
+        lim.progress("integrity", 0, 1)
+        integ = integrity_pass(st, lim)
+        if integ.get("held"):
+            lim.reason = "hold"
+    status = {"hold": "held", "budget": "budget"}.get(lim.reason, "done")
+    _end_run(st, run, status)                   # PB-347: done only after the topics and the integrity check
+    st.checkpoint()
+    lim.end(status, files=rep.get("new_revisions", 0), vectors=rep.get("embed_requests", 0))
+    out = {"ok": True, "status": status, "report": rep, "integrity": integ}
     if ext is not None:
-        out.update(extract=ext, status=ext["status"])
+        out.update(extract=ext, status=ext["status"] if status == "done" else status)
     return out
 
 
-def integrity_pass(st: S.Store) -> dict:
+def _limits():
+    """PB-347: the limits of a pass (gentle.pass_limits; a test replaces this)."""
+    from .. import gentle as GT
+    return GT.pass_limits()
+
+
+def _end_run(st: S.Store, run: int, status: str) -> None:
+    """The ingest run row's end: a short write after the locks are gone (the integrity check runs without them)."""
+    try:
+        with st.conn:
+            st.conn.execute("UPDATE run SET status=?, ended_at=? WHERE id=?", (status, S.now_utc(), run))
+    except sqlite3.OperationalError:
+        pass                                    # a busy store: the next pass marks a row left running as failed
+
+
+def integrity_pass(st: S.Store, limits=None) -> dict:
     """PB-289: the store's integrity check moved here from the preparation path (a whole-file read, about 120 s on an
     11 GB store). After both locks are released: a plain read in WAL, so neither the 2 s waiters on the project lock
     nor the read before a preparation (`meeting`, which skips its read while the worker lock is held) wait for it.
     The project lock is taken for the short meta write alone. Runs when the record is missing, failed or older than
-    a day; two passes checking at once only repeat a read."""
+    a day; two passes checking at once only repeat a read. limits (PB-347): a hold interrupts the check within about a
+    second (nothing is recorded, the next pass checks again)."""
     from . import related as REL
     try:
         if not REL.integrity_due(st):
             return {"ok": True, "ran": False}
-        rec = REL.check_integrity(st)
+        if limits is not None:
+            try:
+                with limits.sql_guard(st.conn):
+                    rec = REL.check_integrity(st)
+            except sqlite3.OperationalError:
+                if limits.held():
+                    return {"ok": True, "ran": False, "held": True}
+                raise
+        else:
+            rec = REL.check_integrity(st)
         pl = st.project_lock(2.0)
         if pl:
             with S.held(pl):

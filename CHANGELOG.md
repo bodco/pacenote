@@ -7,6 +7,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Windows: a call leaves two cores free.** The speech model now uses your physical cores minus 2 (at least 2) instead of the library default, the recorder runs at a lower priority so the call app and the browser stay smooth, and the window no longer redraws its clock every second while it is hidden or minimized (PB-356).
 
+## 0.35.1 (2026-12-24)
+
+- **Diagnostics: the Mac's hardware and a performance log during calls.** The export's versions.txt now names the Mac (model, chip, memory, cores, Low Power Mode). During a call logs/perf.jsonl gets a line every 5 seconds with CPU and memory per part of Pacenote, the load, power source, thermal state and memory pressure (numbers and fixed part names only, never a process name or a path), End call writes the call's average energy to app.log, and an unresponsive stretch over 30 seconds logs the top frames of the main thread once. Windows follows in a later card (PB-344).
+- **Calls no longer slow down while project files are indexed.** The recorder used to index new and changed project files in the middle of a call, next to the speech model; now it never does (Mac and Windows). HELP NOW still finds the files indexed before the call, and the files changed before or during the call are indexed after End call (on the Mac once it is on power) (PB-339).
+- **Project memory: a pass has a time and CPU budget, stops for a call and no longer locks the store.** A pass on a large project could run for days while other project memory commands failed with "database is locked". A pass now ends cleanly after 30 minutes or 15 CPU minutes (the model server included) once it did some work, and the next pass goes on from there; it stops within a few seconds in every phase when a call, a preparation or a Meeting Sheet build starts and keeps what it finished. Embedding runs outside the store's write, opening a current store no longer writes, the write-ahead log is checkpointed between steps, and on the Mac `logs/evidence.log` shows the start, one progress line a minute and the end with its reason (PB-347).
+
 ## 0.35.0 (2026-12-24)
 
 - **Mac: a rare crash while a window was drawn is fixed.** The interface words were read by two parts of the app at the same moment, before they were fully loaded, and Pacenote could close by itself. It could happen in every style.

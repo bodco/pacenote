@@ -161,12 +161,12 @@ During a call:
   (no duplicates); nothing automatic while tips are paused.
 - 🆘 HELP NOW picks facts and cards by the topic of the last minute, plus 1-2 snippets from the project
   index (file name and date in the note).
-- New or changed project files are indexed in the background, newest first, in small batches, only
-  while the transcription queue is empty (at most `index_live_max_chunks` per call).
+- The recorder never indexes project files during a call: it only reads the index it finds. New or
+  changed files are indexed by `lt index` after the call (the app runs it; without the app, run it yourself).
 - Every semantic hit and near miss is logged with its score to `<stem>.semantic.jsonl`; fact and card
   vectors are cached in `<stem>.semantic.npz`.
 - `status.json`: `semantic` (`on` | `off` | `loading`), `semantic_reason`, `semantic_stats`,
-  `index_state` (`idle` | `indexing` | `off`), `index_files`, `index_chunks`, `index_reason`.
+  `index_state` (always `off` in a call), `index_files`, `index_chunks`, `index_reason`.
   `lt status` prints them. When Ollama is not running or the model is missing, `semantic` is `off`
   with the reason and the recorder retries every 30 s.
 
@@ -174,13 +174,12 @@ Thresholds (`config.json`): `semantic_fact_min` 0.55 and `semantic_card_min` 0.6
 and `semantic_margin` 0.10: the line must also beat the entry's "small talk" score (its best cosine to
 neutral phrases such as "can you hear me?") by this much, which removes most false hits on chit-chat.
 Too many 📌 on unrelated talk: raise the minimums by 0.05; too few: lower them. The scores in
-`<stem>.semantic.jsonl` show where real hits and misses fall. `semantic_enabled: false` turns it all off,
-`index_enabled: false` only the background indexing.
+`<stem>.semantic.jsonl` show where real hits and misses fall. `semantic_enabled: false` turns it all off;
+`index_enabled` has no effect any more.
 
 Resources (16 GB Mac): bge-m3 in Ollama takes about 1.2 GB of memory next to Whisper (about 1.6 GB);
 one call is about 7 short embedding requests a minute (tens of milliseconds each on Apple Silicon).
-Pre-index before the call, so the recorder has little to do. If the Mac is under memory pressure, set
-`index_enabled: false` or `semantic_enabled: false`. Ollama keeps the model loaded for 30 minutes after the
+If the Mac is under memory pressure, set `semantic_enabled: false`. Ollama keeps the model loaded for 30 minutes after the
 last request (`keep_alive`).
 
 Privacy: everything stays on this Mac. The recorder talks only to Ollama on `127.0.0.1` (never through a
