@@ -78,7 +78,7 @@ struct ProjectMemorySection: View {
                 }
                 DisclosureGroup(L("mem.advanced"), isExpanded: $advancedOpen) { advanced }
             }
-        } header: { Text(L("mem.title")).settingsAnchor("ai.memory") }
+        } header: { DaySetHead(L("mem.title")).settingsAnchor("ai.memory") }
         .onAppear {
             guard !SheetShots.active else { return }        // the shot harness sets the state itself and runs nothing
             service.ensureUIDs()

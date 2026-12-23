@@ -14,6 +14,7 @@ struct ServiceHead: View {
     var meta: String = ""
     let title: String
     var sub: String = ""
+    var note: String = ""      // Daybook only: what the step explains, behind a "?"
     @Environment(\.pnTheme) private var t
 
     var body: some View {
@@ -22,9 +23,12 @@ struct ServiceHead: View {
 
     private var standardBody: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !meta.isEmpty { PrepFieldLabel(text: meta).padding(.bottom, 2) }
-            Text(t.cased(title)).font(t.homeDisplay(24, t.titleWeight)).tracking(t.dTrack * 24).foregroundStyle(PN.C.text)
-                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            if !meta.isEmpty { PrepFieldLabel(text: daySentence(meta)).padding(.bottom, 2) }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(t.cased(title)).font(t.homeDisplay(24, t.titleWeight)).tracking(t.dTrack * 24).foregroundStyle(PN.C.text)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                if t.style == .daybook { DayHint(text: note) }
+            }
             if !sub.isEmpty {
                 Text(sub).font(t.homeText(14)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
             }
@@ -45,13 +49,20 @@ struct ServiceCard<Content: View>: View {
         if t.style == .volya { volyaBody } else { standardBody }      // PB-9: Volya/VolyaService.swift
     }
 
-    private var standardBody: some View {
+    @ViewBuilder private var standardBody: some View {
+        if t.style == .daybook {      // a quiet plate, no rules
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .padding(.vertical, max(padding, 4)).padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusTile))
+        } else {
         VStack(alignment: .leading, spacing: 0, content: content)
             .padding(.vertical, padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .top) {
                 Rectangle().fill(section ? PN.C.ruleStrong : PN.C.rule).frame(height: section ? t.ruleHeavy : 1)
             }
+        }
     }
 }
 
@@ -115,6 +126,8 @@ struct ServiceFieldFrame: ViewModifier {
         Group {
             if t.style == .volya {
                 volyaBody(content.textFieldStyle(.plain))      // PB-9: Volya/VolyaService.swift
+            } else if t.style == .daybook && !error {
+                content.dayField(height: height)
             } else {
                 content.textFieldStyle(.plain).font(t.homeText(15))
                     .prepField(height: height, border: error ? PN.C.danger : nil)
@@ -142,6 +155,6 @@ struct ServiceFooter<Content: View>: View {
         VStack(alignment: .leading, spacing: 8, content: content)
             .padding(.top, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
+            .overlay(alignment: .top) { if t.style != .daybook { Rectangle().fill(PN.C.rule).frame(height: 1) } }
     }
 }

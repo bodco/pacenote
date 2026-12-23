@@ -13,7 +13,10 @@ struct AppearanceBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("set.appearance.style")).pnSection().foregroundStyle(PN.C.text)
+            HStack(spacing: 4) {
+                Text(L("set.appearance.style")).daySection().foregroundStyle(PN.C.text)
+                DaySetHint(L("set.appearance.hint"))
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                 ForEach(PNStyle.pickable) { s in
                     StyleCard(style: s, selected: PNStyle(config: style) == s) { style = s.rawValue }
@@ -24,7 +27,7 @@ struct AppearanceBlock: View {
                 ("light", L("set.theme.light")),
                 ("dark", L("set.theme.dark"))
             ])
-            Text(L("set.appearance.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            DaySetFoot(L("set.appearance.hint"), fixed: false)
         }
         .padding(.vertical, 4)
     }
@@ -55,8 +58,10 @@ struct StyleCard: View {
                         Text(L("set.appearance.default")).font(PN.sys(11)).foregroundStyle(yellow ? Color(pnHex: 0x0D0D0B) : PN.C.text3)
                     }
                 }
-                Text(detail).font(PN.Font.caption).foregroundStyle(yellow ? Color(pnHex: 0x0D0D0B) : PN.C.text2)
-                    .fixedSize(horizontal: false, vertical: true)
+                if current.style != .daybook {
+                    Text(detail).font(PN.Font.caption).foregroundStyle(yellow ? Color(pnHex: 0x0D0D0B) : PN.C.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -64,7 +69,7 @@ struct StyleCard: View {
             .overlay(RoundedRectangle(cornerRadius: corner).stroke(selected ? PN.C.text : PN.C.rule, lineWidth: selected ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: corner))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).help(current.style == .daybook ? detail : "")
         .accessibilityLabel(name + ". " + detail)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }

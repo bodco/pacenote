@@ -122,6 +122,7 @@ struct OnboardingView: View {
     @ObservedObject var cal = CalendarService.shared
     @ObservedObject var sig = AppSignature.shared
     var close: () -> Void
+    @Environment(\.pnTheme) private var t
 
     init(m: OnboardingModel, close: @escaping () -> Void) {
         self.m = m; self.settings = m.settings; self.setup = m.setup; self.close = close
@@ -150,7 +151,7 @@ struct OnboardingView: View {
                     IconTile(symbol: "sparkles", image: logo)
                 }
                 ServiceHead(meta: m.step == .welcome ? "" : L("onb.stepOf", ["n": "\(m.step.rawValue)", "total": "\(OnboardingModel.Step.allCases.count - 1)"]),
-                            title: title, sub: subtitle)
+                            title: title, sub: subtitle, note: note)
                 if m.step == .folder {      // smoke 15.11: What to install scrolls too, so a long language never clips the header
                     content.frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -248,7 +249,7 @@ struct OnboardingView: View {
             }
         } else if total > 0 && done == total {
             Label(L("onboarding.install.ready"), systemImage: "checkmark.circle").font(PN.Font.caption).foregroundStyle(PN.C.text3)
-        } else {
+        } else if t.style != .daybook {
             Text(L("onboarding.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
     }
@@ -269,6 +270,16 @@ struct OnboardingView: View {
         }
     }
 
+    /// The small print of a step that Daybook keeps behind the "?" of the title.
+    var note: String {
+        switch m.step {
+        case .folder: return L("onboarding.folder.why")
+        case .calls: return L("onb.calls.foot")
+        case .tools: return L("onb.tools.foot")
+        default: return ""
+        }
+    }
+
     var subtitle: String {
         switch m.step {
         case .welcome: return L("onb.welcome.body")
@@ -285,7 +296,7 @@ struct OnboardingView: View {
     @ViewBuilder var content: some View {
         switch m.step {
         case .welcome:
-            VStack(spacing: 12) {
+            VStack(alignment: t.style == .daybook ? .leading : .center, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
                     beat("doc.text", "before")
                     beat("waveform", "during")
@@ -325,8 +336,10 @@ struct OnboardingView: View {
                     }
                 }
                 // PB-208: one sentence on what this folder is; and the reason when it could not be made
-                Text(L("onboarding.folder.why")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                    .fixedSize(horizontal: false, vertical: true)
+                if t.style != .daybook {
+                    Text(L("onboarding.folder.why")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !m.folderError.isEmpty {
                     Text(L("onboarding.folder.error", ["e": m.folderError])).font(PN.Font.caption).foregroundStyle(PN.C.pending)
                         .fixedSize(horizontal: false, vertical: true)
@@ -404,7 +417,7 @@ struct OnboardingView: View {
 
     /// Claude or ChatGPT, as before 0.16 (the provider row, the API key behind a disclosure, ChatGPT through Codex).
     @ViewBuilder var aiAccess: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: t.style == .daybook ? .leading : .center, spacing: 8) {
             PNSegmented(selection: $provider, options: [
                 ("claude", "Claude"),
                 ("chatgpt", "ChatGPT")
@@ -416,10 +429,15 @@ struct OnboardingView: View {
             // 0.8.7 (L3): 1) the account (above), 2) an API key behind a disclosure, 3) continue without Claude, said honestly
             // PB-209: the key field is always visible (it was folded away and testers did not find it), one sentence says what to choose
             VStack(alignment: .leading, spacing: 6) {
-            Text(L("onb.claude.haveKey")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
-            Text(L("onb.claude.keyChoose")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            if t.style == .daybook {
+                HStack(spacing: 4) { Text(L("onb.claude.haveKey")).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text); DayHint(text: L("onb.claude.keyChoose")) }
+            } else {
+                Text(L("onb.claude.haveKey")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
+                Text(L("onb.claude.keyChoose")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
-                SecureField("", text: $m.apiKey, prompt: Text(settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…"))
+                SecureField("", text: $m.apiKey, prompt: dayNoPrompt(settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…"))
+                    .modifier(DaySetEmptyHint(text: settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…", empty: m.apiKey.isEmpty, side: .leading))
                     .serviceField()      // PB-9 (R6): the field frame of the service windows
                 Button(L("common.save")) { m.saveKey() }.buttonStyle(.pnSecondary).disabled(m.apiKey.isEmpty)
             }
@@ -442,8 +460,8 @@ struct OnboardingView: View {
         ServiceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Image(systemName: symbol).font(PN.sys(18)).foregroundStyle(PN.C.accent).accessibilityHidden(true)
-                Text(L("onb.beat.\(id).when")).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 4)
-                Text(L("onb.beat.\(id).head")).pnSection().foregroundStyle(PN.C.text)
+                Text(daySentence(L("onb.beat.\(id).when"))).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 4)
+                Text(L("onb.beat.\(id).head")).daySection().foregroundStyle(PN.C.text)
                 Text(L("onb.beat.\(id).body", ["help": HotKeys.shared.combo(.help).display])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -562,7 +580,7 @@ struct OnboardingAIChain: View {
 
     var chain: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L("onb.chain.title")).pnSection().foregroundStyle(PN.C.text)
+            Text(L("onb.chain.title")).daySection().foregroundStyle(PN.C.text)
             Text(L("onb.chain.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 ForEach(links) { l in
@@ -592,6 +610,7 @@ struct OnboardingCallsStep: View {
     @ObservedObject var prefs = SheetPrefs.shared
     @State private var proactive = ((UserDefaults.standard.dictionary(forKey: "prompterPrefs") ?? [:])["proactive"] as? String) == "1"
     @State private var screenOK = ScreenPermission.granted()
+    @Environment(\.pnTheme) private var t
 
     var sheetMode: Binding<String> {
         Binding(get: { prefs.forced.isEmpty ? "quick" : prefs.forced }, set: { prefs.forced = $0 })
@@ -654,7 +673,7 @@ struct OnboardingCallsStep: View {
                 }
                 .padding(.vertical, 12)
             }
-            Text(L("onb.calls.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            DaySetFoot(L("onb.calls.foot"), fixed: false)
         }
     }
 
@@ -668,10 +687,7 @@ struct OnboardingCallsStep: View {
 
     func row<P: View>(_ label: String, _ sub: String, @ViewBuilder picker: () -> P) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).foregroundStyle(PN.C.text)
-                Text(sub).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            DaySetLabel(label, sub).foregroundStyle(PN.C.text)
             Spacer()
             picker().labelsHidden().fixedSize()
         }

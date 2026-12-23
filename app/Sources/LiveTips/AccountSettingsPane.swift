@@ -87,7 +87,7 @@ struct AccountSettingsPane: View {
                     if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("account.terms"), destination: u) }
                 }
                 .font(PN.Font.caption)
-            } header: { Text(L("account.what.head")) }
+            } header: { DaySetHead(L("account.what.head")) }
     }
 
     // 0.25 (R5, owner 18.11): who is signed in and the plan on top; the sign-in methods, organizations, your use, who
@@ -109,7 +109,7 @@ struct AccountSettingsPane: View {
                 Label(p, systemImage: "exclamationmark.triangle.fill").font(PN.Font.caption).foregroundStyle(PN.C.pending)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        } header: { Text(L("account.head")).settingsAnchor("acc.head") }
+        } header: { DaySetHead(L("account.head")).settingsAnchor("acc.head") }
 
         if sx3 { exportAndDelete }   // PB-122 app-T10: outside Advanced, so Export first lands on it
         AccountPlanSection()       // 0.18.0 (B3): the plan of each organization, the beta mark, trial, limits
@@ -154,7 +154,7 @@ struct AccountSettingsPane: View {
                 Spacer()
                 Button(L("account.refresh")) { Task { await acct.refreshInfo() } }.buttonStyle(.pnTertiary).disabled(acct.busy)
             }
-        } header: { Text(L("account.devices.head")).settingsAnchor("acc.devices") }
+        } header: { DaySetHead(L("account.devices.head")).settingsAnchor("acc.devices") }
 
         Section {
             HStack(alignment: .top) {
@@ -163,7 +163,7 @@ struct AccountSettingsPane: View {
                 Button(L("keys.reset.button"), role: .destructive) { confirmKeysReset = true }.buttonStyle(.pnSecondary).disabled(acct.busy)
             }
             if !keysResetNote.isEmpty { Text(keysResetNote).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
-        } header: { Text(L("keys.reset.head")) }
+        } header: { DaySetHead(L("keys.reset.head")) }
 
         if !sx3 { exportAndDelete }
         whatGoes
@@ -195,7 +195,7 @@ struct AccountSettingsPane: View {
                 }
                 .buttonStyle(.pnSecondary).disabled(acct.busy)
             }
-        } header: { Text(L("account.delete.head")).settingsAnchor("acc.delete") }
+        } header: { DaySetHead(L("account.delete.head")).settingsAnchor("acc.delete") }
     }
 
     /// PB-122 app-T10 (spec 4.5): the in-app retention notice. Every project of every organization of the account
@@ -293,7 +293,7 @@ struct AccountPlanSection: View {
                         .buttonStyle(.pnSecondary).help(L("plans.compare.help"))
                     Spacer()
                 }
-            } header: { Text(L("plan.head")).settingsAnchor("acc.plan") }
+            } header: { DaySetHead(L("plan.head")).settingsAnchor("acc.plan") }
         }
     }
 
@@ -373,7 +373,7 @@ struct AccountUsageSection: View {
                     Button(L("usage.open")) { ConsoleLink.open(path: "/me") }.buttonStyle(.pnTertiary).help(L("usage.open.help"))
                     Spacer()
                 }
-            } header: { Text(L("usage.head")).settingsAnchor("acc.usage") }
+            } header: { DaySetHead(L("usage.head")).settingsAnchor("acc.usage") }
             .task { await load() }
         }
     }
@@ -441,7 +441,7 @@ struct AccountSignInMethodsSection: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .task(id: n) { try? await Task.sleep(nanoseconds: 10_000_000_000); if acct.notice == n { acct.notice = nil } }
                 }
-            } header: { Text(L("account.methods.head")).settingsAnchor("acc.methods") }
+            } header: { DaySetHead(L("account.methods.head")).settingsAnchor("acc.methods") }
             .sheet(item: $sheet) { k in MethodSheet(kind: k, email: acct.session?.email ?? "") { sheet = nil } }
             .alert(L("account.methods.remove.q"), isPresented: $confirmRemove) {
                 Button(L("account.methods.password.remove"), role: .destructive) { removePassword() }

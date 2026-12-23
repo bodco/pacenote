@@ -150,6 +150,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "day" { if lang == "en" || theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the Day screen (style Daybook)
             if env["LT_SHOTS_ONLY"] == "day-tabs" { if theme == "light", lang == "en" { dayShots(theme) }; continue }   // Decisions and Risks alone
             if env["LT_SHOTS_ONLY"] == "day-lists" { if theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the same, light only
+            if env["LT_SHOTS_ONLY"] == "dayset" { if theme == "light" || (lang == "en" && env["LT_SHOTS_LIGHT"] != "1") { daySettingsShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // Daybook: Settings, a project, the wizard, first run
             if env["LT_SHOTS_ONLY"] == "r5" { if lang == "en" || theme == "light" { r5(theme, uk: lang == "uk") }; continue }   // 0.25 (R5): Settings with Advanced closed and open
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
             if env["LT_SHOTS_ONLY"] == "r4" { if lang == "en" { r4(theme) }; continue }   // 0.25 (R4): Tracker and All past calls by the boards TR, TX, PC
@@ -698,6 +699,71 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             Self.removeDemoMirror(); TrackerModel.shotNotion = false; StatsScreen.shotDay = nil
             for (k, v) in keep { if let v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } }
             self.next()
+        }
+    }
+
+    /// Daybook: Settings pane by pane (as it opens, then with Advanced open), the narrow window, a project's page, the
+    /// steps of New project and first run. Files: dayset-<screen>-<theme>.png. The Advanced flags are put back after.
+    func daySettingsShots(_ theme: String) {
+        let panes = ["general", "ai", "projects", "recording", "transcription", "sheet", "integrations", "account", "components"]
+        let keys = panes.map { SettingsSearch.advancedKey($0) }
+        let saved = keys.map { UserDefaults.standard.string(forKey: $0) }
+        let model = SettingsWindow.model, registry = model.registry, look = model.config.appearanceStyle
+        func shot(_ name: String, _ window: @escaping () -> NSWindow?, _ size: NSSize?, _ set: @escaping () -> Void) {
+            steps.append { [unowned self] in
+                set()
+                if let size { window()?.setContentSize(size) }
+                ShotDemoState.settle(after: 1.3) { [self] in
+                    if let w = window() { capture(w, "dayset-\(name)-\(theme)") }
+                    next()
+                }
+            }
+        }
+        let settings: () -> NSWindow? = { SettingsWindow.window }
+        steps.append { [unowned self] in
+            _ = PNFonts.once
+            PNThemeModel.shared.style = .daybook
+            model.config.appearanceStyle = PNStyle.daybook.rawValue
+            for k in keys { UserDefaults.standard.set("0", forKey: k) }
+            SettingsWindow.show(tab: "general")
+            self.next(after: 1)
+        }
+        for p in panes { shot(p, settings, NSSize(width: 1000, height: 760)) { SettingsWindow.show(tab: p) } }
+        for p in ["general", "ai", "recording"] {
+            shot(p + "-more", settings, NSSize(width: 1000, height: 1500)) {
+                UserDefaults.standard.set("1", forKey: SettingsSearch.advancedKey(p)); SettingsWindow.show(tab: p)
+            }
+        }
+        shot("narrow", settings, NSSize(width: 900, height: 600)) {
+            UserDefaults.standard.set("0", forKey: SettingsSearch.advancedKey("general")); SettingsWindow.show(tab: "general")
+        }
+        shot("search", settings, NSSize(width: 1000, height: 760)) { model.search = "notion" }
+        shot("project", settings, NSSize(width: 1000, height: 1100)) {
+            model.search = ""; SettingsWindow.show(tab: "projects")
+            model.projectDetail = model.registry.projects.first { $0.name.hasPrefix("Orbit") }?.slug
+        }
+        var wizard: NSWindow?
+        for st in [ProjectWizardCore.Step.name, .folder, .card, .sources] {
+            shot("wizard-\(st)", { wizard }, nil) {
+                SettingsWindow.window?.orderOut(nil); wizard?.close()
+                let m = ProjectWizardModel(settings: model)
+                m.name = "Orbit SaaS Launch"; m.step = st
+                m.about = "A pilot of the export for five users"; m.client = "Northwind Studio"
+                m.language = "en+uk+es"; m.clientLanguage = "de"
+                let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { ProjectWizardView(model: m, done: { _ in }) }))
+                w.isReleasedWhenClosed = false; w.title = L("wiz.title")
+                wizard = w; w.center(); w.makeKeyAndOrderFront(nil)
+            }
+        }
+        steps.append { [unowned self] in wizard?.close(); wizard = nil; self.next() }
+        for st in OnboardingModel.Step.allCases {
+            shot("first-\(st)", { OnboardingWindow.window }, nil) { OnboardingWindow.show(); OnboardingWindow.model.step = st }
+        }
+        steps.append { [unowned self] in
+            OnboardingWindow.window?.close(); SettingsWindow.window?.close()
+            for (k, v) in zip(keys, saved) { if let v { UserDefaults.standard.set(v, forKey: k) } else { UserDefaults.standard.removeObject(forKey: k) } }
+            model.registry = registry; model.config.appearanceStyle = look
+            PNThemeModel.shared.style = PNStyle.buildDefault; self.next()
         }
     }
 

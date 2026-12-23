@@ -170,7 +170,7 @@ struct ProjectStoragePage: View {
                 }
             }
             HStack {
-                TextField(L("excl.addPattern"), text: $newPattern, prompt: Text(L("excl.pattern.hint")))
+                TextField(L("excl.addPattern"), text: $newPattern, prompt: setPrompt(L("excl.pattern.hint")))
                     .onSubmit(addPattern)
                 Button(L("excl.addPattern"), action: addPattern).buttonStyle(.pnSecondary)
                     .disabled(newPattern.trimmingCharacters(in: .whitespaces).isEmpty)

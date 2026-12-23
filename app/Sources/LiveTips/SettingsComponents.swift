@@ -19,7 +19,7 @@ struct SettingsComponentsPane: View {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(L("cmp.uses", ["size": ComponentCatalog.format(requiredBytes + optionalBytes)])).pnSection()
+                        Text(L("cmp.uses", ["size": ComponentCatalog.format(requiredBytes + optionalBytes)])).daySection()
                         Spacer()
                         Text(L("cmp.free", ["size": ComponentCatalog.format(DiskSpace.free)])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                     }
@@ -51,11 +51,11 @@ struct SettingsComponentsPane: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
-            } header: { Text(L("cmp.disk")).settingsAnchor("comp.disk") }
+            } header: { DaySetHead(L("cmp.disk")).settingsAnchor("comp.disk") }
 
             Section {
                 ForEach(oc.all) { c in optionalRow(c) }
-            } header: { Text(L("cmp.optional")).settingsAnchor("comp.optional") } footer: {
+            } header: { DaySetHead(L("cmp.optional")).settingsAnchor("comp.optional") } footer: {
                 if oc.duringCall { Text(L("cmp.duringCall")).font(PN.Font.caption).foregroundStyle(PN.C.onMe) }
             }
 
@@ -66,8 +66,8 @@ struct SettingsComponentsPane: View {
                     HStack(spacing: 10) {
                         Image(systemName: "lock").font(PN.sys(11)).foregroundStyle(PN.C.text3).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(g.title)
-                            Text(g.why).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
+                            HStack(spacing: 4) { Text(g.title); DaySetHint(g.why) }
+                            DaySetFoot(g.why, fixed: false).lineLimit(2)
                             if let line = g.mismatchLine(setup) {
                                 Text(line)
                                     .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
@@ -86,9 +86,7 @@ struct SettingsComponentsPane: View {
                     Button(L("cmp.repair")) { SetupWindow.show() }.buttonStyle(.pnTertiary)
                     CopyDiagnosticsButton()     // PB-243: always here; a failed part also shows its own, next to Retry
                 }
-            } header: { Text(L("cmp.required")).settingsAnchor("comp.required") } footer: {
-                Text(L("cmp.required.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("cmp.required"), note: L("cmp.required.foot")).settingsAnchor("comp.required") } footer: { DaySetFoot(L("cmp.required.foot"), fixed: false) }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
         .onAppear {
@@ -119,8 +117,8 @@ struct SettingsComponentsPane: View {
         return HStack(spacing: 10) {
             Circle().fill(installed ? PN.C.turn : PN.C.text3.opacity(0.4)).frame(width: 8, height: 8).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(c.title)
-                Text(sub(c)).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) { Text(c.title); DaySetHint(sub(c)) }
+                DaySetFoot(sub(c))
                 if !installed { ComponentStateLine(id: c.id) }
             }
             Spacer()

@@ -5764,5 +5764,8 @@
  "day.team.i.who": "Who does it",
  "day.team.i.due": "Due date",
  "day.team.i.noDue": "No due date",
- "day.team.i.changed": "Someone changed this meanwhile. It is now: {text}. Save again to put your version in its place."
+ "day.team.i.changed": "Someone changed this meanwhile. It is now: {text}. Save again to put your version in its place.",
+ "day.set.hint": "What it does",
+ "day.set.langs.help": "These languages come first when you start a call of this project, up to five. Tips come in English or Ukrainian.",
+ "day.set.clientLang.help": "One language: the follow-up to the client is offered in it."
 }

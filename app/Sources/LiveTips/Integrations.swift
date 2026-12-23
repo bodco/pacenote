@@ -105,6 +105,7 @@ struct IntegrationsPane<NotionPage: View>: View {
     // 0.15.0 (D2): one card of rows, small symbols; a connection that is not set up has a Connect button.
     // 0.25 (R5, owner 18.11): calendars, Google and Notion on top; the CRM (HubSpot) under Advanced.
     @AppStorage(SettingsSearch.advancedKey("integrations")) private var adv = "0"
+    @Environment(\.pnTheme) private var t
 
     private func rows(_ items: [IntegrationRegistry.Item]) -> some View {
         VStack(spacing: 0) {
@@ -116,21 +117,22 @@ struct IntegrationsPane<NotionPage: View>: View {
                         Image(systemName: it.symbol).font(PN.sys(15)).frame(width: 20).foregroundStyle(PN.C.text2)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(it.title).fontWeight(.semibold)
-                            Text(it.subtitle).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
+                            DaySetFoot(it.subtitle).lineLimit(2)
                         }
                         Spacer(minLength: 8)
                         IntegrationStatus(text: st.0, ok: st.1).fixedSize()
                         if st.1 == nil {
+                            if t.style == .daybook { Text(L("int.connect")).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.accent) } else {
                             Text(L("int.connect")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.onLink)
                                 .padding(.horizontal, 9).padding(.vertical, 3)
                                 .background(RoundedRectangle(cornerRadius: PN.r(6)).fill(PN.C.accent))
+                            }
                         }
                         Image(systemName: "chevron.right").font(PN.sys(11, .semibold)).foregroundStyle(PN.C.text3)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).help(t.style == .daybook ? it.subtitle : "")
                 .accessibilityLabel(it.title + ", " + st.0)
             }
         }
@@ -151,7 +153,7 @@ struct IntegrationsPane<NotionPage: View>: View {
                 if adv == "1" { rows(IntegrationRegistry.items.filter { IntegrationRegistry.advancedIds.contains($0.id) }) }
                 }
             }
-            .padding(20)
+            .padding(20).padding(.horizontal, t.style == .daybook ? 14 : 0)
         }
         .scrollContentBackground(.hidden)
     }
@@ -267,7 +269,7 @@ struct HubSpotPage: View {
                     }
                     .padding(.top, 4)
                 }
-            } header: { Text(L("set.connection")) } footer: {
+            } header: { DaySetHead(L("set.connection")) } footer: {
                 Text(L("int.hubspot.keyFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
             Section {
@@ -292,9 +294,7 @@ struct HubSpotPage: View {
                         copied = true
                     }.buttonStyle(.pnTertiary)
                 }
-            } header: { Text(L("int.hubspot.scopesTitle")) } footer: {
-                Text(L("int.hubspot.scopesFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            } header: { DaySetHead(L("int.hubspot.scopesTitle"), note: L("int.hubspot.scopesFooter")) } footer: { DaySetFoot(L("int.hubspot.scopesFooter")) }
             }
             // 0.8.7 (F4, I6): without a key the page shows only Connection
             if g == "match" { matching }
@@ -316,9 +316,7 @@ struct HubSpotPage: View {
                         Text(L("int.hubspot.dir.OUTBOUND")).tag("OUTBOUND"); Text(L("int.hubspot.dir.INBOUND")).tag("INBOUND")
                     }
                     Toggle(L("int.hubspot.transcript"), isOn: $model.config.crm.transcriptInNote).help(L("int.hubspot.transcriptHelp"))
-                } header: { Text(L("int.hubspot.canWrite")).settingsAnchor("int.hubspot.write") } footer: {
-                    Text(L("int.hubspot.afterFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                }
+                } header: { DaySetHead(L("int.hubspot.canWrite")).settingsAnchor("int.hubspot.write") } footer: { DaySetFoot(L("int.hubspot.afterFooter"), keep: true) }
             }
             if g == "tasks" { HubSpotTasksSection(model: model) }      // PB-17
             if g == "qual" { qualification }
@@ -346,10 +344,7 @@ struct HubSpotPage: View {
             }
             .help(L("int.hubspot.ownerHelp"))
             if !loadErr.isEmpty { Text(loadErr).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
-        } header: { Text(L("int.hubspot.matching")).settingsAnchor("int.hubspot.match") } footer: {
-            Text(model.config.crm.ownerAuto ? L("int.hubspot.ownerAuto") : L("int.hubspot.ownerChosen"))
-                .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("int.hubspot.matching"), note: model.config.crm.ownerAuto ? L("int.hubspot.ownerAuto") : L("int.hubspot.ownerChosen")).settingsAnchor("int.hubspot.match") } footer: { DaySetFoot(model.config.crm.ownerAuto ? L("int.hubspot.ownerAuto") : L("int.hubspot.ownerChosen")) }
     }
 
     // I6.3: read only
@@ -360,11 +355,12 @@ struct HubSpotPage: View {
                     Image(systemName: "eye").foregroundStyle(PN.C.text3).font(PN.sys(.caption, 11))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(L("int.hubspot.read." + k))
-                        Text(L("int.hubspot.read." + k + ".sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        DaySetFoot(L("int.hubspot.read." + k + ".sub"), fixed: false)
                     }
+                    DaySetHint(L("int.hubspot.read." + k + ".sub"))
                 }
             }
-        } header: { Text(L("int.hubspot.reads")) }
+        } header: { DaySetHead(L("int.hubspot.reads")) }
     }
 
     // I6.5: a deal property for each criterion of each method, or Don't write
@@ -384,9 +380,7 @@ struct HubSpotPage: View {
                     }
                 }
             }
-        } header: { Text(L("int.hubspot.qualification")).settingsAnchor("int.hubspot.qual") } footer: {
-            Text(L("int.hubspot.qualificationFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
+        } header: { DaySetHead(L("int.hubspot.qualification"), note: L("int.hubspot.qualificationFooter")).settingsAnchor("int.hubspot.qual") } footer: { DaySetFoot(L("int.hubspot.qualificationFooter")) }
         .onAppear { sm.load() }
     }
 

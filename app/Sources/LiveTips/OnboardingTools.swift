@@ -125,8 +125,7 @@ struct OnboardingToolsStep: View {
                     Button(L("onb.tools.hubspot.how")) { SettingsWindow.show(tab: "hubspot") }.buttonStyle(.pnTertiary)
                 }
             }
-            Text(L("onb.tools.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            DaySetFoot(L("onb.tools.foot")).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -146,9 +145,8 @@ struct OnboardingToolsStep: View {
                 Image(systemName: done ? "checkmark.circle.fill" : symbol).font(PN.sys(16))
                     .foregroundStyle(done ? PN.C.turn : PN.C.text2).frame(width: 22).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(PN.Font.body).foregroundStyle(PN.C.text)
-                    Text(done ? L("keys.connected") : sub).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) { Text(name).font(PN.Font.body).foregroundStyle(PN.C.text); DaySetHint(sub) }
+                    DaySetFoot(done ? L("keys.connected") : sub, keep: done)
                 }
                 Spacer()
                 b

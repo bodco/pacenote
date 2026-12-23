@@ -46,13 +46,15 @@ struct PromptsSettingsSection: View {
 
     var body: some View {
         // inside the Calls section: Prompts, then its three collapsed groups
-        DisclosureGroup(L("prompts.title")) {
-            Text(L("prompts.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        DisclosureGroup {
+            DaySetFoot(L("prompts.help"))
             ForEach(PromptAdditions.groups, id: \.key) { g in
                 DisclosureGroup(L("prompts.group." + g.key)) {
                     ForEach(g.ids, id: \.self) { id in row(id) }
                 }
             }
+        } label: {
+            HStack(spacing: 4) { Text(L("prompts.title")); DaySetHint(L("prompts.help")) }
         }
         .settingsAnchor("gen.prompts")
         .sheet(item: $open) { p in

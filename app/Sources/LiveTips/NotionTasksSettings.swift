@@ -188,9 +188,7 @@ struct NotionTasksSection: View {
                     if !nt.database.isEmpty { globalRows }
                 }
             }
-        } header: { Text(L("ntset.header")).settingsAnchor("int.notion.tasks") } footer: {
-            Text(L("ntset.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-        }
+        } header: { DaySetHead(L("ntset.header"), note: L("ntset.footer")).settingsAnchor("int.notion.tasks") } footer: { DaySetFoot(L("ntset.footer"), fixed: false) }
         .onAppear { if model.notionConnected { dest.reloadIfStale() }; m.load() }      // PB-219: reload on open, not only when empty
         if nt.enabled && !nt.database.isEmpty && model.notionConnected {
             Section {
@@ -199,9 +197,7 @@ struct NotionTasksSection: View {
                     model.config.notionTasks.projectMap = [:]; m.applyDefaults()
                 }), types: ["relation", "select", "multi_select"]) } label: { InfoLabel(title: L("ntset.projectBy"), info: L("ntset.projectBy.i")) }
                 if !nt.projectProperty.isEmpty { mapping }
-            } header: { Text(L("ntset.projectsHeader")) } footer: {
-                Text(L("ntset.projectsFooter")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("ntset.projectsHeader"), note: L("ntset.projectsFooter")) } footer: { DaySetFoot(L("ntset.projectsFooter"), fixed: false) }
         }
     }
 

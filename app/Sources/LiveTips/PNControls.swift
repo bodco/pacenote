@@ -55,10 +55,30 @@ struct PNSegmented<T: Hashable>: View {
             }
             .pickerStyle(.segmented)
         } else if label.isEmpty {
-            segments
+            if t.style == .daybook { daySegments } else { segments }
         } else {
-            LabeledContent(label) { segments }
+            LabeledContent(label) { if t.style == .daybook { daySegments } else { segments } }
         }
+    }
+
+    /// Daybook: the chosen one is a plate on a quiet track, no lines.
+    private var daySegments: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let on = options[i].0 == selection
+                Button { selection = options[i].0 } label: {
+                    Text(options[i].1).font(t.homeText(13, on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.9)
+                        .foregroundStyle(on ? PN.C.text : PN.C.text2)
+                        .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 26)
+                        .background(on ? PN.C.bg : .clear, in: RoundedRectangle(cornerRadius: max(t.radiusField - 3, 4)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : [])
+            }
+        }
+        .padding(3).background(PN.C.text.opacity(0.08), in: RoundedRectangle(cornerRadius: t.radiusField))
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityElement(children: .contain).accessibilityLabel(label)
     }
 
     private var segments: some View {

@@ -398,9 +398,14 @@ final class SettingsModel: ObservableObject {
     var notionConnected: Bool { store.has(.notionOAuth) || store.has(.notionToken) }
 
     func refreshMirror() {
-        mirror = config.workRoot.isEmpty ? MirrorStatus(result: "", lastRunUTC: nil, pages: nil, mode: "") : MirrorStatus.load(workRoot: config.workRoot)
+        showMirror(config.workRoot.isEmpty ? nil : MirrorStatus.load(workRoot: config.workRoot),
+                   NotionMirrorService.hasBuiltin ? NotionMirrorService.lastRun() : nil)
+    }
+
+    private func showMirror(_ status: MirrorStatus?, _ run: NotionMirrorBuiltin.LastRun?) {
+        mirror = status ?? MirrorStatus(result: "", lastRunUTC: nil, pages: nil, mode: "")
         // PB-167: the built-in mirror shows its own last run and what it does now
-        mirrorRun = NotionMirrorService.hasBuiltin ? NotionMirrorService.lastRun() : nil
+        mirrorRun = run
         let s = NotionMirrorService.shared
         mirrorActivity = s.isRunning ? (s.paused ? "paused" : "running") : (s.isWaiting ? "waiting" : "")
     }
@@ -479,6 +484,28 @@ final class SettingsModel: ObservableObject {
         note = L("set.imported", ["n": "\(found.count)"])
     }
 
+    /// The work folder changed (typed or chosen): its workspaces and mirror are read off the main thread, once the
+    /// typing stops.
+    func workRootChanged() {
+        rootTask?.cancel()
+        rootTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let root = self.config.workRoot, reg = self.registry
+            let (found, mirror, run) = await Task.detached { () -> ([Workspace]?, MirrorStatus?, NotionMirrorBuiltin.LastRun?) in
+                let run = NotionMirrorService.hasBuiltin ? NotionMirrorService.lastRun() : nil
+                guard !root.isEmpty else { return (nil, nil, run) }
+                return (WorkspaceScanner.scan(workRoot: root, projects: reg.projects, extra: reg.extraWorkspaces, excluded: reg.excluded),
+                        MirrorStatus.load(workRoot: root), run)
+            }.value
+            guard !Task.isCancelled, self.config.workRoot == root else { return }
+            // a workspace added or removed while this was read has been scanned on its own
+            if let found, self.registry.extraWorkspaces == reg.extraWorkspaces, self.registry.excluded == reg.excluded { self.registry.setWorkspaces(found) }
+            self.showMirror(mirror, run)
+        }
+    }
+    private var rootTask: Task<Void, Never>?
+
     func rescanWorkspaces() {
         guard !config.workRoot.isEmpty else { return }
         registry.setWorkspaces(WorkspaceScanner.scan(workRoot: config.workRoot, projects: registry.projects,
@@ -502,8 +529,8 @@ final class SettingsModel: ObservableObject {
         return WorkspaceScanner.candidates(workRoot: config.workRoot, known: registry.extraWorkspaces, excluded: registry.excluded)
     }
 
-    func workspaceHasNotion(_ w: Workspace) -> Bool {
-        var dir = w.root
+    nonisolated static func workspaceHasNotion(_ root: String) -> Bool {
+        var dir = root
         if (dir as NSString).lastPathComponent.lowercased().hasSuffix(" general") { dir = (dir as NSString).deletingLastPathComponent }
         return FileManager.default.fileExists(atPath: (dir as NSString).appendingPathComponent("_notion/workspace.md"))
     }
@@ -553,8 +580,11 @@ final class SettingsModel: ObservableObject {
     func saveConfig() { try? config.save(to: AppPaths.config); L10n.set(config.uiLanguage) }
     @Published var localAIStatus: (ok: Bool, text: String) = (false, "Checking…")
     func refreshLocalAI(after delay: Double = 0) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            MainActor.assumeIsolated { self?.localAIStatus = LocalAIService.shared.statusLine() }
+        // the model files and the question to the engine stay off the main thread
+        Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            let line = await Task.detached { LocalAIService.shared.statusLine() }.value
+            self?.localAIStatus = line
         }
     }
     func saveRegistry() { try? registry.save(to: AppPaths.projects) }
@@ -694,7 +724,7 @@ struct SearchModelRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if local.searchModels.isEmpty {
-                TextField(L("set.model"), text: $selection, prompt: Text("bge-m3")).help(L("set.anEmbeddingModelPulled"))
+                TextField(L("set.model"), text: $selection, prompt: setPrompt("bge-m3")).help(L("set.anEmbeddingModelPulled"))
             } else {
                 Picker(L("set.model"), selection: $selection) {
                     ForEach(local.searchModels + (local.searchModels.contains(selection) || selection.isEmpty ? [] : [selection]), id: \.self) {
@@ -841,8 +871,9 @@ struct KeyRow: View {
                     }
                 } else {
                     HStack(spacing: 6) {
-                        SecureField("", text: $value, prompt: Text(L("keys.paste")))
-                            .onSubmit { save() }
+                        let field = SecureField("", text: $value, prompt: dayNoPrompt(L("keys.paste"))).onSubmit { save() }
+                            .modifier(DaySetEmptyHint(text: L("keys.paste"), empty: value.isEmpty, side: .leading))
+                        DaySetRowField(field: AnyView(field)) { field }
                         Button(L("common.save")) { save() }.buttonStyle(.pnSecondary).disabled(value.isEmpty)
                         if replacing { Button(L("common.cancel")) { replacing = false; value = "" }.buttonStyle(.pnTertiary) }
                     }
@@ -850,10 +881,7 @@ struct KeyRow: View {
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(hint).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            DaySetLabel(title, hint)
         }
     }
 
@@ -881,7 +909,7 @@ struct FolderRow: View {
     var body: some View {
         LabeledContent {
             HStack {
-                TextField("", text: $path, prompt: Text(placeholder))
+                TextField("", text: $path, prompt: setPrompt(placeholder))
                 Button(L("set.browse")) { if let p = choose() { path = p } }
             }
         } label: {
@@ -900,12 +928,14 @@ struct SettingsView: View {
     @State private var showWizard = false          // 0.17.0 (5.2)
     @State private var projectFilter = ""          // 0.15.0 (D2)
     @State private var showCandidates = false
+    @State private var cands: [(dir: String, projects: Int)]?      // read off the main thread (projects)
     @AppStorage(SettingsSearch.advancedKey("general")) private var genAdv = "0"      // 0.25 (R5)
     @AppStorage(SettingsSearch.advancedKey("notion")) private var notionAdv = "0"
     @AppStorage(SettingsSearch.advancedKey("projects")) private var projectsAdv = "0"
     @State private var aiChecking = false     // 0.8.2: Check now on the ways that are out
     @State private var aiTick = 0
     @ObservedObject var dest = NotionDestinationModel.shared
+    @Environment(\.pnTheme) var t
     @ObservedObject private var acct = PacenoteAccount.shared       // PB-15 A19: the Team page follows the roles in /v1/me
 
     struct Pane: Identifiable { let id: String; let title: String; let symbol: String; let subtitle: String }
@@ -938,6 +968,8 @@ struct SettingsView: View {
     // 2026-10-26 (owner): the welcome tour's look: a sidebar of icon tiles, a header per pane, soft cards.
     var body: some View {
         Group {
+        Group {
+        if t.style == .daybook { dayBody } else {      // Daybook/DaySettings.swift
         HStack(spacing: 0) {
             // 0.14.0 (D2, minimal Settings): twelve panes in four short groups instead of one long list
             VStack(alignment: .leading, spacing: 2) {
@@ -951,8 +983,7 @@ struct SettingsView: View {
                         .padding(.horizontal, 8).padding(.top, g.key == Self.groups[0].key ? 2 : 12).padding(.bottom, 2)
                     // PB-15 A19: Team only for a team lead, admin, owner or C-level (the search still reaches it)
                     // PB-122 app-T5a: Storage only with the flag sx3 on
-                    ForEach(Self.panes.filter { g.ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me))
-                        && ($0.id != StorageSettingsNav.paneID || StorageSettingsNav.visible(flagOn: SX3Flag.on(model.config))) }) { p in
+                    ForEach(shownPanes(g.ids)) { p in
                         Button { model.tab = p.id; model.integration = nil; model.projectDetail = nil } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: p.symbol).font(PN.sys(13)).frame(width: 18)
@@ -990,21 +1021,32 @@ struct SettingsView: View {
                 .padding(.horizontal, 28).padding(.top, 16).padding(.bottom, 10)
                 Divider().padding(.horizontal, 20)
                 }
-                // 0.15.0 (D2): a search result scrolls its row into view; the mark fades after a moment
-                ScrollViewReader { proxy in
-                    pane.scrollContentBackground(.hidden).clipped().padding(.top, 4)
-                        .onChange(of: model.highlight, initial: true) { _, id in
-                            guard let id else { return }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { proxy.scrollTo(id, anchor: .center) } }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if model.highlight == id { model.highlight = nil } }
-                        }
-                }
+                scrolledPane
             }
+        }
+        }
         }
         .frame(minWidth: 900, minHeight: 600)
         .onChange(of: model.tab) { SettingsWindow.window?.title = SettingsWindow.title(for: model.tab) }
     }
         .trackScreen("settings", sub: SettingsModel.trackedPane(model.tab, model.integration))
+    }
+
+    func shownPanes(_ ids: [String]) -> [Pane] {
+        Self.panes.filter { ids.contains($0.id) && ($0.id != "team" || CallAnalysisTeamSettings.showsPage(acct.me))
+            && ($0.id != StorageSettingsNav.paneID || StorageSettingsNav.visible(flagOn: SX3Flag.on(model.config))) }
+    }
+
+    /// 0.15.0 (D2): a search result scrolls its row into view; the mark fades after a moment
+    var scrolledPane: some View {
+        ScrollViewReader { proxy in
+            pane.scrollContentBackground(.hidden).clipped().padding(.top, 4)
+                .onChange(of: model.highlight, initial: true) { _, id in
+                    guard let id else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if model.highlight == id { model.highlight = nil } }
+                }
+        }
     }
 
     /// A project's page or an integration's page: they carry a back link and their own title.
@@ -1027,10 +1069,7 @@ struct SettingsView: View {
         case "modules": Form {
             Section {
                 Toggle(isOn: $trackerModule) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("modules.tracker"))
-                        Text(L("modules.tracker.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("modules.tracker"), L("modules.tracker.sub"))
                 }
                 .settingsAnchor("mod.tracker")
             }
@@ -1091,8 +1130,8 @@ struct SettingsView: View {
                     }
                     .help(L("set.sonnetReadsTheFiles"))
                 }
-            } header: { Text(L("ai.job.prep")).settingsAnchor("ai.prep") } footer: {
-                if run("prep") == AIRoute.code { Text(L("set.cc.builds")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }   // about Claude Code only
+            } header: { DaySetHead(L("ai.job.prep"), note: run("prep") == AIRoute.code ? L("set.cc.builds") : "").settingsAnchor("ai.prep") } footer: {
+                if run("prep") == AIRoute.code { DaySetFoot(L("set.cc.builds"), fixed: false) }   // about Claude Code only
             }
             Section {
                 RoutePicker(selection: $model.config.ai.tips, job: "tips", recommended: AIRoute.api, discouraged: AIRoute.code, withOpenAI: true)
@@ -1123,7 +1162,7 @@ struct SettingsView: View {
                     Toggle(L("set.secondRequestWhenClaude"), isOn: $model.config.hedgeEnabled)
                         .help(L("set.ifClaudeShowsNo"))
                 }
-            } header: { Text(L("ai.job.tips")).settingsAnchor("ai.tips") } footer: {
+            } header: { DaySetHead(L("ai.job.tips")).settingsAnchor("ai.tips") } footer: {
                 if run("tips") == AIRoute.api {      // the Claude key's models only
                     Text(model.config.knownModels.isEmpty ? L("set.modelsTest") : L("set.modelsKnown"))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -1147,9 +1186,7 @@ struct SettingsView: View {
                     get: { CallAnalysisJob.autoOn(setting: model.config.analysisAuto, me: PacenoteAccount.shared.analysisMe) },
                     set: { model.config.analysisAuto = $0 }))
                     .help(L("analysis.auto.help"))
-            } header: { Text(L("ai.job.after")).settingsAnchor("ai.after") } footer: {
-                Text(L("ai.after.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("ai.job.after"), note: L("ai.after.footer")).settingsAnchor("ai.after") } footer: { DaySetFoot(L("ai.after.footer"), fixed: false) }
             // 0.10.0 (AI chain, owner 12.11): one fallback chain for every job, reorderable, each AI with its checkbox
             AIChainSection(model: model, checking: $aiChecking, tick: $aiTick)
             .id(aiTick)
@@ -1158,9 +1195,10 @@ struct SettingsView: View {
             Section {
                 // Pacenote 0.8 (F4, spec 8): the month's spend and the balance live here, not on Home.
                 LabeledContent(L("ai.thisMonth")) {
-                    let month = SpendLedger.monthSpent()
                     HStack(spacing: 10) {
-                        Text(String(format: "$%.2f / $%.0f", month, model.config.budget.monthlyHardUSD)).monospacedDigit()
+                        DiskValue(key: 0, empty: 0, read: { _ in SpendLedger.monthSpent() }) { month in
+                            Text(String(format: "$%.2f / $%.0f", month, model.config.budget.monthlyHardUSD)).monospacedDigit()
+                        }
                         Link(L("ai.balance"), destination: URL(string: "https://console.anthropic.com/settings/billing")!).font(PN.Font.caption)
                     }
                 }
@@ -1170,9 +1208,11 @@ struct SettingsView: View {
                     .help(L("set.atThisAmountClaude"))
                 TextField(L("set.stopPerMonth"), value: $model.config.budget.monthlyHardUSD, format: .currency(code: "USD"))
                     .help(L("set.atThisAmountClaude2"))
-            } header: { Text(L("set.spendingLimits")).settingsAnchor("ai.spend") } footer: {
-                Text(L("set.monthSpend", ["spent": String(format: "%.2f", SpendLedger.monthSpent()), "cap": String(format: "%.0f", model.config.budget.monthlyHardUSD)]))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            } header: { DaySetHead(L("set.spendingLimits")).settingsAnchor("ai.spend") } footer: {
+                DiskValue(key: 0, empty: 0, read: { _ in SpendLedger.monthSpent() }) { month in
+                    Text(L("set.monthSpend", ["spent": String(format: "%.2f", month), "cap": String(format: "%.0f", model.config.budget.monthlyHardUSD)]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
             }
             ProviderLimitsSection(model: model)
             EconomySection()                 // 0.9.6 Б1: between the limits and the agent
@@ -1187,9 +1227,7 @@ struct SettingsView: View {
                     get: { model.config.ai.chain.first { $0.route == AIRoute.local }?.on ?? true },
                     set: { on in model.config.ai.chain = AIChain.setOn(model.config.ai.chain, route: AIRoute.local, on: on); model.config.ai.localFallback = on }))
                     .help(L("local.fallback.help"))
-            } header: { Text(L("local.section")).settingsAnchor("ai.local") } footer: {
-                Text(L("local.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            } header: { DaySetHead(L("local.section"), note: L("local.footer")).settingsAnchor("ai.local") } footer: { DaySetFoot(L("local.footer")) }
             Section {
                 Text(L("search.what")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                 Toggle(L("set.localAiDefaultFor"), isOn: $model.config.localAI.enabled)
@@ -1222,31 +1260,25 @@ struct SettingsView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: { Text(L("set.localAi")).settingsAnchor("ai.localLayer") } footer: {
+            } header: { DaySetHead(L("set.localAi")).settingsAnchor("ai.localLayer") } footer: {
                 Text(L("set.audioAndVoicePrints")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
-            .onChange(of: model.config.localAI) { LocalAIService.shared.apply(); model.refreshLocalAI(after: 2) }
+            .onChange(of: model.config.localAI) { LocalAIService.shared.applyInBackground(); model.refreshLocalAI(after: 2) }
             .onAppear { model.refreshLocalAI() }
             }
             Group {
             // 0.8.7 (H3): company research for sales preparations, on by default, with what goes out
             Section {
                 Toggle(isOn: $model.config.salesWebSearch) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("ai.salesWeb"))
-                        Text(L("ai.salesWeb.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("ai.salesWeb"), L("ai.salesWeb.sub"), keep: true)
                 }
-            } header: { Text(L("ai.salesWeb.header")).settingsAnchor("ai.salesWeb") }
+            } header: { DaySetHead(L("ai.salesWeb.header")).settingsAnchor("ai.salesWeb") }
             // ask threads B3 (07.12): the search of a typed question may look on the web, on by default
             Section {
                 Toggle(isOn: $model.config.threadWeb) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("ai.threadWeb"))
-                        Text(L("ai.threadWeb.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("ai.threadWeb"), L("ai.threadWeb.sub"), keep: true)
                 }
-            } header: { Text(L("ai.threadWeb.header")).settingsAnchor("ai.threadWeb") }
+            } header: { DaySetHead(L("ai.threadWeb.header")).settingsAnchor("ai.threadWeb") }
             CallAgentSection(model: model)
             PrepAgentSection(model: model)   // 0.9.6 Б3: the research preparation (beta)
             }
@@ -1265,18 +1297,27 @@ struct SettingsView: View {
     }
 
     var projects: some View {
+        projectsForm.task(id: [model.config.workRoot] + model.registry.extraWorkspaces + ["|"] + model.registry.excluded) {
+            let root = model.config.workRoot, known = model.registry.extraWorkspaces, excluded = model.registry.excluded
+            let found = await Task.detached { root.isEmpty ? [] : WorkspaceScanner.candidates(workRoot: root, known: known, excluded: excluded) }.value
+            if !Task.isCancelled { cands = found }
+        }
+    }
+
+    private var projectsForm: some View {
         Form {
             Section {
                 HStack(spacing: 8) {
                     // 0.15.0 (D2 smoke): labelsHidden, or the grouped Form puts the field in the value column
-                    HStack(spacing: 4) {
+                    let find = HStack(spacing: 4) {
                         Image(systemName: "magnifyingglass").font(PN.sys(12)).foregroundStyle(PN.C.text3)
-                        TextField("", text: $projectFilter, prompt: Text(L("proj.filter")))
-                            .textFieldStyle(.plain).labelsHidden()
+                        TextField("", text: $projectFilter, prompt: dayNoPrompt(L("proj.filter")))
+                            .textFieldStyle(.plain).labelsHidden().modifier(DaySetEmptyHint(text: L("proj.filter"), empty: projectFilter.isEmpty, side: .leading))
                     }
-                    .padding(.horizontal, 7).frame(maxWidth: 220, minHeight: 24)
+                    DaySetRowField(field: AnyView(find)) { find.padding(.horizontal, 7).frame(maxWidth: 220, minHeight: 24)
                     .background(RoundedRectangle(cornerRadius: PN.r(7)).fill(Color(nsColor: .textBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: PN.r(7)).stroke(Color.secondary.opacity(0.2)))
+                    .overlay(RoundedRectangle(cornerRadius: PN.r(7)).stroke(Color.secondary.opacity(0.2))) }
+                        .frame(maxWidth: t.style == .daybook ? 260 : nil)
                     Spacer()
                     Menu(L("home.finish.add")) {
                         Button(L("proj.add.new")) { showWizard = true }          // 0.17.0 (5.2): the wizard
@@ -1307,12 +1348,12 @@ struct SettingsView: View {
             if !all.isEmpty {
                 Section {
                     ForEach(all, id: \.slug) { p in projectRow(p.slug) }
-                } header: { Text(L("settings.tab.projects")) }
+                } header: { DaySetHead(L("settings.tab.projects")) }
             }
             if !projectFilter.isEmpty && !model.registry.projects.contains(where: { projectMatches($0.slug) }) {
                 Section { Text(L("proj.noMatch")).font(PN.sys(.callout, 12)).foregroundStyle(PN.C.text3) }
             }
-            if model.registry.projects.isEmpty && model.registry.workspaces.isEmpty && model.folderCandidates.isEmpty {
+            if model.registry.projects.isEmpty && model.registry.workspaces.isEmpty && cands?.isEmpty == true {
                 Section {
                     Text(L("set.noProjectsYetScan2"))
                         .font(PN.sys(.callout, 12)).foregroundStyle(PN.C.text3)
@@ -1321,7 +1362,7 @@ struct SettingsView: View {
             SettingsAdvancedHeader("projects", summary: L("adv.sum.projects"))
             if projectsAdv == "1" {
             Section {
-                let cands = model.folderCandidates
+                let cands = cands ?? []
                 if !cands.isEmpty {
                     HStack(spacing: 8) {
                         Circle().fill(PN.C.accent).frame(width: 7, height: 7)
@@ -1354,9 +1395,7 @@ struct SettingsView: View {
                     Spacer()
                 }
                 .settingsAnchor("pr.scan")
-            } header: { Text(L("proj.adv.folders")) } footer: {
-                Text(L("set.aWorkspaceSSubfolders")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            } header: { DaySetHead(L("proj.adv.folders"), note: L("set.aWorkspaceSSubfolders")) } footer: { DaySetFoot(L("set.aWorkspaceSSubfolders")) }
             ForEach(model.registry.workspaces, id: \.name) { w in
                 let members = model.registry.projects.filter { w.projects.contains($0.slug) && projectMatches($0.slug) }
                 if projectFilter.isEmpty || !members.isEmpty {
@@ -1373,7 +1412,7 @@ struct SettingsView: View {
                 } header: {
                     HStack(spacing: 6) {
                         Text(w.name)
-                        if model.workspaceHasNotion(w) { Text("Notion").font(PN.Font.caption).padding(.horizontal, 5).background(Capsule().fill(Color.secondary.opacity(0.15))) }
+                        DiskValue(key: w.root, empty: false, read: SettingsModel.workspaceHasNotion) { has in if has { Text("Notion").font(PN.Font.caption).padding(.horizontal, 5).background(Capsule().fill(Color.secondary.opacity(0.15))) } }
                         Spacer()
                         Menu {
                             // 0.8.7 (F7): where this workspace's calls go
@@ -1415,6 +1454,7 @@ struct SettingsView: View {
                     .help(L("set.activeOfferedInStart"))
                 Button { model.projectDetail = p.slug } label: {
                     HStack(spacing: 10) {
+                        DiskValue(key: p.root, empty: 0, hide: false, read: AnswerCards.count(root:)) { cards in
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(p.name).foregroundStyle(p.status == "archived" ? .secondary : .primary)
@@ -1423,10 +1463,11 @@ struct SettingsView: View {
                                         .help(L("set.peopleNotionPagesAnd") + p.config)
                                 }
                             }
-                            let meta = ProjectMeta.line(p, model: model)
+                            let meta = ProjectMeta.line(p, model: model, cards: cards)
                             if !meta.isEmpty {
                                 Text(meta).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(1).truncationMode(.tail)
                             }
+                        }
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(PN.sys(11, .semibold)).foregroundStyle(PN.C.text3)
@@ -1468,13 +1509,13 @@ struct SettingsView: View {
                 // INT S2: Connect with Notion through the Pacenote server; the pasted key stays as the advanced way
                 NotionConnectSection(model: model)
                 if model.notionConnected { NotionSeesLine() }
-            } header: { Text(L("set.connection")) }
+            } header: { DaySetHead(L("set.connection")) }
             if connected {
             Section {
                 NotionDestinationView(compact: true)
                 Toggle(L("set.writeAMeetingPage"), isOn: $model.config.notionWriteSummary)
                     .settingsAnchor("int.notion.pages")
-            } header: { Text(L("nset.whereMeetingPagesGo")).settingsAnchor("int.notion.meetDB") } footer: {
+            } header: { DaySetHead(L("nset.whereMeetingPagesGo")).settingsAnchor("int.notion.meetDB") } footer: {
                 Text(L(model.config.notionMeetingsDB.isEmpty ? "ntn.meet.need" : "set.afterTheCallA"))
                     .font(PN.Font.caption).foregroundStyle(model.config.notionMeetingsDB.isEmpty ? PN.C.onMe : PN.C.text3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1500,9 +1541,7 @@ struct SettingsView: View {
                         .help(L("ntset.fillFromConfigs.help"))
                     Button(dest.searched ? L("nset.findAgain") : L("nset.find")) { dest.find() }.buttonStyle(.pnSecondary).disabled(dest.busy)
                 }
-            } header: { Text(L("ntset.databases")).settingsAnchor("int.notion.dbs") } footer: {
-                Text(L("ntset.databases.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
+            } header: { DaySetHead(L("ntset.databases"), note: L("ntset.databases.footer")).settingsAnchor("int.notion.dbs") } footer: { DaySetFoot(L("ntset.databases.footer")) }
             NotionTasksSection(model: model)
             Section {
                 LabeledContent {
@@ -1510,10 +1549,7 @@ struct SettingsView: View {
                 } label: {
                     Text(L("set.notionMirror")).help(L("set.aReadOnlyCopy"))
                 }
-            } header: { Text(L("set.localCopyOfNotion")).settingsAnchor("int.notion.local") } footer: {
-                Text(L("set.aReadOnlyCopy2"))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("set.localCopyOfNotion"), note: L("set.aReadOnlyCopy2")).settingsAnchor("int.notion.local") } footer: { DaySetFoot(L("set.aReadOnlyCopy2"), fixed: false) }
             }
             }
         }
@@ -1574,7 +1610,7 @@ struct SettingsView: View {
             PacenoteReadyCard(model: model)
             Section {
                 LabeledContent(L("set.yourNameOnCalls")) {
-                    TextField("", text: $model.aliasesText, prompt: Text(L("onboarding.name.placeholder")))
+                    TextField("", text: $model.aliasesText, prompt: dayNoPrompt(L("onboarding.name.placeholder"))).modifier(DaySetEmptyHint(text: L("onboarding.name.placeholder"), empty: model.aliasesText.isEmpty, side: .trailing))
                         .onSubmit { model.saveAliases() }
                         .onChange(of: model.aliasesText) { model.saveAliases() }
                 }
@@ -1611,23 +1647,17 @@ struct SettingsView: View {
                     Text(L("set.tipsMode.window")).tag("window")
                     Text(L("set.tipsMode.card")).tag("card")
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("set.tipsMode"))
-                        Text(L("set.tipsMode.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("set.tipsMode"), L("set.tipsMode.help"))
                 }
                 .settingsAnchor("gen.tipsMode")
                 Toggle(isOn: $model.config.floatingCallControls) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("floating.setting"))
-                        Text(L("floating.menuHelp")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("floating.setting"), L("floating.menuHelp"))
                 }
                 .help(L("floating.settingHelp"))
                 .onChange(of: model.config.floatingCallControls) { (NSApp.delegate as? AppDelegate)?.refresh() }
                 .settingsAnchor("gen.floating")
                 PromptsSettingsSection()       // PB-8: Calls > Prompts
-            } header: { Text(L("gen.group.calls")) }
+            } header: { DaySetHead(L("gen.group.calls")) }
             Section {
                 ShortcutRow(action: .help)
                 ShortcutRow(action: .pause)
@@ -1639,15 +1669,12 @@ struct SettingsView: View {
                 ShortcutRow(action: .add30)
                 // 0.8.6 (A3): a key of the call window itself (works while that window is in front), so it is not editable.
                 LabeledContent(L("set.onTopShortcut")) { Text("⌥⌘T").font(.callout.monospaced()).foregroundStyle(PN.C.text3) }
-            } header: { Text(L("set.shortcuts")).settingsAnchor("gen.shortcuts") } footer: {
-                Text(L("set.theyWorkFromAny"))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("set.shortcuts"), note: L("set.theyWorkFromAny")).settingsAnchor("gen.shortcuts") } footer: { DaySetFoot(L("set.theyWorkFromAny"), fixed: false) }
             Section {
                 FolderRow(title: L("set.workFolder"),
                           hint: L("set.workFolderHint"),
                           path: $model.config.workRoot, placeholder: "~/work", choose: { model.chooseFolder(L("set.chooseWork")) })
-                    .onChange(of: model.config.workRoot) { model.refreshMirror(); model.rescanWorkspaces() }
+                    .onChange(of: model.config.workRoot) { model.workRootChanged() }
                     .settingsAnchor("gen.folder")
                 LabeledContent {
                     HStack {
@@ -1661,7 +1688,7 @@ struct SettingsView: View {
                     Text(L("set.appFolder")).help(L("set.whereTheAppKeeps"))
                 }
                 .settingsAnchor("gen.appfolder")
-            } header: { Text(L("gen.folders")) } footer: {
+            } header: { DaySetHead(L("gen.folders")) } footer: {
                 HStack {
                     Text(L("set.yourCorrectionsCardsOn"))
                     Button(L("set.showLog")) {
@@ -1676,10 +1703,7 @@ struct SettingsView: View {
             // 0.8.7 (M, rules/usage.yaml): the local usage log
             Section {
                 Toggle(isOn: $model.config.usageLog) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("usage.toggle"))
-                        Text(L("usage.toggle.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("usage.toggle"), L("usage.toggle.sub"), keep: true)
                 }
                 .onChange(of: model.config.usageLog) {
                     UsageLog.enabled = model.config.usageLog
@@ -1688,10 +1712,7 @@ struct SettingsView: View {
                 .settingsAnchor("gen.usage")
                 // 0.9.4 (owner, rules/usage.yaml > telemetry): the same log, sent to the author once a week
                 Toggle(isOn: $model.config.shareUsage) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("telemetry.toggle"))
-                        Text(L("telemetry.toggle.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("telemetry.toggle"), L("telemetry.toggle.sub"), keep: true)
                 }
                 .disabled(!model.config.usageLog)
                 .onChange(of: model.config.shareUsage) {
@@ -1703,10 +1724,7 @@ struct SettingsView: View {
                 .settingsAnchor("gen.telemetry")
                 // PB-92 (CQ3): the judge v2 on some prepared calls, on the user's own After the call AI
                 Toggle(isOn: $model.config.shareQuality) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("quality.toggle"))
-                        Text(L("quality.toggle.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                    }
+                    DaySetLabel(L("quality.toggle"), L("quality.toggle.sub"), keep: true)
                 }
                 .disabled(!QualityJudge.analyticsOn(shareUsage: model.config.shareUsage, usageLog: model.config.usageLog))
                 .onChange(of: model.config.shareQuality) { if !model.config.shareQuality { CallEngine.shared.stopJudge(why: "off") } }
@@ -1726,12 +1744,10 @@ struct SettingsView: View {
                         NSWorkspace.shared.activateFileViewerSelecting([d])
                     }.buttonStyle(.pnTertiary)
                 }
-            } header: { Text(L("usage.privacy")) }
+            } header: { DaySetHead(L("usage.privacy")) }
             Section {
                 ForEach(OptionalComponents.shared.all.filter { $0.id == "link_downloader" }) { c in ComponentRow(comp: c) }
-            } header: { Text(L("comp.addons")).settingsAnchor("gen.addons") } footer: {
-                Text(L("comp.addonsFoot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("comp.addons"), note: L("comp.addonsFoot")).settingsAnchor("gen.addons") } footer: { DaySetFoot(L("comp.addonsFoot"), fixed: false) }
             }
             }
         }
@@ -1771,14 +1787,14 @@ struct HowItWorksView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
-            } header: { Text(L("set.theFlow")) }
+            } header: { DaySetHead(L("set.theFlow")) }
 
             Section {
                 row("waveform", L("how.11"), L("how.12"))
                 row("text.bubble", L("how.13"), L("how.14"))
                 row("person.2.wave.2", L("how.15"), L("how.16"))
                 row("cpu", L("how.17"), L("how.18"))
-            } header: { Text(L("set.onYourMac")) }
+            } header: { DaySetHead(L("set.onYourMac")) }
 
             Section {
                 row("doc.text.magnifyingglass", L("how.19"), L("how.20"))
@@ -1787,12 +1803,12 @@ struct HowItWorksView: View {
                 row("folder", L("how.25"), L("how.26"))
                 row("checkmark.seal", L("how.27"), L("how.28"))
                 row("dollarsign.circle", L("how.29"), L("how.30"))
-            } header: { Text(L("set.claudeCloud")) }
+            } header: { DaySetHead(L("set.claudeCloud")) }
 
             Section {
                 row("checkmark.circle", L("how.31"), L("how.32"))
                 row("exclamationmark.triangle", L("how.33"), L("how.34"))
-            } header: { Text(L("set.whatToExpect")) }
+            } header: { DaySetHead(L("set.whatToExpect")) }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
     }
@@ -1896,11 +1912,12 @@ struct AboutView: View {
             // PB-243: support text one click from About
             Section {
                 HStack(alignment: .top) {
-                    Text(L("diag.aboutNote")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    DaySetFoot(L("diag.aboutNote"))
                     Spacer()
+                    DaySetHint(L("diag.aboutNote"))
                     CopyDiagnosticsButton()
                 }
-            } header: { Text(L("diag.aboutHeader")) }
+            } header: { DaySetHead(L("diag.aboutHeader")) }
             // 2026-10-27 (owner): privacy policy and terms of use, published on the website.
             Section {
                 Text(L("settings.about.dataBody"))
@@ -1910,7 +1927,7 @@ struct AboutView: View {
                     if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("settings.about.terms"), destination: u) }
                     if let u = BuildVariant.link(BuildVariant.current.source + "/blob/main/LICENSE") { Link(L("settings.about.license"), destination: u) }
                 }
-            } header: { Text(L("settings.about.yourData")) }
+            } header: { DaySetHead(L("settings.about.yourData")) }
             // 0.16.0 (D3): the parts, their sizes and Remove moved to Settings > Components; here the signature and a link
             Section {
                 // 2026-10-29 (owner): the app's own signature, so "Open Anyway" reads as expected, not as a fault.
@@ -1925,14 +1942,12 @@ struct AboutView: View {
                     }
                 }
                 HStack {
-                    Text(L("cmp.aboutNote")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    DaySetFoot(L("cmp.aboutNote"))
                     Spacer()
+                    DaySetHint(L("cmp.aboutNote"))
                     Button(L("cmp.manage")) { model.tab = "components" }.buttonStyle(.pnSecondary)
                 }
-            } header: { Text(L("about.components")) } footer: {
-                Text(L("settings.about.readyFooter", ["help": HotKeys.shared.combo(.help).display, "pause": HotKeys.shared.combo(.pause).display]))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("about.components"), note: L("settings.about.readyFooter", ["help": HotKeys.shared.combo(.help).display, "pause": HotKeys.shared.combo(.pause).display])) } footer: { DaySetFoot(L("settings.about.readyFooter", ["help": HotKeys.shared.combo(.help).display, "pause": HotKeys.shared.combo(.pause).display]), fixed: false) }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)
         .onAppear { AppSignature.shared.check(); if setup.steps.allSatisfy({ $0.state == .unknown }) { Task { await setup.checkAll() } } }
@@ -2164,7 +2179,7 @@ struct AIChainSection: View {
                 Button(L("ai.status.checkNow")) { checking = true; AIRoute.checkNow { checking = false; tick += 1 } }
                     .disabled(checking)
             }
-        } header: { Text(L("ai.chain.header")).settingsAnchor("ai.chain") } footer: {
+        } header: { DaySetHead(L("ai.chain.header")).settingsAnchor("ai.chain") } footer: {
             Text(L("ai.chain.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 .fixedSize(horizontal: false, vertical: true)
         }
