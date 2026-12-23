@@ -1,6 +1,6 @@
 """PB-274 (battery mode, acceptance 1): on battery a call whose local model is missing asks Ollama once and then stops
 asking (before: "translate: local: model not found" and one /api/tags probe every minute of the call). The configured
-route still runs for every line, and on power the one-minute re-check stays."""
+route still runs for every line, and (PB-337) on power too: a missing model is asked once per call."""
 import io
 import json
 import sys
@@ -56,11 +56,11 @@ def test_on_battery_a_missing_model_is_asked_once_per_call(env):
         "translate: local: model not found, not asked again this call (battery)"]
 
 
-def test_on_power_the_missing_model_is_checked_again_every_minute(env):
+def test_on_power_the_missing_model_is_asked_once_per_call_too(env):
     logs = []
     tr, probes = make({"on_battery": False}, env, logs)
     ten_minutes(tr, env)
-    assert len(probes) == 10
+    assert len(probes) == 1   # PB-337 changed this: was 10, one check a minute
 
 
 def test_on_battery_the_route_still_runs_for_every_line(env, monkeypatch):

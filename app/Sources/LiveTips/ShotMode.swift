@@ -152,6 +152,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "r2" { if lang == "en" || (env["LT_R2_UK"] == "1" && theme == "light") { r2(theme, uk: lang == "uk") }; continue }   // 0.25 (R2): the call pages by the boards CP, CT, UP, UT, SL
             if env["LT_SHOTS_ONLY"] == "pb278" { if lang == "en" { pb278(theme) }; continue }   // PB-278: Home of Prod (no label) and Dev (label), both in one run
             if env["LT_SHOTS_ONLY"] == "pb163" { pb163(theme, uk: lang == "uk"); continue }   // PB-163: Missed calls and the prep failure reason
+            if env["LT_SHOTS_ONLY"] == "pb329" { pb329(theme, uk: lang == "uk"); continue }   // PB-329: the lead's page of a team call
+            if env["LT_SHOTS_ONLY"] == "pb330" { pb330(theme, uk: lang == "uk"); continue }   // PB-330: a lead's tasks and comments, both pages
             if env["LT_SHOTS_ONLY"] == "redesign" { if lang == "en" || theme == "light" { redesignShots(theme, uk: lang == "uk") }; continue }   // redesign 0.23.0: every style   // 0.10.0: co-driver cards for the site
             if !tipsOnly {
             steps.append { [unowned self] in self.splash(theme) }
@@ -720,6 +722,144 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         ShotDemoState.settle(after: 2.4) { [self] in
             if let win = HomeWindow.window { capture(win, name) }
             next()
+        }
+    }
+
+    /// PB-329: the lead's read-only page of a colleague's call, from a fixed server answer (no request): the Summary
+    /// blocks, What was discussed, Decisions, Tasks and Analysis of a call with Meeting notes, and the Summary of older
+    /// notes without them (formatted text). Files: pb329-<tab>-<theme>[-uk].png and pb329-old-summary-<theme>[-uk].png.
+    func pb329(_ theme: String, uk: Bool) {
+        let tt = theme + (uk ? "-uk" : "")
+        let notes = """
+        # Call notes: Orbit weekly with the client
+        **Date and time:** 2026-12-22, 10:00:05 - 10:09:04 (length 9 min)
+        **Participants:** ours: Mike Johnson, Sarah Lee; theirs: Emily Clark, David Kim
+
+        ## Meeting notes
+
+        ### TL;DR
+        The pilot starts on January 12 with five users from the reporting team; the security checklist is the open item.
+
+        ### Decisions
+        - [10:03:10] **Emily Clark**: Start the pilot with the reporting team
+
+        ### Action items
+        - [10:05:00] **I**: Send the test account list (due: 2026-12-26)
+        - [10:06:20] **Emily Clark**: Share the security checklist (due: 2026-12-29)
+
+        ### Open questions
+        - [10:07:00] Who signs off the security review on the client side
+
+        ### Risks
+        - [10:08:00] Only one QA engineer covers the pilot week
+
+        ### Questions during the call
+        - [10:04:00] What did we promise last week? Answer: the export screen by Tuesday.
+
+        ### Topics
+        #### Pilot scope [10:02:00]
+        **Outcome:** Five users from the reporting team, staging first.
+        - [10:02:30] Emily asked for a CSV download.
+
+        ## Summary
+        - The team agreed the pilot scope and the start date.
+        - [10:06:00] Mike sends the test accounts before the holidays.
+
+        ## Facts and numbers
+        1. 42 hours left in the pilot budget
+        """
+        let old = """
+        # Call notes: Orbit weekly with the client
+        **Participants:** Mike Johnson, Emily Clark
+
+        ## Summary
+        - [10:01:00] The team agreed the pilot scope.
+        - David sends the test accounts by Friday.
+
+        ### Promises
+        * **Emily Clark**: send the security checklist [10:06:00]
+        """
+        func detail(_ body: String) -> TeamCalls.Detail? {
+            TeamCalls.detail((try? JSONSerialization.data(withJSONObject: [
+                "id": "pb329-call", "owner_id": "u-mike", "title": "Orbit weekly with the client", "duration_s": 539,
+                "started_at": "2026-12-22T08:00:05Z", "call_type": "client", "summary": ["body_md": body],
+                "analysis": ["tips_shown": 6, "tips_rated_useful": 3, "tips_not_useful": 1, "ask_now_count": 1, "talk_ratio_me": 0.42,
+                             "sheet_topics_hit": 3, "sheet_topics_total": 4]] as [String: Any])) ?? Data())
+        }
+        // the page is closed between shots, so each opens fresh (its tab and notes are the page's own state)
+        let close: () -> Void = { [unowned self] in HomeNav.shared.path = []; self.next(after: 0.5) }
+        for tab in ["summary", "discussed", "decisions", "tasks", "analysis"] {
+            steps.append(close)
+            steps.append { [unowned self] in
+                TeamCallPage.shotDetail = detail(notes).map { ($0, "Mike Johnson") }
+                self.r4Route(.teamCall("pb329-org", "pb329-call", tab), "pb329-\(tab)-\(tt)")
+            }
+        }
+        steps.append(close)
+        steps.append { [unowned self] in
+            TeamCallPage.shotDetail = detail(old).map { ($0, "Mike Johnson") }
+            self.r4Route(.teamCall("pb329-org", "pb329-call", "summary"), "pb329-old-summary-\(tt)")
+        }
+        steps.append { [unowned self] in TeamCallPage.shotDetail = nil; HomeNav.shared.path = []; self.next() }
+    }
+
+    /// PB-330: a lead's tasks and comments, from fixed answers (no request). The lead's page (Summary and Tasks): the
+    /// honest label, Add task, Comment on each task with a server id, the lead's own task with a comment. The member's
+    /// call page (Summary and Tasks): the lead's task with "Added by Emily", its comment, a declined task folded away.
+    /// Files: pb330-lead-<tab>-<theme>[-uk].png and pb330-member-past-<tab>-<theme>[-uk].png. Demo names only.
+    func pb330(_ theme: String, uk: Bool) {
+        let tt = theme + (uk ? "-uk" : "")
+        func item(_ id: String, _ kind: String, _ text: String, task: String? = nil, assignee: String = "", due: String = "",
+                  state: String = "active", edit: Bool, decline: Bool) -> [String: Any] {
+            ["id": id, "kind": kind, "task_id": task.map { $0 as Any } ?? NSNull(), "text": text, "assignee": assignee, "due_date": due, "status": "open",
+             "state": state, "author": ["user_id": "u-emily", "name": "Emily Parker"], "created_at": "2026-12-23T09:00:00Z", "rev": 1,
+             "can_edit": edit, "can_decline": decline]
+        }
+        func list(_ items: [[String: Any]], canAdd: Bool) -> LeadItems.List? {
+            LeadItems.list((try? JSONSerialization.data(withJSONObject: ["enabled": true, "can_add": canAdd, "items": items] as [String: Any])) ?? Data(), status: 200)
+        }
+        let leadList = list([item("li-1", "task", "Book the pilot kickoff with the client", assignee: "Mike Carter", due: "2026-12-30", edit: true, decline: false),
+                             item("li-2", "comment", "Please confirm the five users by Friday", task: "t-1", edit: true, decline: false),
+                             item("li-3", "comment", "Good, add the owner", task: "li-1", edit: true, decline: false)], canAdd: true)
+        let memberList = list([item("li-1", "task", "Book the pilot kickoff with the client", assignee: "Mike Carter", due: "2026-12-30", edit: true, decline: true),
+                               item("li-3", "comment", "Good, add the owner", task: "li-1", edit: false, decline: true),
+                               item("li-4", "task", "Draft the pilot budget", state: "declined", edit: true, decline: true)], canAdd: false)
+        let notes = """
+        # Call notes: Orbit weekly with the client
+        **Participants:** ours: Mike Carter; theirs: Emily Clark
+
+        ## Meeting notes
+
+        ### TL;DR
+        The pilot starts on January 12 with five users.
+
+        ### Action items
+        - [10:05:00] **I**: Send the test account list (due: 2026-12-26)
+        """
+        let detail = TeamCalls.detail((try? JSONSerialization.data(withJSONObject: [
+            "id": "pb330-call", "owner_id": "u-mike", "title": "Orbit weekly with the client", "duration_s": 539,
+            "started_at": "2026-12-22T08:00:05Z", "call_type": "client", "summary": ["body_md": notes],
+            "tasks": [["id": "t-1", "text": "Send the test account list", "assignee": "Mike Carter", "due_date": "2026-12-26", "status": "open"],
+                      ["id": "t-2", "text": "Share the security checklist", "assignee": "Emily Clark", "status": "open"]]] as [String: Any])) ?? Data())
+        let close: () -> Void = { [unowned self] in HomeNav.shared.path = []; self.next(after: 0.5) }
+        for tab in ["summary", "tasks"] {
+            steps.append(close)
+            steps.append { [unowned self] in
+                LeadItemsStore.shot = leadList.map { ["pb330-call": $0] }
+                TeamCallPage.shotDetail = detail.map { ($0, "Mike Carter") }
+                self.r4Route(.teamCall("pb330-org", "pb330-call", tab), "pb330-lead-\(tab)-\(tt)")
+            }
+        }
+        steps.append { [unowned self] in
+            TeamCallPage.shotDetail = nil; HomeNav.shared.path = []
+            if let r = self.demoCall { Self.writeDemoNotes(r.file); Self.r2Demo(r.file) }
+            LeadItemsStore.shot = memberList.map { ["pb330-member": $0] }
+            LeadItemsStore.shotMemberCall = "pb330-member"
+            self.next(after: 0.3)
+        }
+        for tab in ["summary", "tasks"] { steps.append { [unowned self] in self.r2Past(tab, theme, prefix: "pb330-member") } }
+        steps.append { [unowned self] in
+            LeadItemsStore.shot = nil; LeadItemsStore.shotMemberCall = nil; HomeNav.shared.path = []; self.next()
         }
     }
 

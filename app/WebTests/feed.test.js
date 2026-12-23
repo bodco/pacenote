@@ -1493,5 +1493,16 @@ test('PB-250 r2: the recorder\'s own cards (prepared, Meeting Sheet) follow the 
   { const { f, get } = make(); f.addItems([mode('quiet'), rec('pricing'), mode('full'), rec('pricing')]); assert.ok(shown(get, 'pricing')); }
 });
 
+test('PB-337: no way translates -> one quiet info note, below every warning', () => {
+  const { f } = make();
+  f.setStatus({ state: 'recording', translate_off: true });
+  assert.strictEqual(f.alert().text, 'translateOff');
+  assert.strictEqual(f.alert().level, 'info');
+  f.setStatus({ state: 'recording', translate_off: true, mic: 'stalled' });
+  assert.strictEqual(f.alert().text, 'Mic stopped');
+  f.setStatus({ state: 'recording', translate_off: false });
+  assert.strictEqual(f.alert(), null);
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

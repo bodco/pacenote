@@ -89,6 +89,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     var afterTicker: Timer?
     private var afterTicks = 0
     private var afterDrainInFlight = false
+    /// PB-333: when this run of the after-call refresh began and when a drain last found something new (systemUptime);
+    /// the status file's stamp at the last drain (unchanged: not read or decoded again); the last after-call screen sent.
+    private var afterStarted: TimeInterval = 0
+    private var afterChanged: TimeInterval = 0
+    private var afterStatusStamp: FileStamp?
+    var lastAfterJS = ""
     /// The tips window was closed: a call ending later must not start the after-call timer for it.
     private var windowClosed = false
     // 0.8.5 (P5): presentation mode, sync A and the slide thumbnails
@@ -408,6 +414,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         afterTicker?.invalidate(); afterTicker = nil
         guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { return }
         afterTicks = 0
+        afterStarted = ActionTrail.now(); afterChanged = afterStarted     // PB-333: a bounded run
         afterTick()
         let t = Timer(timeInterval: PrompterTickPolicy.afterCallInterval, target: self, selector: #selector(afterTick), userInfo: nil, repeats: true)
         RunLoop.main.add(t, forMode: .common)
@@ -417,6 +424,11 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     @objc func afterTick() {
         let span = ActionTrail.span(UITimerPolicy.tickName("tips_after_call")); defer { span.end() }     // PB-274
         guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { afterTicker?.invalidate(); afterTicker = nil; return }
+        // PB-333: a finished call's window stops its periodic work (2 s while something moves, 10 s when quiet, off after 21 min)
+        let now = ActionTrail.now()
+        let phase = PrompterTickPolicy.afterCallPhase(sinceStart: now - afterStarted, sinceChange: now - afterChanged)
+        if phase == .stop { afterTicker?.invalidate(); afterTicker = nil; return }
+        guard PrompterTickPolicy.afterCallTickRuns(phase, tick: afterTicks) else { afterTicks += 1; return }
         let step = PrompterTickPolicy.afterCallStep(tick: afterTicks, afterShown: afterShown)
         afterTicks += 1
         if step.pushAfter { pushAfter() }
@@ -433,11 +445,15 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         let prevSpeakers = speakersMtime
         let statusFile = args.status
         let minutesLeft = Self.minutesLeft()
+        let prevStamp = afterStatusStamp
         ioQueue.async { [weak self] in
             guard let self else { return }
             // the recorder's last status (stopped) when End call came before the live tick read it
+            // PB-333: read and decoded only when its stamp changed since the last drain
             var status: String?
-            if !statusFile.isEmpty, let raw = try? String(contentsOfFile: statusFile, encoding: .utf8), isJSONObject(raw),
+            let stamp = statusFile.isEmpty ? nil : FileStamp.of(path: statusFile)
+            if let stamp, stamp != prevStamp,
+               let raw = try? String(contentsOfFile: statusFile, encoding: .utf8), isJSONObject(raw),
                var d = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
                 if let left = minutesLeft { d["minutes_left"] = left }
                 status = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? raw
@@ -460,8 +476,13 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                let span = ActionTrail.span("tips_window.after_drain")      // PB-333: the main-thread half of the drain is timed
+                defer { span.end() }
                 self.afterDrainInFlight = false
-                if let s = status, s != self.lastStatus { self.lastStatus = s; self.push("window.setStatus(" + s + ")") }
+                if status != nil, let stamp { self.afterStatusStamp = stamp }     // a failed read is tried again next drain
+                var moved = !tipLines.isEmpty || !threadLines.isEmpty || !lines.isEmpty || replaced || !events.isEmpty || speakers != nil
+                if let s = status, s != self.lastStatus { self.lastStatus = s; self.push("window.setStatus(" + s + ")"); moved = true }
+                if moved { self.afterChanged = ActionTrail.now() }       // PB-333: the refresh stays fast while something moves
                 self.pushTipLines(tipLines, isDemo: isDemo)
                 self.pushThreadLines(threadLines)
                 self.pushTranscript(lines, replaced: replaced, translations: events)
@@ -504,6 +525,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
+        lastAfterJS = ""       // PB-333: a (re)loaded page gets the after-call screen again
         pushRecording()        // 0.9.5
         if let o = (UserDefaults.standard.dictionary(forKey: "prompterPrefs") ?? [:])["opacity"] as? Double {
             web.evaluateJavaScript("window.LiveTips && LiveTips.setOpacity(\(o))", completionHandler: nil)
@@ -786,6 +808,13 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         windowClosed = true
         afterTicker?.invalidate(); afterTicker = nil
         MainActor.assumeIsolated { AskCenter.shared.cancel(origin: .tips) }    // 0.26.0: a question asked here goes with it
+    }
+
+    /// PB-333: a finished call's window whose after-call refresh has stopped runs it again when the PM comes back to it
+    /// (one bounded run: what changed meanwhile shows at once). A continued call opens its own window (openTips fresh).
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window, callEnded, afterTicker == nil, !windowClosed else { return }
+        startAfterCallRefresh()
     }
 
     /// "End call" in the window's title bar: stops the recording; the transcript and tips stay in the project folder.
@@ -1172,6 +1201,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             push("window.addItems && window.addItems(\(js))")
         }
         pushAfter()
+        // PB-333 fix round 1: a stopped after-call refresh runs again, so the finished tail's lines reach the window
+        if afterTicker == nil && !windowClosed { startAfterCallRefresh() }
     }
 }
 

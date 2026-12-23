@@ -170,6 +170,7 @@ struct CallPageView: View {
     @ObservedObject private var serverSync = CallSyncService.shared
     @ObservedObject private var analysis = CallAnalysisService.shared     // PB-15 A8: running, the last outcome
     @ObservedObject private var regStore = ProjectRegistryStore.shared
+    @ObservedObject private var leadStore = LeadItemsStore.shared       // PB-330: a lead's tasks and comments
     @State private var note = ""
     @State private var added: [String: String] = [:]     // risk text -> its Notion page URL ("" when none came back)
     @State private var tick = 0
@@ -244,8 +245,10 @@ struct CallPageView: View {
     /// the workspace (purpose own) when the page opens, and wiped again when it closes. A call still on disk is read as is.
     private func remoteOpenOwn() {
         remoteDown = false
+        // PB-328: a call at a workspace path was recorded for the server: it opens from there whatever mode this Mac's
+        // registry reads now (the project on the server first, CallHistoryPlaces.workspaceProject)
         guard let env = RemoteOpen.appEnv(), let rel = WorkspaceService.relative(file, root: env.root), let folder = rel.split(separator: "/").first.map(String.init),
-              let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder })
+              let p = CallHistoryPlaces.workspaceProject(file, projects: ProjectRegistryStore.shared.registry.projects, workspaceRoot: env.root, flagOn: true)
         else { return }
         let prefixes = RemoteOpen.ownPrefixes(transcript: file, projectDir: (env.root as NSString).appendingPathComponent(folder))
         remoteSession = RemoteOpen.newSession()
@@ -800,152 +803,68 @@ struct CallPageView: View {
         }
     }
 
+    /// PB-329: the blocks are CallNotesSummaryBlocks (shared with the lead's page of a team call).
     @ViewBuilder private func summaryLeft(_ m: MeetingNotes.Notes) -> some View {
-        if !m.tldr.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.sum.inShort")) {
-                    HomeLink(copied ? L("page.mn.copied") : L("page.mn.copyNotes")) { copyMeeting() }.help(L("page.mn.copyHelp"))
-                }
-                .padding(.bottom, 2)
-                Text(CallNotes.md(m.tldr)).font(t.homeText(17)).lineSpacing(3).foregroundStyle(PN.C.text)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        if !m.recap.isEmpty {     // 0.26.1 (owner): "what happened on the call?", numbered, under In short
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.mn.recap")) { EmptyView() }
-                ForEach(Array(m.recap.enumerated()), id: \.offset) { i, r in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("\(i + 1).").font(t.homeMono(13)).foregroundStyle(PN.C.text3).frame(width: 24, alignment: .leading)
-                        Text(CallNotes.md(r)).font(t.homeText(16)).lineSpacing(3).foregroundStyle(PN.C.text)
-                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .pageRow(10)
-                }
-                if !m.recapNote.isEmpty {
-                    Text(CallNotes.md(m.recapNote)).font(t.homeText(16)).lineSpacing(3).foregroundStyle(PN.C.text2)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
-                }
-            }
-        }
-        if !m.changed.isEmpty {   // PB-55 G5 (flag evidence_store only): this call against the project memory; text only, Design later
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.mn.changed")) { EmptyView() }
-                ForEach(Array(m.changed.enumerated()), id: \.offset) { _, it in timedRow(it) }
-            }
-        }
-        if !m.topics.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.mn.topics")) { HomeLink(L("page.mn.seeDiscussed")) { tab = "discussed" } }
-                ForEach(Array(m.topics.enumerated()), id: \.offset) { _, tp in
-                    let text = tp.outcome.isEmpty ? tp.points.map { CallNotes.plain($0.text) }.joined(separator: " ") : tp.outcome.prefix(1).uppercased() + tp.outcome.dropFirst()
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(CallNotes.md(tp.title)).font(t.homeDisplay(20, t.titleWeight)).tracking(t.dTrack * 20)
-                                .foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if !tp.t.isEmpty { PageTimeLink(time: tp.t) { transcriptAt = tp.t; tab = "transcript" } }
-                        }
-                        if !text.isEmpty {
-                            Text(CallNotes.md(text)).font(t.homeText(15)).lineSpacing(2).foregroundStyle(PN.C.text2)
-                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .pageRow(12)
-                }
-            }
-        }
-        if !m.unclear.isEmpty {
-            Text(L("page.mn.unclear") + ": " + m.unclear.map { CallNotes.plain($0.text) }.joined(separator: "; "))
-                .font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-        }
-        // PB-132: which AI made the notes (another one than chosen after a switch, e.g. on no credit)
-        if !m.madeVia.isEmpty {     // read with the notes (MeetingNotes.parse), not from the file again on each redraw
-            Text(L("page.mn.madeBy", ["route": AIRoute.name(m.madeVia)])).font(t.homeText(13)).foregroundStyle(PN.C.text3)
+        CallNotesSummaryBlocks(m: m, onTime: { at in transcriptAt = at; tab = "transcript" }, onTopics: { tab = "discussed" }) {
+            HomeLink(copied ? L("page.mn.copied") : L("page.mn.copyNotes")) { copyMeeting() }.help(L("page.mn.copyHelp"))
         }
     }
 
-    /// One line of the right column: the text and its time as a link to the transcript.
-    @ViewBuilder private func timedRow(_ it: MeetingNotes.Item, bold: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(CallNotes.md(it.text)).font(t.homeText(16, bold ? .semibold : .regular)).foregroundStyle(PN.C.text)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if !it.t.isEmpty { PageTimeLink(time: it.t) { transcriptAt = it.t; tab = "transcript" } }
-        }
-        .pageRow()
-    }
-
-    /// Theme pass stage 2: one row of Decisions, Next steps or Risks: the text, who (made it, owns it), then the time
-    /// or the due date. The owner column stays empty when nobody is named.
+    /// Theme pass stage 2: one row of Decisions, Next steps or Risks (PB-329: CallNotesOwnerLine, shared).
     private func ownerLine<A: View, B: View>(_ main: A, owner: String, @ViewBuilder tail: () -> B) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            main.foregroundStyle(PN.C.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(owner).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                .frame(width: 140, alignment: .leading)
-                .accessibilityLabel(owner.isEmpty ? "" : L("page.owner.a11y", ["who": owner]))
-            tail().frame(width: 84, alignment: .trailing)
-        }
-        .pageRow()
+        CallNotesOwnerLine(main: main, owner: owner, tail: tail)
     }
 
     /// "you" from the notes reads "You"; a name stays as written.
-    private func ownerName(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+    private func ownerName(_ s: String) -> String { CallNotesOwnerLine<Text, EmptyView>.name(s) }
 
+    /// PB-329: the blocks are CallNotesListBlocks (shared); the register's tasks of this call stand for Next steps.
     @ViewBuilder private func summaryLists(_ m: MeetingNotes.Notes, _ lists: CallLists.Lists) -> some View {
-        if !lists.decisionItems.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.tab.decisions"), count: "\(lists.decisionItems.count)")
-                ForEach(Array(lists.decisionItems.enumerated()), id: \.offset) { _, it in
-                    ownerLine(Text(CallNotes.md(it.text)).font(t.homeText(16, .semibold)), owner: ownerName(it.by)) {
-                        if !it.t.isEmpty { PageTimeLink(time: it.t) { transcriptAt = it.t; tab = "transcript" } }
-                    }
-                }
-            }
-        }
-        if !items.isEmpty {
+        let lc = leadCall
+        CallNotesListBlocks(m: m, lists: lists, hasOwnTasks: !items.isEmpty, onTime: { at in transcriptAt = at; tab = "transcript" },
+                            leadTasks: leadMember(lc)) {
             let open = items.filter { $0.status != "done" }.count
             VStack(alignment: .leading, spacing: 0) {
                 PageSectionHead(title: L("page.tab.nextSteps"), count: open > 0 ? L("page.tasks.open", ["n": "\(open)"]) : "", warn: open > 0)
-                ForEach(items.filter(\.mine) + items.filter { !$0.mine }) { c in summaryTask(c) }
-            }
-        } else if !lists.tasks.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.tab.nextSteps"), count: "\(lists.tasks.count)")
-                ForEach(Array(lists.tasks.enumerated()), id: \.offset) { _, tk in
-                    ownerLine(Text(tk.text).font(t.homeText(16)), owner: tk.mine == true ? L("page.owner.you") : ownerName(tk.owner)) {
-                        Text(tk.due.isEmpty ? L("page.tasks.noDate") : tk.due).font(t.homeMono(12)).foregroundStyle(PN.C.text3).lineLimit(1).fixedSize()
-                    }
+                ForEach(items.filter(\.mine) + items.filter { !$0.mine }) { c in
+                    summaryTask(c)
+                    if let lc { LeadCommentsView(call: lc.call, org: lc.org, taskID: leadTaskID(c)) }     // PB-330: the lead's comments
                 }
             }
         }
-        if !lists.riskItems.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.tab.risks"), count: "\(lists.riskItems.count)")
-                ForEach(Array(lists.riskItems.enumerated()), id: \.offset) { _, it in
-                    ownerLine(Text(CallNotes.md(it.text)).font(t.homeText(16)), owner: "") {
-                        if !it.t.isEmpty { PageTimeLink(time: it.t) { transcriptAt = it.t; tab = "transcript" } }
-                    }
-                }
-            }
-        }
-        if !m.open.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.mn.open"), count: "\(m.open.count)")
-                ForEach(Array(m.open.enumerated()), id: \.offset) { _, it in timedRow(it) }
-            }
-        }
-        if !m.threads.isEmpty {     // ask threads B4: the questions asked in the tips window during the call
-            VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.mn.threads"), count: "\(m.threads.count)")
-                ForEach(Array(m.threads.enumerated()), id: \.offset) { _, it in timedRow(it) }
-            }
-        }
-        if lists.isEmpty && items.isEmpty && m.open.isEmpty && m.threads.isEmpty {
-            Text(L("page.sum.nothingDecided")).font(t.homeText(15)).foregroundStyle(PN.C.text3)
-        }
+        .task(id: lc?.call ?? "") { await loadLead(lc) }
+    }
+
+    // MARK: PB-330: a lead's tasks and comments on this call (the server's; the notes and the register stay as they are)
+
+    /// The call's server id and organization (from its sync state), nil before the call was sent.
+    private var leadCall: (call: String, org: String)? {
+        if let s = LeadItemsStore.shotMemberCall { return (s, "") }
+        guard let st = serverSync.cachedState(for: file), LeadItems.safeID(st.callID) else { return nil }
+        return (st.callID, st.orgID)
+    }
+
+    /// The server task id of a register item of this call, for the lead's comments on it.
+    private func leadTaskID(_ c: Commitment) -> String? {
+        if LeadItemsStore.shotMemberCall != nil { return "shot-" + c.id }
+        return LeadItems.serverTaskID(register: c.id, text: c.text, state: serverSync.cachedState(for: file))
+    }
+
+    private func loadLead(_ lc: (call: String, org: String)?) async {
+        guard let lc else { return }
+        let pw = PyTool.project(of: file)
+        let slug = pw.project?.slug ?? pw.workspace?.name ?? record?.project ?? ""
+        await leadStore.load(call: lc.call, org: lc.org, place: .init(org: lc.org, file: file, folder: folder, project: slug))
+    }
+
+    /// The lead's tasks in the tasks block, with "Added by", and their comments on tasks this page no longer has.
+    private func leadMember(_ lc: (call: String, org: String)?) -> AnyView? {
+        guard let lc, let l = leadStore.list(lc.call), !l.items.isEmpty else { return nil }
+        let known = Set(items.compactMap { leadTaskID($0) })
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
+            LeadTasksMemberView(call: lc.call)
+            LeadLooseCommentsView(call: lc.call, known: known)
+        })
     }
 
     /// The people of the call from its calendar event (the follow-up goes to them).
@@ -1234,7 +1153,19 @@ struct CallPageView: View {
         let isMine: (CallLists.Task) -> Bool = { CommitmentRegister.legacyOwner($0, them: "").lowercased() == "me" }
         let mine = PageCard { commitments(items.filter { $0.mine }, mine: true, legacy: old.filter(isMine), proj, ws) }
         let theirs = PageCard { commitments(items.filter { !$0.mine }, mine: false, legacy: old.filter { !isMine($0) }, proj, ws) }
-        PageColumns { mine } right: { theirs }      // 0.25 (R2, board CT row 3)
+        let lc = leadCall
+        VStack(alignment: .leading, spacing: 20) {
+            PageColumns { mine } right: { theirs }      // 0.25 (R2, board CT row 3)
+            if let lead = leadMember(lc) {             // PB-330: the lead's tasks of this call
+                PageCard {
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageSectionHead(title: L("lead.member.head"))
+                        lead
+                    }
+                }
+            }
+        }
+        .task(id: lc?.call ?? "") { await loadLead(lc) }
     }
 
     /// The actions of the bar (board CP): Ask about this call, Export, the rest in "...". 0.25 (R2): the follow-up
@@ -1412,7 +1343,10 @@ struct CallPageView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
                 }
-                ForEach(list.filter { mine || $0.owner == who }) { c in commitmentRow(c, section: section) }
+                ForEach(list.filter { mine || $0.owner == who }) { c in
+                    commitmentRow(c, section: section)
+                    if let lc = leadCall { LeadCommentsView(call: lc.call, org: lc.org, taskID: leadTaskID(c)) }     // PB-330
+                }
             }
             ForEach(Array(legacy.enumerated()), id: \.offset) { _, t in
                 let shown = mine ? t.text : t.line

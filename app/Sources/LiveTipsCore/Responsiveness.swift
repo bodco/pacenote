@@ -337,6 +337,33 @@ public enum PrompterTickPolicy {
     public static func afterCallStep(tick: Int, afterShown: Bool) -> (drain: Bool, pushAfter: Bool) {
         (true, afterShown && tick > 0 && tick % 5 == 0)
     }
+
+    /// PB-333 (tester 0.34.2: about 0.3 s main-thread stalls every 1 to 2 s, most of them after the call had ended): the
+    /// after-call refresh of a finished call ends. Every 2 s while something still moves (the transcript's tail, the
+    /// translations, the notes), every 10 s after 2 quiet minutes, and it stops when quiet 21 minutes after it started: Google Meet's
+    /// last try to name the speakers is 20 minutes after the end (MeetAfterCall.waits). The window becoming the key
+    /// window again runs it once more (a new bounded run), and the notes and the follow-up push their own changes.
+    public enum AfterCallPhase: Equatable { case fast, slow, stop }
+    public static let afterCallQuiet: TimeInterval = 120
+    public static let afterCallSlowEvery = 5          // ticks of 2 s: every 10 s
+    public static let afterCallMaxRun: TimeInterval = 21 * 60
+
+    /// `sinceStart`: seconds since this run of the after-call refresh began; `sinceChange`: since a drain last found
+    /// something new (or since the start when nothing came yet).
+    /// Fix round 1: it stops only when also quiet, so a transcript tail still arriving after 21 min keeps the window fresh.
+    public static func afterCallPhase(sinceStart: TimeInterval, sinceChange: TimeInterval) -> AfterCallPhase {
+        guard sinceChange >= afterCallQuiet else { return .fast }
+        return sinceStart >= afterCallMaxRun ? .stop : .slow
+    }
+
+    /// Whether this tick runs in `phase` (the slow phase runs on every 5th tick, where the 10 s screen refresh also falls).
+    public static func afterCallTickRuns(_ phase: AfterCallPhase, tick: Int) -> Bool {
+        switch phase {
+        case .fast: return true
+        case .slow: return tick % afterCallSlowEvery == 0
+        case .stop: return false
+        }
+    }
 }
 
 /// PB-164 (fix round 7): writes an export (Transcribe > Markdown or Word) whole or not at all; the reason when it

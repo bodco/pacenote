@@ -7,6 +7,10 @@ there). The recorder writes the marked line at once (translated_from set). A wor
    never audio; the route settings, the auto-switch and the spend ledger are the engine's own).
 The permission is per launch: the app sets LT_TRANSLATE_ROUTE=1 in the recorder's environment only for a call that may
 use the AI; without it the command is ignored whatever config.json says, and only the local model is used.
+PB-337: a model that Ollama says it does not have is asked about once per call (a new call, after an install, asks again);
+a route that exits with an error logs the cause as a code from the engine (translate_text.CODES, no content); a route
+that is only the model on this Mac (LT_AI_ROUTE=local) never runs the command, so the text cannot reach an API; when
+no way answers for two lines in a row `unavailable` is set (the app shows one quiet note); any answer clears it.
 No route, a timeout, a bad answer or an answer that only repeats the text or a part of it: the marked line stays as it is (the route and
 a failure category are logged, never the text). A model that finds the text already in the target language answers
 SAME: the line stays and no further route is asked. `submit()` never blocks; each request has a
@@ -40,6 +44,7 @@ def prompt_for(src: str, dst: str) -> str:
 
 
 SAME = "SAME"
+ROUTE_CODES = ("not_allowed", "local_only", "route_not_usable", "request_failed", "empty_answer", "bad_input", "other")
 
 
 def _key(text: str) -> str:
@@ -97,6 +102,8 @@ class Translator:
         # the command runs only when the app launched this recorder with the call's permission (LT_TRANSLATE_ROUTE=1);
         # config.json alone is never enough (a stale command from an earlier call), and no flag means local only
         self.cmd = [str(c) for c in (cfg.get("translate_cmd") or [])] if os.environ.get("LT_TRANSLATE_ROUTE") == "1" else []
+        if os.environ.get("LT_AI_ROUTE", "").strip() == "local":
+            self.cmd = []           # PB-337: local only is the model on this Mac, which was tried first; no API behind it
         self.cmd_dir = str(cfg.get("translate_dir") or "")
         # a model server that is not on this Mac gets transcript text only with the call's permission (the same flag)
         self.ollama_allowed = is_loopback(self.url) or os.environ.get("LT_TRANSLATE_ROUTE") == "1"
@@ -108,10 +115,12 @@ class Translator:
         # model that Ollama says it does not have is not asked for again during this call; the route still runs.
         self.on_battery = bool(cfg.get("on_battery"))
         self._missing = False
+        self.unavailable = False    # PB-337: two lines in a row found no way that answers (one quiet note)
+        self._nogo = 0
 
     def _ollama_up(self) -> bool:
-        """Ollama answers and has the model; asked at most once a minute (on battery a missing model: once a call)."""
-        if not self.ollama_allowed or self._missing:
+        """Ollama answers and has the model; asked at most once a minute (a missing model: once a call, PB-337)."""
+        if not self.ollama_allowed or self._missing:    # PB-337: a missing model is final for the call, on power too
             return False
         if time.monotonic() < self._up_until:
             return self._up
@@ -120,8 +129,9 @@ class Translator:
                 names = {m.get("name") for m in json.load(r).get("models", [])}
             self._up = self.model in names or f"{self.model}:latest" in names
             if not self._up:
-                self.log("translate: local: model not found" + (", not asked again this call (battery)" if self.on_battery else ""))
-                self._missing = self.on_battery
+                self.log("translate: local: model not found" + (", not asked again this call (battery)" if self.on_battery
+                                                          else ", not asked again this call"))
+                self._missing = True
         except Exception as e:  # noqa: BLE001
             self.log(f"translate: local: not reachable ({type(e).__name__})")
             self._up = False
@@ -143,7 +153,12 @@ class Translator:
         p = subprocess.run(self.cmd, input=json.dumps({"text": text, "src": src, "dst": dst}), capture_output=True,
                            text=True, timeout=self.timeout, env=env, cwd=self.cmd_dir or None, encoding="utf-8")
         if p.returncode != 0:
-            raise RouteFailed(f"exit {p.returncode}")
+            code = ""
+            try:
+                code = str(json.loads(p.stdout.strip().splitlines()[-1]).get("error", ""))
+            except Exception:  # noqa: BLE001
+                pass            # an older engine prints no code
+            raise RouteFailed(f"exit {p.returncode}" + (f" ({code})" if code in ROUTE_CODES else ""))
         return str(json.loads(p.stdout.strip().splitlines()[-1]).get("text", "")).strip() or None
 
     def _check(self, out: str | None, text: str, dst: str) -> str:
@@ -160,15 +175,27 @@ class Translator:
             return "answer not in the target language"
         return "ok"
 
+    def _outcome(self, answered: bool) -> None:
+        """PB-337: `answered` = some way gave an answer for this line (a rejected one or SAME too: the way works). Two
+        lines in a row with no way at all set `unavailable` (one slow request is not a note); an answer clears it."""
+        self._nogo = 0 if answered else self._nogo + 1
+        self.unavailable = self._nogo >= 2
+
     def translate(self, text: str, src: str, dst: str) -> str | None:
+        """Each way is tried once for a line: the local model, then the route. A failure of one goes on to the next
+        allowed way (the route's own chain is the engine's, inside translate_text)."""
+        answered = False
         if self._ollama_up():
             try:
                 out = self._ollama(text, src, dst)
+                answered = True
                 why = self._check(out, text, dst)
                 if why == "ok":
+                    self._outcome(True)
                     return out
                 if why == "same":
                     self.log(f"translate: local: already {dst}, kept")
+                    self._outcome(True)
                     return None
                 self.log(f"translate: local: {why}")
             except Exception as e:  # noqa: BLE001
@@ -180,11 +207,15 @@ class Translator:
                 out = self._route(text, src, dst)
             except Exception as e:  # noqa: BLE001
                 self.log(f"translate: route: {e if isinstance(e, RouteFailed) else type(e).__name__}")
+                self._outcome(answered)
                 return None
+            answered = True
             why = self._check(out, text, dst)
             if why == "ok":
+                self._outcome(True)
                 return out
             self.log(f"translate: route: {f'already {dst}, kept' if why == 'same' else why}")
+        self._outcome(answered)     # no local model and no route (or only failures): the line stays marked
         return None
 
 

@@ -5,11 +5,13 @@ import LiveTipsCore
 // default; this Mac keeps a cache (projects.json, `pn.sx3.accountDefault`, `pn.sx3.modeSynced`). The decisions are
 // pure (LiveTipsCore/StorageServerSync.swift, checked by CoreChecks); this file only reads and writes through
 // PacenoteAccount.api and applies the decision. Nothing runs with the flag `sx3` off or signed out. A failed read or
-// write changes nothing and is tried again at the next start.
+// write changes nothing and is tried again at the next start. PB-331: the agreement and the waiting requests are kept per
+// account and project (StorageModeScope; old keys go to the account signed in), the organization's `org_mode` wins over
+// the member's mode, and the wait for a confirmation is logged once per change and shown in Settings > Storage.
 
 @MainActor
 enum StorageServerSyncService {
-    /// slug -> the mode the server and this Mac last agreed on (the cache `decide` compares with).
+    /// account and slug -> the mode the server and this Mac last agreed on (the cache `decide` compares with).
     static let syncedKey = "pn.sx3.modeSynced"
     /// Set while the account default chosen on this Mac has not reached the server.
     static let defaultDirtyKey = "pn.sx3.accountDefaultDirty"
@@ -107,10 +109,40 @@ enum StorageServerSyncService {
 
     // MARK: the project mode (GET and PUT /v1/projects/{id}/storage)
 
-    private static var synced: [String: String] {
+    /// PB-331: the account signed in now (the server answers per account). Empty before the session is known: then no pass
+    /// runs and nothing is migrated.
+    static var account: String {
+        [PacenoteAccount.shared.session?.userID, PacenoteAccount.shared.me?.userID].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// The whole stored dictionary (keys per account and project, `StorageModeScope`).
+    private static var syncedAll: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: syncedKey) as? [String: String] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: syncedKey) }
     }
+
+    private static var requestsAll: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: ProjectModeChoice.requestsKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: ProjectModeChoice.requestsKey) }
+    }
+
+    /// slug -> the mode this account and this Mac last agreed on.
+    private static var synced: [String: String] { StorageModeScope.forAccount(StorageModeScope.migrate(syncedAll, account: account), account: account) }
+
+    /// PB-331: slug -> the mode this account waits to move to. A request of another account is never shown to this one.
+    static var requests: [String: String] { StorageModeScope.forAccount(StorageModeScope.migrate(requestsAll, account: account), account: account) }
+
+    /// The project page's choice or the switch window's end (nil drops it), for this account only.
+    static func setRequest(_ slug: String, _ m: StorageMode?) {
+        let next = StorageModeScope.setting(requestsAll, account: account, slug: slug, m?.rawValue)
+        if next != requestsAll { requestsAll = next }
+    }
+
+    /// PB-331: what the server said about the organization's mode of each project (slug, for this account), for the
+    /// project page and for a person who may set it: their switch sets it for everyone.
+    struct OrgModeInfo: Equatable { var mode: StorageMode?; var maySet: Bool }
+    private(set) static var orgModes: [String: OrgModeInfo] = [:]
+    private static var orgModesAccount = ""
 
     /// Only a project the server can know about: linked to an organization project, synced, in M2 or M3, or once agreed.
     private static func knownToServer(_ p: Project) -> Bool {
@@ -124,51 +156,90 @@ enum StorageServerSyncService {
 
     static func reconcileProjects() async {
         for p in SettingsWindow.model.registry.projects where knownToServer(p) { await reconcile(p) }
+        NotificationCenter.default.post(name: requestsChanged, object: nil)
     }
 
+    /// Posted after a pass: Settings > Storage shows the requests of this account that wait for the person.
+    static let requestsChanged = Notification.Name("PacenoteStorageModeRequestsChanged")
+
     private static func reconcile(_ p: Project) async {
-        guard let id = try? await SX3Service.shared.serverProjectID(for: p),
+        let acct = account
+        guard !acct.isEmpty, let id = try? await SX3Service.shared.serverProjectID(for: p),
               let (data, code) = try? await PacenoteAccount.shared.api("GET", serverPath(id)), code == 200,
               let s = StorageServerSync.parseProject(data) else { return }
-        // read the registry again: the mode may have changed while the answer was on its way
-        guard let now = SettingsWindow.model.registry.project(slug: p.slug) else { return }
+        // read the registry and the account again: the mode or the account may have changed while the answer was on its way
+        guard acct == account, let now = SettingsWindow.model.registry.project(slug: p.slug) else { return }
+        if orgModesAccount != acct { orgModes = [:]; orgModesAccount = acct }
+        orgModes[p.slug] = OrgModeInfo(mode: s.orgMode, maySet: s.maySetOrgMode)
         if s.graceEndsAt != nil, now.storageMode == .local { graceEnds[p.slug] = s.graceEndsAt } else { graceEnds[p.slug] = nil }
         let busy = StorageSwitchWindow.running == p.slug || StorageSwitchWindow.windows[p.slug] != nil
-        let empty = StorageServerSync.decide(local: now.storageMode, server: s.mode, lastSynced: nil, folderEmpty: nil, switchRunning: busy) == .keep
-            ? nil : await folderEmpty(now.root)
-        let last = synced[p.slug].flatMap { StorageMode(rawValue: $0) }
-        switch StorageServerSync.decide(local: now.storageMode, server: s.mode, lastSynced: last, folderEmpty: empty, switchRunning: busy) {
+        let empty = StorageServerSync.decide(local: now.storageMode, server: s.mode, orgMode: s.orgMode, lastSynced: nil, folderEmpty: nil,
+                                             switchRunning: busy) == .keep ? nil : await folderEmpty(now.root)
+        guard acct == account else { return }
+        let r = StorageServerSync.pass(account: acct, slug: p.slug, local: now.storageMode, answer: s, folderEmpty: empty,
+                                       switchRunning: busy, synced: syncedAll, requests: requestsAll)
+        if r.synced != syncedAll { syncedAll = r.synced }
+        if r.requests != requestsAll { requestsAll = r.requests }
+        switch r.decision {
         case .keep:
-            if !busy, s.mode == now.storageMode { remember(p.slug, s.mode) }
+            break
         case .adopt(let m):
             SettingsWindow.model.registry.update(slug: p.slug) { $0.storageMode = m }
-            remember(p.slug, m)
             AppLog.app("sx3 mode sync: \(p.slug) follows the server to \(m.rawValue)")
             StorageSwitchWindow.tell(p.slug, mode: m)
             M3Host.shared.refresh(build: true)
         case .push(let m):
             await push(p, id: id, mode: m)
         case .askSwitch(let m):
-            var all = UserDefaults.standard.dictionary(forKey: ProjectModeChoice.requestsKey) as? [String: String] ?? [:]
-            all = ProjectModeChoice.requests(all, slug: p.slug, current: now.storageMode, chosen: m)
-            UserDefaults.standard.set(all, forKey: ProjectModeChoice.requestsKey)
-            AppLog.app("sx3 mode sync: \(p.slug) is \(m.rawValue) on the server, waits for the person to confirm the move")
+            // PB-331: logged once per change of the request, not at every pass or sign-in
+            if r.requestChanged {
+                let whose = s.orgMode != nil ? "the organization" : "this account"
+                AppLog.app("sx3 mode sync: \(p.slug) is \(m.rawValue) for \(whose) on the server, waits for the person to confirm the move")
+            }
         }
     }
 
     private static func knownSlug(_ slug: String) -> Bool { SettingsWindow.model.registry.project(slug: slug) != nil }
 
+    /// The agreement of this account for the project. Not before the account is known (nothing is keyed to nobody).
     private static func remember(_ slug: String, _ m: StorageMode) {
-        var all = synced
-        all[slug] = m.rawValue
-        synced = all
+        let acct = account
+        guard !acct.isEmpty else { return }
+        let next = StorageModeScope.setting(syncedAll, account: acct, slug: slug, m.rawValue)
+        if next != syncedAll { syncedAll = next }
     }
 
-    private static func push(_ p: Project, id: String, mode m: StorageMode) async {
-        let ok = ((try? await PacenoteAccount.shared.api("PUT", serverPath(id), body: StorageServerSync.projectBody(m)))?.1) == 200
-        if ok { remember(p.slug, m) }
-        AppLog.app("sx3 mode sync: \(p.slug) \(m.rawValue) \(ok ? "saved on the server" : "not saved, tried again at the next start")")
+    private static func push(_ p: Project, id: String, mode m: StorageMode, orgMode: StorageMode? = nil) async {
+        let body = orgMode.map { StorageServerSync.projectBody(m, orgMode: $0) } ?? StorageServerSync.projectBody(m)
+        let ok = ((try? await PacenoteAccount.shared.api("PUT", serverPath(id), body: body))?.1) == 200
+        if ok {
+            remember(p.slug, m)
+            if orgMode != nil { orgModes[p.slug] = OrgModeInfo(mode: orgMode, maySet: true) }
+        }
+        if orgMode == nil {
+            AppLog.app("sx3 mode sync: \(p.slug) \(m.rawValue) \(ok ? "saved on the server" : "not saved, tried again at the next start")")
+        } else {
+            AppLog.app("sx3 mode sync: \(p.slug) \(m.rawValue) for the organization \(ok ? "saved on the server" : "not saved, choose it again to retry")")
+        }
     }
+
+    /// PB-331: a person with `may_set_org_mode` picked the mode the project already has: it becomes the organization's
+    /// mode at once (no switch is needed, so `switchDone` never runs for it).
+    static func setOrgMode(_ slug: String, _ m: StorageMode) {
+        guard let info = orgModes[slug], info.maySet, info.mode != m, orgModesAccount == account,
+              SX3Flag.on(SettingsWindow.model.config), PacenoteAccount.shared.signedIn,
+              let p = SettingsWindow.model.registry.project(slug: slug), p.storageMode == m else { return }
+        Task { @MainActor in
+            guard let id = try? await SX3Service.shared.serverProjectID(for: p) else { return }
+            await push(p, id: id, mode: m, orgMode: m)
+        }
+    }
+
+    /// PB-331: a switch that ended done here, made by a person who may set the organization's mode, sets it for everyone
+    /// (the same control as the member's own mode). Only for a project the server named with `may_set_org_mode`, and only
+    /// after a done switch: a window closed at rest never changes the organization's mode.
+    /// The first-start list ("Use this for all my projects") never calls it: that is the person's own default.
+    static func switchDone(_ slug: String, _ m: StorageMode) { setOrgMode(slug, m) }
 
     /// The wizard made a project in M2 or M3: a new project starts as agreed in M1. The mode is read from the server first
     /// (`reconcile`) and sent only while the server still has M1, so it never overwrites a mode another Mac saved for the

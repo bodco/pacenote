@@ -81,7 +81,12 @@ func sx3IntIHistoryPlaces() {
     expect(home.contains("CallHistoryPlaces.moves(files:") && home.contains("let moves = Self.placeMoves(records: snapshot, reg: reg)")
            && home.contains("self.relocate(moves)") && home.contains("scanAgain"), "SX3 IntI: CallHistory.scan moves the records first, off the main thread, and never drops a scan asked during a scan")
     expect(svc.contains("CallHistory.shared.scan()") && win.contains("CallHistory.shared.scan()"), "SX3 IntI: the switch (the mode write and the window's end) asks for the scan")
-    expect(home.contains("!CallSync.mode(of: p, flagOn: flagOn).onServer { return false }"), "SX3 IntI: a workspace path of a project back in M1 is no longer kept without its file")
+    // PB-328 reverses the PB-122-int-I drop: the Mac's registry can read another account's mode (M1) while the call
+    // still has its server copy, so a workspace path is kept without its file in any mode and opens from the server.
+    expect(!home.contains("!CallSync.mode(of: p, flagOn: flagOn).onServer { return false }"),
+           "SX3 IntI: (PB-328) the history no longer drops a workspace path because this Mac reads the project as M1")
+    expect(CallHistoryPlaces.keepsWithoutFile(wsFile, project: "Orbit", places: [("Orbit", .local)], workspaceRoot: ws),
+           "SX3 IntI: (PB-328) a wiped workspace call of a project this Mac reads as M1 stays in the history")
 }
 
 /// BUG N: Replaced versions reads the folder the engine writes to.

@@ -183,6 +183,7 @@ def test_upload_pending_confirms_stamped_bytes_and_wipes_the_call(tmp_path):
     r = s.project(PID).upload_pending(wsdir)
     assert r["files"] == 0 and r["confirmed"] == 5 and r["stopped"] is None
     assert ws.entries() == {}                                 # the whole call was confirmed, then wiped
+    assert r["wiped_calls"] == 1                              # PB-328: the answer counts the wiped call (no names)
     assert (wsdir / CALL / ".work" / (STEM + ".voices.json")).exists()          # never tracked, never touched
     kinds = sorted(o["kind"] for o in fake.objects.values() if o["state"] == "confirmed")
     assert kinds == ["notes", "transcript", "work_archive"]
@@ -202,6 +203,7 @@ def test_upload_pending_offline_keeps_everything_pending(tmp_path):
     fake.network_errors = 100
     r = s.project(PID).upload_pending(wsroot / "orbit")
     assert r["files"] == 1 and r["confirmed"] == 0 and r["stopped"] == "offline" and r["oldest"]
+    assert r["wiped_calls"] == 0                              # PB-328: nothing confirmed, nothing wiped
     assert ws.entries()["orbit/" + CALL + "/" + STEM + ".md"]["state"] == "pending"
 
 

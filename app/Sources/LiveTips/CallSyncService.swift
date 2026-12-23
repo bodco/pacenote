@@ -752,6 +752,9 @@ final class CallSyncService: ObservableObject {
         Task {
             let exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: t) }.value
             guard exists else { running.remove(t); syncAgain.remove(t); return }
+            // PB-335: a call stopped before it recorded anything is never sent (its files stay on disk)
+            let empty = await Task.detached(priority: .utility) { DeadCall.leavesNoTrace(transcript: t) }.value
+            guard !empty else { running.remove(t); syncAgain.remove(t); return }
             // PB-6 T4b: a call deleted from the server, or whose files were deleted, is never sent again by itself
             // (its state file may be in the Trash and never got `removed`); Retry asks "Send it again?" first
             guard await CallWriteGate.auto(file: t, place: .server, what: "sync") else { running.remove(t); syncAgain.remove(t); return }

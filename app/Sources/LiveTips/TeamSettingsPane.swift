@@ -15,15 +15,20 @@ final class TeamSettingsModel: ObservableObject {
     @Published var busy = false
     /// The line under the page after a refused or failed request ("" when none).
     @Published var problem = ""
+    /// PB-330: the organization's `lead_items` policy for its owner (nil: not the owner, or an older server)
+    @Published var leadItemsOn: Bool?
     private(set) var loadedFor = ""
 
     func load(_ org: PacenoteServer.Org, force: Bool = false) async {
         guard !SheetShots.active, force || loadedFor != org.id else { return }
         // another organization: nothing of the previous one stays on screen (its level would be the base of a change)
-        if loadedFor != org.id { state = nil; teams = [] }
+        if loadedFor != org.id { state = nil; teams = []; leadItemsOn = nil }
         loadedFor = org.id; loading = true; problem = ""
         defer { if loadedFor == org.id { loading = false } }
         let acct = PacenoteAccount.shared
+        if LeadItems.ownsSwitch(org), let r = try? await acct.api("GET", "/v1/orgs/\(org.id)/policy"), r.1 == 200, loadedFor == org.id {
+            leadItemsOn = ((try? JSONSerialization.jsonObject(with: r.0)) as? [String: Any]).flatMap(LeadItems.policyOn)
+        }
         do {
             let (d, c) = try await acct.api("GET", "/v1/orgs/\(org.id)/analysis")
             guard loadedFor == org.id else { return }
@@ -75,6 +80,12 @@ final class TeamSettingsModel: ObservableObject {
     func setDefault(_ org: PacenoteServer.Org, _ preset: String) async {
         guard let b = CallAnalysisTeamSettings.defaultBody(preset, rules: callAnalysisRules) else { return }
         if let d = await patch("/v1/orgs/\(org.id)/analysis", b), let s = CallAnalysisTeamSettings.state(d), loadedFor == org.id { state = s }
+    }
+
+    /// PB-330: PATCH /v1/orgs/{id}/policy {lead_items}; the switch moves only when the server took it.
+    func setLeadItems(_ org: PacenoteServer.Org, _ on: Bool) async {
+        guard await patch("/v1/orgs/\(org.id)/policy", [LeadItems.policyKey: on]) != nil, loadedFor == org.id else { return }
+        leadItemsOn = on
     }
 
     func setTeam(_ org: PacenoteServer.Org, _ team: OrgSetup.Team, _ preset: String?) async {
@@ -193,6 +204,8 @@ struct TeamSettingsPane: View {
                 Text(L("team.privacy_note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
         }
+        // PB-330: the owner's switch for a lead's tasks and comments in members' calls (on by default)
+        LeadItemsPolicySection(org: org, on: m.leadItemsOn, busy: m.busy) { v in Task { await m.setLeadItems(org, v) } }
         if m.loading || m.busy || !m.problem.isEmpty {
             Section {
                 if m.loading || m.busy { PNSpinner(size: 16) }

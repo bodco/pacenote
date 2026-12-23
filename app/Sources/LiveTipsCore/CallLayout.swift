@@ -122,10 +122,30 @@ public enum CallLayout {
     }
     public struct Report: Equatable {
         public var moved: [Move] = []
-        public var conflicts: [String] = []     // a file with that name is already in the folder: left in live/
+        public var conflicts: [String] = []     // no free suffix either (99 taken): left in live/
+        public var renamed: [Move] = []         // PB-349: moved with a ".conflict-N" suffix (also in `moved`)
         public var skippedBusy: [String] = []   // keys written within `quietSeconds`: left for the next launch
         public var failed: [String] = []
         public var isEmpty: Bool { moved.isEmpty && conflicts.isEmpty && skippedBusy.isEmpty && failed.isEmpty }
+    }
+
+    /// The local calendar day as text, for the once-a-day log line of a pass that moved nothing.
+    public static func logDay(_ d: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// True when the day remembered in `last` is not today.
+    public static func logDue(last: String?, now: Date) -> Bool { last != logDay(now) }
+
+    /// A free destination for `name` when its place is taken: `<name>.conflict-N`. The suffix goes after the whole name, so
+    /// the file is no longer a call file (it lands in .work/, never shows as a second call) and keeps its content.
+    static func conflictName(_ name: String, in dir: String, fm: FileManager = .default) -> String? {
+        for i in 2...99 {
+            let p = place(name + ".conflict-\(i)", in: dir)
+            if !fm.fileExists(atPath: p) { return p }
+        }
+        return nil
     }
 
     /// Moves every flat call file of `live` into its call folder. Move only, nothing deleted or overwritten; running it
@@ -146,10 +166,16 @@ public enum CallLayout {
             if busy { r.skippedBusy.append(key); continue }
             for (n, p) in items {
                 let dir = folder(live: live, date: p.date, slug: p.slug, create: !dryRun, fm: fm)
-                let from = (live as NSString).appendingPathComponent(n), to = place(n, in: dir)
-                if fm.fileExists(atPath: to) { r.conflicts.append(from); continue }
-                if dryRun { r.moved.append(Move(from: from, to: to)); continue }
-                do { try fm.moveItem(atPath: from, toPath: to); r.moved.append(Move(from: from, to: to)) }
+                let from = (live as NSString).appendingPathComponent(n)
+                var to = place(n, in: dir), renamedMove = false
+                if fm.fileExists(atPath: to) {
+                    // PB-349: a file with that name is already in the folder: this one moves with a suffix (nothing overwritten,
+                    // nothing deleted), so the next launch has nothing to retry. Left in live/ only when 99 suffixes are taken.
+                    guard let free = conflictName(n, in: dir, fm: fm) else { r.conflicts.append(from); continue }
+                    to = free; renamedMove = true
+                }
+                if dryRun { r.moved.append(Move(from: from, to: to)); if renamedMove { r.renamed.append(Move(from: from, to: to)) }; continue }
+                do { try fm.moveItem(atPath: from, toPath: to); r.moved.append(Move(from: from, to: to)); if renamedMove { r.renamed.append(Move(from: from, to: to)) } }
                 catch { r.failed.append(from + ": " + error.localizedDescription) }
             }
         }
