@@ -82,4 +82,9 @@ func dayPlanChecks() {
            && DayPlan.opening(slots, choices: .init(), now: at(18, 12)) == nil, "Day: later on the next one, then the one still going, then nothing")
     var left = DayPlan.Choices(); left.join(slots[1], among: slots)
     expect(DayPlan.opening(slots, choices: left, now: at(18, 10, 20)) == "a", "Day: a call left for another one is not opened by itself")
+    let ctx = "\nParticipants: Mike, Emily"
+    expect(DayContext.shown(ctx).isEmpty && DayContext.shown("a\n\nУчасники: Mike") == "a\n", "Day: the line of people is not shown in What matters today")
+    expect(DayContext.stored("Agree the date", over: ctx) == "Agree the date\nParticipants: Mike, Emily"
+           && DayContext.shown(DayContext.stored("two\n", over: ctx)) == "two\n", "Day: typing keeps the line of people in the context, and the text as typed")
+    expect(DayContext.stored("Participants: Sarah", over: ctx) == "Participants: Sarah" && DayContext.stored("x", over: "") == "x", "Day: a line of people typed by hand wins")
 }

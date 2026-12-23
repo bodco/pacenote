@@ -162,7 +162,7 @@ struct DayPrepSwitch: View {
     }
 }
 
-private struct DayHead: View {
+struct DayHead: View {
     let text: String
     @Environment(\.pnTheme) private var t
     var body: some View { Text(text).font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader) }
@@ -358,7 +358,7 @@ struct DayQuick: View {
                 DayPrepNotes(draft: draft)
                 if let j = draft.job { SheetBuildProgress(draft: draft, job: j, head: false) } else { form; last }
             }
-            .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 20)
+            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 20)
         }
         .modifier(SheetPrepLife(draft: draft))
         .trackScreen("sheet_quick")
@@ -394,7 +394,7 @@ struct DayQuick: View {
                 chip("name", L("day.prep.nameTime"), help: model.effectiveTitle) {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField(model.effectiveTitle, text: $model.title).dayField().accessibilityLabel(L("sheet.ui.s1.name"))
-                        DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().dayField().accessibilityLabel(L("sheet.ui.s1.when"))
+                        DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().controlSize(.large).frame(height: 40).accessibilityLabel(L("sheet.ui.s1.when"))
                     }
                     .frame(width: 360)
                 }
@@ -475,7 +475,7 @@ struct DayExpert: View {
                             DayPrepNotes(draft: draft)
                             if let j = draft.job { SheetBuildProgress(draft: draft, job: j, head: false) } else { pane; foot }
                         }
-                        .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 20)
+                        .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 20)
                     }
                     .padding(12).frame(maxWidth: 1100, alignment: .leading).frame(maxWidth: .infinity)
                 }
@@ -509,7 +509,7 @@ struct DayExpert: View {
             let people: String = L("day.prep.nPeople", ["n": "\(draft.dayPeople)"]).lowercased()
             row(1, "person", "\(kind), \(people)", bad: model.target.isEmpty ? L("call.chooseProject") : "")
             row(3, "folder", L("day.prep.nRead", ["n": "\(draft.sources.filter(\.checked).count)"]), bad: bad > 0 ? L("day.prep.nBad", ["n": "\(bad)"]) : "")
-            row(2, "text.alignleft", L("day.prep.nSections", ["n": "\(draft.blocks.filter(\.visible).count)"]))
+            row(2, "text.alignleft", L("day.prep.nSections", ["n": "\(draft.blocks.filter { $0.visible && !DaySectionsPane.fixed.contains($0.type) }.count)"]))
             Spacer(minLength: 12)
             size
         }
@@ -634,7 +634,7 @@ struct DayMeetingPane: View {
                 HStack(alignment: .top, spacing: 14) {
                     field(L("sheet.ui.s1.name")) { TextField(model.effectiveTitle, text: $model.title).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
                     field(L("sheet.ui.s1.when")) {
-                        DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().dayField().accessibilityLabel(L("sheet.ui.s1.when"))
+                        DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().controlSize(.large).frame(height: 40).accessibilityLabel(L("sheet.ui.s1.when"))
                     }
                     .fixedSize()
                 }
@@ -658,7 +658,7 @@ struct DayMeetingPane: View {
                     }
                     if model.calEventID != nil {
                         field(L("sheet.ui.s1.fromCalendar")) {
-                            Toggle("", isOn: $draft.withEvent).toggleStyle(.switch).labelsHidden().frame(height: DayChipLabel.height)
+                            Toggle("", isOn: $draft.withEvent).toggleStyle(.switch).tint(PN.C.accent).labelsHidden().frame(height: DayChipLabel.height)
                                 .help(L(draft.withEvent ? "sheet.ui.s1.event" : "sheet.ui.s1.noEventNote")).accessibilityLabel(L("sheet.ui.s1.fromCalendar"))
                         }
                     }
@@ -733,7 +733,7 @@ struct DaySourcesPane: View {
                     Button(L("sheet.ui.s3.choose")) { draft.chooseFiles() }.buttonStyle(PNOutlineButtonStyle(height: 44))
                 }
                 ForEach(draft.linksInText, id: \.self) { l in SheetLinkSuggestion(draft: draft, link: l) }
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(ordered, id: \.self) { id in SheetDraftSourceRow(draft: draft, source: draft.dayBind(id)) }
                 }
                 if draft.checking { HStack(spacing: 6) { PNSpinner(size: 16); Text(L("common.checking")).font(t.homeText(13)).foregroundStyle(PN.C.text2) } }
@@ -809,7 +809,7 @@ struct DaySectionsPane: View {
     @State private var target: String?
     @Environment(\.pnTheme) private var t
 
-    private static let fixed: Set<String> = ["header", "my_focus"]      // always there; My focus has its own plate below
+    static let fixed: Set<String> = ["header", "my_focus"]      // always there; My focus has its own plate below
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 8, alignment: .top)]
     private var shown: [DraftBlock] { draft.blocks.filter { $0.visible && !Self.fixed.contains($0.type) } }
 

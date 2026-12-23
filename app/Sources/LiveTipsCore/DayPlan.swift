@@ -191,3 +191,22 @@ public struct ProjectColours: Codable, Equatable {
         self.init(slots: try d.container(keyedBy: CodingKeys.self).decodeIfPresent([String: Int].self, forKey: .slots) ?? [:])
     }
 }
+
+/// The call's context in Daybook: the people have their own place on the screen, so the line "Participants: ..." is kept
+/// in the context (the speakers offered on the call come from it) and is not shown in the field "What matters today?".
+public enum DayContext {
+    private static func isPeople(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).range(of: "^(учасники|participants|attendees)\\s*:", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    public static func shown(_ context: String) -> String {
+        context.components(separatedBy: "\n").filter { !isPeople($0) }.joined(separator: "\n")
+    }
+
+    /// What was typed, with the line of people of the old context after it; a line of people typed by hand wins.
+    public static func stored(_ typed: String, over old: String) -> String {
+        guard !typed.components(separatedBy: "\n").contains(where: isPeople),
+              let line = old.components(separatedBy: "\n").first(where: isPeople) else { return typed }
+        return typed + "\n" + line
+    }
+}

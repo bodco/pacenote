@@ -60,9 +60,14 @@ struct SheetPeopleView: View {
                     Spacer(minLength: 0)
                 }
             }
-            HStack(alignment: .top, spacing: 14) {
-                if th.style == .daybook { dayZone(ours: true); dayZone(ours: false) }
-                else { zone(ours: true); zone(ours: false) }
+            if th.style == .daybook {
+                // a narrow window puts the sides one under the other, so that no name is cut
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 14) { dayZone(ours: true); dayZone(ours: false) }
+                    VStack(alignment: .leading, spacing: 10) { dayZone(ours: true); dayZone(ours: false) }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 14) { zone(ours: true); zone(ours: false) }
             }
             if th.style != .daybook { Text(sourceLine + " " + L("sheet.people.hint") + ".").font(th.homeText(13)).foregroundStyle(PN.C.text3)
                 .fixedSize(horizontal: false, vertical: true) }
@@ -103,7 +108,7 @@ struct SheetPeopleView: View {
             .padding(.top, 6)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(PN.C.surface2, in: shape)
         .overlay(shape.strokeBorder(hot ? PN.C.accent : .clear, lineWidth: 2))
         .dropDestination(for: String.self) { items, _ in

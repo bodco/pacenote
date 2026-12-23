@@ -918,6 +918,7 @@ struct SheetBlocksStep: View {
     @State private var saveNote = ""
     @State private var saved = ""
     @State private var adding = false
+    @State private var savingPreset = false
     /// PB-102: the Verbatim block whose settings are open
     @State private var editingVerbatim: String?
     /// PB-101: the custom block whose settings are open, and the personal library
@@ -935,15 +936,44 @@ struct SheetBlocksStep: View {
 
     var body: some View {
         if extras {
-            VStack(alignment: .leading, spacing: 22) {
-                addBlock
-                focusPlate
-                HStack(alignment: .top, spacing: 28) {
-                    readyMeans.frame(maxWidth: .infinity, alignment: .topLeading)
-                    saveBox.frame(maxWidth: .infinity, alignment: .topLeading)
-                }
+            VStack(alignment: .leading, spacing: 26) {
+                HStack(spacing: 8) { addBlock; dayPreset }
+                dayFocus
+                dayReady
             }
         } else { page }
+    }
+
+    private var dayPreset: some View {
+        Button { savingPreset = true } label: { DayChipLabel(text: L("sheet.ui.s2.save")) }.buttonStyle(.plain).fixedSize()
+            .popover(isPresented: $savingPreset, arrowEdge: .bottom) { saveForm.padding(18).frame(width: 360) }
+    }
+
+    private var dayFocus: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DayHead(text: L("sheet.ui.myFocus")).help(L("sheet.ui.s2.focusSub"))
+            FlowLayout(spacing: 8, lineSpacing: 8) {
+                ForEach(prefs.focus, id: \.self) { f in DayChipLabel(text: f, quiet: !focusShown) }
+                Button { SettingsWindow.show(tab: "sheet") } label: { DayChipLabel(text: L(prefs.focus.isEmpty ? "sheet.ui.add" : "after.edit")) }
+                    .buttonStyle(.plain).help(L("sheet.ui.s2.focusEdit"))
+            }
+        }
+    }
+
+    /// Only a preset with rules has something to say here.
+    @ViewBuilder private var dayReady: some View {
+        let rules = draft.preset?.readiness ?? []
+        if !rules.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                DayHead(text: L("sheet.ui.s2.readyMeans"))
+                ForEach(rules, id: \.self) { r in
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(PN.C.text2).accessibilityHidden(true)
+                        Text(ruleName(r)).font(th.homeText(14)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
     }
 
     private var page: some View {
@@ -1196,10 +1226,12 @@ struct SheetBlocksStep: View {
     private var addBlock: some View {
         // PB-102: Verbatim is always offered (several per call); the other blocks once
         let free = BlockType.known.map(\.rawValue).filter { t in
-            !Self.fixed.contains(t) && (t == BlockType.verbatim.rawValue || !draft.blocks.contains { $0.type == t })
+            // Daybook shows the other blocks as tiles
+            !Self.fixed.contains(t) && (t == BlockType.verbatim.rawValue || (!extras && !draft.blocks.contains { $0.type == t }))
         }
         return Button { adding = true } label: {
-            Text("+ " + L("sheet.ui.s2.add")).font(th.homeText(13, .semibold)).underline().foregroundStyle(PN.C.text)
+            if extras { DayChipLabel(text: L("day.prep.ownSection")) }
+            else { Text("+ " + L("sheet.ui.s2.add")).font(th.homeText(13, .semibold)).underline().foregroundStyle(PN.C.text) }
         }
         .buttonStyle(.plain).fixedSize()
         .popover(isPresented: $adding, arrowEdge: .bottom) {
@@ -1270,6 +1302,11 @@ struct SheetBlocksStep: View {
     private func ruleName(_ r: String) -> String { let k = "sheet.ui.rule." + r; let t = L(k); return t == k ? (lib.ruleGaps[r] ?? r) : t }
 
     private var saveBox: some View {
+        saveForm.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.field, lineWidth: 1.5))
+    }
+
+    private var saveForm: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("sheet.ui.s2.save")).font(th.homeText(15, .semibold)).foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
             TextField(L("sheet.ui.s2.name"), text: $presetName).textFieldStyle(.plain).font(th.homeText(14)).prepField(height: 32)
@@ -1283,9 +1320,6 @@ struct SheetBlocksStep: View {
             Button(L("sheet.ui.s2.savePreset"), action: savePreset)
                 .buttonStyle(.pnSecondary).disabled(presetName.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(PNRoundRect(radius: th.corner(PN.Radius.s, .card)).strokeBorder(PN.C.field, lineWidth: 1.5))
     }
 
     private func savePreset() {
@@ -1708,7 +1742,7 @@ struct SheetEvidencePreviewRow: View {
                     PrepLink(text: L(open ? "ev.wiz.hide" : "ev.wiz.show")) { open.toggle() }
                 }
             }
-            .pageRow(8)
+            .modifier(SheetRowGround(v: 8))
             if open, !draft.evidenceOff, let p = draft.evidence {
                 ForEach(p.items) { it in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1717,12 +1751,27 @@ struct SheetEvidencePreviewRow: View {
                         Text(it.reason).font(th.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(2)
                     }
                     .padding(.leading, 28)
-                    .pageRow(6)
+                    .modifier(SheetRowGround(v: 6, inner: true))
                 }
             }
         }
         // a source unticked or ticked again changes what the block may hold
         .onChange(of: draft.sources.map(\.checked)) { _ in draft.loadEvidence() }
+    }
+}
+
+/// The ground of a row: a ruled line of the page, or in Daybook a quiet plate (nothing for a row inside another one).
+private struct SheetRowGround: ViewModifier {
+    let v: CGFloat
+    var inner = false
+    @Environment(\.pnTheme) private var th
+    @ViewBuilder func body(content: Content) -> some View {
+        if th.style != .daybook { content.pageRow(v) }
+        else if inner { content.padding(.horizontal, 14).padding(.vertical, v).frame(maxWidth: .infinity, alignment: .leading) }
+        else {
+            content.padding(.horizontal, 14).padding(.vertical, v + 3).frame(maxWidth: .infinity, alignment: .leading)
+                .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: th.radiusField))
+        }
     }
 }
 
@@ -1735,7 +1784,48 @@ struct SheetDraftSourceRow: View {
     @State private var pasting = false
     @State private var pasted = ""
 
-    var body: some View {
+    var body: some View { if th.style == .daybook { dayRow } else { row } }
+
+    /// Daybook: the name and what to do about it; the kind, the size and why it is here stand in the hint. Only a source
+    /// that did not open says so.
+    private var dayRow: some View {
+        let ok = source.access == "ok", wait = source.access == "pending"
+        let cut: String? = source.read.flatMap { $0.worthSaying ? SheetLabels.read($0) : nil }
+        let note: String? = cut ?? (ok || wait ? nil : source.reason ?? SheetLabels.access(source: source))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Toggle("", isOn: $source.checked).toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(source.title)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(source.title).font(th.homeText(15)).foregroundStyle(source.checked ? PN.C.text : PN.C.text2).lineLimit(1).truncationMode(.middle)
+                    if let note { Text(note).font(th.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
+                }
+                Spacer(minLength: 8)
+                if wait { PNSpinner(size: 14).accessibilityLabel(SheetLabels.access(source: source)) }
+                if source.type == SourceType.folder.rawValue { daysMenu }
+                action
+                Button { draft.removeSource(id: source.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help(L("call.remove")).accessibilityLabel(L("call.remove") + ": " + source.title)
+            }
+            extras
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .background(ok || wait ? PN.C.surface2 : PN.C.notready.opacity(0.12), in: RoundedRectangle(cornerRadius: th.radiusField))
+        .padding(.leading, source.parentURI == nil ? 0 : 24)
+        .help(dayHint)
+    }
+
+    private var dayHint: String {
+        var lines: [String] = [SheetLabels.kind(SourceType(rawValue: source.type))]
+        if let n = source.tokens { lines.append("~" + SheetLabels.tokens(n)) }
+        if let f = source.folder { lines.append(SheetLabels.folderLine(f)) }
+        lines += source.why
+        if source.access == "ok", let r = source.reason { lines.append(r) }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    @ViewBuilder private var row: some View {
         let st = SourceType(rawValue: source.type)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1765,38 +1855,42 @@ struct SheetDraftSourceRow: View {
                 }
                 .buttonStyle(.plain).help(L("call.remove")).accessibilityLabel(L("call.remove") + ": " + source.title)
             }
-            // PB-37 (G6): the pages read from a website, and its research panel
-            if source.type == "web" && source.parentURI == nil {
-                let n = draft.sources.filter { $0.parentURI != nil && $0.parentURI == source.uri }.count
-                if n > 0 { Text(L("sheet.ui.web.pagesRead", ["n": "\(n)"])).font(th.homeText(13)).foregroundStyle(PN.C.text2).padding(.leading, 30) }
-                if let ses = draft.research[source.id] {
-                    SheetSiteResearchPanel(draft: draft, session: ses) { draft.closeResearch(sourceID: source.id) }.padding(.leading, 30)
-                }
-            }
-            if draft.model.callType == "presentation" && ["pptx", "pdf", "key"].contains(((source.path ?? "") as NSString).pathExtension.lowercased()) {
-                Toggle(L("sheet.ui.s3.isDeck"), isOn: $source.deck).toggleStyle(.pnCheckbox).font(th.homeText(13)).padding(.leading, 30)
-                if source.deck {
-                    // The deck row carries its slide owners, minutes and Q&A: the same DeckBlock as Start call (0.8.5).
-                    DeckBlock(model: draft.model).padding(.leading, 30)
-                }
-            }
-            if pasting {
-                VStack(alignment: .leading, spacing: 6) {
-                    TextEditor(text: $pasted).font(th.homeText(14)).frame(height: 90).scrollContentBackground(.hidden).prepField()
-                    HStack {
-                        Spacer()
-                        Button(L("common.cancel")) { pasting = false }.buttonStyle(.pnTertiary)
-                        Button(L("sheet.ui.s3.saveText")) {
-                            source.text = pasted; source.access = "ok"; source.reason = nil; source.fix = nil; source.tokens = max(1, pasted.count / 4)
-                            pasting = false
-                        }.buttonStyle(.pnSecondary).disabled(pasted.isEmpty)
-                    }
-                }
-                .padding(.leading, 30)
-            }
+            extras
         }
         .padding(.leading, source.parentURI == nil ? 0 : 30)
         .pageRow(10)
+    }
+
+    @ViewBuilder private var extras: some View {
+        // PB-37 (G6): the pages read from a website, and its research panel
+        if source.type == "web" && source.parentURI == nil {
+            let n = draft.sources.filter { $0.parentURI != nil && $0.parentURI == source.uri }.count
+            if n > 0 { Text(L("sheet.ui.web.pagesRead", ["n": "\(n)"])).font(th.homeText(13)).foregroundStyle(PN.C.text2).padding(.leading, 30) }
+            if let ses = draft.research[source.id] {
+                SheetSiteResearchPanel(draft: draft, session: ses) { draft.closeResearch(sourceID: source.id) }.padding(.leading, 30)
+            }
+        }
+        if draft.model.callType == "presentation" && ["pptx", "pdf", "key"].contains(((source.path ?? "") as NSString).pathExtension.lowercased()) {
+            Toggle(L("sheet.ui.s3.isDeck"), isOn: $source.deck).toggleStyle(.pnCheckbox).font(th.homeText(13)).padding(.leading, 30)
+            if source.deck {
+                // The deck row carries its slide owners, minutes and Q&A: the same DeckBlock as Start call (0.8.5).
+                DeckBlock(model: draft.model).padding(.leading, 30)
+            }
+        }
+        if pasting {
+            VStack(alignment: .leading, spacing: 6) {
+                TextEditor(text: $pasted).font(th.homeText(14)).frame(height: 90).scrollContentBackground(.hidden).prepField()
+                HStack {
+                    Spacer()
+                    Button(L("common.cancel")) { pasting = false }.buttonStyle(.pnTertiary)
+                    Button(L("sheet.ui.s3.saveText")) {
+                        source.text = pasted; source.access = "ok"; source.reason = nil; source.fix = nil; source.tokens = max(1, pasted.count / 4)
+                        pasting = false
+                    }.buttonStyle(.pnSecondary).disabled(pasted.isEmpty)
+                }
+            }
+            .padding(.leading, 30)
+        }
     }
 
     /// 0.10.0 (Meeting Sheet, folders): this folder's own window; the default is Settings > Meeting Sheet.
@@ -1811,7 +1905,8 @@ struct SheetDraftSourceRow: View {
                 Button(L("ea.s3.daysN", ["n": "\(n)"])) { source.days = n; draft.checkSources() }
             }
         } label: {
-            Text(L("ea.s3.days", ["n": "\(now)"]) + " ▾").font(th.homeText(12, .semibold)).underline().foregroundStyle(PN.C.text2)
+            if th.style == .daybook { Text(L("ea.s3.days", ["n": "\(now)"]) + " ▾").font(th.homeText(13)).foregroundStyle(PN.C.text2) }
+            else { Text(L("ea.s3.days", ["n": "\(now)"]) + " ▾").font(th.homeText(12, .semibold)).underline().foregroundStyle(PN.C.text2) }
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel(L("ea.s3.days", ["n": "\(now)"]))
@@ -2368,12 +2463,13 @@ struct WhatMattersField: View {
     /// 0.25 (R3c-2): Expert step 1 puts the field under its own section head.
     var showLabel = true
     @Environment(\.pnTheme) private var th
+    /// Daybook shows the people next to it, so the line of participants stays in the context but not in the field.
     var body: some View {
         // 0.25 (R3b, decision 19.11): the 0.24 field (the call's context) in the look of the QP board's field
         VStack(alignment: .leading, spacing: 6) {
             if showLabel { Text(L("call.whatMatters")).font(th.homeText(15, .semibold)) }
-            TextField(L("call.whatMatters.placeholder"), text: Binding(get: { model.context }, set: {
-                model.context = $0
+            TextField(L("call.whatMatters.placeholder"), text: Binding(get: { th.style == .daybook ? DayContext.shown(model.context) : model.context }, set: {
+                model.context = th.style == .daybook ? DayContext.stored($0, over: model.context) : $0
                 draft.goal = SheetDraft.goalLine(model.cleanContext)
                 draft.objectWillChange.send()
             }), axis: .vertical)
