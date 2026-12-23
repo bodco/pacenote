@@ -1708,7 +1708,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     during a call, on battery under 20% (20% itself runs; an unknown level runs) and on a metered or low data mode network.
     No new file starts, what is already confirmed stays, the rest stays pending and nothing is deleted; the next pass starts
     by itself when the pause ends (or at the 5 minute pass) and sends the rest. The move between storage modes pauses
-    for the same reasons and shows the same texts.
+    for the same reasons and shows the same texts: between two files it starts no new download and removes no new local
+    file, never stops in the middle of one, and goes on by itself when the pause ends. Nothing is flipped or deleted on
+    the server because of a pause, and before it removes more local files after a long pause it checks the server again.
 
   What goes to an AI goes only to the AI you use, under your own account or key: the few documents found for a
   meeting, read before its preparation (below), and the facts and quotes memory found, added to the preparation, tips
