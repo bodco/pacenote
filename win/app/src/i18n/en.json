@@ -441,5 +441,13 @@
   "meet.needAccount": "Allow Meet record for a Google account in Settings > Google first.",
   "meet.error.scope": "Google refused the Meet record: allow Meet record again in Settings > Google.",
   "meet.error.offline": "No connection to Google. Try again in a minute.",
-  "meet.error.google": "Google could not give the Meet record right now. Try again later."
+  "meet.error.google": "Google could not give the Meet record right now. Try again later.",
+  "orgcard.copiedWin": "Copied from this PC. Check it, then Save.",
+  "orgcard.copyLocalWin": "Copy from this PC",
+  "orgcard.copyLocalWin.help": "Fills the empty shared card with this project's card on this PC. Nothing is saved until you click Save.",
+  "orgctx.idx.wordsWin": "The files people on the project indexed: their name, type, date and a short description. Search finds them by words on Windows. Indexing Drive files is on the Mac for now.",
+  "pb.filesWin": "{n} files on this PC.",
+  "pb.helpWin": "What Pacenote may say about your company in every call of an organization: case studies, services, rates, standard answers and links to your site. Owners and admins manage it in the console; Pacenote keeps a text copy on this PC, updated in the background every hour and never during a call. HELP NOW, typed questions and tips search that copy before they say there is no data, and say so plainly when it holds nothing. Nothing is read from the internet during a call.",
+  "pb.notSyncedWin": "Not on this PC yet.",
+  "proj.org.move.mWin": "Its earlier calls on the Pacenote server move with it, not only the new ones, and from now on follow the rules of {org} on who can see calls. Private calls stay private. The files on this PC do not change."
 }

@@ -11,6 +11,7 @@ pub mod browser;
 pub mod datafolder;
 pub mod call;
 pub mod calls;
+pub mod company;
 pub mod diag;
 pub mod embed;
 pub mod evidence;
@@ -1065,6 +1066,10 @@ impl Live {
             Ok(v) => evidence::merge_live(&mut cfg, &v["block"]),
             Err(e) => tips::log_window(&self.data, &format!("project memory for the tips engine: {e}")),
         }
+        // G4: the Company playbook's copy of the call's organization (CompanyPlaybook.sidecarBlock), searched here only
+        if let Some(pb) = company::block(&self.data, self.req.get("project_dir").and_then(|v| v.as_str()).unwrap_or("")) {
+            cfg["company_playbook"] = pb;
+        }
         // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
         if let Some(p) = ai::read_plan(&self.data) {
             ai::merge_sidecar(&mut cfg, &p);
@@ -1968,7 +1973,11 @@ async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json
                 tips::log_window(&data, &format!("team calendar: {e}"));
             }
         }
-        account::run(&core.python, &core.root, &data, &l, &version, &req)
+        let out = account::run(&core.python, &core.root, &data, &l, &version, &req);
+        if logout {
+            company::signed_out(&data);     // G4: no organization's playbook stays on this PC
+        }
+        out
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2672,7 +2681,13 @@ async fn pn_server(app: AppHandle, bundled: State<'_, Bundled>, module: String, 
     }
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
-    let args = args.unwrap_or_default();
+    let mut args = args.unwrap_or_default();
+    // G4: the call page's "Update the project state?" names no project: the current one is meant
+    if module == "livetips_m0.org_projects" && args.get("slug").is_none() && args.get("root").is_none() {
+        if let (Some(o), Some(s)) = (args.as_object_mut(), sheet::current_slug(&data)) {
+            o.insert("slug".into(), serde_json::json!(s));
+        }
+    }
     off_main(move || {
         let out = server::run(&core.python, &core.root, &data, &line::current(), &version, &module, &op, &args);
         // G5: a change in Settings applies at once, not at the next 5-minute sync
@@ -3768,6 +3783,7 @@ pub fn run() {
                 if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
                     let target = secret::target(&line::current().credential_target);
                     server::start_calendar_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                    company::start_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
                     evidence::start_worker(c.python, c.root, d, move || secret::get(&target).ok().flatten());
                 }
             }
