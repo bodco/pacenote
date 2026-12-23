@@ -13,7 +13,8 @@ const invoke = vi.fn(async (cmd: string, args?: unknown) => {
   return typeof a === "function" ? (a as (x: unknown) => unknown)(args) : a;
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+const emitted = vi.fn();
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: (e: string, p?: unknown) => emitted(e, p) }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
@@ -464,6 +465,22 @@ describe("the call page", () => {
     fireEvent.click(screen.getByText("Delete call..."));
     expect(await screen.findByText(/2 files of this call \(1.4 MB\)/)).toBeTruthy();
     fireEvent.click(screen.getByText("Delete"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+  });
+
+  it("G8 (SX3Delete): in a project kept on the Pacenote server, Export first is the default and deletes nothing", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, mode: "server", state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    expect(await screen.findByText("Choose what to do. Nothing is deleted until you choose.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    const first = screen.getByRole("button", { name: "Export first (recommended)" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.click(first);
+    expect(emitted).toHaveBeenCalledWith("pn://goto", "settings");
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    fireEvent.click(screen.getByText("Delete call..."));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
   });
 

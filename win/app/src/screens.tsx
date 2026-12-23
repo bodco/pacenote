@@ -1,5 +1,6 @@
 // The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the end of it (notes: notes.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { StorageDefaults, StorageFirstRun } from "./storageprefs";
 import { invoke } from "@tauri-apps/api/core";
 import { LANGS, type Lang, type T } from "./i18n";
 import type { Ctx } from "./ctx";
@@ -299,6 +300,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <WhatsNewCard t={t} lang={c.lang} />
       <LaunchPanel t={t} />
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
+      {c.ov?.core && <StorageFirstRun t={c.t} />}
       <PrepareCard c={c} />
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
       <TeamCalendarLine t={t} goSettings={goSettings} />
@@ -390,6 +392,7 @@ export function Settings({ c }: { c: Ctx }) {
       <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
       <AiCard t={t} lang={c.lang} />
+      <StorageDefaults t={t} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
         {c.hasKey ? (

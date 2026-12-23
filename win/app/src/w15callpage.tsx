@@ -4,14 +4,19 @@
 // The core does the work; the page names the call by its id only.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import type { Followup } from "./history";
 import { optional } from "./optional";
 import "./w15.css";
 
 export type Draft = { title: string; sections: string[]; text: string; notes: boolean };
-export type Selection = { key: string; files: string[]; folder: string | null; bytes: number };
+export type Selection = { key: string; files: string[]; folder: string | null; bytes: number; mode?: string };
+
+/** G8 (SX3Delete.needsChoice): the server holds the only copy (M2) or the copy here follows it (M3). */
+export function needsChoice(mode: string | undefined): boolean {
+  return mode === "server" || mode === "server_copy";
+}
 
 /** "2 files, 1.4 MB" */
 export function sizeText(bytes: number): string {
@@ -238,10 +243,22 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
           {!extrasOn && <p className="muted">{t("call.delete.extras.kept", { system: "Notion" })}</p>}
         </div>
       )}
-      <div className="row">
-        <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
-        <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
-      </div>
+      {needsChoice(sel?.mode) ? (
+        // G8 (spec 4.5): Export first is the default and deletes nothing; Delete everywhere runs the ticks
+        <>
+          <p className="muted">{t("storage.delete.choose")}</p>
+          <div className="row">
+            <button onClick={close}>{t("w15.common.cancel")}</button>
+            <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("storage.delete.everywhere")}</button>
+            <button className="primary" autoFocus onClick={() => { close(); void emit("pn://goto", "settings"); }}>{t("storage.delete.exportFirst")}</button>
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
+          <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
+        </div>
+      )}
       {msg && <p aria-live="polite">{msg}</p>}
     </section>
   );

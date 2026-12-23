@@ -16,6 +16,10 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views"]),
     ("livetips_m0.calendar_share", &["settings", "set", "home"]),
     ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete"]),
+    // G8 and A20a: a colleague's call opened from the Pacenote server into `<data>\workspace\.open`
+    ("livetips_m0.remote_open", &["list", "open", "close", "sweep"]),
+    // G8: the first-run choice, the account default and the server's mode per project
+    ("livetips_m0.storage_prefs", &["status", "confirm", "set_default", "reconcile", "dismiss"]),
 ];
 
 /// G5 and H20: the team and phone calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change

@@ -101,9 +101,24 @@ def _bytes(p: Path) -> int:
         return 0
 
 
+STORAGE_MODES = ("local", "server", "server_copy")
+
+
+def storage_mode(transcript) -> str:
+    """G8 (SX3Delete.needsChoice): the mode of the call's project in projects.json; M1 when unknown or unreadable."""
+    try:
+        from . import projects
+        data = Path(os.environ.get("LT_SUPPORT_DIR") or ".")
+        p = projects.Registry(data).by_root(str(call_layout.live_folder(transcript).parent))
+        m = (p or {}).get("storage_mode")
+    except Exception:  # noqa: BLE001 (a delete never fails on the mode: it then asks nothing more than on this PC only)
+        return "local"
+    return m if m in STORAGE_MODES else "local"
+
+
 def select(transcript) -> dict:
     k = key(transcript)
-    out = {"key": k, "files": [], "folder": None, "bytes": 0}
+    out = {"key": k, "files": [], "folder": None, "bytes": 0, "mode": storage_mode(transcript)}
     if not k:
         return out
     folder, dirs = places(transcript, k)

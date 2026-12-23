@@ -551,5 +551,13 @@
   "storage.m3.restored.notice",
   "storage.ownRemoved.title",
   "storage.ownRemoved.keep",
-  "common.ok"
+  "common.ok",
+  "storage.delete.choose",
+  "storage.delete.everywhere",
+  "storage.delete.exportFirst",
+  "storage.firstRun.title",
+  "storage.firstRun.suggested",
+  "storage.allSame",
+  "storage.default",
+  "storage.pane.title"
 ]

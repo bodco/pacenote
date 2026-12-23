@@ -323,6 +323,43 @@ pub(crate) async fn pn_call_recording(app: AppHandle, bundled: State<'_, Bundled
     .await
 }
 
+/// G8 and A20a: a file a Team call page opened from the server, only when it is under `<data>\workspace\.open` (where
+/// `livetips_m0.remote_open` puts a colleague's files). Anything else the page names is refused.
+pub fn opened_file(data: &Path, path: &str) -> Option<PathBuf> {
+    let base = data.join("workspace").join(".open").canonicalize().ok()?;
+    let f = Path::new(path).canonicalize().ok()?;
+    (f.starts_with(&base) && f != base && f.is_file()).then_some(f)
+}
+
+/// A20a: a colleague's recording plays in the page's own player over `pnrec`, never in another app (it would keep a copy).
+#[tauri::command]
+pub(crate) fn pn_play_opened(bundled: State<'_, Bundled>, path: String) -> Result<Value, String> {
+    let (_, data) = ctx(&bundled)?;
+    let f = opened_file(&data, &path).ok_or("not an opened file")?;
+    let map = PLAYABLE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut m = map.lock().map_err(|e| e.to_string())?;
+    let key = format!("o{}", m.len() + 1);
+    m.insert(key.clone(), f);
+    Ok(json!({ "url": format!("http://pnrec.localhost/{key}") }))
+}
+
+/// A recording or another media file, by its extension (the Mac's RecordingPlayback.isMedia).
+pub fn is_media(f: &Path) -> bool {
+    let e = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    ["m4a", "mp4", "mp3", "wav", "webm", "mov", "aac", "ogg"].contains(&e.as_str())
+}
+
+/// G8: another opened file (the transcript, the notes) opens in its default app, as on the Mac.
+#[tauri::command]
+pub(crate) fn pn_open_opened(bundled: State<'_, Bundled>, path: String) -> Result<(), String> {
+    let (_, data) = ctx(&bundled)?;
+    let f = opened_file(&data, &path).ok_or("not an opened file")?;
+    if is_media(&f) {
+        return Err("a recording plays in Pacenote".into());
+    }
+    std::process::Command::new("explorer.exe").arg(&f).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// `pnrec://<n>`: a part named by pn_call_recording, in byte ranges (the media element seeks with them).
 pub fn protocol(req: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     let key = req.uri().path().trim_matches('/').to_string();
@@ -481,4 +518,25 @@ pub(crate) async fn pn_rec_ready(bundled: State<'_, Bundled>) -> Result<Value, S
         Ok(json!({"helper": rec::pnmedia(&data).exists(), "default": s["default_for_call"], "settings": s["settings"]}))
     })
     .await
+}
+
+#[cfg(test)]
+mod opened_tests {
+    use super::{is_media, opened_file};
+
+    #[test]
+    fn only_a_file_under_the_open_folder_is_served() {
+        let d = std::env::temp_dir().join(format!("pn-opened-{}", std::process::id()));
+        let open = d.join("workspace").join(".open").join("call-7");
+        std::fs::create_dir_all(&open).unwrap();
+        std::fs::write(open.join("a.m4a"), b"x").unwrap();
+        std::fs::write(d.join("workspace").join("own.md"), b"x").unwrap();
+        assert!(opened_file(&d, open.join("a.m4a").to_str().unwrap()).is_some());
+        assert!(opened_file(&d, d.join("workspace").join("own.md").to_str().unwrap()).is_none());
+        assert!(opened_file(&d, open.join("..").join("..").join("own.md").to_str().unwrap()).is_none());
+        assert!(opened_file(&d, open.to_str().unwrap()).is_none());
+        assert!(opened_file(&d, open.join("missing.m4a").to_str().unwrap()).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(is_media(std::path::Path::new("x.M4A")) && !is_media(std::path::Path::new("x.md")));
+    }
 }

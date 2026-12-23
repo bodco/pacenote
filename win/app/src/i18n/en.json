@@ -439,5 +439,18 @@
   "storageFilesWin.notSaved": "The list could not be saved. Nothing changed.",
   "storageFilesWin.uncounted": "Saved. Files that match and are already on the server stay there: Pacenote removes nothing from the server here.",
   "storageFilesWin.removedSub": "These files were removed from your folder but are still on the server. Keep leaves a file on the server and takes it off this list.",
-  "storageFilesWin.sub": "Folders and files listed here stay on this PC. They are never uploaded, never searched on the server and never seen by your team. Pacenote does not move or delete them."
+  "storageFilesWin.sub": "Folders and files listed here stay on this PC. They are never uploaded, never searched on the server and never seen by your team. Pacenote does not move or delete them.",
+  "storageWin.firstRun.sub": "Until you choose, every project stays on this PC as before. You can change it for each project later.",
+  "storageWin.orgNoLocal.firstRun": "Projects of an organization that does not allow This PC only stay as they are if you choose it.",
+  "storagePrefsWin.notNow": "Not now",
+  "storagePrefsWin.moveNow": "Move now",
+  "storagePrefsWin.moving": "Moving {name} ({i} of {n})...",
+  "storagePrefsWin.moved": "Moved: {list}.",
+  "storagePrefsWin.notMoved": "Not moved: {list}. Each keeps where it was; try again in Settings > Projects > Where this project is kept.",
+  "storagePrefsWin.allSame.m": "{n} projects move to {mode}. Nothing moves until you click Move now.",
+  "storagePrefsWin.allSame.skipped": "Skipped, because their organization keeps projects on the server: {list}.",
+  "storagePrefsWin.saved": "Saved. New projects start in {mode}.",
+  "storagePrefsWin.notSaved": "Saved on this PC. Pacenote sends it to the Pacenote server at the next start.",
+  "storagePrefsWin.nothing": "All your projects are already kept this way.",
+  "storagePrefsWin.request": "{project} is kept as {mode} on the Pacenote server: it was changed on another computer."
 }
