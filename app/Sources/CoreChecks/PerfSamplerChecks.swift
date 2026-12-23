@@ -16,13 +16,13 @@ func perfSamplerPB344() {
     expect(!mac.model.isEmpty && mac.memoryGB > 0 && mac.cores > 0, "PB-344: this Mac's model, memory and cores are read")
 
     // 2. roles: only a fixed name leaves, by path and arguments
-    let py = "/Users/mike/Library/Application Support/Pacenote/.venv/bin/python3"
+    let py = "/Users/example/Library/Application Support/Pacenote/.venv/bin/python3"
     expect(PerfRole.classify(path: py, args: [py, "/x/src/transcriber.py", "--call", "Mike and Emily"]) == "recorder", "PB-344: recorder")
     expect(PerfRole.classify(path: py, args: [py, "-m", "livetips_m0.live"]) == "tips_engine", "PB-344: tips engine")
     expect(PerfRole.classify(path: py, args: [py, "-m", "livetips_m0.embed_server"]) == "embed_server", "PB-344: embed server")
     expect(PerfRole.classify(path: py, args: [py, "-m", "livetips_m0.evidence.backfill"]) == "evidence", "PB-344: evidence")
     expect(PerfRole.classify(path: py, args: [py, "-u", "-m", "livetips_m0.sx3.worker"]) == "sx3_worker", "PB-344: sx3 worker")
-    expect(PerfRole.classify(path: py, args: [py, "/x/bin/lt", "index", "/Users/mike/Projects"]) == "index", "PB-344: index")
+    expect(PerfRole.classify(path: py, args: [py, "/x/bin/lt", "index", "/Users/example/Projects"]) == "index", "PB-344: index")
     expect(PerfRole.classify(path: py, args: [py, "/x/src/translate.py"]) == "translate", "PB-344: translate")
     expect(PerfRole.classify(path: py, args: [py, "-m", "livetips_m0.sheet"]) == "other_core", "PB-344: other core modules")
     expect(PerfRole.classify(path: "/x/bin/audiocap", args: ["audiocap"]) == "audiocap"
