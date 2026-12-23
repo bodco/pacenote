@@ -1802,7 +1802,7 @@
       ${speakersBlock()}
       <div class="tabs" role="tablist" style="margin-right:48px">${tabs.map((k) => `<button class="tab" role="tab" type="button" aria-selected="${k === tab}" data-act="${isSheet ? 'sheet-tab' : 'pane-tab'}" data-tab="${k}">${esc(k === 'onme' ? t.tabs.onme(openN) : k === 'questions' ? t.tabs.questions(S.threadsOpen || 0) : k === 'deal' ? t.deal.tab : t.tabs[k])}${k === 'questions' && threadsUnseen() && !(tab === 'questions') ? `<span class="newdot" title="${esc(t.th.newMark)}" aria-label="${esc(t.th.newMark)}"></span>` : ''}</button>`).join('')}</div>
       <div class="panebody">${body}</div>
-      ${tab === 'transcript' ? `<div class="panefoot"><span>${esc(t.legend)}</span>${S.ui.follow ? `<span>${esc(t.following)}</span>` : `<button class="link" type="button" data-act="follow">${esc(t.jump)}</button>`}</div>` : ''}`;
+      ${tab === 'transcript' ? `<div class="panefoot" title="${esc(t.legend)}"><span class="lgd">${esc(t.legend)}</span>${S.ui.follow ? `<span>${esc(t.following)}</span>` : `<button class="link" type="button" data-act="follow">${esc(t.jump)}</button>`}</div>` : ''}`;
     if (root.dataset.html !== paneHTML) {
       // PB-102: an open Verbatim text keeps where the PM was reading when the pane is drawn again
       root.querySelectorAll('.vb-text[data-vb]').forEach((el) => { S.ui.vbScroll[el.dataset.vb] = el.scrollTop; });

@@ -1255,3 +1255,14 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"] .dayhead .bar .langbtn{margin-left:0}
 [data-style="daybook"] .daytabs .tab{padding:7px 8px;font-size:13px}
 }
+/* 23.12 critical pass: the first hint does not cover the next call and Ask; the client's colour is as quiet as the
+   green (plum of the project colours); keys of colours and clicks stand in the hint, not on the screen. */
+[data-style="daybook"] .toast.first{bottom:156px}
+[data-style="daybook"] .who.client{color:#844273}
+[data-style="daybook"] .who-chip .dot.client{background:#844273}
+[data-style="daybook"] .panefoot{justify-content:flex-end}
+[data-style="daybook"] .panefoot .lgd{display:none}
+[data-style="daybook"][data-theme="dark"] .who.client{color:#DA93C8}
+[data-style="daybook"][data-theme="dark"] .who-chip .dot.client{background:#DA93C8}
+@media (prefers-color-scheme:dark){[data-style="daybook"]:not([data-theme="light"]) .who.client{color:#DA93C8}
+[data-style="daybook"]:not([data-theme="light"]) .who-chip .dot.client{background:#DA93C8}}
