@@ -1,9 +1,14 @@
-"""The shell's request to a core step (win/app/src-tauri/src/server.rs `request`): the page's fields at the top level,
-`op`, and the saved session under `session` (a dict, the page's own `session` is dropped). QA of 7736983c: m2_calls,
-remote_open and storage_prefs read their fields from `args`, so on Windows every slug, id and project was empty
-("unknown_project", "bad_id"), and the name of the open copy collided with the account's session. Each module is driven
-here with exactly that shape."""
+"""The shell's requests to the core, as the shell really builds them: `tests/fixtures/shell_requests.json` is written and
+compared by the Rust test `server::tests::shell_requests_match_the_cores_fixture`, so the two sides cannot drift apart.
+QA of 7736983c: m2_calls, remote_open and storage_prefs read their fields from `args` while server.rs `request` sends
+them flat (next to `op` and the account's `session`), so on Windows every slug, id and project was empty, and the name
+of an open copy, sent as `session`, was replaced by the account's session. Every module the shell reaches is checked."""
+import importlib
+import inspect
 import json
+from pathlib import Path
+
+import pytest
 
 import test_m2_calls_g8 as MT
 import test_workspace_m2_g8 as T
@@ -12,15 +17,53 @@ from livetips_m0 import remote_open as RO
 from livetips_m0 import server_step as SS
 from livetips_m0 import storage_prefs as SP
 
-ACCOUNT = {"email": "mike@example.invalid", "device_id": "d", "access": "shell"}
+SHAPES = json.loads((Path(__file__).parent / "fixtures" / "shell_requests.json").read_text(encoding="utf-8"))
+EXAMPLE = SHAPES["server"]["example"]
+ACCOUNT = EXAMPLE["session"]
 
 
 def shell(op, **fields):
-    """server.rs request(): the fields, the op, the saved session last."""
-    r = {k: v for k, v in fields.items() if k != "session"}
-    r["op"] = op
-    r["session"] = ACCOUNT
-    return r
+    """server.rs request(): the page's fields flat, `op` and the account's session put over any of the page's."""
+    shape = {k: v for k, v in fields.items() if k not in ("session", "op")}
+    shape.update(op=op, session=EXAMPLE["session"])
+    return shape
+
+
+def test_the_fixture_is_the_shells_flat_shape():
+    assert EXAMPLE["op"] == "open" and isinstance(EXAMPLE["session"], dict) and "args" not in EXAMPLE
+    assert EXAMPLE["page"] == "own" and EXAMPLE["slug"] == "orbit"
+    assert shell("open", **{"slug": "orbit", "id": EXAMPLE["id"], "page": "own", "session": "x"}) == EXAMPLE
+
+
+@pytest.mark.parametrize("module", sorted(SHAPES["server"]["modules"]))
+def test_every_module_over_the_shell_reads_its_fields_flat(module):
+    """No module reached through server.rs reads `args` by itself (server_step.fields reads both shapes), and none takes
+    a page's value from `session` or `op`, which the shell replaces."""
+    src = inspect.getsource(importlib.import_module(module))
+    assert 'req.get("args")' not in src and "req['args']" not in src and 'req["args"]' not in src, module
+    for bad in ('a.get("session") or', 'str(a.get("session")', 'a["session"]'):
+        assert bad not in src, (module, bad)
+
+
+def test_the_other_channels_keep_their_own_shapes():
+    sx3 = SHAPES["sx3"]                                  # sx3.rs: nested `args`, the account and the key apart
+    assert sx3["op"] == "after_call" and sx3["slug"] == "orbit" and sx3["dedup_key"] == "KEY"
+    assert sx3["args"] == {"workspace": "C:/w"} and sx3["session"] == ACCOUNT
+    src = inspect.getsource(importlib.import_module("livetips_m0.sx3_drive"))
+    assert 'req.get("args")' in src and 'req.get("slug")' in src and 'req.get("dedup_key")' in src
+    sync = SHAPES["sync"]                                # sync.rs: the account and the flags only
+    assert sync["session"] == ACCOUNT and sync["sx3"] is True
+    acc = SHAPES["account"]                              # account.rs: the page's fields flat, its session dropped
+    assert acc["op"] == "rights" and acc["session"] == ACCOUNT and acc["device_name"] == "PC-1"
+    assert SHAPES["analytics"] == {"session": ACCOUNT}   # analytics.rs flush_request
+    # each reader takes these fields flat, where the shell puts them (notion.rs adds `record` and `manual` the same way)
+    readers = {"livetips_m0.call_sync": ['req.get("session")', 'req.get("project")'],
+               "livetips_m0.pn_account": ['req.get("device_name")'],
+               "livetips_m0.notion_link": ['req.get("session")', 'req.get("record")', 'req.get("manual")'],
+               "livetips_m0.analytics": ['req.get("session")']}
+    for module, reads in readers.items():
+        src = inspect.getsource(importlib.import_module(module))
+        assert all(r in src for r in reads) and 'req.get("args")' not in src, module
 
 
 def test_the_fields_are_read_flat_or_from_args():

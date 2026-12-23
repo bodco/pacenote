@@ -1,0 +1,123 @@
+{
+  "account": {
+    "device_name": "PC-1",
+    "op": "rights",
+    "session": {
+      "access": "shell",
+      "device_id": "d",
+      "email": "mike@example.com"
+    }
+  },
+  "analytics": {
+    "session": {
+      "access": "shell",
+      "device_id": "d",
+      "email": "mike@example.com"
+    }
+  },
+  "server": {
+    "example": {
+      "id": "2026-12-23-1000-weekly-sync.app.md",
+      "op": "open",
+      "page": "own",
+      "session": {
+        "access": "shell",
+        "device_id": "d",
+        "email": "mike@example.com"
+      },
+      "slug": "orbit"
+    },
+    "modules": {
+      "livetips_m0.calendar_share": [
+        "settings",
+        "set",
+        "home"
+      ],
+      "livetips_m0.company_sync": [
+        "sync",
+        "status"
+      ],
+      "livetips_m0.m2_calls": [
+        "rebuild",
+        "open"
+      ],
+      "livetips_m0.org_projects": [
+        "section",
+        "link",
+        "private",
+        "card",
+        "card_save",
+        "registers",
+        "register_change",
+        "register_delete",
+        "move",
+        "card_local",
+        "state",
+        "state_save",
+        "state_suggest",
+        "sources",
+        "source_add",
+        "source_remove",
+        "index",
+        "index_search",
+        "index_remove",
+        "history",
+        "restore"
+      ],
+      "livetips_m0.remote_open": [
+        "list",
+        "open",
+        "close",
+        "sweep"
+      ],
+      "livetips_m0.storage_prefs": [
+        "status",
+        "confirm",
+        "set_default",
+        "reconcile",
+        "dismiss"
+      ],
+      "livetips_m0.team_calls": [
+        "orgs",
+        "people",
+        "calls",
+        "overview",
+        "search",
+        "call",
+        "views",
+        "analysis",
+        "sharing",
+        "comments",
+        "comment_add",
+        "comment_edit",
+        "comment_delete",
+        "access",
+        "access_set",
+        "item_edit",
+        "item_add"
+      ]
+    }
+  },
+  "sx3": {
+    "args": {
+      "workspace": "C:/w"
+    },
+    "dedup_key": "KEY",
+    "op": "after_call",
+    "session": {
+      "access": "shell",
+      "device_id": "d",
+      "email": "mike@example.com"
+    },
+    "slug": "orbit"
+  },
+  "sync": {
+    "device_name": "PC-1",
+    "session": {
+      "access": "shell",
+      "device_id": "d",
+      "email": "mike@example.com"
+    },
+    "sx3": true
+  }
+}
