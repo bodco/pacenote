@@ -315,6 +315,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
                 <span className="muted">{r.date}{r.time ? ` ${r.time}` : ""}{r.minutes !== null ? `, ${lengthText(t, r.minutes)}` : ""}</span>
                 <span className="muted">{r.hasNotes ? t("home.tag.notesReady") : t("home.recent.noNotes")}</span>
               </button>
+              <button type="button" className="link" data-testid={"hide-" + r.id} onClick={() => hideCall(c, r.id)}>{t("home.recent.hide")}</button>
             </li>
           ))}
         </ul>
@@ -325,6 +326,11 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <TranscribeCard c={c} open={openNotes} />
     </main>
   );
+}
+
+/** B16: a call hidden on Home leaves this list and, with project memory on, the project's memory (the core). */
+export function hideCall(c: Ctx, id: string) {
+  invoke("pn_memory", { op: "hide", args: { id, hidden: true } }).then(() => c.reload(), (e) => c.report("problem.memory", e));
 }
 
 function EngineCard({ c }: { c: Ctx }) {

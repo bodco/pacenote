@@ -361,6 +361,16 @@ def prepare(req: dict, emit=_say, build=None) -> dict:
                     refresh_of=dt.datetime.fromtimestamp(old_at).isoformat(timespec="seconds") if old_at else "")
     live = req.get("live") or {}
     adopted = adopt(base, live["transcript"], late=True, inbox=str(live.get("inbox") or "")) if live.get("transcript") else []
+    if os.environ.get("LT_EVIDENCE_APPLY") == "1":    # B16: the sources' access and the wizard's choices of the series
+        from .evidence import app as EVA
+        from .evidence import lists as EVL
+        root = str((req.get("project") or {}).get("root") or "")
+        EVA.after("sheet_finished", sheet=str(sheet_p), root=root)
+        ev = req.get("evidence") if isinstance(req.get("evidence"), dict) else None
+        if ev is not None and not live:
+            EVA.after("remember", title=str(req.get("title") or ""), series=str((req.get("event") or {}).get("series") or ""),
+                      off=ev.get("off") is True, unticked=EVL.exclude_items(ev.get("exclude_items") or []),
+                      paths=[str(x) for x in ev.get("exclude_paths") or []])
     brief = CL.sidecar(base, ".brief.md")
     return {"prepared": True, "base": base, "sheet": str(sheet_p), "brief": str(brief) if brief.exists() else None,
             "readiness": res.get("readiness"), "reused": reused, "cost_usd": res.get("cost_usd"),

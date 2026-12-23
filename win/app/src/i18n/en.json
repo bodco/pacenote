@@ -432,5 +432,14 @@
   "storageWin.toLocal.done": "Back on this PC. Every call is in the project folder.",
   "storageWin.toLocal.m": "Pacenote downloads your calls and files of this project ({size}) to this PC, checks each one, and then deletes them from the server. Your team will no longer see them. Recordings that already expired cannot be downloaded: {n}.",
   "storageWin.toServer.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this PC only after the server confirms them. Your own files stay where they are.",
-  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched."
+  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched.",
+  "memwin.index.title": "Project index for Ask",
+  "memwin.index.ready": "Ready: Ask finds passages in it first.",
+  "memwin.index.none": "Not built yet: Ask uses the word match until it is.",
+  "memwin.index.wait": "Could not update, Pacenote tries again soon.",
+  "memwin.index.stopped": "Stopped after the same error several times. Check Settings > Components, then Reindex now.",
+  "memwin.index.call": "Waits for the call to end.",
+  "memwin.hidden.title": "Calls removed from Home: {count}",
+  "memwin.hidden.show": "Show again",
+  "problem.memory": "Project memory could not do that"
 }

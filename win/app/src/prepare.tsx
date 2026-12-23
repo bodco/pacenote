@@ -14,6 +14,7 @@ import {
   parseSources, progressText, type Preset, type PrepResult, type SitePlan, type SizeReport, type Source, type SourceCheck,
 } from "./sheet";
 import { SheetView } from "./sheetview";
+import { EvidenceRow, evidenceRequest, type EvChoices } from "./evidencewiz";
 
 type Problem = { key: string; detail: string | null };
 
@@ -44,6 +45,7 @@ export function PrepareCard({ c }: { c: Ctx }) {
   const [checks, setChecks] = useState<SourceCheck[] | null>(null);
   const [size, setSize] = useState<SizeReport | null>(null);
   const [plan, setPlan] = useState<"passes" | "compress">("passes");
+  const [ev, setEv] = useState<EvChoices | null>(null);
 
   useEffect(() => {
     const sub = listen<{ stage?: string; progress?: number }>("pn://prep-line", (e) => setStep(e.payload));
@@ -76,6 +78,7 @@ export function PrepareCard({ c }: { c: Ctx }) {
   const args = (o?: Partial<{ refresh: boolean; base: string }>) => ({
     ...prepareArgs(c, { context, sources, mode, preset: mode === "expert" ? preset : undefined,
       blocks: mode === "expert" && blocks ? blocks : null, plan: size?.state === "too_much" ? plan : undefined }),
+    ...(ev ? { evidence: evidenceRequest(ev, sources) } : {}), // B16: the core drops it with project memory off
     ...o,
   });
 
@@ -165,6 +168,7 @@ export function PrepareCard({ c }: { c: Ctx }) {
             onPages={(p) => setPages((old) => [...old.filter((x) => !p.some((y) => y.uri === x.uri)), ...p])} />
         </div>
       )}
+      <EvidenceRow t={t} lang={c.lang} title={c.title} request={() => args()} sources={sources} choices={ev} setChoices={setEv} />
       <div className="row">
         <button type="button" className="primary" disabled={!canPrepare} onClick={() => run()}>{prepared ? t("prep.again") : t("sheet.prepare")}</button>
         {busy && <span className="muted" aria-live="polite" data-testid="prep-step">{progressText(t, step)}</span>}

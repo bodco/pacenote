@@ -538,5 +538,21 @@
   "call.delete.notionSection",
   "call.delete.notionUnconfirmed",
   "callEdit.err.noAccess",
-  "auto.title"
+  "auto.title",
+  "ev.wiz.title",
+  "ev.wiz.checking",
+  "ev.wiz.hide",
+  "ev.wiz.show",
+  "ev.wiz.items",
+  "ev.wiz.items.one",
+  "ev.wiz.off",
+  "ev.src.off",
+  "ev.src.unavailable",
+  "ev.src.empty",
+  "ev.src.linksOnly",
+  "ev.src.partial",
+  "ev.src.stale",
+  "ev.src.none",
+  "home.recent.hide",
+  "set.reindexNow"
 ]
