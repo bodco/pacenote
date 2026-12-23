@@ -1,0 +1,9 @@
+{
+  "comment": "W15 (parity A17): the optional Link downloader of Transcribe a recording, yt-dlp's own Windows build. Home > Transcribe a recording > Install downloads it into <data>/linkdl on a click and refuses any other size or SHA-256; the core checks both again before every use. Updated only by `node win/app/scripts/lock-core.mjs ytdlp <version>`, which checks the SHA-256 against the release's SHA2-256SUMS.",
+  "name": "the Link downloader",
+  "version": "2026.12.12",
+  "file": "yt-dlp.exe",
+  "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+  "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+  "size": 23676803
+}

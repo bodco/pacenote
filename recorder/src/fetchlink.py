@@ -5,12 +5,17 @@
 Uses the optional Link downloader (yt-dlp in the core's private venv, rules/components.yaml), audio only, no
 re-encoding when possible. Google Drive falls back to the plain download URL with the confirm token. Prints JSON
 lines: {"stage": "download", "pct": ..} and at the end {"ok": true, "file": .., "title": .., "date": "YYYY-MM-DD"}
-or {"ok": false, "error": ..}."""
+or {"ok": false, "error": ..}.
+
+On Windows (W15, parity A17) the downloader is yt-dlp's own yt-dlp.exe, named by PN_YTDLP: livetips_m0.transcribe_file
+checks it against the pin of the build and sets the variable. Same choice of sound, same answers."""
 from __future__ import annotations
 
 import http.cookiejar
 import json
+import os
 import re
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -95,12 +100,89 @@ def drive_fallback(fid: str, out: Path) -> Path:
     return dst
 
 
+FORMATS = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/best[ext=mp4]/bestaudio/best"
+PROGRESS, INFO = "PN-PROGRESS ", "PN-INFO "
+
+
+def exe_args(exe: str, url: str) -> list[str]:
+    """yt-dlp.exe for one link: nothing of the person's own yt-dlp setup (config, plugins, cache) and no self-update;
+    the link comes after `--`, so it is never read as an option. A live stream has no end: refused."""
+    return [exe, "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-update", "--no-playlist", "--quiet",
+            "--no-warnings", "--progress", "--newline", "--encoding", "utf-8", "--socket-timeout", "30",
+            "--fixup", "never", "--match-filters", "!is_live", "-f", FORMATS, "-o", "media.%(ext)s",
+            "--progress-template", "download:" + PROGRESS + "%(progress.downloaded_bytes|0)s "
+            "%(progress.total_bytes,progress.total_bytes_estimate|0)s",
+            "--print", "after_move:" + INFO + "%(.{title,upload_date,filepath})j", "--", url]
+
+
+def via_exe(exe: str, url: str, out: Path) -> dict:
+    """Downloads with yt-dlp.exe -> the info of the file; RuntimeError with yt-dlp's own words. Its unpacked files go
+    into the job's folder (TEMP), so a stopped download leaves nothing behind once that folder is removed."""
+    env = dict(os.environ, TEMP=str(out), TMP=str(out))
+    p = subprocess.Popen(exe_args(exe, url), cwd=str(out), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    info, errors = {}, []
+    for line in p.stdout:  # type: ignore[union-attr]
+        line = line.strip()
+        if line.startswith(PROGRESS):
+            try:
+                got, tot = (float(x) for x in line[len(PROGRESS):].split())
+            except ValueError:
+                continue
+            if tot > 0:
+                emit({"stage": "download", "pct": round(min(100.0, 100 * got / tot), 1)})
+        elif line.startswith(INFO):
+            try:
+                info = json.loads(line[len(INFO):])
+            except ValueError:
+                continue
+        elif line.startswith("ERROR:"):
+            errors.append(line[6:].strip())
+    rc = p.wait()
+    if rc != 0 or not info.get("filepath"):
+        raise RuntimeError(errors[-1] if errors else "The link gave no file (a live stream, or nothing to download).")
+    return info
+
+
+def error_code(msg: str) -> str:
+    """The kind of a failure, for the window's own words (the Mac shows the text): network, unsupported, sign_in,
+    outdated (the site changed, a newer downloader is needed), or "" when unknown."""
+    m = msg.lower()
+    if any(k in m for k in ("getaddrinfo", "failed to resolve", "name resolution", "timed out", "connection refused",
+                            "unreachable", "connection aborted", "actively refused", "unable to connect to proxy", "could not resolve", "connection reset", "curl: (6)",
+                            "curl: (7)", "curl: (28)")):
+        return "network"
+    if "unsupported url" in m or "is not a valid url" in m:
+        return "unsupported"
+    if needs_sign_in(msg):
+        return "sign_in"
+    if any(k in m for k in ("unable to extract", "please report this issue", "nsig", "no video formats found")):
+        return "outdated"
+    return ""
+
+
+def failed(msg: str) -> dict:
+    return {"ok": False, "error": SIGN_IN if needs_sign_in(msg) else msg[:300], "code": error_code(msg)}
+
+
 def run(url: str, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     kind = source(url)
     if not kind:
-        return {"ok": False, "error": "Not a link."}
+        return {"ok": False, "error": "Not a link.", "code": "unsupported"}
+    exe = os.environ.get("PN_YTDLP") or ""
+    if exe:
+        try:
+            info = via_exe(exe, url, out)
+            d = str(info.get("upload_date") or "")
+            return {"ok": True, "file": str(info["filepath"]), "title": info.get("title") or "",
+                    "date": f"{d[:4]}-{d[4:6]}-{d[6:8]}" if len(d) == 8 else ""}
+        except (OSError, RuntimeError) as e:
+            if kind not in ("drive", "dropbox"):
+                return failed(str(e))
     try:
+        if exe:
+            raise ImportError("the downloader is PN_YTDLP")
         import yt_dlp  # type: ignore
     except Exception:  # noqa: BLE001
         yt_dlp = None
@@ -114,7 +196,7 @@ def run(url: str, out: Path) -> dict:
                     emit({"stage": "download", "pct": round(100 * (d.get("downloaded_bytes") or 0) / tot, 1)})
             elif d.get("status") == "finished":
                 info_box["file"] = d.get("filename")
-        opts = {"format": "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/best[ext=mp4]/bestaudio/best", "outtmpl": str(out / "%(id)s.%(ext)s"), "quiet": True, "noprogress": True,
+        opts = {"format": FORMATS, "outtmpl": str(out / "%(id)s.%(ext)s"), "quiet": True, "noprogress": True,
                 "progress_hooks": [hook], "noplaylist": True}
         try:
             with yt_dlp.YoutubeDL(opts) as y:
@@ -126,14 +208,14 @@ def run(url: str, out: Path) -> dict:
         except Exception as e:  # noqa: BLE001
             msg = str(e)
             if kind not in ("drive", "dropbox"):
-                return {"ok": False, "error": SIGN_IN if needs_sign_in(msg) else msg[:300]}
-    elif kind not in ("drive", "direct", "dropbox"):
+                return failed(msg)
+    elif not exe and kind not in ("drive", "direct", "dropbox"):
         return {"ok": False, "error": "needs_component", "component": "link_downloader"}
     try:
         if kind == "drive":
             fid = drive_id(url)
             if not fid:
-                return {"ok": False, "error": "This Google Drive link has no file id."}
+                return {"ok": False, "error": "This Google Drive link has no file id.", "code": "unsupported"}
             f = drive_fallback(fid, out)
         else:
             if kind == "dropbox":          # a shared Dropbox page; dl=1 gives the file itself
@@ -142,13 +224,13 @@ def run(url: str, out: Path) -> dict:
             f = out / name
             with urllib.request.urlopen(url, timeout=60) as r, open(f, "wb") as w:
                 if "text/html" in r.headers.get("Content-Type", ""):
-                    return {"ok": False, "error": SIGN_IN}
+                    return {"ok": False, "error": SIGN_IN, "code": "sign_in"}
                 w.write(r.read())
         return {"ok": True, "file": str(f), "title": Path(f).stem, "date": ""}
     except PermissionError:
-        return {"ok": False, "error": SIGN_IN}
+        return {"ok": False, "error": SIGN_IN, "code": "sign_in"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": SIGN_IN if needs_sign_in(str(e)) else str(e)[:300]}
+        return failed(str(e))
 
 
 if __name__ == "__main__":
