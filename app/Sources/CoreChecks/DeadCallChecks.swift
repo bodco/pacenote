@@ -97,4 +97,47 @@ func deadCallPB172() {
     expect(DeadCall.skipsNotes(lines: 0) && !DeadCall.skipsNotes(lines: 1), "PB-172: no notes-after run on a call with 0 lines")
     expect(NothingRecorded.reason(sawLoading: true, sawRecording: false) == "model_loading",
            "PB-172: the reason shown for a recorder that ended in the model load")
+
+    // PB-335: End call during the model load leaves no trace (not registered, not synced); audio or doubt keeps the call
+    let live = dir.appendingPathComponent("live", isDirectory: true), video = dir.appendingPathComponent("video", isDirectory: true)
+    try? fm.createDirectory(at: live, withIntermediateDirectories: true)
+    try? fm.createDirectory(at: video, withIntermediateDirectories: true)
+    func call(_ name: String, reason: String?) -> String {
+        let t = live.appendingPathComponent(name + ".app.md").path
+        fm.createFile(atPath: t, contents: Data("# Call\n".utf8))
+        if let r = reason { fm.createFile(atPath: NothingRecorded.path(transcript: t), contents: try? JSONSerialization.data(withJSONObject: ["reason": r, "at": "2026-12-23T10:00:00Z"])) }
+        return t
+    }
+    let loading = call("2026-12-23-1219-mike-sync", reason: "model_loading")
+    let never = call("2026-12-23-1220-mike-sync", reason: "not_started")
+    let silent = call("2026-12-23-1221-mike-sync", reason: "silence")
+    let plain = call("2026-12-23-1222-mike-sync", reason: nil)
+    let withAudio = call("2026-12-23-1223-mike-sync", reason: "model_loading")
+    fm.createFile(atPath: video.appendingPathComponent("2026-12-23-1223-mike-sync.recording.m4a").path, contents: Data([0]))
+    let later = call("2026-12-23-1224-mike-sync", reason: "model_loading")
+    try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(600)], ofItemAtPath: later)
+    expect(DeadCall.leavesNoTrace(transcript: loading) && DeadCall.leavesNoTrace(transcript: never),
+           "PB-335: a call ended in the model load (or never started) leaves no trace")
+    expect(!DeadCall.leavesNoTrace(transcript: silent) && !DeadCall.leavesNoTrace(transcript: plain),
+           "PB-335: audio with no speech, or no reason file, stays a call")
+    expect(!DeadCall.leavesNoTrace(transcript: withAudio) && !DeadCall.leavesNoTrace(transcript: later),
+           "PB-335: a recording file, or a transcript written after the reason, keeps the call")
+    expect(fm.fileExists(atPath: loading) && fm.fileExists(atPath: NothingRecorded.path(transcript: loading)),
+           "PB-335: the files of an empty call are never deleted")
+
+    // the two doors are closed in the app: the after-call register and the server sync ask the same rule
+    let app0 = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ rel: String) -> String { (try? String(contentsOf: app0.appendingPathComponent(rel), encoding: .utf8)) ?? "" }
+    let eng = src("LiveTips/CallEngine.swift"), svc = src("LiveTips/CallSyncService.swift")
+    let after = eng.range(of: "func workspaceAfterCall(file: String)").map { String(eng[$0.lowerBound...].prefix(1400)) } ?? ""
+    expect((after.range(of: "DeadCall.leavesNoTrace(transcript: file)")?.lowerBound ?? after.endIndex) < (after.range(of: "WorkspaceService.afterCall(")?.lowerBound ?? after.startIndex),
+           "PB-335: the after-call workspace register asks leavesNoTrace before it registers")
+    let sync = svc.range(of: "    func sync(_ t: String) {").map { String(svc[$0.lowerBound...].prefix(2800)) } ?? ""
+    expect((sync.range(of: "DeadCall.leavesNoTrace(transcript: t)")?.lowerBound ?? sync.endIndex) < (sync.range(of: "run(t, project: p)")?.lowerBound ?? sync.startIndex),
+           "PB-335: CallSyncService.sync does not send a call that left no trace")
+    let i18n = app0.deletingLastPathComponent().appendingPathComponent("Resources/i18n")
+    for l in ["en", "uk"] {
+        let s = (try? String(contentsOf: i18n.appendingPathComponent(l + ".json"), encoding: .utf8)) ?? ""
+        expect(s.contains("\"eng.nothingRecorded\""), "PB-335: i18n \(l) has eng.nothingRecorded")
+    }
 }

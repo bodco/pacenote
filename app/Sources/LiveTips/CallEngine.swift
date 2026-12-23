@@ -714,6 +714,11 @@ final class CallEngine {
                     // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
                     // The call page shows why (NothingRecorded).
                     AppLog.app("call: no lines, the notes after the call are skipped")
+                    // PB-335: one line for a call that left no trace (a call with audio keeps the call page's own reason)
+                    DispatchQueue.global(qos: .utility).async {
+                        guard DeadCall.leavesNoTrace(transcript: file) else { return }
+                        DispatchQueue.main.async { self.notify(L("eng.nothingRecorded")) }
+                    }
                 } else if p.resume != nil {
                     // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
                     // for a project without the AI permission); today's three calls never run for a continued part
@@ -2141,8 +2146,10 @@ extension CallEngine {
         guard let key = WorkspaceService.callKey(transcript: file, root: root) else { return }
         let bridge = workspaceBridge(c)
         let ended = Date().timeIntervalSince1970
-        DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
         Self.workspaceQueue.async {
+            // PB-335: a call stopped before it recorded anything (model load) is never registered, so no pass sends it
+            if DeadCall.leavesNoTrace(transcript: file) { AppLog.app("workspace: after call register skipped, nothing was recorded"); return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
             guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge) else { return }
             self.workspaceNote("after call register", r.registered)
             self.workspaceNote("after call wipe", r.wipe)
