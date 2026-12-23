@@ -12,10 +12,20 @@ public struct ServerProjectStorage: Equatable {
     public var allowedModes: [StorageMode]?
     /// When the organization's grace period for This Mac only ends (`local_only_grace_ends_at`), if it runs for this project.
     public var graceEndsAt: Date?
+    /// PB-331: the mode the organization set for this project (`org_mode`); nil = not set, a missing field or a word the
+    /// app does not know. It wins over the member's own mode.
+    public var orgMode: StorageMode?
+    /// PB-331: this person may set `org_mode` (`may_set_org_mode`); false when the server did not say.
+    public var maySetOrgMode: Bool
 
-    public init(mode: StorageMode, allowedModes: [StorageMode]? = nil, graceEndsAt: Date? = nil) {
+    public init(mode: StorageMode, allowedModes: [StorageMode]? = nil, graceEndsAt: Date? = nil, orgMode: StorageMode? = nil,
+                maySetOrgMode: Bool = false) {
         self.mode = mode; self.allowedModes = allowedModes; self.graceEndsAt = graceEndsAt
+        self.orgMode = orgMode; self.maySetOrgMode = maySetOrgMode
     }
+
+    /// The mode this Mac compares with: the organization's when it set one, else the member's own.
+    public var effectiveMode: StorageMode { orgMode ?? mode }
 }
 
 /// What the app does with one project after reading the server's mode.
@@ -38,7 +48,9 @@ public enum StorageServerSync {
         guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let w = o["mode"] as? String, let mode = SX3Engine.mode(wire: w) else { return nil }
         let allowed = (o["allowed_modes"] as? [Any]).map { $0.compactMap { ($0 as? String).flatMap(SX3Engine.mode(wire:)) } }
-        return ServerProjectStorage(mode: mode, allowedModes: allowed, graceEndsAt: (o["local_only_grace_ends_at"] as? String).flatMap(date))
+        return ServerProjectStorage(mode: mode, allowedModes: allowed, graceEndsAt: (o["local_only_grace_ends_at"] as? String).flatMap(date),
+                                    orgMode: (o["org_mode"] as? String).flatMap(SX3Engine.mode(wire:)),
+                                    maySetOrgMode: (o["may_set_org_mode"] as? Bool) ?? false)
     }
 
     /// `GET /v1/me/storage`: nil when the answer names no known mode (the cached default stays).
@@ -48,6 +60,10 @@ public enum StorageServerSync {
     }
 
     public static func projectBody(_ m: StorageMode) -> Data { json(["mode": SX3Engine.wire(m)]) }
+    /// PB-331: a person with `may_set_org_mode` sets the organization's mode with the same choice.
+    public static func projectBody(_ m: StorageMode, orgMode: StorageMode) -> Data {
+        json(["mode": SX3Engine.wire(m), "org_mode": SX3Engine.wire(orgMode)])
+    }
     public static func accountBody(_ m: StorageMode) -> Data { json(["default_mode": SX3Engine.wire(m)]) }
 
     private static func json(_ o: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data() }
@@ -90,12 +106,17 @@ public enum StorageServerSync {
     /// - the one silent case: this Mac says M1 with an empty folder and the server says M2 (nothing to build or remove);
     /// - every other difference is kept as a waiting request for the person to confirm in the switch window (M3 needs
     ///   its copy built, a move to M1 downloads, and a project from before this change has no agreement to compare with).
-    public static func decide(local: StorageMode, server: StorageMode?, lastSynced: StorageMode?, folderEmpty: Bool?,
-                              switchRunning: Bool) -> ModeSyncDecision {
-        guard !switchRunning, let server, server != local else { return .keep }
-        if lastSynced == .local && local.onServer && server == .local { return .push(local) }
-        if local == .local && server == .server && folderEmpty == true { return .adopt(.server) }
-        return .askSwitch(server)
+    /// PB-331: `orgMode` (the organization's mode, `org_mode`) wins over the member's `server` mode: it is the one compared,
+    /// and nothing is pushed over it. Files on this Mac still move only after the person's choice (PB-311), and M1 is never
+    /// adopted silently: an M2 folder is often empty because its calls were wiped after the upload.
+    public static func decide(local: StorageMode, server: StorageMode?, orgMode: StorageMode? = nil, lastSynced: StorageMode?,
+                              folderEmpty: Bool?, switchRunning: Bool) -> ModeSyncDecision {
+        guard !switchRunning, let server else { return .keep }
+        let target = orgMode ?? server
+        guard target != local else { return .keep }
+        if orgMode == nil, lastSynced == .local && local.onServer && server == .local { return .push(local) }
+        if local == .local && target == .server && folderEmpty == true { return .adopt(.server) }
+        return .askSwitch(target)
     }
 }
 
