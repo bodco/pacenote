@@ -22,6 +22,7 @@ Requests (base URL = the line's server; headers: Accept and Content-Type applica
   PUT  /v1/calls/{client_call_id}                the call row (callBody) -> {"id", "version"}
   PUT  /v1/calls/{id}/{part}[?org_id=]           summary, decisions, tasks, risks, sheet (only the changed ones, in
                                                  that order); item parts answer {"count", "items": [{"id", "rev"}]}
+  GET  /v1/calls/{id}[?org_id=]                  after an item answer ahead of the rev sent: whose values the server has
   DELETE /v1/calls/{id}[?org_id=]                "Delete from server" (op remove)
 A 401 gets one token refresh and one retry. Answers (CallSync.outcome): 200/201 ok; 410 deleted on another device
 (marked, never re-sent by itself); 409 "another organization" goes home; 422 "private calls are off" holds the call,
@@ -300,7 +301,10 @@ def with_revs(rows: List[dict], part: str, state: dict) -> List[dict]:
     return out
 
 
-def remember_items(rows: List[dict], part: str, response: bytes, state: dict) -> None:
+def remember_items(rows: List[dict], part: str, response: bytes, state: dict) -> bool:
+    """Each sent item's id and rev. The server answers its own rev whether it took these values or kept a newer change
+    (the phone, a colleague), so an answer ahead of the rev sent keeps the rev sent and gives True: the caller reads the
+    call again (adopt_confirmed). As CallSync.rememberItems (PB-321)."""
     try:
         o = json.loads(response.decode("utf-8")) if response else {}
     except (ValueError, UnicodeDecodeError):
@@ -310,7 +314,7 @@ def remember_items(rows: List[dict], part: str, response: bytes, state: dict) ->
         if isinstance(i, dict) and isinstance(i.get("id"), str) and isinstance(i.get("rev"), int) and not isinstance(i.get("rev"), bool):
             revs[i["id"].lower()] = i["rev"]
     old = state["items"].get(part) or {}
-    nxt = {}
+    nxt, ahead = {}, False
     for r in rows:
         key, rid = r.get("_key"), r.get("id")
         if not isinstance(key, str) or not isinstance(rid, str):
@@ -319,6 +323,9 @@ def remember_items(rows: List[dict], part: str, response: bytes, state: dict) ->
         same = prev.get("id") == rid
         ref = {"id": rid}
         rev = revs.get(rid.lower(), prev.get("rev") if same else None)
+        had = prev.get("rev") if same else None
+        if isinstance(had, int) and isinstance(rev, int) and rev > had:
+            rev, ahead = had, True
         if rev is not None:
             ref["rev"] = rev
         for k in ("status", "assignee"):
@@ -329,6 +336,30 @@ def remember_items(rows: List[dict], part: str, response: bytes, state: dict) ->
         state["items"][part] = nxt
     else:
         state["items"].pop(part, None)
+    return ahead
+
+
+# the server's status of an item sent without one (calls.py Decision, Risk, Task)
+_STATUS = {"decisions": "made", "risks": "open", "tasks": "open"}
+_WHO = {"decisions": "made_by", "risks": "said_by", "tasks": "assignee"}
+
+
+def _signature(part: str, o: dict) -> tuple:
+    due = str(o.get("due_date") or "")[:10] if part == "tasks" else ""
+    return (str(o.get("text") or "").strip(), o.get("status") or _STATUS[part],
+            str(o.get(_WHO[part]) or "").strip().lower(), due)
+
+
+def adopt_confirmed(sent: List[dict], part: str, call: dict, state: dict) -> None:
+    """After an answer ahead: an item the server holds exactly as sent takes the server's rev. Any other one was changed
+    on the phone or by a colleague and keeps the old rev, so the next send never writes over that change."""
+    remote = {str(i.get("id")).lower(): i for i in (call.get(part) or []) if isinstance(i, dict)}
+    mine = {str(r.get("id")).lower(): r for r in sent}
+    for ref in (state["items"].get(part) or {}).values():
+        i = str(ref.get("id")).lower()
+        there, r = remote.get(i), mine.get(i)
+        if there and r and isinstance(there.get("rev"), int) and _signature(part, there) == _signature(part, r):
+            ref["rev"] = there["rev"]
 
 
 # MARK: paths and ids
@@ -1277,8 +1308,12 @@ def _push(c: Ctx, st: dict, me: Optional[dict], title: Optional[str], start: Opt
         kind, why = outcome(code, problem_text(d, code))
         if kind == "ok":
             st["hashes"][name] = hash_of(body)
-            if rows is not None:
-                remember_items(rows, name, d, st)
+            if rows is not None and remember_items(rows, name, d, st):
+                got, now = c.api.call("GET", "/v1/calls/{}{}".format(st["callID"], q), None, allowed)
+                if got == 200:
+                    adopt_confirmed(json.loads(send), name, _json_obj(now), st)
+                else:
+                    st["hashes"].pop(name, None)     # not known whose values won: sent and asked again next time
             continue
         if kind == "deleted":
             st["deletedElsewhere"] = True

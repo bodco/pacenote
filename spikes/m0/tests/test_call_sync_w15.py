@@ -195,6 +195,78 @@ def test_second_sync_sends_revs_back(call, tmp_path):
     assert rows[0]["text"] == "Budget may slip" and rows[0]["rev"] == 1 and "rev" not in rows[1]
 
 
+class RevFake(Fake):
+    """Keeps the items as the server does (calls.py): an older rev keeps the server's values, a change bumps the rev."""
+
+    def __init__(self):
+        super().__init__()
+        self.items, self.read_status = {}, 200
+
+    def __call__(self, method, url, body, headers):
+        path = url[len(API):].split("?")[0]
+        part = path.split("/")[-1]
+        if method == "GET" and path == "/v1/calls/call-1":
+            self.requests.append({"method": method, "path": path, "body": body, "headers": dict(headers)})
+            return self.read_status, json.dumps({k: list(v.values()) for k, v in self.items.items()}).encode(), {}
+        if method != "PUT" or part not in ("decisions", "tasks", "risks"):
+            return super().__call__(method, url, body, headers)
+        self.requests.append({"method": method, "path": path, "body": body, "headers": dict(headers)})
+        have, out = self.items.setdefault(part, {}), []
+        for r in json.loads(body.decode()):
+            new = dict({"status": "open"}, **{k: v for k, v in r.items() if k != "rev"})
+            row = have.get(r["id"])
+            if row is None:
+                have[r["id"]] = dict(new, rev=1)
+            elif r.get("rev", row["rev"]) >= row["rev"] and any(row.get(k) != v for k, v in new.items()):
+                row.update(new, rev=row["rev"] + 1)
+            out.append({"id": r["id"], "rev": have[r["id"]]["rev"]})
+        return 200, json.dumps({"count": len(out), "items": out}).encode(), {}
+
+
+def _risks(call, *more):
+    notes = call_layout.sidecar(str(call)[:-3], ".notes.md")
+    notes.write_text(NOTES.replace("- Budget may slip", "\n".join(["- Budget may slip", *more])), encoding="utf-8", newline="")
+
+
+def test_a_change_made_on_the_phone_survives_every_later_send(call, tmp_path):
+    fake = RevFake()
+    sync(call, fake, tmp_path)
+    row = next(r for r in fake.items["risks"].values() if r["text"] == "Budget may slip")
+    row.update(status="closed", rev=2)                    # ticked on the phone
+    for more in (["- Vendor may be late"], ["- Vendor may be late", "- No test data"], ["- No test data"]):
+        _risks(call, *more)
+        assert sync(call, fake, tmp_path)["ok"]
+        assert (row["status"], row["rev"]) == ("closed", 2)
+
+
+def test_an_answer_ahead_with_our_own_values_takes_the_rev():
+    rows = [{"_key": "k", "id": "A1", "text": "Send the plan", "status": "done"}]
+    state = {"items": {"tasks": {"k": {"id": "A1", "rev": 1}}}}
+    assert S.remember_items(rows, "tasks", b'{"items":[{"id":"a1","rev":2}]}', state)
+    assert state["items"]["tasks"]["k"]["rev"] == 1
+    there = {"id": "a1", "text": "Send the plan", "status": "done", "assignee": None, "due_date": None, "rev": 2}
+    S.adopt_confirmed(rows, "tasks", {"tasks": [dict(there, due_date="2026-12-30")]}, state)
+    assert state["items"]["tasks"]["k"]["rev"] == 1       # the phone set a date: not ours
+    S.adopt_confirmed(rows, "tasks", {"tasks": [there]}, state)
+    assert state["items"]["tasks"]["k"]["rev"] == 2
+
+
+def test_an_answer_ahead_that_cannot_be_read_is_asked_again(call, tmp_path):
+    fake = RevFake()
+    sync(call, fake, tmp_path)
+    next(iter(fake.items["risks"].values())).update(status="closed", rev=2)
+    fake.read_status = 503
+    _risks(call, "- Vendor may be late")
+    sync(call, fake, tmp_path)
+    fake.read_status = 200
+    fake.clear()
+    sync(call, fake, tmp_path)
+    assert fake.parts() == ["risks"]
+    fake.clear()
+    sync(call, fake, tmp_path)
+    assert fake.parts() == []
+
+
 def test_410_marks_deleted_elsewhere_and_never_resends(call, tmp_path):
     fake = Fake()
     fake.call_status = 410
