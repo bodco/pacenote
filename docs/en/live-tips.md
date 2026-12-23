@@ -2122,10 +2122,14 @@ second of speech, about 30 s of spoken reference sentences per pass), stored per
 v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
 family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
 calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
-more than 1 point worse on each; Small and any model without such numbers are never taken by themselves, only when
-you choose them. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
-first). Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
-none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
+more than 1 point worse on each; a model without such numbers is not taken by itself while Large v3 Turbo is faster
+than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,
+Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
+minutes behind is worse than a slightly less accurate one (PB-342); the line "Speech model for calls" in `setup.log`
+says so, and you can choose another model in Settings > Components. Settings > Components > Speech model says why:
+the measured RTF, the limit and the model it picked or that none is as accurate yet; the `setup.log` line gives the
+same reason. An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
 as buckets (`asr_rtf`, `queue_peak`).
