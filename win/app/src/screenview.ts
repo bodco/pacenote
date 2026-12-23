@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /** The window's own screen ids to the catalog's; a screen the catalog has no key for sends nothing. */
-const SCR: Record<string, string> = { home: "home", settings: "settings", stats: "stats", callpage: "call_page", firstrun: "onboarding", talk: "rehearsal",
+const SCR: Record<string, string> = { home: "home", settings: "settings", stats: "stats", tracker: "tracker", callpage: "call_page", firstrun: "onboarding", talk: "rehearsal",
   // the Team tab reports its own parts (TeamScreen), the plan panels theirs (GateHost)
   teamcalls: "team_calls", teamoverview: "team_overview", teamsearch: "team_search", teamcall: "team_call_page", plans: "plans", modulelock: "module_lock" };
 

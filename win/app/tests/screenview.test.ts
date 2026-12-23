@@ -28,7 +28,7 @@ describe("the new screens", () => {
   it("names the Team tab's parts and the plan panels with ids rules/analytics.yaml has", () => {
     const yaml = readFileSync("../../rules/analytics.yaml", "utf8");
     const screens = yaml.slice(yaml.indexOf("\nscreens:"), yaml.indexOf("\nactions:"));
-    for (const x of ["teamcalls", "teamoverview", "teamsearch", "teamcall", "plans", "modulelock"]) {
+    for (const x of ["teamcalls", "teamoverview", "teamsearch", "teamcall", "plans", "modulelock", "tracker"]) {
       expect(screens).toContain(`\n  ${catalogScreen(x)}: [`);
     }
   });

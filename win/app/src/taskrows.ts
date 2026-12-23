@@ -12,9 +12,9 @@ export type HTask = { id: string; title: string; status: string; due: string; ow
 export type Condition = { property: string; type: string; values: string[] };
 export type NotionPart = { enabled: boolean; ready: boolean; database: string; tickValue: string; tickProperty: string;
   dueProperty: string; projectProperty: string; mapped: number; conditions: Condition[]; tasks: NTask[]; synced: number;
-  error: string; waiting: number };
+  error: string; waiting: number; settings?: import("./taskflow").NSettings };
 export type HubSpotPart = { enabled: boolean; whose: string; tasks: HTask[]; synced: number; portal: string; error: string;
-  waiting: number; refused: { title: string; reason: string }[]; note: string };
+  waiting: number; refused: { title: string; reason: string }[]; note: string; settings?: import("./taskflow").HSettings };
 export type TasksView = { ok: boolean; notion: NotionPart; hubspot: HubSpotPart; error?: string };
 export type Undo = { op: string; id: string; value?: string; portal?: string };
 export type ActAnswer = { ok: boolean; note?: string; title?: string; value?: string; undo?: Undo | null; queued?: boolean;
@@ -22,10 +22,11 @@ export type ActAnswer = { ok: boolean; note?: string; title?: string; value?: st
 export type Row = { source: Source; id: string; title: string; status: string; project: string; due: string; url: string;
   linked: TaskLink; before: string; portal: string };
 
-/** Parity G3: the Mac writes a Notion tick only when the plan opens `notion` at `write` (NotionTasks.tick); the other
- * task writes are not gated there. */
+/** Parity G3: writing tasks to Notion needs the plan's `notion` at `write`: a tick (NotionTasks.tick on the Mac) and
+ * Add to Notion tasks. The Mac asks only for the tick; its add and automatic add have no gate of their own. Remove and
+ * the HubSpot writes are not gated, as there. The automatic add after a call is gated in the shell: tasksrc::after_call. */
 export function writeAllowed(source: Source, op: string, rights: GateRights | null): boolean {
-  if (source !== "notion" || op !== "tick") return true;
+  if (source !== "notion" || (op !== "tick" && op !== "add")) return true;
   return moduleState(rights, "notion", "write").kind !== "plan";
 }
 

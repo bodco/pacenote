@@ -99,7 +99,7 @@ pub fn card_spot(work: &tauri::PhysicalRect<i32, u32>, scale: f64) -> (f64, f64)
 /// the open question, sources and the card's Expand, so those controls are no longer listed here.
 pub const UNSUPPORTED_ACTS: &[&str] = &[
     "liveprep", "liveprep-cancel", "project-change", "open-brief",
-    "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "sys-restart", "ext-remove", "ext-toggle",
+    "brief-edit", "brief-save", "brief-cancel", "prepare-next", "open-next", "sys-restart",
 ];
 
 /// Items of the page's More menu (`data-act="menu" data-item=...`) that are not on Windows yet.
@@ -114,7 +114,7 @@ pub const IGNORED_POSTS: &[&str] = &["usage", "pref", "transcript", "split"];
 
 /// Posts whose only controls are in UNSUPPORTED_ACTS / UNSUPPORTED_MENU, or that have no control (zoom is a key of the
 /// Mac window): logged if one still arrives.
-pub const UNSUPPORTED_POSTS: &[&str] = &["ext-tick", "liveprep", "onme-remove", "open-next", "prepare-next", "prepdoc", "zoom"];
+pub const UNSUPPORTED_POSTS: &[&str] = &["liveprep", "open-next", "prepare-next", "prepdoc", "zoom"];
 
 /// The line the tips window shows when HELP NOW or a typed question has no engine to answer it (no Claude key).
 pub fn no_key_line(ui_lang: &str) -> &'static str {
@@ -526,6 +526,9 @@ pub enum Action {
     CardSize(f64),
     /// B11: the card's Expand
     Expand,
+    /// E4: On me's tick ("tick", "untick") or Remove ("remove") on an item of an earlier call, a Notion page or a
+    /// HubSpot task ("hs-<id>"), by id
+    Ext(String, String),
     Ignore,
 }
 
@@ -582,6 +585,13 @@ pub fn action(m: &Value) -> Action {
             _ => Action::Ignore,
         },
         "expand" => Action::Expand,
+        "ext-tick" | "onme-remove" => match m.get("id").and_then(|v| v.as_str()) {
+            Some(id) if crate::tasksrc::clean_id(id.strip_prefix("hs-").unwrap_or(id)).is_ok() => Action::Ext(
+                id.to_string(),
+                if a == "onme-remove" { "remove" } else if m.get("done").and_then(|v| v.as_bool()) == Some(false) { "untick" } else { "tick" }.into(),
+            ),
+            _ => Action::Ignore,
+        },
         // PB-294: the page's own state notes (usage, pref, transcript, split) need nothing from the shell
         x if IGNORED_POSTS.contains(&x) => Action::Ignore,
         "jserror" => Action::Log(format!(
@@ -813,6 +823,8 @@ mod tests {
             // W14 and W15 (merged 21.12): the core, the main window, notices, recording, the deck and the card
             "hide", "pin", "edit", "commitment-done", "after", "ask-answer", "notice", "open-source", "rec", "presenting",
             "stop-follow", "attach-deck", "size", "expand",
+            // E4: On me's items of earlier calls, Notion pages and HubSpot tasks
+            "ext-tick", "onme-remove",
             // sys: Check opens the Windows sound settings; Restart is hidden (sys-restart in UNSUPPORTED_ACTS)
             "sys",
         ];
@@ -1079,6 +1091,11 @@ mod tests {
         assert!(card_mode(&json!({"tipsWindowMode": "card"})) && !card_mode(&json!({"tipsWindowMode": "x"})) && !card_mode(&Value::Null));
         assert!(matches!(action(&json!({"action": "size", "h": 180})), Action::CardSize(h) if h == 180.0));
         assert!(matches!(action(&json!({"action": "expand"})), Action::Expand));
+        // E4: On me's items of earlier calls, Notion pages and HubSpot tasks reach the core by id
+        assert_eq!(action(&json!({"action": "ext-tick", "id": "hs-77", "done": true})), Action::Ext("hs-77".into(), "tick".into()));
+        assert_eq!(action(&json!({"action": "ext-tick", "id": "c-1a", "done": false})), Action::Ext("c-1a".into(), "untick".into()));
+        assert_eq!(action(&json!({"action": "onme-remove", "id": "page-1"})), Action::Ext("page-1".into(), "remove".into()));
+        assert_eq!(action(&json!({"action": "onme-remove", "id": "../x"})), Action::Ignore);
         let look = look_of(&json!({}));
         assert!(prefs_script("en", &crate::hotkeys::Keys::default(), true, &look).contains("\"view\":\"card\""));
     }
