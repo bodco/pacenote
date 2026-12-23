@@ -107,15 +107,50 @@ def decision(mode: str, apply_all: bool, projects: List[dict]) -> dict:
             "skipped_orgs": list(dict.fromkeys(p.get("org_name") or "" for p in skipped if p.get("org_name")))}
 
 
-def decide(local: str, server: Optional[str], last: Optional[str], folder_empty: Optional[bool], busy: bool) -> tuple:
-    """StorageServerSync.decide: ('keep',), ('adopt', m), ('push', m) or ('ask', m)."""
-    if busy or server is None or server == local:
+def decide(local: str, server: Optional[str], last: Optional[str], folder_empty: Optional[bool], busy: bool,
+           org: Optional[str] = None) -> tuple:
+    """StorageServerSync.decide: ('keep',), ('adopt', m), ('push', m) or ('ask', m). PB-331: the organization's mode
+    (`org_mode`) wins over the member's and is never pushed over; files on this PC still move only after a choice."""
+    if busy or server is None:
         return ("keep",)
-    if last == "local" and local != "local" and server == "local":
+    target = org or server
+    if target == local:
+        return ("keep",)
+    if org is None and last == "local" and local != "local" and server == "local":
         return ("push", local)
-    if local == "local" and server == "server" and folder_empty is True:
+    if local == "local" and target == "server" and folder_empty is True:
         return ("adopt", "server")
-    return ("ask", server)
+    return ("ask", target)
+
+
+# PB-331 (StorageModeScope): the agreed mode and the waiting requests are kept per account and project, `<user id>|<slug>`;
+# an old key (the slug alone) goes to the account signed in, and an entry of another account is never read for this one.
+SEP = "|"
+
+
+def scope_key(account: str, slug: str) -> str:
+    return account + SEP + slug if account else slug
+
+
+def migrate(all_: Dict[str, str], account: str) -> Dict[str, str]:
+    if not account:
+        return dict(all_)
+    out = {k: v for k, v in all_.items() if SEP in k}
+    for slug, v in all_.items():
+        if SEP not in slug:
+            out.setdefault(scope_key(account, slug), v)
+    return out
+
+
+def for_account(all_: Dict[str, str], account: str) -> Dict[str, str]:
+    if not account:
+        return {k: v for k, v in all_.items() if SEP not in k}
+    pre = account + SEP
+    return {k[len(pre):]: v for k, v in all_.items() if k.startswith(pre)}
+
+
+def account_of(me: Optional[dict]) -> str:
+    return str((me or {}).get("user_id") or "")
 
 
 def folder_empty(root: Any) -> Optional[bool]:
@@ -221,18 +256,21 @@ def project_path(sid: str) -> str:
 
 
 def known_to_server(p: dict, synced: dict) -> bool:
+    """`synced` is this account's (slug -> mode)."""
     return bool(p.get("root")) and not p.get("sample") and bool(
         p.get("serverSync") or p.get("orgProjectID") or mode_of(p.get("storage_mode")) in ("server", "server_copy") or p.get("slug") in synced)
 
 
-def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[str], bool] = lambda s: False) -> dict:
+def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[str], bool] = lambda s: False,
+              account: str = "") -> dict:
     from . import projects
     st = load(data)
-    synced: Dict[str, str] = dict(st.get("synced") or {})
-    requests: Dict[str, str] = dict(st.get("requests") or {})
+    synced: Dict[str, str] = migrate(dict(st.get("synced") or {}), account)
+    requests: Dict[str, str] = migrate(dict(st.get("requests") or {}), account)
+    mine = for_account(synced, account)
     out: Dict[str, str] = {}
     for p in list(projects.Registry(data).projects):
-        if not known_to_server(p, synced):
+        if not known_to_server(p, mine):
             continue
         slug = p["slug"]
         try:
@@ -243,28 +281,30 @@ def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[
         if code != 200:
             continue
         try:
-            server = wire_mode((json.loads(body or b"{}") or {}).get("mode"))
+            ans = json.loads(body or b"{}") or {}
+            server, org = wire_mode(ans.get("mode")), wire_mode(ans.get("org_mode"))
         except (ValueError, AttributeError):
-            server = None
+            server, org = None, None
         reg = projects.Registry(data)
         now = reg.by_slug(slug)
         if now is None or server is None:
             continue
         local = mode_of(now.get("storage_mode")) or "local"
+        k = scope_key(account, slug)
         b = busy(slug)
-        first = decide(local, server, None, None, b)
+        first = decide(local, server, None, None, b, org)
         empty = None if first == ("keep",) else folder_empty(now.get("root"))
-        d = decide(local, server, mode_of(synced.get(slug)), empty, b)
+        d = decide(local, server, mode_of(synced.get(k)), empty, b, org)
         if d[0] == "keep":
-            if not b and server == local:
-                synced[slug] = server
-                requests.pop(slug, None)
+            if not b and (org or server) == local:
+                synced[k] = local
+                requests.pop(k, None)
             out[slug] = "keep"
         elif d[0] == "adopt":
             now["storage_mode"] = d[1]
             reg.save()
-            synced[slug] = d[1]
-            requests.pop(slug, None)
+            synced[k] = d[1]
+            requests.pop(k, None)
             out[slug] = "adopt"
         elif d[0] == "push":
             try:
@@ -272,10 +312,10 @@ def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[
             except CS.Offline:
                 c = 0
             if c == 200:
-                synced[slug] = d[1]
+                synced[k] = d[1]
             out[slug] = "push" if c == 200 else "push_failed"
         else:
-            requests[slug] = d[1]
+            requests[k] = d[1]
             out[slug] = "ask"
     st = load(data)
     st.update(synced=synced, requests=requests)
@@ -301,7 +341,9 @@ def status(api, data: Path, me: dict) -> dict:
     return {"ok": True, "default": trusted_default(mode_of(st.get("default")), bool(st.get("confirmed"))),
             "due": not st.get("confirmed"), "audience": aud, "suggested": suggested(aud), "offered": list(OFFERED),
             "projects": projects, "org_note": any(not p["m1_allowed"] for p in projects), "in_call": in_call(data),
-            "requests": [{"slug": s, "name": names.get(s, s), "mode": m} for s, m in sorted((st.get("requests") or {}).items()) if s in names]}
+            "requests": [{"slug": s, "name": names.get(s, s), "mode": m} for s, m in
+                         sorted(for_account(migrate(dict(st.get("requests") or {}), account_of(me)), account_of(me)).items())
+                         if s in names]}
 
 
 def step(api, req: dict, data: Optional[Path] = None, server_id: Optional[Callable[[str], str]] = None) -> dict:
@@ -324,11 +366,13 @@ def step(api, req: dict, data: Optional[Path] = None, server_id: Optional[Callab
     if op == "reconcile":
         if in_call(data):
             return {"ok": True, "skipped": "call"}
-        return {"ok": True, "projects": reconcile(api, data, server_id or sx3_server_id(api, data))}
+        return {"ok": True, "projects": reconcile(api, data, server_id or sx3_server_id(api, data),
+                                                  account=account_of(me_of(api)) if api is not None else "")}
     if op == "dismiss":
         st = load(data)
-        req_ = dict(st.get("requests") or {})
-        req_.pop(str(a.get("slug") or ""), None)
+        acct = account_of(me_of(api)) if api is not None else ""
+        req_ = migrate(dict(st.get("requests") or {}), acct)
+        req_.pop(scope_key(acct, str(a.get("slug") or "")), None)
         st["requests"] = req_
         save(data, st)
         return {"ok": True}
