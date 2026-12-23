@@ -152,7 +152,7 @@ describe("Home and Settings", () => {
     expect(box.textContent).toContain('Continue "Weekly with Mike" with live tips. Available until 11:00.');
     fireEvent.click(within(box).getByRole("button", { name: "Continue call" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((x) => x.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly with Mike", meLang: "en", uiLang: "en", continueCall: true } });
+    expect(calls.find((x) => x.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Weekly with Mike", meLang: "uk", otherLangs: ["en"], uiLang: "en", continueCall: true } });
   });
 
   it("shows the variant's label next to the product name, and none for Prod (E8)", async () => {
@@ -175,7 +175,7 @@ describe("Home and Settings", () => {
     fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
     const start = calls.find((c) => c.cmd === "pn_call_start");
-    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk", standby: true } });
+    expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", otherLangs: ["en"], uiLang: "uk", standby: true } });
     expect(document.documentElement.lang).toBe("uk");
     expect(calls.some((c) => c.cmd === "pn_set_lang")).toBe(true);
   });
@@ -249,7 +249,7 @@ describe("D9 and D10: meetings", () => {
     answers.pn_call_start = null;
     fireEvent.click(within(offer).getByText("Start tips"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
-    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "en", uiLang: "en", standby: true } });
+    expect(calls.find((c) => c.cmd === "pn_call_start")?.args).toEqual({ args: { title: "Zoom meeting", meLang: "uk", otherLangs: ["en"], uiLang: "en", standby: true } });
   });
 
   it("D9, the calendar half: a call that begins now is offered by its title and starts with its event, not opened again", async () => {
