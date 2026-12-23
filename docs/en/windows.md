@@ -326,7 +326,12 @@ server, as on the Mac) is named under the switch: for work in that organization 
 for anything else the switch decides. Once a day, at the first start of the day, a settings snapshot says how the app
 is set up as types and counts only (which AI for which job, theme, language, how many projects and calendars, whether
 Google, Notion or HubSpot is connected), never a name, an address or a key. Signing in and out, and a failed sign-in
-by the server's reason, are counted the same way, never with your email.
+by the server's reason, are counted the same way, never with your email. The snapshot is also taken again a few
+seconds after you change which AI does a job, add an AI key, or install the speech engine, Local AI or the call
+agent. Each tip card the tips window shows is counted once by its type (tip, risk, answer and so on), never its text.
+As on the Mac, the app also keeps the local usage log (`usage\YYYY-MM.jsonl` in the app's folder, while Settings keeps
+the usage log on): event names and small numbers only. With Help improve Pacenote on, the complete days of that log go
+once a week as well; Show what is sent shows that weekly count too.
 
 Rate tips on some calls (under it, on by default as on the Mac) lets your AI (the Claude key or Claude Code) score up
 to 20 tips of a prepared call of 10 minutes or more against its transcript, a few times a week. It runs a minute after

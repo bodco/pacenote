@@ -366,6 +366,9 @@ fn pn_local_ai_install(app: AppHandle, bundled: State<'_, Bundled>, installing: 
             let _ = app.emit("pn://localai-line", BenchLine { text: l });
         });
         BUSY.store(false, Ordering::SeqCst);
+        if r.is_ok() {
+            snapshot_soon(&app); // G7: as the Mac after an install (Setup.swift)
+        }
         let _ = app.emit("pn://localai-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
@@ -413,6 +416,9 @@ fn pn_agent_install(app: AppHandle, bundled: State<'_, Bundled>, installing: Sta
         })
         .map_err(|e| setup::plain_pip_error(&e, proxy.as_deref()).unwrap_or_else(|| setup::shown_pip_text(&e, proxy.as_deref())));
         BUSY.store(false, Ordering::SeqCst);
+        if r.is_ok() {
+            snapshot_soon(&app);
+        }
         let _ = app.emit("pn://agent-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
@@ -442,6 +448,9 @@ fn pn_setup(app: AppHandle, bundled: State<'_, Bundled>, running: State<'_, Runn
             let _ = app.emit("pn://setup-line", BenchLine { text: l });
         });
         flag.store(false, Ordering::SeqCst);
+        if r.is_ok() {
+            snapshot_soon(&app);
+        }
         let _ = app.emit("pn://setup-done", BenchDone { ok: r.is_ok(), error: r.err() });
     });
     Ok(())
@@ -852,6 +861,9 @@ struct Live {
     last_status: String,
     prep_base: Option<String>,
     last_meet: String,
+    /// G7: new tips lines since the last tip_shown count, and when it ran
+    tips_new: bool,
+    tips_counted: Option<std::time::Instant>,
     /// W13 (D2): the core's `call_lock hold` child of this call's meeting, ended with the call
     meeting_lock: Option<Child>,
     /// W13 (B25): the calendar event's end, so the tips window's time coach counts down to it (status.minutes_left)
@@ -862,7 +874,7 @@ impl Live {
     fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), prep_base: None, meeting_lock: None, event_end_ms: None }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -929,6 +941,16 @@ impl Live {
             let lines = tips::json_objects(t.lines());
             if !lines.is_empty() {
                 page.push(app, format!("window.addItems([{}])", lines.join(",")));
+                self.tips_new = true;
+            }
+        }
+        // G7 (tipLine): tip_shown for the cards that reached the window, at most once a minute (the end counts the rest)
+        if self.tips_new && self.tips_counted.map(|t| t.elapsed().as_secs() >= 60).unwrap_or(true) {
+            if let Some(args) = analytics::tips_args(tips_file) {
+                self.tips_new = false;
+                self.tips_counted = Some(std::time::Instant::now());
+                let app = app.clone();
+                std::thread::spawn(move || analytics_step(&app, &args));
             }
         }
         if let Some(t) = self.threads.as_mut() {
@@ -1825,10 +1847,12 @@ fn pn_key_status() -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn pn_key_set(key: String) -> Result<(), String> {
+fn pn_key_set(app: AppHandle, key: String) -> Result<(), String> {
     let k = secret::clean_key(&key)?;
     let l = line::current();
-    secret::set(&secret::target(&l.credential_target), &l.product_name, &k)
+    secret::set(&secret::target(&l.credential_target), &l.product_name, &k)?;
+    snapshot_soon(&app); // G7: a new way to the AI (AccountLogin)
+    Ok(())
 }
 
 #[tauri::command]
@@ -1898,6 +1922,32 @@ fn analytics_step(app: &AppHandle, args: &[String]) {
     }
 }
 
+/// G7 (AnalyticsTracker.snapshotIfDue): settings_snapshot with what only the shell knows; `force` after an install
+/// or an AI change (the Mac's Setup, AccountLogin and AIRoute.logSwitch), else once a day.
+fn snapshot_step(app: &AppHandle, force: bool) {
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    let cred = line::current().credential_target;
+    #[cfg(windows)]
+    let has = |t: String| secret::get(&t).ok().flatten().is_some();
+    #[cfg(not(windows))]
+    let has = |_t: String| false;
+    let facts = analytics::snapshot_facts(&gcal::load(&data), has(notion::oauth_target(&cred)) || has(notion::key_target(&cred)), has(hubspot::key_target(&cred)));
+    let mut args = vec!["snapshot".to_string(), "--props".into(), facts.to_string()];
+    if force {
+        args.push("--force".into());
+    }
+    analytics_step(app, &args);
+}
+
+/// G7: a fresh settings_snapshot off the main thread, a few seconds after the change settled (the Mac waits 3 s).
+pub fn snapshot_soon(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        snapshot_step(&app, true);
+    });
+}
+
 /// W15 (G7): one action event from the shell (AnalyticsTracker.action), off the main thread.
 pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
     let Ok(args) = analytics::action_args(name, scr) else { return };
@@ -1908,16 +1958,7 @@ pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
 /// app_launch now, then this week's calls of every project and a send after 60 s and every hour (AnalyticsTracker).
 fn analytics_loop(app: AppHandle) {
     analytics_step(&app, &["launch".into()]);
-    // G7: settings_snapshot once a day at the first launch of the day (the core keeps the day)
-    if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
-        let cred = line::current().credential_target;
-        #[cfg(windows)]
-        let has = |t: String| secret::get(&t).ok().flatten().is_some();
-        #[cfg(not(windows))]
-        let has = |_t: String| false;
-        let facts = analytics::snapshot_facts(&gcal::load(&data), has(notion::oauth_target(&cred)) || has(notion::key_target(&cred)), has(hubspot::key_target(&cred)));
-        analytics_step(&app, &["snapshot".into(), "--props".into(), facts.to_string()]);
-    }
+    snapshot_step(&app, false); // G7: settings_snapshot once a day at the first launch of the day (the core keeps the day)
     std::thread::sleep(std::time::Duration::from_secs(60));
     loop {
         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
@@ -1929,6 +1970,7 @@ fn analytics_loop(app: AppHandle) {
             }
         }
         analytics_step(&app, &["flush".into()]);
+        analytics_step(&app, &["weekly".into()]); // G7: the weekly schema 1 batch, while the Mac still sends it
         std::thread::sleep(std::time::Duration::from_secs(3600));
     }
 }
@@ -2052,18 +2094,24 @@ fn ai_run(bundled: Option<PathBuf>, req: &serde_json::Value) -> Result<serde_jso
 
 /// B2, B3, F6, F7, F9: Settings > AI (status, set, catalog, ping, plan) through the core.
 #[tauri::command]
-async fn pn_ai(bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn pn_ai(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json::Value) -> Result<serde_json::Value, String> {
     let bundled = bundled.0.clone();
     let req = ai::request(&req)?;
-    tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &req)).await.map_err(|e| e.to_string())?
+    let set = req.get("op").and_then(|v| v.as_str()) == Some("set");
+    let out = tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &req)).await.map_err(|e| e.to_string())??;
+    if set {
+        snapshot_soon(&app); // G7: AIRoute.logSwitch, a fresh settings_snapshot after an AI change
+    }
+    Ok(out)
 }
 
 /// B2: an OpenAI or Gemini key into Credential Manager, then the AI plan again.
 #[tauri::command]
-async fn pn_ai_key_set(bundled: State<'_, Bundled>, provider: String, key: String) -> Result<serde_json::Value, String> {
+async fn pn_ai_key_set(app: AppHandle, bundled: State<'_, Bundled>, provider: String, key: String) -> Result<serde_json::Value, String> {
     let k = ai::clean_key(&provider, &key)?;
     let l = line::current();
     secret::set(&ai::target(&l.credential_target, &provider).ok_or("Unknown provider")?, &l.product_name, &k)?;
+    snapshot_soon(&app);
     let bundled = bundled.0.clone();
     tauri::async_runtime::spawn_blocking(move || ai_run(bundled, &serde_json::json!({"op": "status"}))).await.map_err(|e| e.to_string())?
 }
