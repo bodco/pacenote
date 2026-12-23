@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
+import { forgetRights } from "../src/gate";
 import { extraNames, notionDeletes, serverCopy, type NotionExtra } from "../src/w15callpage";
 import { day, filterLines, followupOf, hitsOf, pageOf, qualityOf, weekStats } from "../src/history";
 import type { CallRow } from "../src/ctx";
@@ -37,6 +38,7 @@ const PAGE = {
 
 beforeEach(() => {
   calls.length = 0;
+  forgetRights();
   localStorage.clear();
   localStorage.setItem("pn.firstrun.done", "1");
   localStorage.setItem("pn.lang", "en");
@@ -161,6 +163,27 @@ describe("Home", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
     await waitFor(() => expect(within(card).queryByRole("alert")).toBeNull());
     expect((within(card).getByLabelText("Link") as HTMLInputElement).value).toBe(url);
+  });
+
+  it("a plan without Transcribe closes a link too: nothing is downloaded (A17 with G3)", async () => {
+    let level = "off";
+    answers.pn_linkdl = { state: "installed", version: "2026.12.12", sizeMb: 24 };
+    answers.pn_transcribe_start = { stage: "stopped" };
+    answers.pn_account = () => ({ ok: true, rights: { basis: "live", stale_days: 0, org: "o1", plan: "Solo", trial_days_left: null, locked: [],
+      quotas_exhausted: [], all_plans_free: true, plan_id: "solo", can_request_plan: true, levels: { live_tips: "on", transcribe: level },
+      ranks: { live_tips: ["off", "on"], transcribe: ["off", "on"] }, required_plan: { transcribe: "team" }, quotas: {}, quota_module: {} } });
+    render(<App />);
+    const card = await screen.findByTestId("transcribe");
+    const field = (await within(card).findByLabelText("Link")) as HTMLInputElement;
+    await waitFor(() => expect(field.disabled).toBe(false));
+    fireEvent.change(field, { target: { value: "https://www.youtube.com/watch?v=abc" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_analytics" && JSON.stringify(x.args).includes("module_locked"))).toBe(true));
+    expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(false);
+    level = "on";
+    forgetRights();
+    fireEvent.click(within(card).getByRole("button", { name: "Transcribe" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_transcribe_start")).toBe(true));
   });
 
   it("transcribes a chosen recording into a call and opens its page (A17)", async () => {

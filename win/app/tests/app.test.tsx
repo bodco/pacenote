@@ -267,6 +267,9 @@ describe("D9 and D10: meetings", () => {
     const args = (calls.find((c) => c.cmd === "pn_call_start")?.args as { args: Record<string, unknown> }).args;
     expect(args.title).toBe("Weekly sync with Emily");
     expect(args.eventId).toBe("ev1");
+    // C9 behind the plan's gate (G3): the event's Meet link and start still reach the shell for the read after the call
+    expect(args.meetLink).toBe("https://meet.google.com/abc");
+    expect(args.eventStartMs).toBe(Date.parse("2026-12-21T10:00:00Z"));
     expect(calls.some((c) => c.cmd === "pn_open_meeting")).toBe(false);
     expect(calls.find((c) => c.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1" });
   });

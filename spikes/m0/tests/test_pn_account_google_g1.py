@@ -120,6 +120,10 @@ def test_the_account_sign_in_asks_only_for_openid_email_profile_and_no_offline_a
     # the calendar's consent is untouched: offline, its own scopes
     c = urllib.parse.parse_qs(urllib.parse.urlsplit(G.auth_url("cid", "http://127.0.0.1:5000", "st", "ch")).query)
     assert c["access_type"] == ["offline"] and "calendar.events.readonly" in c["scope"][0]
+    # C9: the Meet record is asked only in its own consent, never by the account sign-in or the plain calendar one
+    m = urllib.parse.parse_qs(urllib.parse.urlsplit(G.auth_url("cid", "http://127.0.0.1:5000", "st", "ch", extra=["meet"])).query)
+    assert "meetings.space.readonly" in m["scope"][0] and m["include_granted_scopes"] == ["true"]
+    assert "meetings.space" not in q["scope"][0] and "meetings.space" not in c["scope"][0]
 
 
 def test_a_whole_account_sign_in_gives_the_id_token_and_keeps_no_refresh_token():
