@@ -604,6 +604,9 @@ describe("the call page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
     expect(await screen.findByText(/nothing was deleted on this PC \(no connection to the Pacenote server\)/)).toBeTruthy();
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    copy = { ok: false, stage: "files", error: "cannot move to the Recycle Bin", objects: 3 };
+    fireEvent.click(screen.getByRole("button", { name: "Delete everywhere" }));
+    expect(await screen.findByText(/deleted on the Pacenote server, but some of its files on this PC .*\(cannot move to the Recycle Bin\)/)).toBeTruthy();
     copy = { ok: true, state: "deleted", objects: 3 };
     answers.pn_calls_list = [];
     fireEvent.click(screen.getByRole("button", { name: "Delete everywhere" }));

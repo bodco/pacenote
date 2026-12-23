@@ -543,11 +543,28 @@ def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: 
             if code not in (200, 204, 404, 410):
                 return {"ok": False, "error": "server", "status": code, "objects": oids.index(oid)}
         if rels:
-            with man.txn() as doc:
-                for r in rels:
-                    doc["entries"].pop(r, None)
-                man.save(doc)
-        files = F.delete(md, trash=trash or F.recycle)
+            try:
+                with man.txn() as doc:
+                    for r in rels:
+                        doc["entries"].pop(r, None)
+                    man.save(doc)
+            except Exception:  # noqa: BLE001 (the objects are gone, the files stay listed; the next run finishes)
+                return {"ok": False, "error": "busy", "objects": len(oids)}
+        # the files: every other file first, the visible files of the call folder (the transcript) last, so a locked
+        # file keeps the call in the list and a second Delete everywhere finishes (the server answers 410 or nothing)
+        chosen = F.select(md)["files"]
+        top = [f for f in chosen if Path(f).parent == md.parent]
+        rest = sorted((f for f in chosen if f not in top), key=lambda f: Path(f).parent.name != "video")
+        first = F.delete(md, files=rest, trash=trash or F.recycle) if rest else None
+        if first is not None and not first["ok"]:
+            return {**first, "stage": "files", "objects": len(oids), "entries": len(rels)}
+        files = F.delete(md, files=top, trash=trash or F.recycle)
+        if not files["ok"]:
+            files["stage"] = "files"
+        if first is not None:
+            files["moved"] = files.get("moved", 0) + first.get("moved", 0)
+            if files.get("state") == "already_gone" and first.get("moved"):
+                files["state"] = "deleted"
     return {**files, "objects": len(oids), "entries": len(rels)}
 
 

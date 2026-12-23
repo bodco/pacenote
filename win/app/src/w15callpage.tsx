@@ -162,8 +162,13 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
   // G8 (M3): in a copy on this PC the core deletes the call's objects on the server and its entries in the copy first,
   // or the copy brings the files back from the server; a refusal keeps every file here
   const copy = sel?.mode === "server_copy";
-  const local = () => invoke<{ state?: string; ok?: boolean; error?: string }>("pn_call_delete", { id, op: copy ? "copy_delete" : "delete" }).then(
+  const local = () => invoke<{ state?: string; ok?: boolean; error?: string; stage?: string }>("pn_call_delete", { id, op: copy ? "copy_delete" : "delete" }).then(
     (r) => {
+      if (copy && r?.ok !== true && r?.stage === "files") {
+        setMsg(t("storageWin.delete.filesFailed", { why: r?.error ?? "" }));
+        setBusy(false);
+        return;
+      }
       if (copy && r?.ok !== true) {
         const e = r?.error === "not signed in" ? "not_signed_in" : r?.error;
         const why = e && COPY_WHY.has(e) ? t(`storageWin.delete.why.${e}`) : (e ?? "");

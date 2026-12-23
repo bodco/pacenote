@@ -405,7 +405,8 @@ sees it; chosen without network, it is sent at the next start) and shows a proje
 too or Not now. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
 on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
-server refuses, nothing is deleted on this PC and you can try again.
+server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in
+the list with the reason; close what uses it and choose Delete everywhere again.
 
 A project another computer put on Pacenote server alone records its calls into a temporary folder in Pacenote's data
 folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.

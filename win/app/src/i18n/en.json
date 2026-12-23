@@ -434,6 +434,7 @@
   "storageWin.callLeft.removed": "removed from the server earlier",
   "storageWin.callLeft.deleted_elsewhere": "deleted on another device",
   "storageWin.callLeft.not_signed_in": "sign in to Pacenote first",
+  "storageWin.delete.filesFailed": "The call was deleted on the Pacenote server, but some of its files on this PC could not be moved to the Recycle Bin ({why}). The call stays in your list: close what uses them and choose Delete everywhere again.",
   "storageWin.delete.copyFailed": "The call was not deleted from the Pacenote server, so nothing was deleted on this PC ({why}). Try again.",
   "storageWin.delete.why.offline": "no connection to the Pacenote server",
   "storageWin.delete.why.server": "the server refused it",

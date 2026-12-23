@@ -40,7 +40,6 @@ def world(tmp_path):
     for rel, (oid, member) in files.items():
         (root / rel).write_text("x", encoding="utf-8")
         entries[rel] = {"origin": "pacenote", "object_id": oid, "hmac_plain": "h", "member": member}
-    entries[f"live/2026-12-23-delete-test-a/{KEY}.app.work.zip"] = {"origin": "pacenote", "object_id": "o-arch"}
     man = data / "sx3" / SID / "switch.json"
     man.parent.mkdir(parents=True)
     man.write_text(json.dumps({"version": 1, "entries": entries}), encoding="utf-8")
@@ -98,7 +97,7 @@ def test_an_interrupted_delete_finishes_on_the_next_run(tmp_path):
     data, root, p, man, md = world(tmp_path)
     bin_ = []
     first = D.delete_call(Api({"o-t": CS.Offline("gone")}), data, p, SID, md, trash=trash_into(bin_))
-    assert not first["ok"] and bin_ == [] and len(left(man)) == 9
+    assert not first["ok"] and bin_ == [] and len(left(man)) == 8
     again = Api({"o-arch": 410, "o-n": 404})                                     # already gone counts as gone
     out = D.delete_call(again, data, p, SID, md, trash=trash_into(bin_))
     assert out["ok"] and len(left(man)) == 2 and bin_
@@ -128,3 +127,157 @@ def test_the_step_runs_only_for_a_copy_on_this_pc(tmp_path, monkeypatch):
     api, bin_ = Api(), []
     out = D.delete_call(api, data, p, SID, tmp_path / f"{KEY}.app.md", trash=trash_into(bin_))
     assert out == {"ok": False, "error": "not_of_project"} and api.deleted == [] and bin_ == []
+
+
+# ---------------------------------------------------------------- interrupted deletes, with a real mirror pass after
+# The coordinator's question: a network drop, a closed app or a locked file in the middle of a delete must never leave the
+# call gone from the list while its archive stays on the server and the copy keeps bringing files back. Either the call
+# stays listed with a reason, or the next run finishes. After each case a real `sx3.mirror` pass runs against a fake
+# server that lists the objects the fake Api has not deleted.
+import shutil
+
+from livetips_m0.sx3 import migrate as M
+from livetips_m0.sx3 import mirror as R
+
+
+def mover(tmp_path, fail=()):
+    """A Recycle Bin that really takes the file away; a name in `fail` is locked (OSError, as SHFileOperation fails)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+
+    def trash(path):
+        if any(Path(path).name.endswith(f) for f in fail):
+            raise OSError("in use")
+        shutil.move(path, bin_dir / Path(path).name)
+    return trash
+
+
+class Listing:
+    """The server the mirror reads: every object of the world that `api` has not deleted."""
+
+    def __init__(self, api, entries):
+        self.api, self.entries, self.fetched = api, entries, []
+
+    def objects(self):
+        ids = {e["object_id"] for e in self.entries.values() if e.get("object_id")}
+        return [{"object_id": i, "mine": True, "confirmed": True, "hmac_plain": "h",
+                 "kind": "work_archive" if i.startswith("o-arch") else "transcript"} for i in sorted(ids - set(self.api.deleted))]
+
+    def download(self, obj, dest):
+        self.fetched.append(obj["object_id"])
+        Path(dest).write_bytes(b"x")
+
+
+def mirror_pass(tmp_path, root, man, api, entries, fetch=False):
+    """One pass; the call's files on this PC after it. Unless `fetch`, the pass must take nothing from the server."""
+    members = [r for r, e in entries.items() if e.get("member")]
+    server = Listing(api, entries)
+    m = R.Mirror(SID, root, M.MigrationManifest(man, root), mode="M3", server=server,
+                 hmac_file=lambda p: "h", inventory=lambda r: [], unpack=lambda o, p: [(r, b"x") for r in members],
+                 tmp_dir=tmp_path / "mtmp")
+    res = m.check()
+    assert res.status == "done", res
+    assert fetch or server.fetched == [], server.fetched
+    return sorted(r for r in entries if (root / r).exists() and r.startswith("live/") and KEY in r)
+
+
+def listed(md) -> bool:
+    return md.exists()                                   # calls.rs lists a call by its visible transcript
+
+
+def test_the_harness_sees_the_old_bug(tmp_path):
+    # control: the copy entries kept and the archive left on the server (11abc991, 2748651d) bring the call back
+    data, root, p, man, md = world(tmp_path)
+    entries = json.loads(man.read_text(encoding="utf-8"))["entries"]
+    api = Api()
+    api.deleted += ["o-t", "o-n", "o-rec"]               # the server's call delete marks only the objects with a call id
+    for r in entries:
+        if KEY in r and (root / r).exists():
+            (root / r).unlink()
+    back = mirror_pass(tmp_path, root, man, api, entries, fetch=True)
+    assert any("/.work/" in r for r in back) and not listed(md)
+
+
+def test_a_full_delete_brings_nothing_back(tmp_path):
+    data, root, p, man, md = world(tmp_path)
+    entries = json.loads(man.read_text(encoding="utf-8"))["entries"]
+    api = Api()
+    assert D.delete_call(api, data, p, SID, md, trash=mover(tmp_path))["ok"]
+    assert mirror_pass(tmp_path, root, man, api, entries) == [] and not listed(md)
+
+
+@pytest.mark.parametrize("fails_at", ["o-arch", "o-rec", "o-t"])     # before, between and after the first deletes
+def test_a_drop_during_the_server_steps_keeps_the_call_and_the_next_run_finishes(tmp_path, fails_at):
+    data, root, p, man, md = world(tmp_path)
+    entries = json.loads(man.read_text(encoding="utf-8"))["entries"]
+    api = Api({fails_at: CS.Offline("dropped")})
+    out = D.delete_call(api, data, p, SID, md, trash=mover(tmp_path))
+    assert out["ok"] is False and out["error"] == "offline" and listed(md) and len(left(man)) == 8
+    assert mirror_pass(tmp_path, root, man, api, entries) == sorted(r for r in entries if KEY in r and r.startswith("live/") and not r.endswith(".zip"))
+    api.answers = {}                                     # the restart: the network is back
+    assert D.delete_call(api, data, p, SID, md, trash=mover(tmp_path))["ok"]
+    assert mirror_pass(tmp_path, root, man, api, entries) == [] and not listed(md)
+
+
+def test_after_the_call_sync_step_alone_the_copy_delete_still_finishes(tmp_path):
+    # the window's server step (DELETE /v1/calls) ran, then the app closed: every call object answers 410 now
+    data, root, p, man, md = world(tmp_path)
+    api = Api({"o-t": 410, "o-n": 410, "o-rec": 410})
+    assert listed(md)
+    assert D.delete_call(api, data, p, SID, md, trash=mover(tmp_path))["ok"] and api.deleted.count("o-arch") == 1
+
+
+def test_a_locked_file_after_the_server_steps_keeps_the_call_listed_and_a_retry_finishes(tmp_path):
+    data, root, p, man, md = world(tmp_path)
+    entries = json.loads(man.read_text(encoding="utf-8"))["entries"]
+    api = Api()
+    out = D.delete_call(api, data, p, SID, md, trash=mover(tmp_path, fail=(".recording.json",)))
+    assert out["ok"] is False and out["stage"] == "files" and listed(md)        # the transcript goes last
+    mirror_pass(tmp_path, root, man, api, entries)                               # fetches nothing
+    again = Api()
+    assert D.delete_call(again, data, p, SID, md, trash=mover(tmp_path))["ok"] and again.deleted == []
+    assert not listed(md) and not (root / f"video/{KEY}.recording.json").exists()
+    assert mirror_pass(tmp_path, root, man, again, entries) == []
+
+
+def test_a_kill_between_the_manifest_and_the_files_finishes_on_restart(tmp_path):
+    data, root, p, man, md = world(tmp_path)
+    entries = json.loads(man.read_text(encoding="utf-8"))["entries"]
+    api = Api()
+
+    def killed(path):
+        raise SystemExit("app closed")
+    with pytest.raises(SystemExit):
+        D.delete_call(api, data, p, SID, md, trash=killed)
+    assert listed(md) and mirror_pass(tmp_path, root, man, api, entries) == sorted(
+        r for r in entries if KEY in r and r.startswith("live/") and not r.endswith(".zip"))   # all still here, none fetched
+    assert D.delete_call(Api(), data, p, SID, md, trash=mover(tmp_path))["ok"] and not listed(md)
+
+
+def test_a_manifest_that_cannot_be_saved_after_the_server_steps_keeps_the_call(tmp_path, monkeypatch):
+    data, root, p, man, md = world(tmp_path)
+    entries = json.loads(man.read_text(encoding="utf-8"))["entries"]
+    api = Api()
+    real = M.MigrationManifest.save
+    monkeypatch.setattr(M.MigrationManifest, "save", lambda self, doc: (_ for _ in ()).throw(M.ManifestError("busy")))
+    out = D.delete_call(api, data, p, SID, md, trash=mover(tmp_path))
+    assert out["ok"] is False and out["error"] == "busy" and listed(md) and len(left(man)) == 8
+    monkeypatch.setattr(M.MigrationManifest, "save", real)
+    assert D.delete_call(Api({o: 410 for o in api.deleted}), data, p, SID, md, trash=mover(tmp_path))["ok"]
+    assert mirror_pass(tmp_path, root, man, api, entries) == [] and not listed(md)
+
+
+def test_a_folder_of_this_call_alone_goes_as_one_item_after_the_recording(tmp_path):
+    data, root, p, man, md = world(tmp_path)
+    doc = json.loads(man.read_text(encoding="utf-8"))
+    for r in list(doc["entries"]):
+        if OTHER in r:
+            (root / r).unlink()
+            del doc["entries"][r]
+    man.write_text(json.dumps(doc), encoding="utf-8")
+    entries = doc["entries"]
+    order = []
+    move = mover(tmp_path)
+    out = D.delete_call(Api(), data, p, SID, md, trash=lambda x: (order.append(Path(x).name), move(x)))
+    assert out["ok"] and order == [f"{KEY}.recording.json", "2026-12-23-delete-test-a"]
+    assert mirror_pass(tmp_path, root, man, Api(["o-arch", "o-t", "o-n", "o-rec"]), entries) == []
