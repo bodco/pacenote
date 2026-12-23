@@ -14,8 +14,8 @@ public enum LeadItems {
     public static let offCode = "lead_items_off"
     /// The organization policy key (GET and PATCH /v1/orgs/{id}/policy); on when the server does not send it.
     public static let policyKey = "lead_items"
-    /// The longest text a lead may send (the server cuts too).
-    public static let maxText = 2000
+    /// The longest text a lead may send: the server's own limit (lead_items.py TEXT_MAX), so nothing is cut before it.
+    public static let maxText = 4000
 
     public struct Author: Equatable, Codable {
         public var userID: String
@@ -187,7 +187,11 @@ public enum LeadItems {
     public static func sent(post d: Data, status: Int) -> Sent {
         switch status {
         case 200, 201: return .done(obj(d).flatMap(item))
-        case 409: return .done(obj(d).flatMap(item))       // the same id is there already: a retry of a sent draft
+        // A retry of a sent draft answers 200 with the item. A 409 is the call's limit (`lead_items_full`): the server
+        // has nothing, so the text must stay; only an answer that carries the item itself counts as sent.
+        case 409:
+            if let it = obj(d).flatMap(item) { return .done(it) }
+            return .refused(status)
         case 403 where isOff(d, status: status): return .off
         case 408, 429, 500...599: return .later
         default: return .refused(status)
@@ -199,7 +203,9 @@ public enum LeadItems {
         case 200, 201: return .done(obj(d).flatMap(item))
         case 409:
             let o = obj(d)
-            return .stale((o?["item"] as? [String: Any]).flatMap(item) ?? o.flatMap(item))
+            // the server names it `current` (id, kind, status, state, rev, due_date: never text, names or rights)
+            let cur = (o?["current"] as? [String: Any]) ?? (o?["item"] as? [String: Any])
+            return .stale(cur.flatMap(item) ?? o.flatMap(item))
         case 403 where isOff(d, status: status): return .off
         case 408, 429, 500...599: return .later
         default: return .refused(status)
@@ -268,17 +274,24 @@ public enum LeadItems {
             if !t.isEmpty, t != it.text { o["text"] = t }
         }
         if let v = c.assignee, r.fields, v != it.assignee { o["assignee"] = String(v.trimmingCharacters(in: .whitespaces).prefix(200)) }
-        if let v = c.dueDate, r.fields, v != it.dueDate, v.isEmpty || isDay(v) { o["due_date"] = v }
+        if let v = c.dueDate, r.fields, v != it.dueDate, v.isEmpty || isDay(v) {
+            o["due_date"] = v.isEmpty ? NSNull() : v as Any        // no day is null: the server refuses an empty string
+        }
         if let v = c.status, r.tick, ["open", "done"].contains(v), v != it.status { o["status"] = v }
         if let v = c.state, r.decline, ["active", "declined"].contains(v), v != it.state { o["state"] = v }
         guard o.count > 1 else { return nil }
         return try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])
     }
 
-    /// A 409's current item has no text: the text shown stays the one we had; rev, status, state and rights are the server's.
+    /// A 409's current item has no text, owner or author: those shown stay the ones we had; rev, status, state, date and
+    /// rights are the server's (no rights in it means none until the list is read again, which the store does at once).
     public static func merged(stale server: Item, local: Item) -> Item {
         var x = server
         if x.text.isEmpty { x.text = local.text }
+        if x.assignee.isEmpty { x.assignee = local.assignee }
+        if x.author == Author() { x.author = local.author }
+        if x.createdAt.isEmpty { x.createdAt = local.createdAt }
+        if x.taskID == nil { x.taskID = local.taskID }
         return x
     }
 

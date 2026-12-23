@@ -161,6 +161,7 @@ final class LeadItemsStore: ObservableObject {
             return nil
         case .stale(let x):
             if let x { lists[call]?.put(LeadItems.merged(stale: x, local: it)) }
+            await reload(call)      // the 409 carries no text, owner or rights: read the item as it is now
             let s = L("lead.err.stale"); notes[call] = s; return s
         case .later:
             let s = L("lead.err.offline"); notes[call] = s; return s

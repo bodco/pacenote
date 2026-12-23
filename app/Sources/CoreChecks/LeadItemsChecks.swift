@@ -80,7 +80,15 @@ func leadItemsPB330() {
     expect(saved.contains("Send the deck") && !saved.contains("summary") && !saved.contains("transcript"), "PB-330: only the lead's own text is kept")
     expect(LeadItems.sent(post: pb330JSON(["id": "draft-1", "kind": "task", "text": "Send the deck", "rev": 1] as [String: Any]), status: 201)
            == .done(LeadItems.Item(id: "draft-1", kind: "task", text: "Send the deck", rev: 1)), "PB-330: 201 is sent, with the item")
-    if case .done = LeadItems.sent(post: Data(), status: 409) {} else { expect(false, "PB-330: 409 on a retried POST is sent (the id is there)") }
+    // the server's own answers (lead_items.py): a retry is 200 with the item, a full call is 409 lead_items_full
+    let full = pb330JSON(["type": "conflict", "title": "Conflict", "status": 409, "code": "lead_items_full",
+                          "detail": "this call holds as many lead items as it may"] as [String: Any])
+    expect(LeadItems.sent(post: full, status: 409) == .refused(409), "PB-330: a full call refuses, the lead's text is never dropped as sent")
+    expect(LeadItems.sent(post: Data(), status: 409) == .refused(409), "PB-330: a 409 with no item is not sent")
+    expect(LeadItems.sent(post: pb330JSON(["id": "draft-1", "kind": "task", "text": "Send the deck", "rev": 1] as [String: Any]), status: 200)
+           == .done(LeadItems.Item(id: "draft-1", kind: "task", text: "Send the deck", rev: 1)), "PB-330: a retry of the same id is 200, sent")
+    expect(LeadItems.draft(kind: "task", call: pb330Call, org: "", text: String(repeating: "a", count: 4000), id: "d4")?.text.count == 4000,
+           "PB-330: 4000 characters go whole, as the server takes them")
     for st in [500, 502, 503, 429, 408] { expect(LeadItems.sent(post: Data(), status: st) == .later, "PB-330: \(st) waits and is sent again") }
     let off = pb330JSON(["type": "https://pacenote.bodco.pm/problems/lead_items_off", "title": "Forbidden", "status": 403] as [String: Any])
     expect(LeadItems.sent(post: off, status: 403) == .off, "PB-330: 403 lead_items_off is off")
@@ -113,11 +121,22 @@ func leadItemsPB330() {
     expect(back["state"] as? String == "active" && back["text"] == nil, "PB-330: a declined comment comes back; its text is not the member's to edit")
     expect(LeadItems.patchBody(member, .init(dueDate: "next week"), me: "u-mike") == nil, "PB-330: a due date that is no day is not sent")
 
+    let noDay = pb330Obj(LeadItems.patchBody(t1, .init(dueDate: ""), me: "u-emily"))
+    expect(noDay["due_date"] is NSNull && noDay.count == 2, "PB-330: a cleared date goes as null, never as an empty string (\(noDay))")
+
     // 7) a stale rev: 409 with the current item, without text; the local text stays, the rest is the server's
     let stale = pb330JSON(["item": ["id": "li-1", "kind": "task", "status": "done", "state": "active", "rev": 5, "can_edit": false, "can_decline": false] as [String: Any]])
     guard case .stale(let cur?) = LeadItems.sent(patch: stale, status: 409) else { expect(false, "PB-330: 409 is stale with the item"); return }
     let m = LeadItems.merged(stale: cur, local: t1)
     expect(m.rev == 5 && m.isDone && m.text == "Book the pilot kickoff" && !m.canEdit, "PB-330: the stale item keeps our text, takes rev and rights (\(m))")
+    // the server's 409: the item under `current`, with no text, names or rights
+    let real = pb330JSON(["type": "conflict", "status": 409, "code": "conflict",
+                          "current": ["id": "li-1", "kind": "task", "status": "open", "state": "declined", "rev": 6, "due_date": NSNull()] as [String: Any]] as [String: Any])
+    if case .stale(let now?) = LeadItems.sent(patch: real, status: 409) {
+        let r = LeadItems.merged(stale: now, local: t1)
+        expect(r.rev == 6 && r.isDeclined && r.text == t1.text && r.assignee == t1.assignee && r.author == t1.author && r.dueDate.isEmpty && !r.canEdit,
+               "PB-330: `current` gives rev, state and date; the text, owner and author stay (\(r))")
+    } else { expect(false, "PB-330: the server's 409 names the item `current`") }
     if case .stale(let top?) = LeadItems.sent(patch: pb330JSON(["id": "li-1", "kind": "task", "rev": 7] as [String: Any]), status: 409) {
         expect(top.rev == 7, "PB-330: the item at the top level too")
     } else { expect(false, "PB-330: a 409 with the item at the top level") }
