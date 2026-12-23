@@ -392,7 +392,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     if op in LOCAL_OPS:
         return local_step(data, slug, op, args)
     if op == "workspace_start":                                 # G8, M2: the crash scan and the start cleanup, offline
-        return {"ok": True, **W.app_start(data, verify_of(key), active=active_calls(data))}
+        return {"ok": True, **W.app_start(data, verify_of(key), active=active_calls(data), recording=recording_calls(data))}
     if op in ("after_call", "graph", "backfill", "mirror") and mode_of(_reload(data, slug)) == "local":
         return {"ok": True, "skipped": "local"}                # a project on this PC only asks the server nothing
     if op == "server_objects":
@@ -448,7 +448,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             ops.append(bop("mirror_check", "mirror"))
         if op == "after_call" and cur == "server":
             # G8: the call's files are registered again first (the notes and links the after-call work wrote)
-            known = W.known(data, active=active_calls(data))
+            known = W.known(data, active=recording_calls(data))
             ops.append(bop("upload_pending", "pending", workspace=str(args.get("workspace") or W.project_dir(data, p))))
         if op != "backfill" and (op == "graph" or cur == "server_copy"):
             ops.append(bop("graph_upload", "graph"))
@@ -470,7 +470,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             if not why and up is not None and up.get("stopped") is None and verify is not None:
                 out["workspace"] = W.wipe_confirmed(data, p, verify, active=active_calls(data))
             out["known"] = known
-            out["waiting"] = W.waiting(data, slug)               # the app asks again while anything waits
+            # the app asks again while anything waits, or a confirmed call stays only for its Continue offer
+            out["waiting"] = {**W.waiting(data, slug), "held": W.held_calls(data, slug, active_calls(data))}
         return out
     if op == "mirror":
         if cur != "server_copy":
@@ -648,6 +649,21 @@ def active_calls(data: Path) -> list:
     except Exception:
         return []
     return [o["file"]] if o and o.get("file") else []
+
+
+def _call_running(data: Path) -> bool:
+    from .evidence import app as EA
+    try:
+        return bool(EA.call_active(Path(data) / "state" / "ai-state.json"))
+    except Exception:
+        return True                                         # unsure: the transcript waits, as during a call
+
+
+def recording_calls(data: Path) -> list:
+    """G8: the transcripts the crash scan must not register yet: the offered call while a call runs (Continue call
+    records into it). An ended call whose offer is open is registered (its notes come after the first register);
+    only its wipe waits for the offer (`active_calls`, `workspace_m2.hold_of`)."""
+    return active_calls(data) if _call_running(data) else []
 
 
 CALL_RESTS = (".md", ".app.md")

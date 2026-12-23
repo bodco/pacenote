@@ -480,3 +480,44 @@ def test_a_folder_named_by_the_slug_still_maps_to_its_project(tmp_path):
     data, fake, _ = setup(tmp_path)
     W.handle(data, {"op": "place", "slug": "orbit"})
     assert W.of_path(data, data / "workspace" / "orbit" / "live" / "a" / "a.md")["slug"] == "orbit"
+
+
+# ---- QA 7736983c: the notes of a call whose Continue offer is open are registered and asked for again -----------
+
+def _offer(data, md):
+    import datetime as dt
+    (data / "state").mkdir(exist_ok=True)
+    (data / "state" / "resumable-call.json").write_text(json.dumps(
+        {"file": str(md), "ended_at": dt.datetime.now().replace(microsecond=0).isoformat(), "request": {"title": "x"},
+         "parts": []}), encoding="utf-8")
+
+
+def test_notes_written_after_the_call_are_registered_while_its_continue_offer_is_open(tmp_path, monkeypatch):
+    D, data, md, key, _ = _drive_setup(tmp_path, monkeypatch, {"files": 1, "confirmed": 0, "stopped": None})
+    _offer(data, md)
+    later = md.parent / ".work" / (STEM + ".app.outlang.json")   # written by the after-call work, after register()
+    later.write_bytes(b"{}")
+    monkeypatch.setattr(D, "_call_running", lambda data: False, raising=False)
+    out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+    assert CALL + "/.work/" + later.name in out["known"]["added"]
+    assert entries(data)[CALL + "/.work/" + later.name]["state"] == "pending" and out["waiting"]["files"] >= 1
+
+
+def test_a_continued_call_that_records_now_is_not_registered(tmp_path, monkeypatch):
+    D, data, md, key, _ = _drive_setup(tmp_path, monkeypatch, {"files": 0, "confirmed": 5, "stopped": None})
+    _offer(data, md)
+    (md.parent / ".work" / (STEM + ".app.outlang.json")).write_bytes(b"{}")
+    monkeypatch.setattr(D, "_call_running", lambda data: True, raising=False)
+    out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+    assert out["known"]["added"] == []
+
+
+def test_a_call_kept_only_by_its_continue_offer_asks_again(tmp_path, monkeypatch):
+    D, data, md, key, _ = _drive_setup(tmp_path, monkeypatch, {"files": 0, "confirmed": 5, "stopped": None})
+    _offer(data, md)
+    monkeypatch.setattr(D, "_call_running", lambda data: False, raising=False)
+    out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+    assert md.exists() and out["waiting"]["files"] == 0 and out["waiting"]["held"] == 1
+    (data / "state" / "resumable-call.json").unlink()                       # the offer ended: the next pass wipes
+    out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+    assert not md.exists() and out["waiting"]["held"] == 0

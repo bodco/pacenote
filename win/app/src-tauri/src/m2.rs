@@ -66,14 +66,20 @@ pub fn waiting_of(answer: &Value) -> u64 {
     answer["waiting"]["files"].as_u64().unwrap_or(0)
 }
 
-/// A pass is asked again: paused (PB-279), files still waiting, or no answer from the server (offline, an error).
+/// The calls whose every file the server confirmed that stay on this PC only for their Continue offer (60 minutes).
+pub fn held_of(answer: &Value) -> u64 {
+    answer["waiting"]["held"].as_u64().unwrap_or(0)
+}
+
+/// A pass is asked again: paused (PB-279), files still waiting, a call held for its Continue offer (the pass after the
+/// offer removes it), or no answer from the server (offline, an error).
 /// Signed out or locked asks nothing: the next sign-in, call or start does.
 pub fn again(answer: &Result<Value, String>) -> bool {
     match answer {
         Err(_) => true,
         Ok(a) if a["signed_in"].as_bool() == Some(false) || a["error"].as_str() == Some("locked") => false,
         Ok(a) if a["skipped"].is_string() => false,
-        Ok(a) => crate::sx3::paused_of(a).is_some() || waiting_of(a) > 0 || a["ok"].as_bool() != Some(true),
+        Ok(a) => crate::sx3::paused_of(a).is_some() || waiting_of(a) > 0 || held_of(a) > 0 || a["ok"].as_bool() != Some(true),
     }
 }
 
@@ -195,6 +201,9 @@ mod tests {
         assert!(again(&Ok(json!({ "ok": true, "waiting": { "files": 2 } }))));
         assert!(again(&Ok(json!({ "ok": false, "error": "offline", "offline": true }))));
         assert!(!again(&Ok(json!({ "ok": true, "waiting": { "files": 0 } }))));
+        // QA of 7736983c: a confirmed call kept only by its Continue offer is asked again, so it leaves after the offer
+        assert!(again(&Ok(json!({ "ok": true, "waiting": { "files": 0, "held": 1 } }))));
+        assert!(!again(&Ok(json!({ "ok": true, "waiting": { "files": 0, "held": 0 } }))));
         assert!(!again(&Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false }))));
         assert!(!again(&Ok(json!({ "ok": false, "error": "locked" }))));
         assert!(!again(&Ok(json!({ "ok": true, "skipped": "local" }))));

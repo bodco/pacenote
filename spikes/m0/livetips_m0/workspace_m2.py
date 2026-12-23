@@ -246,10 +246,11 @@ def wipe_confirmed(data, p: dict, verify: Callable, active=()) -> dict:
     return {"wiped": wiped, "blocked": blocked}
 
 
-def app_start(data, verify: Optional[Callable], active=()) -> dict:
+def app_start(data, verify: Optional[Callable], active=(), recording=None) -> dict:
     """App start (spec 4.2 item 5): the crash scan first, then what no upcoming call needs goes; pending never does.
-    Without the key (`verify` None) nothing is removed: a confirmed file is never removed unhashed on this PC."""
-    k = known(data, active=active)
+    Without the key (`verify` None) nothing is removed: a confirmed file is never removed unhashed on this PC.
+    `active` holds the wipe; `recording` (default `active`) is what the crash scan leaves for now."""
+    k = known(data, active=active if recording is None else recording)
     root = ws_root(data)
     if verify is None or not (root / "manifest.json").exists():
         return {"ok": k["ok"], "known": k, "wiped": []}
@@ -294,6 +295,24 @@ def judge_pending(md: Path, now: Optional[float] = None) -> bool:
     if j.get("state") in JUDGE_FINAL or (not j.get("state") and el.get("eligible") is False):
         return False
     return True
+
+
+def held_calls(data, slug: Optional[str], active=()) -> int:
+    """How many calls of the project wait on this PC only for their Continue offer (`active`): every file confirmed,
+    so `waiting` counts none, yet the wipe is held. The app asks again for them, and the pass after the offer ends
+    removes them (QA of 7736983c: nothing else would ask before the next call or app start)."""
+    root = ws_root(data)
+    act = {rel(root, a) for a in active}
+    act.discard(None)
+    if not act or not (root / "manifest.json").exists():
+        return 0
+    p = projects.Registry(data).by_slug(slug) if slug else None
+    pre = (project_id(p) + "/") if p else ""
+    try:
+        ents = Workspace(root).entries()
+    except ManifestError:
+        return 0
+    return len({e["call"] for r, e in ents.items() if isinstance(e, dict) and e.get("call") in act and r.startswith(pre)})
 
 
 def hold_of(data, active=()) -> Callable[[str], bool]:

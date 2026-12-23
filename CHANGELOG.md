@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed on Windows: the notes of a call kept on the Pacenote server alone are uploaded at once (G8, M2).** While the
+  call could still be continued (60 minutes), the notes and the other files written after the call stayed on this PC
+  only, and nothing uploaded them before the next call or start. Now they are uploaded right after the call, and the
+  call leaves this PC when Continue call is no longer offered.
 - **Windows: What the server keeps (G8).** Settings > Projects > Where this project is kept has What the server keeps
   for a project on the Pacenote server: the calls that still have files there and a count of the project's other files.
   A deleted call is not listed, so you can see that Delete everywhere took its files off the server. It only reads.

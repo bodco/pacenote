@@ -419,7 +419,8 @@ and counts the project's other files; a deleted call is not in the list. It only
 A project another computer put on Pacenote server alone records its calls into a temporary folder in Pacenote's data
 folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.
 A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
-continue stays, and so does a call whose quality rating is not written yet, until the rating is uploaded too. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+continue stays (its files are uploaded at once, and it leaves when Continue call is no longer offered, at
+most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
 Windows. Deleting or moving such a call, changing it, and choosing Pacenote server alone for a project here are not on
