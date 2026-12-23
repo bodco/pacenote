@@ -268,6 +268,7 @@ struct DayPrepHero: View {
                 if callStart.starting != nil { CallStartLabel(title: L("home.startCall"), busy: true) } else { Text(L("home.startCall")) }
             }
             .buttonStyle(DayHeroButtonStyle()).disabled(ready.blocked || callStart.starting != nil).help(L("sheet.ui.startWithout"))
+            DayLanguageButton(codes: model.startLanguages, hint: model.languageHint) { draft.setCallLanguages($0) }
             Menu {
                 if let j = job, !stopped {
                     Button(L("call.stop")) { j.stop() }

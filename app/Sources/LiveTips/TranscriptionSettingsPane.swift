@@ -12,10 +12,10 @@ struct TranscriptionSettingsPane: View {
     @AppStorage(SettingsSearch.advancedKey("transcription")) private var adv = "0"      // 0.25 (R5)
     @State private var suggestions: [HeardSuggestion] = []      // PB-255: loaded here, the section is empty without them
 
-    /// The languages new calls start with ("" = Ukrainian, as before 0.25); a project whose client speaks English
+    /// The languages new calls start with ("" = Ukrainian and English); a project whose client speaks English
     /// still starts in English, and Start call can change it for any call.
     private var callLanguages: Binding<[String]> {
-        Binding(get: { (model.config.callLanguage.isEmpty ? "uk" : model.config.callLanguage).split(separator: "+").map(String.init) },
+        Binding(get: { TranscribeLanguages.defaults(settings: model.config.callLanguage) },
                 set: { model.config.callLanguage = Array($0.prefix(5)).joined(separator: "+") })
     }
 

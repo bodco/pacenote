@@ -821,6 +821,11 @@ struct SheetMeetingStep: View {
                 SheetPeopleView(draft: draft, head: false)      // 0.14.0 (D1)
             }
             HStack(alignment: .top, spacing: 28) {
+                labeled(L("lang.callLanguage")) {
+                    LanguageMenu(codes: Binding(get: { m.startLanguages }, set: { draft.setCallLanguages($0) }))
+                        .accessibilityLabel(L("lang.callLanguage"))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 // PB-32 (FB2, D56): the Sheet is in the call language; the control exists only for a call with 2 or 3 languages
                 if draft.isMultiLanguage {
                     labeled(L("sheet.ui.s1.language")) {

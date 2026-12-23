@@ -2197,6 +2197,11 @@ the pointer rests on a call. The arrows open other weeks, and a click on a call 
 
 - **Ahead:** the main button, then what to check first, what to ask and what not to promise from the brief; without a brief,
   what was said and left open on the last call of the series.
+- **Call language:** the button next to Start call names the languages the call will be heard in, here and in the preparation;
+  the menu bar shows them under the next call. A click opens the whole list with a search: tick up to five, the first is the
+  main one, and Make main changes that. With one language everything is written in it; with several everyone is written in
+  the language they speak. The hint says where the choice came from: this call, the last call of the series, a pick during a
+  call of the project, or Settings. When nothing was ever chosen, a call starts in Ukrainian and English.
 - **Two at the same time:** both calls side by side and the question which one you join. Pacenote never picks for you. The
   choice is kept on this Mac, and Swap changes it.
 - **Recorded:** the summary, next steps, decisions, open questions and risks, with Open call and the follow-up email.
@@ -3327,7 +3332,8 @@ from the sheet. A brief made before 0.10.0 stays readable on its call's page, ma
 
 **Language.** The sheet and the brief are written in the call language: the first language chosen in Start call, not
 the interface language. There is no language field for a one-language call. For a call with two or three languages,
-step 1 shows **Output language** with those languages; the choice applies to this call only.
+step 1 shows **Brief language** with those languages; the choice applies to this call only. **Call language** stands
+next to it for every call and changes the languages of the call itself.
 
 The upcoming call's page has the tabs **Setup**, **Meeting Sheet**, **Readiness**, **Sources**, **Versions**,
 **Tasks** and **Earlier**. The header shows the readiness pill and the buttons for the state: Get ready and Start
@@ -5499,8 +5505,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name
    can be picked by hand.
-18. **Ukrainian only by default.** Languages in Start call: Ukrainian (default), Ukrainian + English,
-   English, English + Spanish. A project whose client language is English starts with English.
+18. **Ukrainian and English by default.** Any languages Whisper knows can be picked for a call, five at most; the first
+   one is the main one. A project whose client language is English starts with English first.
 19. **Search the project folder.** The folder button in the ask field (or "find:" at the start):
    Claude turns the question into a few searches, reads the best passages from the project's files
    (by meaning with Local AI on, by words otherwise) and answers with the file names in 10-30 s.
