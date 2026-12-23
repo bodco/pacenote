@@ -56,6 +56,34 @@ describe("the call page's Google Meet record", () => {
     expect(calls.find((c) => c.cmd === "pn_meet_read")?.args).toEqual({ id: "2026-12-21-1000-weekly-sync.app.md", title: "Weekly sync", lang: "en" });
   });
 
+  it("asks which meeting it was and writes only the answer (MeetPick)", async () => {
+    const ask = Array.from({ length: 7 }, (_, i) => ({ conference: `conferenceRecords/r${i}`, label: `10:0${i}-10:30 · Mike Brown` }));
+    answers = { pn_google_status: google, pn_meet_read: { ok: true, found: false, reason: "ask", ask },
+      pn_meet_pick: { ok: true, found: true, participants: 2, named: 1, transcript: true } };
+    render(<CallMeet c={ctx()} id="a.app.md" title="Weekly sync" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Google Meet record" }));
+    expect(await screen.findByText("Google has no exact match for this call. Which meeting was it?")).toBeTruthy();
+    expect(screen.queryByText("Looking for the Google Meet record…")).toBeNull();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Google Meet record", ...ask.slice(0, 6).map((a) => a.label), "None of these"]);
+    expect(calls.some((c) => c.cmd === "pn_meet_pick")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "10:01-10:30 · Mike Brown" }));
+    expect(await screen.findByText("Saved the Meet participants and transcript next to the call")).toBeTruthy();
+    expect(calls.find((c) => c.cmd === "pn_meet_pick")?.args).toEqual({ id: "a.app.md", conference: "conferenceRecords/r1", title: "Weekly sync", lang: "en" });
+    expect(screen.queryByText("None of these")).toBeNull();
+  });
+
+  it("None of these writes nothing", async () => {
+    answers = { pn_google_status: google, pn_meet_read: { ok: true, found: false, reason: "ask",
+      ask: [{ conference: "conferenceRecords/x", label: "09:05-09:55" }] } };
+    render(<CallMeet c={ctx()} id="a.app.md" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Google Meet record" }));
+    fireEvent.click(await screen.findByRole("button", { name: "None of these" }));
+    expect(screen.getByText("No Google Meet record for this call")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "09:05-09:55" })).toBeNull();
+    expect(calls.some((c) => c.cmd === "pn_meet_pick")).toBe(false);
+  });
+
   it("is not there without a Google account", async () => {
     answers = { pn_google_status: { enabled: true, accounts: [] } };
     render(<CallMeet c={ctx()} id="x.app.md" />);
@@ -74,6 +102,7 @@ describe("the call page's Google Meet record", () => {
     expect(say({ ok: false, error: "offline" })).toMatch(/^No connection to Google/);
     expect(say({ ok: false, error: "google" })).toMatch(/^Google could not give the Meet record/);
     expect(say({ ok: false, error: "reconnect" })).toBe(t("google.reconnect"));
+    expect(say({ ok: true, found: false, reason: "unclear" })).toBe("No Google Meet record for this call");
   });
 });
 

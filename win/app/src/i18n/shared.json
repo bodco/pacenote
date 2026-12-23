@@ -639,5 +639,7 @@
   "meet.looking",
   "meet.none",
   "meet.saved",
-  "meet.savedNoTranscript"
+  "meet.savedNoTranscript",
+  "meet.which",
+  "meet.noneOfThese"
 ]
