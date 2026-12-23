@@ -17,7 +17,9 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     // G8: the copy's pass (the folder watcher, m3watch.rs), the exclusion list and the copy's removed list and notices
     "mirror", "exclusions", "copy", "own_keep", "notice_dismiss",
     // G8 (M2): the crash scan and the start cleanup of the temporary workspace
-    "workspace_start"];
+    "workspace_start",
+    // G8: What the server keeps of a project (read only)
+    "server_objects"];
 /// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere
 /// of a call in a copy on this PC, from `pn_call_delete`).
 pub const SHELL_OPS: &[&str] = &["delete_call"];

@@ -18,6 +18,22 @@ const calls = (op: string) => invoke.mock.calls.map((c) => c[1] as Args).filter(
 afterEach(() => { cleanup(); invoke.mockClear(); answer = () => ({ ok: true }); push = null; });
 
 describe("where a project is kept", () => {
+  it("G8: What the server keeps lists the calls that still have files there, and asks nothing else", async () => {
+    answer = (a) => (a.op === "server_objects" ? { ok: true, objects: 3, others: 1,
+      calls: { "2026-12-23-1000-delete-test-a": [{ id: "01efa014", kind: "work_archive" }, { id: "0aa", kind: "notes" }] } } : { ok: true });
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    fireEvent.click(screen.getByRole("button", { name: "What the server keeps" }));
+    expect(await screen.findByText("2026-12-23-1000-delete-test-a: 2 files")).toBeTruthy();
+    expect(screen.getByText("Other files of the project: 1")).toBeTruthy();
+    expect(calls("server_objects")[0]!.args).toEqual({});
+    answer = () => ({ ok: true, objects: 0, others: 0, calls: {} });
+    fireEvent.click(screen.getByRole("button", { name: "What the server keeps" }));
+    expect(await screen.findByText("No call of this project is on the server.")).toBeTruthy();
+    answer = () => ({ ok: false, error: "not_on_server" });
+    fireEvent.click(screen.getByRole("button", { name: "What the server keeps" }));
+    expect(await screen.findByText("The server has no copy of this project.")).toBeTruthy();
+  });
+
   it("says what a switch does in the Mac's words", () => {
     expect(size(1536)).toBe("1.5 KB");
     expect(planText(t, "m1_to_m3", { event: "dry_run", files: 3, bytes: 2048 })).toContain("uploads 3 files (2.0 KB)");

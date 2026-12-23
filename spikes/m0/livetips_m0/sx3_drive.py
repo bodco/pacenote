@@ -24,6 +24,7 @@ G8: `mirror {trigger}` (M3: one pass of the copy, the folder watcher's and the a
 upload after a call), and the local ops `exclusions {action, ...}`, `copy`, `own_keep {rel}`, `notice_dismiss {file}`
 (`sx3_local`: the project's exclusion list, sent with every worker op, and the copy's removed list and notices).
 G8 (M3): `delete_call {file}`, the local step of Delete everywhere in a copy on this PC (see `delete_call`).
+G8 QA: `server_objects {calls}`, a read-only look at what the server keeps of the project (see `server_objects`).
 """
 from __future__ import annotations
 
@@ -45,7 +46,8 @@ from . import sx3_local as L
 from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
-       "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call")
+       "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call",
+       "server_objects")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
@@ -350,7 +352,7 @@ def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[
 
 # ---------------------------------------------------------------- the project and its server id
 
-def context(api: CS.Api, data: Path, slug: str):
+def context(api: CS.Api, data: Path, slug: str, register: bool = True):
     from . import projects
     p = projects.Registry(data).by_slug(slug)
     if p is None:
@@ -365,7 +367,7 @@ def context(api: CS.Api, data: Path, slug: str):
     o = CS.me_org(me, org)
     body_org = "" if (o is None or o.get("kind") == "personal") else org
     c = CS.Ctx("", p, api, data, CS.device_key(data), "", "", "", True, 0.0)
-    sid = CS.project_id(c, body_org, not body_org)
+    sid = CS.project_id(c, body_org, not body_org, register=register)
     return p, me, org, sid
 
 
@@ -393,6 +395,14 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         return {"ok": True, **W.app_start(data, verify_of(key), active=active_calls(data))}
     if op in ("after_call", "graph", "backfill", "mirror") and mode_of(_reload(data, slug)) == "local":
         return {"ok": True, "skipped": "local"}                # a project on this PC only asks the server nothing
+    if op == "server_objects":
+        names = args.get("calls") if isinstance(args.get("calls"), list) else []
+        if len(names) > 20 or not all(isinstance(n, str) and CALL_NAME.fullmatch(n) for n in names):
+            return {"ok": False, "error": "bad_calls"}
+        _p, _me, _org, sid = context(api, data, slug, register=False)
+        if not sid:
+            return {"ok": False, "error": "not_on_server"}
+        return server_objects(api, sid, names)
     p, me, org, sid = context(api, data, slug)
     cur = mode_of(p)
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
@@ -485,6 +495,50 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             return {"ok": False, "error": "not_m3", "mode": cur}
         return delete_call(api, data, p, sid, Path(str(args.get("file") or "")))
     return {"ok": False, "error": "unknown op"}
+
+
+# ---------------------------------------------------------------- G8 QA: what the server still keeps of a project
+# Read-only: GET /v1/me and GET /v1/objects (which never lists a deleted or expired object), no registration, no other
+# method. The answer names only the calls asked for, by object id prefix and kind, and counts the rest.
+CALL_NAME = __import__("re").compile(r"\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,100}")
+OBJECT_PAGES = 50
+
+
+def server_objects(api, sid: str, names: List[str]) -> dict:
+    """`names` given: the objects of those calls (an empty list for a call the server no longer keeps). None given:
+    every call that still has an object, by its file name's call key (Settings > Storage, What the server keeps)."""
+    import urllib.parse
+    from . import call_files as F
+    from . import call_layout as CL
+    calls: Dict[str, List[dict]] = {n: [] for n in names}
+    total = others = 0
+    cursor = None
+    for _ in range(OBJECT_PAGES):
+        q = [("project_id", sid), ("current_only", "false"), ("limit", "500")] + ([("cursor", cursor)] if cursor else [])
+        page = SS.get_json(api, "/v1/objects?" + urllib.parse.urlencode(q))
+        items = page.get("items") if isinstance(page, dict) else None
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict):
+                continue
+            total += 1
+            base = str(it.get("rel_path") or "").rsplit("/", 1)[-1]
+            if names:
+                hit = next((n for n in names if F.belongs(base, n)), None)
+            else:
+                m = CL.parse(base[:-len(".work.zip")] + ".md" if base.endswith(".work.zip") else base)
+                hit = m["key"] if m and not base.startswith("prep-") else None
+                if hit is not None:
+                    calls.setdefault(hit, [])
+            if hit is None:
+                others += 1
+            else:
+                calls[hit].append({"id": str(it.get("object_id") or it.get("id") or "")[:8], "kind": str(it.get("kind") or "")})
+        cursor = page.get("next_cursor") if isinstance(page, dict) else None
+        if not cursor:
+            break
+    else:
+        return {"ok": True, "objects": total, "others": others, "calls": calls, "cut": True}
+    return {"ok": True, "objects": total, "others": others, "calls": calls}
 
 
 # ---------------------------------------------------------------- G8 (M3): Delete everywhere in a copy on this PC

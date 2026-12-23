@@ -74,6 +74,31 @@ type Stage = { at: "idle" } | { at: "checking"; to: Mode } | { at: "confirm"; to
   | { at: "result"; text: string; error: boolean; left?: string[] };
 
 /** The storage part of one project in Settings > Projects. `mode` is projects.json's `storage_mode`. */
+type Kept = { ok: boolean; error?: string; others?: number; calls?: Record<string, { id: string; kind: string }[]>; cut?: boolean };
+
+/** G8: What the server keeps of this project, read only (sx3_drive `server_objects`: GET /v1/objects, which never lists
+ *  a deleted file). A deleted call is not in the list; nothing is registered, uploaded or changed. */
+export function ServerKeeps({ t, slug }: { t: T; slug: string }) {
+  const [busy, setBusy] = useState(false);
+  const [kept, setKept] = useState<Kept | null>(null);
+  const ask = () => {
+    setBusy(true);
+    sx3<Kept>("server_objects", slug).then((a) => { setKept(a); setBusy(false); },
+      (e) => { setKept({ ok: false, error: String(e) }); setBusy(false); });
+  };
+  const rows = kept?.ok ? Object.entries(kept.calls ?? {}).filter(([, v]) => v.length > 0).sort(([a], [b]) => a.localeCompare(b)) : [];
+  return (
+    <div data-testid="server-keeps">
+      <button disabled={busy} onClick={ask}>{t("storageWin.serverKeeps.button")}</button>
+      {kept && !kept.ok && <p className="muted" role="status">{kept.error === "not_on_server" ? t("storageWin.serverKeeps.notOnServer")
+        : t("storageWin.serverKeeps.failed", { why: kept.error ?? "" })}</p>}
+      {kept?.ok && rows.length === 0 && <p className="muted" role="status">{t("storageWin.serverKeeps.none")}</p>}
+      {kept?.ok && rows.length > 0 && <ul role="status">{rows.map(([k, v]) => <li key={k}>{t("storageWin.serverKeeps.call", { call: k, n: v.length })}</li>)}</ul>}
+      {kept?.ok && (kept.others ?? 0) > 0 && <p className="muted">{t("storageWin.serverKeeps.others", { n: kept.others ?? 0 })}</p>}
+    </div>
+  );
+}
+
 export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false, onChanged }:
   { t: T; slug: string; mode: Mode; lang?: string; inCall?: boolean; onChanged?: () => void }) {
   const t = pcWords(mac);
@@ -159,6 +184,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       {stage.at === "result" && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
       {stage.at === "result" && stage.left && <ul>{stage.left.map((l) => <li key={l}>{l}</li>)}</ul>}
       {mode === "server_copy" && <CopyFiles t={mac} slug={slug} />}
+      {mode !== "local" && <ServerKeeps t={t} slug={slug} />}
       <Exclusions t={mac} slug={slug} />
       {mode !== "local" && (
         <p>

@@ -1131,8 +1131,9 @@ def forget_project(c: Ctx, org_id: str) -> None:
     _write_project_ids(c.data, ids)
 
 
-def project_id(c: Ctx, org_id: str, personal: bool) -> str:
-    """POST /v1/projects once per account, organization and link (a repeat changes nothing on the server)."""
+def project_id(c: Ctx, org_id: str, personal: bool, register: bool = True) -> str:
+    """POST /v1/projects once per account, organization and link (a repeat changes nothing on the server). With
+    `register` False (a read, G8's server_objects) a project this PC never registered is "" and nothing is sent."""
     p = c.p
     slug = local_slug(p.get("slug") or "")
     linked = bool(p.get("orgProjectID")) and bool(p.get("orgProjectOrg"))
@@ -1141,6 +1142,8 @@ def project_id(c: Ctx, org_id: str, personal: bool) -> str:
     ids = _read_project_ids(c.data)
     if key in ids:
         return ids[key]
+    if not register:
+        return ""
     body = json_bytes(project_body(p.get("name") or "", slug, org_id, link))
     code, d = c.api.call("POST", "/v1/projects", body)
     pid = _json_obj(d).get("id")
