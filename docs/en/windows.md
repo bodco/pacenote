@@ -66,19 +66,25 @@ language (they follow the language of Windows).
 
 ## A call
 
-1. On Home, type the call's title, choose your language and press Start call (the tray menu has Start call and End
+1. On Home, type the call's title, check the call language next to Start call and press Start call (the tray menu has Start call and End
    call too, under two lines that say whether a call is running and this month's Claude spend against your limit). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
    its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
    tray, the tips window of the next call and the call's service lines follow it) and About with the version, the
    data folder and the server.
+   The call language is the button next to Start call. It opens the whole list of languages the speech model knows, with
+   a search; tick up to five, the first is the main one (Make main changes it). One language: everyone is written in it,
+   other languages come out translated. Several: each speaker is written in the language spoken. The last choice, here or
+   in the tips window, is kept for the project; until you choose, a call starts with the project's own languages, else
+   Ukrainian and English together, whatever the language of the window.
    Under the title, Meeting sets the call's type (Regular, Presentation, Interview with your role in it, or Transcript:
    the transcript and the notes without tips) and Audience who it is with (Auto, Client, Team). A regular meeting
    starts with the setup of its last call: type a title you used before and its type, audience and role come back.
 2. Projects: a call belongs to a project, a folder with the project's files (Start call shows the current project,
    a picker and New project). New project asks for a name, a new folder (made under your projects folder: `~\work`
    when it exists, else `~\Pacenote Projects`, made by itself) or a folder you already have, a few lines about the
-   project and its links. Settings > Projects lists them; Remove takes a project off the list and leaves its folder
+   project, the languages of its calls and of the client (the same list) and its links. Settings > Projects lists them
+   and changes these languages under Languages; Remove takes a project off the list and leaves its folder
    and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
    they stay in `Documents\Pacenote`.
 3. Brief before the call (the Meeting Sheet): under Start call, Quick takes what you know about the call and its
@@ -189,7 +195,7 @@ During a call the call screen shows one of these warnings (in a Ukrainian window
 
 Transcribe a recording on Home turns an audio or video file (m4a, mp3, wav, aac, flac, ogg, opus, wma, mp4, mov, mkv,
 webm, avi, wmv) into a transcript like a call's, with the same speech model and voices. Choose file, check the title,
-the languages spoken (Ukrainian and English together by default, so the speech engine decides) and how many people
+the languages spoken (the same list; the call languages by default, Ukrainian and English until you choose others) and how many people
 speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
 Everything runs on this PC; the source file is not changed. The transcript joins your calls in `Documents\Pacenote`
 (Open the call opens its page). Not while a call runs.

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LANGS, type Lang, type T } from "./i18n";
+import { LanguagePicker } from "./calllangview";
 import type { Ctx } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
@@ -273,9 +274,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
         <ProjectBar c={c} />
         <div className="row">
           <input aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
-          <select aria-label={t("home.call.lang")} value={c.meLang} onChange={(e) => c.setMeLang(e.target.value)}>
-            {LANGS.map((l) => <option key={l} value={l}>{t(`lang.speak.${l}`)}</option>)}
-          </select>
+          <LanguagePicker t={t} ui={c.lang} label={t("home.call.lang")} codes={c.langs} on={c.setLangs} />
           <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
         </div>
         {c.setStandby && (

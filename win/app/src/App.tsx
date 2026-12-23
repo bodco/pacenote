@@ -16,6 +16,7 @@ import { CallPage } from "./callpage";
 import { NoticeBar, useNotices } from "./notices";
 import { applyAppearance, followSystemMode } from "./w15settings";
 import type { SettingsView } from "./settingsmodel";
+import { callLangArgs, useCallLangs } from "./calllang";
 import { setupOf, startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
@@ -55,9 +56,9 @@ export function App() {
   const [step, setStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [title, setTitle] = useState("");
-  const [meLang, setMeLang] = useState<string>(lang);
   const [call, setCall] = useState<CallView | null>(null);
   const [inCall, setInCall] = useState(false);
+  const [langs, setLangs] = useCallLangs(inCall);
   const [ending, setEnding] = useState(false);
   const [lastFile, setLastFile] = useState<string | null>(null);
   const [quality, setQuality] = useState<Quality | null>(null);
@@ -239,7 +240,7 @@ export function App() {
     if (name !== title) setTitle(name);
     const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link, eventStartMs: event.startMs ?? undefined, meetLink: event.meetLink ?? undefined } : {};
     setFinishing(false);
-    invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(opts) } }).catch((e) => {
+    invoke("pn_call_start", { args: { title: name, ...callLangArgs(langs), uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(opts) } }).catch((e) => {
       setInCall(false);
       inCallRef.current = false;
       // D2: one call per meeting; the shell names the window that holds it
@@ -261,7 +262,7 @@ export function App() {
     setInCall(true);
     inCallRef.current = true;
     setTitle(name);
-    invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
+    invoke("pn_call_start", { args: { title: name, ...callLangArgs(langs), uiLang: lang, continueCall: true } }).catch((e) => {
       setInCall(false);
       inCallRef.current = false;
       // A22: the last call's transcript is still being finished in the background
@@ -303,7 +304,7 @@ export function App() {
     },
     // the overview and the calls: a call the call page deleted or moved leaves Home's lists at once (C11)
     reload: () => { load(); loadRecent(); },
-    recent, title, setTitle, meLang, setMeLang,
+    recent, title, setTitle, langs, setLangs,
     standby,
     setStandby: (on: boolean) => {
       setStandbyState(on);

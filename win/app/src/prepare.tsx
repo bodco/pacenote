@@ -19,7 +19,7 @@ import { allow } from "./gate";
 type Problem = { key: string; detail: string | null };
 
 export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mode: string; preset?: string; blocks?: string[] | null; plan?: string }) {
-  const args: Record<string, unknown> = { title: c.title, languages: [c.meLang], context: o.context, mode: o.mode, sources: o.sources };
+  const args: Record<string, unknown> = { title: c.title, languages: c.langs, context: o.context, mode: o.mode, sources: o.sources };
   if (o.preset) args.preset = o.preset;
   if (o.blocks) args.blocks = o.blocks.map((type, i) => ({ type, visible: true, order: i }));
   if (o.plan) args.plan = o.plan;
