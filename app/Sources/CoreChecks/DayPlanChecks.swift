@@ -26,6 +26,15 @@ func dayPlanChecks() {
     expect(DayPlan.hours(at(18, 1), [s("a", 7, 30, 8, 0), s("b", 18, 0, 19, 15)], calendar: cal) == 7...20, "Day: early and late calls fit")
     expect(DayPlan.hours(at(18, 1), [night], calendar: cal) == 9...24, "Day: a call over midnight ends the line at 24")
 
+    // tasks by the day they are due (18.11.2026 is a Wednesday)
+    let wed = at(18, 15)
+    func due(_ d: Date?, _ done: Bool = false, _ now: Date? = nil, _ c: Calendar? = nil) -> DayDue { DayDue.of(d, done: done, now: now ?? wed, calendar: c ?? cal) }
+    expect(due(at(17, 23, 59)) == .overdue && due(at(18, 9)) == .today && due(at(18, 23)) == .today, "Tasks: yesterday is overdue, today is today at any hour")
+    expect(due(at(19, 0)) == .week && due(at(22, 23)) == .week && due(at(23, 0)) == .later, "Tasks: this week ends on Sunday")
+    expect(due(at(22, 9), false, nil, us) == .week && due(at(23, 9), false, nil, us) == .later, "Tasks: the week ends on Sunday where weeks start on Sunday too")
+    expect(due(at(23, 9), false, at(22, 9)) == .later && due(at(22, 9), false, at(22, 9)) == .today, "Tasks: on Sunday the next week is later")
+    expect(due(nil) == .none && due(at(1, 9), true) == .done && due(nil, true) == .done, "Tasks: no date has its group, a done task is never overdue")
+
     // side by side
     let a = s("a", 10, 0, 11, 0), b = s("b", 10, 30, 11, 30), c = s("c", 11, 0, 12, 0), d = s("d", 12, 0, 13, 0)
     let l = DayPlan.lanes([d, c, b, a])

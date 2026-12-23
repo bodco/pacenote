@@ -148,6 +148,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "site023" { siteShots(theme); continue }   // 0.23.0: the site pictures in Roadbook
             if env["LT_SHOTS_ONLY"] == "home024" { if lang == "en" { home024(theme) }; continue }   // 0.24 (R1): Home by the boards HM, HS, HB
             if env["LT_SHOTS_ONLY"] == "day" { if lang == "en" || theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the Day screen (style Daybook)
+            if env["LT_SHOTS_ONLY"] == "day-lists" { if theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the same, light only
             if env["LT_SHOTS_ONLY"] == "r5" { if lang == "en" || theme == "light" { r5(theme, uk: lang == "uk") }; continue }   // 0.25 (R5): Settings with Advanced closed and open
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
             if env["LT_SHOTS_ONLY"] == "r4" { if lang == "en" { r4(theme) }; continue }   // 0.25 (R4): Tracker and All past calls by the boards TR, TX, PC
@@ -563,6 +564,16 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             HomeWindow.show(delegate: AppDelegate())
             self.next(after: 1.6)
         }
+        // LT_SHOTS_ONLY=day-lists: Tasks, Statistics and a series alone, one picture of each
+        if ProcessInfo.processInfo.environment["LT_SHOTS_ONLY"] == "day-lists" {
+            dayListShots(shot, brief: true)
+            steps.append { [unowned self] in
+                HomeNav.shared.path = []; HomeWindow.window?.close(); HomeWindow.window = nil
+                PNThemeModel.shared.style = PNStyle.buildDefault
+                self.next()
+            }
+            return
+        }
         shot("next", 1280, 860) {}
         shot("overlap", 1280, 860) { DayModel.shared.selected = "w5" }
         shot("recorded", 1280, 860) { DayModel.shared.selected = "w2" }
@@ -630,10 +641,49 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             HomeNav.shared.path = []
             self.next()
         }
+        dayListShots(shot)
         steps.append { [unowned self] in
             HomeNav.shared.path = []
             HomeWindow.window?.close(); HomeWindow.window = nil
             PNThemeModel.shared.style = PNStyle.buildDefault
+            self.next()
+        }
+    }
+
+    /// Daybook: Tasks on the demo mirror, Statistics and a series. The PM's own filters come back at the end.
+    private func dayListShots(_ shot: (String, CGFloat, CGFloat, @escaping () -> Void) -> Void, brief: Bool = false) {
+        let ud = UserDefaults.standard
+        let texts = ["trackerTab", "trackerWS", "trackerProject", "trackerCall", "trackerOwner", "trackerStatus", "statsPeriod", "statsScope2", "statsSales"]
+        let keep = texts.map { ($0, ud.object(forKey: $0)) }
+        func tasks(_ tab: String, _ owner: String = "anyone") {
+            for k in ["trackerWS", "trackerProject", "trackerCall"] { ud.set("", forKey: k) }
+            ud.set(tab, forKey: "trackerTab"); ud.set(owner, forKey: "trackerOwner"); ud.set("open", forKey: "trackerStatus")
+            HomeNav.shared.path = [.tracker]
+        }
+        func stats(_ day: Date?) {
+            ud.set("week", forKey: "statsPeriod"); ud.set("", forKey: "statsScope2"); ud.set(false, forKey: "statsSales")
+            StatsScreen.shotDay = day
+            HomeNav.shared.path = [.pastCalls, .stats]
+            NotificationCenter.default.post(name: StatsScreen.shotNote, object: nil)
+        }
+        steps.append { [unowned self] in
+            Self.writeDemoMirror(); TrackerModel.shotNotion = true; TrackerModel.shared.reload()
+            AIStatusModel.shot = (.ok, [.init(id: "claude", name: "Claude", jobs: "", status: "OK", usage: "62% used", state: "ok")], [])
+            AIStatusModel.shared.refresh(force: true)
+            self.next(after: 1)
+        }
+        shot("tasks", 1280, 860) { tasks("tasks") }
+        if !brief { shot("tasks-decisions", 1280, 860) { tasks("decisions") } }
+        if !brief { shot("tasks-risks", 1280, 860) { tasks("risks") } }
+        if !brief { shot("tasks-narrow", 820, 860) { tasks("tasks") } }
+        shot("stats", 1280, 860) { stats(nil) }
+        if !brief { shot("stats-day", 1280, 860) { stats(Self.busyDay()) } }
+        if !brief { shot("stats-narrow", 820, 860) { stats(nil) } }
+        shot("series", 1280, 1000) { [unowned self] in if let r = demoCall { HomeNav.shared.path = [.series(r.file)] } }
+        if !brief { shot("series-narrow", 820, 1000) {} }
+        steps.append { [unowned self] in
+            Self.removeDemoMirror(); TrackerModel.shotNotion = false; StatsScreen.shotDay = nil
+            for (k, v) in keep { if let v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } }
             self.next()
         }
     }
