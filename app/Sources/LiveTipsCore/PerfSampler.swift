@@ -107,14 +107,11 @@ public struct StallRun {
 public enum MainStack {
     public static let frames = 15
 
-    /// The Mach port of the main thread (any thread may ask).
-    public static var mainThread: mach_port_t { pthread_mach_thread_np(pthread_main_thread_np()) }
-
     /// Suspends `thread`, walks its frame pointers (arm64) and resumes it; nothing is allocated while it is suspended
     /// (the malloc lock may be held by that thread). Addresses only: `symbols` names them afterwards.
     public static func capture(thread: mach_port_t, maxFrames: Int = frames) -> [UInt64] {
         #if arch(arm64)
-        guard thread != pthread_mach_thread_np(pthread_self()), maxFrames > 0 else { return [] }
+        guard thread != 0, thread != pthread_mach_thread_np(pthread_self()), maxFrames > 0 else { return [] }
         let out = UnsafeMutablePointer<UInt64>.allocate(capacity: maxFrames)
         let pair = UnsafeMutablePointer<UInt64>.allocate(capacity: 2)
         defer { out.deallocate(); pair.deallocate() }
@@ -234,7 +231,7 @@ public final class PerfSampler: @unchecked Sendable {
             seen[pid] = entry
         }
         seen = seen.filter { alive.contains($0.key) }
-        guard !baseline, elapsed > 0.5 else { return nil }
+        guard !baseline, elapsed > min(0.5, every / 2) else { return nil }     // half the interval at most (a short test interval)
         let ms = Int(((DispatchTime.now().uptimeNanoseconds - began) / 1_000_000))
         var out: [String: Any] = [:]
         for (role, r) in roles {

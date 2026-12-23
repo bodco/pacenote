@@ -51,8 +51,9 @@ func perfSamplerPB344() {
     expect(!line.contains(NSHomeDirectory()) && !line.contains(ProcessInfo.processInfo.processName) && !line.contains("/" + NSUserName()),
            "PB-344: no process name, home folder or user in the line")
     var costs: [Int] = []
-    for _ in 0..<5 {
-        if let l = s.sample(now: ProcessInfo.processInfo.systemUptime + 5), let o = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any],
+    let base = ProcessInfo.processInfo.systemUptime
+    for i in 1...5 {
+        if let l = s.sample(now: base + 5 * Double(i)), let o = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any],
            let ms = o["sampler_ms"] as? Int { costs.append(ms) }
     }
     // 0.5% of a core over 5 s is 25 ms; the reading's wall time is the upper bound of its CPU time
@@ -72,7 +73,7 @@ func perfSamplerPB344() {
     Thread.sleep(forTimeInterval: 0.6)
     let after = ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").count
     expect(after == lines.count, "PB-344: stop ends the lines")
-    LogFile.append(String(repeating: "x", count: 300), to: file, maxBytes: 200, keep: PerfSampler.keep)
+    for _ in 0..<2 { LogFile.append(String(repeating: "x", count: 300), to: file, maxBytes: 200, keep: PerfSampler.keep) }
     expect(FileManager.default.fileExists(atPath: file + ".1") && PerfSampler.keep >= 2 && PerfSampler.maxBytes <= 2_000_000,
            "PB-344: perf.jsonl rotates by size")
     try? FileManager.default.removeItem(atPath: dir)
@@ -117,6 +118,7 @@ func perfSamplerPB344() {
     expect(!addrs.isEmpty && addrs.count <= MainStack.frames && syms.count == addrs.count, "PB-344: a busy thread's top frames are read (\(addrs.count))")
     expect(syms.allSatisfy { !$0.contains("/") }, "PB-344: frames are image and symbol, never a path")
     expect(MainStack.capture(thread: pthread_mach_thread_np(pthread_self())).isEmpty, "PB-344: a thread never stops itself")
+    expect(MainStack.capture(thread: 0).isEmpty, "PB-344: no port (watch started off the main thread) reads nothing")
     #endif
     expect(MainStack.line(runSeconds: 30, symbols: ["LiveTips`a+4", "libsystem`b+8"]) == "stall: main thread stalled for 30 s, top frames: LiveTips`a+4 < libsystem`b+8",
            "PB-344: the stack line")
@@ -129,6 +131,10 @@ func perfSamplerPB344() {
            && engine.contains("AppLog.app(PerfSampler.energyLine(power))"), "PB-344: the call starts and stops the sampler and logs its energy")
     let diag = src("Diagnostics.swift")
     expect(diag.contains("HardwareFacts.line(HardwareFacts.read())") && diag.contains("jsonl)"), "PB-344: versions.txt has the hardware, rotated perf.jsonl goes in the zip")
-    expect(src("Responsiveness.swift").contains("MainStack.capture(thread: MainStack.mainThread)") && src("Responsiveness.swift").contains("run.observe("),
-           "PB-344: the main-thread watch takes the stack of a long run")
+    let watch = src("Responsiveness.swift")
+    expect(watch.contains("MainStack.capture(thread: mainPort)") && watch.contains("run.observe(")
+           && watch.contains("Thread.isMainThread ? pthread_mach_thread_np(pthread_self()) : 0"),
+           "PB-344: the main-thread watch takes the main thread's port on the main thread and the stack of a long run")
+    let core = (try? String(contentsOf: dirApp.deletingLastPathComponent().appendingPathComponent("LiveTipsCore/PerfSampler.swift"), encoding: .utf8)) ?? ""
+    expect(!core.isEmpty && !(watch + core).contains("pthread_main_thread_np"), "PB-344: no pthread_main_thread_np (Swift does not import it)")
 }

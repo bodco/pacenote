@@ -171,24 +171,29 @@ enum CallFilter {
         let me = PacenoteAccount.shared.me
         let personal = me?.personal?.id ?? ""
         let orgKnown = !org.isEmpty && me?.org(org) != nil
+        let projects = ProjectRegistryStore.shared.registry.projects, support = AppPaths.support.path
         return rs.filter { r in
-            if !project.isEmpty && root(of: r.file) != project { return false }
+            if !project.isEmpty && root(of: r.file, projects: projects, support: support) != project { return false }
             if orgKnown {
-                let o = CallSyncService.shared.orgID(of: r.file)
-                return (o.isEmpty ? personal : o) == org
+                // PB-328: a wiped call has no sync state any more: its project's organization project decides
+                let linked = PyTool.project(of: r.file).project?.homeOrg ?? ""
+                return CallHistoryPlaces.listOrg(stored: CallSyncService.shared.orgID(of: r.file), linkedOrg: linked,
+                                                 personal: personal, known: { me?.org($0) != nil }) == org
             }
             return true
         }
     }
 
-    static func root(of file: String) -> String {
-        (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
+    /// PB-328: the project root of a call, also for a call of M2 or M3 that lies in the workspace (CallHistoryPlaces.projectRoot).
+    static func root(of file: String, projects: [Project], support: String) -> String {
+        CallHistoryPlaces.projectRoot(of: file, projects: projects, support: support)
     }
 
     /// The registered projects that have calls in the list, by name.
     static func projects(in rs: [CallHistory.Record]) -> [Project] {
-        let roots = Set(rs.map { root(of: $0.file) })
-        return ProjectRegistryStore.shared.registry.projects
+        let all = ProjectRegistryStore.shared.registry.projects, support = AppPaths.support.path
+        let roots = Set(rs.map { root(of: $0.file, projects: all, support: support) })
+        return all
             .filter { !$0.root.isEmpty && roots.contains($0.root) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

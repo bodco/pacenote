@@ -177,12 +177,20 @@ def migrate(live, now: float | None = None, quiet: float = QUIET_S) -> dict:
             continue
         for p, n in items:
             to = place(p.name, folder(live, n["date"], n["slug"], create=True))
+            renamed = False
             if to.exists():
-                rep["conflicts"].append(str(p))
-                continue
+                # PB-349: the name is taken: this file moves with a ".conflict-N" suffix (nothing overwritten or deleted),
+                # so the next start has nothing to retry. It stays in live/ only when 99 suffixes are taken.
+                to = next((q for q in (place(p.name + f".conflict-{i}", to.parent) for i in range(2, 100)) if not q.exists()), None)
+                if to is None:
+                    rep["conflicts"].append(str(p))
+                    continue
+                renamed = True
             try:
                 os.rename(p, to)
                 rep["moved"].append((str(p), str(to)))
+                if renamed:
+                    rep.setdefault("renamed", []).append((str(p), str(to)))
             except OSError as e:
                 rep["failed"].append(f"{p}: {e}")
     return rep

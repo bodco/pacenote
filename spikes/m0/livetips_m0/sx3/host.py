@@ -59,7 +59,8 @@ from .migrate import (CALL_NOT_SYNCED, SPLIT_SUFFIX, STOP_REASONS, WORK_DIR, Mig
 from .mirror import Mirror
 from .switch import Switcher
 from .transfer import RetryPolicy, Transfer, UploadOutcome, UploadSpec
-from .workspace import CONFIRMED, PENDING, WIPEABLE, Workspace, _atomic_write
+from .workspace import (CONFIRMED, NOT_SENT_REASONS, PENDING, WIPEABLE, ManifestError, Workspace, _atomic_write,
+                        held_reason, is_not_synced, is_waiting, retry_delay, upload_note)
 
 WIRE = {"M1": "m1", "M2": "m2", "M3": "m3"}
 ENGINE = {v: k for k, v in WIRE.items()}
@@ -545,14 +546,14 @@ class ProjectHost:
         return LocalDelete(self.migration(events=events), status=self.status, mode=mode,
                            is_cloud_synced=self.is_cloud_synced, voice_store_has=self.voice_store_has, events=events)
 
-    def switcher(self, mode: str, *, on_download=None, events=None) -> Switcher:
+    def switcher(self, mode: str, *, on_download=None, events=None, before_object=None) -> Switcher:
         root = self._need_root()
         return Switcher(self.project_id, root, self.manifest("switch.json"), mode=mode,
                         server=ServerPort(self, on_download), hmac_file=self.hmac_file, set_mode=self.set_mode,
                         status=self.status, inventory=self.inventory, is_cloud_synced=self.is_cloud_synced,
                         voice_store_has=self.voice_store_has, unpack=self.unpack, pending_here=self.pending_here,
                         restore_graph=self.restore_graph, aside_dir=self.base / "aside", tmp_dir=self.base / "tmp",
-                        events=events)
+                        events=events, before_object=before_object)
 
     def mirror(self, mode: str = "M3", events=None) -> Mirror:
         root = self._need_root()
@@ -606,7 +607,12 @@ class ProjectHost:
         """D6: one pass over the project's pending workspace files. Each is stamped, uploaded and confirmed in the
         workspace manifest only when the server confirmed exactly the stamped bytes. `.work` files go only inside
         the call's archive, voice prints never. A call whose every file is confirmed is wiped (`wipe_call`).
-        Returns `files`, `calls`, `confirmed`, `oldest`, `stopped` (a STOP_REASONS code or None).
+        Returns `files`, `calls`, `confirmed`, `oldest`, `stopped` (a STOP_REASONS code or None), `wiped_calls`
+        (PB-328: how many calls this pass wiped, a count only), and from PB-332
+        `waiting`, `not_synced`, `retry_at`, `items` (see `pending_summary`). PB-332: a pending file that is not sent says
+        why on its workspace entry (`Workspace.note_upload`): one that must not go up (never sent, a link, its file gone,
+        a `.work` file with no call folder or that is not Pacenote's) is held and never counted; one that keeps failing
+        backs off up to an hour and counts as not synced; neither is waiting, so the 5 minute pass ends.
         PB-279: `conditions` (as for the migration) is read before each new file and each call archive; on a pause
         (call, battery under 20%, metered network) nothing new starts, what is confirmed stays, the rest stays pending, the
         call wipe is skipped and the answer carries `paused` (the reason). A pause is not a stop."""
@@ -627,29 +633,85 @@ class ProjectHost:
         ents = ws.entries() if Path(wsdir).parent.is_dir() else {}
         mine = {r: e for r, e in ents.items() if r.startswith(prefix + "/") and isinstance(e, dict)}
         names = {r[len(prefix) + 1:] for r in mine}
+        now = time.time()
+
+        def note(rel: str, reason: Optional[str], backoff: bool = False, kind=None, call_id=None) -> None:
+            """PB-332: every pending file the pass does not send says why on its entry (codes and ids only). A file
+            that must not go up is held with no retry; a failure backs off 5, 10, 20, 40 minutes, then every hour."""
+            prev = upload_note(mine.get(rel))
+            tries = int(prev.get("tries") or 0) + 1 if backoff else 0
+            if reason is not None and not (isinstance(reason, str) and re.match(r"^[a-z0-9_]{1,40}$", reason)):
+                reason = "not_confirmed"
+            if not backoff and prev and prev.get("reason") == reason and prev.get("retry_at") is None \
+                    and not prev.get("tries") and (kind is None or prev.get("kind") == kind) \
+                    and (call_id is None or prev.get("call_id") == call_id):
+                return                                         # the same note: no manifest transaction each pass
+            with contextlib.suppress(ValueError, ManifestError):
+                ws.note_upload(rel, kind=kind or prev.get("kind"), call_id=call_id or prev.get("call_id"), reason=reason,
+                               retry_at=now + retry_delay(tries) if backoff else None, tries=tries)
+
+        def describe(rel: str, prel: str) -> tuple:
+            c = C.classify(prel, names)
+            cid = server_call_id(ws.root / prefix, prel) if c.kind in CALL_KINDS else None
+            return c.kind, cid
+
         raw: List[str] = []
         units: Dict[str, List[str]] = {}
         for rel, e in sorted(mine.items()):
-            if e.get("state") != PENDING or e.get("flagged"):
+            if e.get("state") != PENDING:
                 continue
             prel = rel[len(prefix) + 1:]
+            why_held = held_reason(e)
+            path = ws.root / rel
             if never_sent(prel):
-                continue                                       # never leaves the Mac
-            if is_work_path(prel):
-                u = work_unit(prel)
-                if u:
-                    units.setdefault(u, []).append(rel)
+                note(rel, "never_sent")                        # never leaves the Mac
                 continue
-            raw.append(rel)
+            if os.path.islink(path):
+                note(rel, "link")
+                continue
+            if not path.is_file():
+                note(rel, "missing")                           # the entry stays: a writer may be about to write it
+                continue
+            work = is_work_path(prel)
+            u = work_unit(prel) if work else None
+            if work and not u:
+                note(rel, "no_call_folder")                    # a .work file at the project root has no call archive
+                continue
+            if e.get("flagged") or (not work and (side.get(rel) or {}).get("flagged")):
+                note(rel, "flagged")                           # a flagged file is never retried by itself
+                continue
+            if why_held == "not_in_archive" and not prel.lower().endswith(SPLIT_SUFFIX) \
+                    and C.classify(prel, names).kind not in ("work_archive", "web_pages"):
+                continue                                       # still not Pacenote's: no archive holds it
+            retry_at = upload_note(e).get("retry_at")
+            if why_held not in (None, CALL_NOT_SYNCED) and why_held not in NOT_SENT_REASONS and why_held != "flagged" \
+                    and isinstance(retry_at, (int, float)) and retry_at > now:
+                continue                                       # backing off: not before retry_at
+            if why_held in NOT_SENT_REASONS or why_held == "flagged":
+                note(rel, None)                                # the reason is gone: it waits again
+            if work:
+                units.setdefault(u, []).append(rel)
+            else:
+                raw.append(rel)
         for rel in raw:
             if halt():
                 break
-            out = self._upload_ws_file(ws, tr, side, rel, rel[len(prefix) + 1:], names)
+            prel = rel[len(prefix) + 1:]
+            out = self._upload_ws_file(ws, tr, side, rel, prel, names)
             if out is not None and out.state == CONFIRMED:
                 confirmed_now.append(rel)
             elif out is not None and out.reason in STOP_REASONS:
                 stopped = out.reason
                 break
+            elif out is None or out.reason == "changed_since_upload":
+                # being written, edited or unreadable: tried again after the first backoff step (5 minutes, as before)
+                note(rel, "changed_since_upload" if out is not None else "unreadable", backoff=True,
+                     kind=describe(rel, prel)[0])
+            elif out.state == "flagged" or out.reason == "flagged":
+                note(rel, "flagged", kind=describe(rel, prel)[0])
+            else:
+                kind, cid = describe(rel, prel)
+                note(rel, out.reason or "not_confirmed", backoff=True, kind=kind, call_id=cid)
         if stopped is None and not paused:
             for unit, rels in sorted(units.items()):
                 if halt():
@@ -661,26 +723,52 @@ class ProjectHost:
                 if why is not None:
                     stopped = why
                     break
+                for rel in rels:
+                    if rel in got:
+                        continue
+                    # the archive went but this file is not in it (a file that is not Pacenote's, a speakers file whose
+                    # voices are not saved), or the archive did not go
+                    prel = rel[len(prefix) + 1:]
+                    if rel.lower().endswith(SPLIT_SUFFIX):
+                        note(rel, "voices_not_saved", backoff=True, kind="work")
+                    elif C.classify(prel, names).kind not in ("work_archive", "web_pages"):
+                        note(rel, "not_in_archive", kind="work")   # stays on this Mac, never retried, never counted
+                    else:
+                        note(rel, "not_confirmed", backoff=True, kind="work")
         calls = {mine[r].get("call") for r in confirmed_now if mine[r].get("call")}
         after = ws.entries()
+        wiped_calls = 0                 # PB-328: how many calls this pass wiped, so the app can log it (a count, no names)
         for call in sorted(calls) if not paused else ():
             group = [e for r, e in after.items() if isinstance(e, dict) and e.get("call") == call]
             if group and all(e.get("state") in WIPEABLE for e in group):
-                ws.wipe_call(call)
-        out = dict(self.pending_summary(ws, prefix), confirmed=len(confirmed_now), stopped=stopped)
+                if ws.wipe_call(call).get("wiped"):
+                    wiped_calls += 1
+        out = dict(self.pending_summary(ws, prefix), confirmed=len(confirmed_now), stopped=stopped, wiped_calls=wiped_calls)
         if paused:
             out["paused"] = paused[0]
         return out
 
     @staticmethod
     def pending_summary(ws: Workspace, prefix: str) -> dict:
+        """`files`, `calls`, `oldest`: what is not on the server yet and should be (waiting or not synced; the count the
+        server is told). PB-332: `waiting` (the next pass sends it: pending, not held, not a file that never leaves the
+        Mac; the same rule as WorkspaceService.waitingEntries), `not_synced` (held after failing), `retry_at` (the
+        earliest retry, ISO) and `items` (kind, call_id, reason of each such file; no path, no content). A file that must
+        not go up (NOT_SENT_REASONS) is in none of them."""
         pend = {r: e for r, e in ws.entries().items()
                 if r.startswith(prefix + "/") and isinstance(e, dict) and e.get("state") == PENDING
-                and not never_sent(r)}
-        times = [t for e in pend.values() for t in [e.get("updated_at") or e.get("prepared_at")]
+                and not never_sent(r[len(prefix) + 1:])}
+        wait = {r: e for r, e in pend.items() if is_waiting(e)}
+        held = {r: e for r, e in pend.items() if is_not_synced(e)}
+        due = dict(wait, **held)
+        times = [t for e in due.values() for t in [e.get("updated_at") or e.get("prepared_at")]
                  if isinstance(t, (int, float))]
-        return {"files": len(pend), "calls": len({e.get("call") for e in pend.values() if e.get("call")}),
-                "oldest": _iso(min(times)) if times else None}
+        retries = [t for e in held.values() for t in [upload_note(e).get("retry_at")] if isinstance(t, (int, float))]
+        items = [{"kind": upload_note(e).get("kind") or "file", "call_id": upload_note(e).get("call_id"),
+                  "reason": held_reason(e) or "queued"} for _, e in sorted(due.items())]
+        return {"files": len(due), "calls": len({e.get("call") for e in due.values() if e.get("call")}),
+                "oldest": _iso(min(times)) if times else None, "waiting": len(wait), "not_synced": len(held),
+                "retry_at": _iso(min(retries)) if retries else None, "items": items}
 
     def _stamp(self, ws: Workspace, rel: str, path: Path) -> Optional[str]:
         """Hash the file and record it, with the size and mtime seen before hashing (an edit after it never

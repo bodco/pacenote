@@ -58,6 +58,9 @@ enum MainThreadWatch {
 
     static func start() {
         guard timer == nil, !SheetShots.active else { return }
+        // PB-344: the main thread's Mach port, taken on the main thread itself (start runs at launch, MenuBar); 0 elsewhere,
+        // so a wrong thread is never suspended
+        let mainPort: mach_port_t = Thread.isMainThread ? pthread_mach_thread_np(pthread_self()) : 0
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 2, repeating: 0.1, leeway: .milliseconds(20))
         t.setEventHandler {
@@ -65,7 +68,7 @@ enum MainThreadWatch {
             // PB-344: a run of stalls over 30 s logs the top frames of the main thread once (taken while it is busy)
             let stalled = inFlight && now - postedAt > StallMeter.budget
             if run.observe(now: now, stalled: stalled) {
-                let frames = MainStack.symbols(MainStack.capture(thread: MainStack.mainThread))
+                let frames = MainStack.symbols(MainStack.capture(thread: mainPort))
                 AppLog.app(MainStack.line(runSeconds: Int(StallRun.after), symbols: frames))
             }
             guard !inFlight else { return }

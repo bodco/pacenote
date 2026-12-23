@@ -567,7 +567,6 @@ final class CallEngine {
             if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
                p.resume == nil || p.accepted != nil {
                 p.sidecarStarted = true
-                self.workspaceRegister(file: file)      // PB-122 app-T3: the call's first files are pending from the start
                 if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
@@ -584,6 +583,13 @@ final class CallEngine {
                         if p.apiAllowed { self.startSidecar(file: file, status: st) }
                     }
                 }
+            }
+            // PB-122 app-T3: the call's first files are pending from the start of the recording. PB-335: not during the
+            // model load or standby, so a call stopped before it recorded anything is never registered in the workspace
+            if !p.workspaceRegistered, let file = st.file, DeadCall.registersAtStart(state: st.state),
+               p.resume == nil || p.accepted != nil {
+                p.workspaceRegistered = true
+                self.workspaceRegister(file: file)
             }
             if !p.consentDone, !p.adopting, st.state == "recording" {
                 p.consentDone = true
@@ -715,6 +721,11 @@ final class CallEngine {
                     // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
                     // The call page shows why (NothingRecorded).
                     AppLog.app("call: no lines, the notes after the call are skipped")
+                    // PB-335: one line for a call that left no trace (a call with audio keeps the call page's own reason)
+                    DispatchQueue.global(qos: .utility).async {
+                        guard DeadCall.leavesNoTrace(transcript: file) else { return }
+                        DispatchQueue.main.async { self.notify(L("eng.nothingRecorded")) }
+                    }
                 } else if p.resume != nil {
                     // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
                     // for a project without the AI permission); today's three calls never run for a continued part
@@ -2132,6 +2143,7 @@ extension CallEngine {
         guard let call = WorkspaceService.callKey(transcript: file, root: root) else { return }
         let bridge = workspaceBridge(c)
         Self.workspaceQueue.async {
+            if DeadCall.leavesNoTrace(transcript: file) { AppLog.app("workspace: register skipped, nothing was recorded"); return }   // PB-335
             self.workspaceNote("register", WorkspaceService.register(files: WorkspaceService.callFiles(transcript: file), call: call, root: root, bridge: bridge))
         }
         workspaceKick("register", after: 20)       // PB-122-int-C: the notes or the page written; the pass waits until all is done
@@ -2144,8 +2156,10 @@ extension CallEngine {
         guard let key = WorkspaceService.callKey(transcript: file, root: root) else { return }
         let bridge = workspaceBridge(c)
         let ended = Date().timeIntervalSince1970
-        DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
         Self.workspaceQueue.async {
+            // PB-335: a call stopped before it recorded anything (model load) is never registered, so no pass sends it
+            if DeadCall.leavesNoTrace(transcript: file) { AppLog.app("workspace: after call register skipped, nothing was recorded"); return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
             guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge) else { return }
             self.workspaceNote("after call register", r.registered)
             self.workspaceNote("after call wipe", r.wipe)
@@ -2221,6 +2235,9 @@ extension CallEngine {
         if workspaceAfterCallWork() { workspaceKick(why, after: 30); return }
         u.running = true
         let support = AppPaths.support.path, root = WorkspaceService.root(support: support), bridge = workspaceBridge(c)
+        // PB-332: only the folders of projects kept on the server count as waiting (a local project's or another
+        // account's folder is never asked for, so it would repeat the pass without end)
+        WorkspaceService.serverFolders = Set(ProjectRegistryStore.shared.registry.projects.filter { $0.storageMode.onServer }.map(WorkspaceService.projectID))
         // PB-122-int-F: files a call wrote after its last register (notes, Notion links, .work files) are registered
         // first, off the main thread, so the pass never confirms and wipes a call on a partial list. A failed sweep skips the pass.
         let active = state.active
@@ -2240,6 +2257,7 @@ extension CallEngine {
             workspaceNote("refresh", known)
         }
         var reachable = u.pathUp, stoppedEarly = false, pausedPass = false
+        var fresh: [String: WorkspaceService.Entry]?
         if known.error == nil {
             let projects = ProjectRegistryStore.shared.registry.projects
             for folder in WorkspaceService.pendingFolders(known.entries) {
@@ -2252,7 +2270,15 @@ extension CallEngine {
                     let ev = try await svc.request(.uploadPending(id: svc.newID(), project: sid, workspace: WorkspaceService.projectDir(p, support: support)),
                                                    timeout: WorkspaceUploads.passTimeout)
                     if case let .pending(r) = ev {
-                        AppLog.app("workspace: upload pass (\(why)) confirmed=\(r.confirmed) waiting=\(r.files)" + (r.paused.map { " paused=\($0)" } ?? ""))
+                        // PB-332: the project's server id and, per waiting or not synced file, its kind, call id and reason
+                        // code (from the manifest the pass just wrote); never a file name, a title or content
+                        let now = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
+                        let ok = now.error == nil
+                        let held = ok ? WorkspaceService.notSyncedEntries(now.entries).keys.filter { $0.hasPrefix(folder + "/") }.count : 0
+                        let waits = ok ? WorkspaceService.waitingEntries(now.entries).keys.filter { $0.hasPrefix(folder + "/") }.count : r.files
+                        let items = ok ? WorkspaceService.waitingItems(now.entries, folder: folder, now: Date().timeIntervalSince1970) : ""
+                        AppLog.app("workspace: upload pass (\(why)) project=\(sid) confirmed=\(r.confirmed) waiting=\(waits) not_synced=\(held)"
+                                   + (r.paused.map { " paused=\($0)" } ?? "") + (items.isEmpty ? "" : " items=\(items)"))
                         // PB-279: a pause (call, battery under 20%, metered network): nothing more starts. SX3Service asks for a
                         // new pass when it ends; the 5 minute pass below is the fallback
                         if r.paused != nil { pausedPass = true; break }
@@ -2270,15 +2296,24 @@ extension CallEngine {
                     for call in WorkspaceService.confirmedCalls(after.entries) {
                         workspaceNote("wipe after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.wipeCall(call, root: root, bridge: bridge)) } })
                     }
-                    workspaceNote("after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } })
+                    let last = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
+                    workspaceNote("after upload", last)
+                    if last.error == nil { fresh = last.entries }
                 }
             }
         }
         state.reachable = reachable
         u.running = false
+        // PB-332: the counts of the manifest this pass ended with (the published state follows a moment later)
+        let ended = fresh ?? state.entries, waitingNow = fresh.map { WorkspaceService.waiting($0).files } ?? state.waiting.files
         if u.again { u.again = false; workspaceKick("again", after: 5) }
         else if stoppedEarly { workspaceKick(why, after: 30) }
-        else if state.waiting.files > 0 || known.error != nil { workspaceKick("every 5 minutes", after: WorkspaceService.uploadEvery) }
+        else if waitingNow > 0 || known.error != nil { workspaceKick("every 5 minutes", after: WorkspaceService.uploadEvery) }
+        else if let at = WorkspaceService.nextRetry(ended) {
+            // nothing waits; a file that keeps failing is tried again when its backoff ends (5 minutes up to an hour).
+            // Never sooner than the 5 minute pass: a retry left due by an offline or paused pass does not spin
+            workspaceKick("retry", after: min(3600, max(WorkspaceService.uploadEvery, at - Date().timeIntervalSince1970)))
+        }
     }
 
     /// D6: a pass when the network comes back (NWPathMonitor); the path state also feeds the banner (D7).
@@ -2379,6 +2414,7 @@ final class CallPoll {
     let resume: ResumableCall?
     let apiAllowed: Bool
     var sidecarStarted = false
+    var workspaceRegistered = false   // PB-335: the start register waits for the first `recording`
     var adopting = false         // PB-99: the prep check runs; the consent and a sidecar restart wait for it
     var consentDone = false
     var accepted: Int?            // PB-130: the continue count the recorder accepted (its status resumed_n)
