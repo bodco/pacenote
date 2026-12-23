@@ -16,6 +16,7 @@ import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
 import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
 import { MovePanel } from "./callmove";
+import { usePulled } from "./pulled";
 import { ServerSyncRow, type OnServer } from "./callsync";
 import { OwnSharing } from "./callshare";
 import { ContinueButton } from "./continue";
@@ -194,6 +195,13 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
   const [server, setServer] = useState<OnServer>(null);
   const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
+  const [pulls, setPulls] = useState(0);      // C10: this call changed on the phone: its lists and notes are read again
+  usePulled(() => {
+    optional<unknown>("pn_call_page", { id }).then((r) => {
+      if (r.available) setPage(pageOf(r.value));
+      setPulls((n) => n + 1);
+    }, () => {});
+  }, id);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
     const opened = performance.now();      // H14 (PB-164): the switch from the click until the page's data shows
@@ -233,14 +241,14 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
             {!readOnly && <CallMeet c={c} id={id} title={row?.title || page?.title} />}
             {!readOnly && <CallHubSpot c={c} id={id} />}
             {!readOnly && <CallSales t={t} id={id} report={c.report} />}
-            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
+            {page && <CallListsPanel key={`lists${pulls}`} t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
             {!readOnly && page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
               decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
             <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
             {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
             {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
               onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
-            {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
+            {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody key={`notes${pulls}`} c={c} id={id} />}
             {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
           </>
         )}

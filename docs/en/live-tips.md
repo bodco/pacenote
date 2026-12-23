@@ -264,7 +264,8 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    self-test. Without it everything works, with one label for the whole other side.
 4b. **Semantic layer (optional).** Install Ollama (`brew install ollama` or the app from
    ollama.com; it must be running during calls) and the model: `ollama pull bge-m3`
-   (~1.2 GB). Then pre-index each project once, so the recorder has little to do during a call:
+   (~1.2 GB). Then index each project once (the recorder never indexes during a call; the app updates the index
+   after each call):
    ```
    ~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
    ```
@@ -865,9 +866,10 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
   calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
   quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write <bundle id> embedIdleExit -int 0` keeps it running
-  all the time, another number sets the idle seconds). Pre-index before the call. Under memory
-  pressure set `index_enabled: false` (no background indexing) or `semantic_enabled: false`
-  in `config.json`.
+  all the time, another number sets the idle seconds). The recorder never indexes project files during a
+  call: the app indexes the files changed before or during it after End call (on the Mac once it is on power;
+  without the app, run `lt index` after the call). Under memory
+  pressure set `semantic_enabled: false` in `config.json`.
 
 Commands, thresholds and the index format: the tools README, "Semantic layer (Ollama)".
 
@@ -1120,7 +1122,7 @@ Fine recognition parameters (`vad_mode`, `end_silence`, `max_segment`, echo wind
 `lang_bias`, `gap_resync`) are in
 `DEFAULTS` in `src/transcriber.py` and can be overridden in `config.json`. The optional
 layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_suggest`
-(0.5), `speaker_prompt_s` (8); `semantic_enabled`, `index_enabled`, `semantic_fact_min`
+(0.5), `speaker_prompt_s` (8); `semantic_enabled`, `semantic_fact_min`
 (0.55), `semantic_card_min` (0.60), `semantic_margin` (0.08). The tools README explains each.
 
 ---
@@ -1135,9 +1137,9 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | The mic switched to the Mac by itself | The automatic switch after 2 failed restarts. Press "Back to headset" in the alert, or ⚙ Call, Mic |
 | No "Who is speaking?" card, no "Now speaking" line | Speaker identification is not installed or failed: `lt status` / `status.json` show `speakers: off` with the reason. Run `bin/install-voices.sh`. The card also waits while tips are paused |
 | One person shows as two speakers, or two people as one | Thresholds: merge the two in the "Now speaking" popover, or fix one line. If it happens on every call, adjust `speaker_join` in `config.json` (stricter splits people, looser mixes them) |
-| `semantic: off` in Diagnostics or `lt status` | Ollama is not running or the model is missing (`ollama pull bge-m3`); the reason is in `semantic_reason`, the recorder retries every 30 s. Slow answers (timeouts) never switch it off: that line is skipped and the project index waits while lines time out. Keyword tips keep working |
+| `semantic: off` in Diagnostics or `lt status` | Ollama is not running or the model is missing (`ollama pull bge-m3`); the reason is in `semantic_reason`, the recorder retries every 30 s. Slow answers (timeouts) never switch it off: that line is skipped. Keyword tips keep working |
 | `lt search` prints `NOTE: plain text search` | Ollama could not be reached (from the Cowork VM it asks the running recorder); start Ollama on the Mac or pre-index with `lt index` |
-| The Mac slows down during calls (16 GB) | Turn off "Local AI (Ollama)" in ⚙ Display, or set `index_enabled: false` / `semantic_enabled: false` in `config.json`; pre-index before calls |
+| The Mac slows down during calls (16 GB) | Turn off "Local AI (Ollama)" in ⚙ Display, or set `semantic_enabled: false` in `config.json` |
 | The stealth switch does nothing, or the window shows in screen sharing with stealth on | The window was built by an older version: re-run `install.sh` to rebuild `bin/prompter`. If it still shows, the meeting app ignores `sharingType = none` (see the next rows) |
 | `lt` says the path is not mounted or not found | Pass `--mac-root <work_root>` (or set `LT_MAC_ROOT`): the Mac folder mounted in Cowork as `$HOME/mnt/<basename>`. Paths are never guessed |
 | `lt start` prints `BUSY` | Another project is being recorded. Stop it first (`lt stop`); the skill never mixes two calls |
@@ -1681,6 +1683,18 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   changed less than 2 minutes ago (a brief or a transcript still being written) keeps its old search rows and is
   indexed once it settles: `lt index` waits for it (at most 10 minutes), a project memory pass leaves a brief to the
   next pass.
+- **Limits of a project memory pass (PB-347).** One pass on a large project ran for more than two days and other
+  project memory commands failed with "database is locked" meanwhile. Now a pass has a time and a CPU budget
+  (`rules/index.yaml > gentle > evidence_pass`: 30 minutes and 15 CPU minutes, counting the model server too, also on
+  the CPU model). At the limit it ends cleanly with status `budget` after at least one file or one group of vectors,
+  and the next pass goes on from there, so every pass moves forward. When a call, a preparation or a Meeting Sheet
+  build starts, the pass stops within a few seconds in every phase (reading files, embedding, topics, the integrity
+  check), keeps what it finished and ends with status `held`; topics and the integrity check run in a later pass. The
+  run is marked done only after topics and the integrity check. Embedding no longer happens inside a write, and
+  opening a project memory store no longer writes when it is current, so a short read or open by another command
+  does not wait for a pass. The write-ahead log is checkpointed between files and groups of vectors (and kept under
+  64 MB once it restarts) instead of growing to 1 GB. On the Mac `logs/evidence.log` gets a start line, at most one
+  progress line a minute (phase, n of N, CPU seconds, budget left) and an end line with the reason; no file names.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
@@ -4811,7 +4825,14 @@ recorded" with why: the model was still loading, the recorder did not start, or 
 every run of a log starts with a header (date and time zone, app, Python and packages, macOS, the call), lines carry
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
-that looks like a key is cut.
+that looks like a key is cut. Since PB-344 versions.txt also names the Mac (model, chip, memory, performance and
+efficiency cores, Low Power Mode), and during a call logs/perf.jsonl gets one line every 5 s: CPU and memory per part of
+Pacenote (the app, the recorder, the tips engine, the embedding server, the indexer, project memory, the storage worker,
+the audio helper, translation), how many processes each part has, the load, the power source, the thermal state and the
+memory pressure. Only fixed part names and numbers: never a process name, a folder or an argument. The file rotates by
+size and goes into the export. At End call app.log says the call's average energy (`call: energy 450 mW average ...`),
+and when the app stays unresponsive for more than 30 s it writes the top frames of its main thread once
+(`stall: main thread stalled for 30 s, top frames: ...`; code names only).
 Copy diagnostics is one click away in Settings > About and Settings > Components, next to Retry on every failed component, on the System check screen, in Help and in the menu bar panel; after a click it says what was copied and that it can be pasted into the bug report. It puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).

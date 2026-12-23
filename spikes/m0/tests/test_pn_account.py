@@ -350,3 +350,20 @@ def test_the_console_opens_on_the_organization_the_person_runs():
     me = {"default_org": "p1", "orgs": [{"id": "p1", "manages": False}, {"id": "t1", "manages": True}]}
     assert A.console_path(me) == "/org/t1" and A.console_path(None) == "/me"
     assert A.safe_next("//evil.example.org") == "" and A.safe_next("https://x") == "" and A.safe_next("/org/t1") == "/org/t1"
+
+
+def test_steps_that_write_the_rights_at_once_do_not_break_each_other(tmp_path):
+    """Windows refuses to replace a file another step holds; both steps used one temporary name."""
+    broken = []
+
+    def write(n):
+        try:
+            for k in range(40):
+                A.write_cache(tmp_path, {"etag": "{}-{}".format(n, k), "pad": "x" * 20000})
+        except OSError as e:
+            broken.append(e)
+    ts = [threading.Thread(target=write, args=(n,)) for n in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert broken == [] and A.read_cache(tmp_path)["etag"].endswith("-39")
+    assert [p.name for p in (tmp_path / "state").iterdir()] == ["entitlements.json"]

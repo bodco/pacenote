@@ -22,6 +22,7 @@ Requests (base URL = the line's server; headers: Accept and Content-Type applica
   PUT  /v1/calls/{client_call_id}                the call row (callBody) -> {"id", "version"}
   PUT  /v1/calls/{id}/{part}[?org_id=]           summary, decisions, tasks, risks, sheet (only the changed ones, in
                                                  that order); item parts answer {"count", "items": [{"id", "rev"}]}
+  GET  /v1/calls/{id}[?org_id=]                  after an item answer ahead of the rev sent: whose values the server has
   DELETE /v1/calls/{id}[?org_id=]                "Delete from server" (op remove)
 A 401 gets one token refresh and one retry. Answers (CallSync.outcome): 200/201 ok; 410 deleted on another device
 (marked, never re-sent by itself); 409 "another organization" goes home; 422 "private calls are off" holds the call,
@@ -37,9 +38,10 @@ Left out (Windows does not have the data or the service yet; Swift refs are Call
     policy, epoch, evidence notice and presets. The state's analysis* keys are kept as they are.
   - series_key: TeamCalls.seriesKey needs the per-user salt in the Mac Keychain (service 388-400); never sent.
   - talk share comes from call_stats.metrics (the Mac's CallMetrics) with the transcript's "me" label.
-  - the pull of colleagues' changes (/v1/sync, CallPullCore; service 150-292), the project move (783-821), the
-    deletion ledger gate (CallWriteGate, PB-6), the wiped-files rule of M2/M3 (448-452) and the 30-day sweep and
-    timers (102-148): the shell decides when to call `sync`.
+  - the project move (783-821), the deletion ledger gate (CallWriteGate, PB-6), the wiped-files rule of M2/M3
+    (448-452): the shell decides when to call `sync`.
+The pull of changes made on the phone or by a colleague (/v1/sync, CallPullCore) and the launch sweep of the last 30
+days (102-148) are `livetips_m0.call_pull`.
   - Notion and HubSpot: nothing in the sync itself uses them (a task's notion_url goes only when the register has it).
 
   python -m livetips_m0.call_sync status --file <transcript>
@@ -72,7 +74,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import call_layout, call_lists, call_stats, commitments
+from . import call_layout, call_lists, call_stats, commitments, filelock
 from . import pn_account, shell_access
 
 PROBLEMS_HEADER = ("Pacenote-Problems", "2")
@@ -303,7 +305,10 @@ def with_revs(rows: List[dict], part: str, state: dict) -> List[dict]:
     return out
 
 
-def remember_items(rows: List[dict], part: str, response: bytes, state: dict) -> None:
+def remember_items(rows: List[dict], part: str, response: bytes, state: dict) -> bool:
+    """Each sent item's id and rev. The server answers its own rev whether it took these values or kept a newer change
+    (the phone, a colleague), so an answer ahead of the rev sent keeps the rev sent and gives True: the caller reads the
+    call again (adopt_confirmed). As CallSync.rememberItems (PB-321)."""
     try:
         o = json.loads(response.decode("utf-8")) if response else {}
     except (ValueError, UnicodeDecodeError):
@@ -313,7 +318,7 @@ def remember_items(rows: List[dict], part: str, response: bytes, state: dict) ->
         if isinstance(i, dict) and isinstance(i.get("id"), str) and isinstance(i.get("rev"), int) and not isinstance(i.get("rev"), bool):
             revs[i["id"].lower()] = i["rev"]
     old = state["items"].get(part) or {}
-    nxt = {}
+    nxt, ahead = {}, False
     for r in rows:
         key, rid = r.get("_key"), r.get("id")
         if not isinstance(key, str) or not isinstance(rid, str):
@@ -322,6 +327,9 @@ def remember_items(rows: List[dict], part: str, response: bytes, state: dict) ->
         same = prev.get("id") == rid
         ref = {"id": rid}
         rev = revs.get(rid.lower(), prev.get("rev") if same else None)
+        had = prev.get("rev") if same else None
+        if isinstance(had, int) and isinstance(rev, int) and rev > had:
+            rev, ahead = had, True
         if rev is not None:
             ref["rev"] = rev
         for k in ("status", "assignee"):
@@ -332,6 +340,30 @@ def remember_items(rows: List[dict], part: str, response: bytes, state: dict) ->
         state["items"][part] = nxt
     else:
         state["items"].pop(part, None)
+    return ahead
+
+
+# the server's status of an item sent without one (calls.py Decision, Risk, Task)
+_STATUS = {"decisions": "made", "risks": "open", "tasks": "open"}
+_WHO = {"decisions": "made_by", "risks": "said_by", "tasks": "assignee"}
+
+
+def _signature(part: str, o: dict) -> tuple:
+    due = str(o.get("due_date") or "")[:10] if part == "tasks" else ""
+    return (str(o.get("text") or "").strip(), o.get("status") or _STATUS[part],
+            str(o.get(_WHO[part]) or "").strip().lower(), due)
+
+
+def adopt_confirmed(sent: List[dict], part: str, call: dict, state: dict) -> None:
+    """After an answer ahead: an item the server holds exactly as sent takes the server's rev. Any other one was changed
+    on the phone or by a colleague and keeps the old rev, so the next send never writes over that change."""
+    remote = {str(i.get("id")).lower(): i for i in (call.get(part) or []) if isinstance(i, dict)}
+    mine = {str(r.get("id")).lower(): r for r in sent}
+    for ref in (state["items"].get(part) or {}).values():
+        i = str(ref.get("id")).lower()
+        there, r = remote.get(i), mine.get(i)
+        if there and r and isinstance(there.get("rev"), int) and _signature(part, there) == _signature(part, r):
+            ref["rev"] = there["rev"]
 
 
 # MARK: paths and ids
@@ -1068,6 +1100,19 @@ class Ctx:
         self.path = state_path(self.t)
         self.sent: List[str] = []
         self.code: Optional[int] = None
+        self.ahead: Optional[str] = None        # the organization to read the call in again: the server holds newer items
+
+
+@contextlib.contextmanager
+def call_lock(data: Optional[Path], transcript, timeout: Optional[float]):
+    """One step at a time on a call's server record: a send, a delete or the pull (the Mac's `running`). Gives False when
+    another one still holds it after `timeout` seconds."""
+    if data is None:
+        yield True
+        return
+    name = hash_of(os.path.normcase(os.path.abspath(state_path(transcript))).encode("utf-8", "replace"))[:32]
+    with filelock.locked(Path(data) / "state" / "sync-locks" / (name + ".lock"), timeout) as f:
+        yield f is not None
 
 
 def device_key(data: Optional[Path]) -> str:
@@ -1152,6 +1197,9 @@ def project_id(c: Ctx, org_id: str, personal: bool, register: bool = True) -> st
     ids[key] = pid
     _write_project_ids(c.data, ids)
     return pid
+
+
+_LINE = re.compile(r"^\[\d\d:\d\d:\d\d\]", re.M)
 
 
 def call_start(t: str) -> Optional[float]:
@@ -1283,8 +1331,13 @@ def _push(c: Ctx, st: dict, me: Optional[dict], title: Optional[str], start: Opt
         kind, why = outcome(code, problem_text(d, code))
         if kind == "ok":
             st["hashes"][name] = hash_of(body)
-            if rows is not None:
-                remember_items(rows, name, d, st)
+            if rows is not None and remember_items(rows, name, d, st):
+                got, now = c.api.call("GET", "/v1/calls/{}{}".format(st["callID"], q), None, allowed)
+                if got == 200:
+                    adopt_confirmed(json.loads(send), name, _json_obj(now), st)
+                    c.ahead = body_org
+                else:
+                    st["hashes"].pop(name, None)     # not known whose values won: sent and asked again next time
             continue
         if kind == "deleted":
             st["deletedElsewhere"] = True
@@ -1379,12 +1432,32 @@ def _run(c: Ctx, me: Optional[dict], title, start, minutes, recorded) -> Tuple[s
     return (error or "done"), saved, again and not saved["skip"]
 
 
+LOCK_WAIT_S = 120.0
+
+
+def leaves_no_trace(transcript) -> bool:
+    """PB-335 (DeadCall.leavesNoTrace): the call ended before anything was recorded: no line, no recording. The Windows
+    recorder writes no reason file, so the call's own files say it. Such a call never gets a record on the server."""
+    s = _read(transcript)
+    return s is not None and not _LINE.search(s) and not call_layout.recording_meta(transcript).exists()
+
+
 def sync_call(transcript, project: dict, session: Optional[dict], server_url: str, http: Optional[Http] = None,
+              data: Optional[Path] = None, **kw) -> dict:
+    """_sync_call with the call's lock; a pull of the same call ends first."""
+    with call_lock(data, transcript, LOCK_WAIT_S) as held:
+        if not held:
+            st = load_state(state_path(str(transcript)))
+            return {"ok": True, "sent": [], "state": st, "outcome": "busy", "status": status(st)}
+        return _sync_call(transcript, project, session, server_url, http, data, **kw)
+
+
+def _sync_call(transcript, project: dict, session: Optional[dict], server_url: str, http: Optional[Http] = None,
               data: Optional[Path] = None, device: str = "", app_version: str = "dev", me_label: str = "Me",
               my_name: str = "", meta: Optional[dict] = None, sx3: bool = False, title: Optional[str] = None,
               start: Optional[float] = None, minutes: Optional[float] = None, recorded_seconds: Optional[float] = None,
-              now: Optional[float] = None) -> dict:
-    """Sends the call's changed parts. Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
+              now: Optional[float] = None, me: Optional[dict] = None) -> dict:
+    """Sends the call's changed parts (`me`: a parsed /v1/me the caller has just read). Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
     `session` is the session to save whenever the token was refreshed (the refresh token turns over)."""
     now = time.time() if now is None else now
     t = str(transcript)
@@ -1421,10 +1494,12 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
                                                    and not st0["removed"] and not st0["deletedElsewhere"]):
         res = dict(out, state=st0, outcome="skipped" if st0["skip"] else "removed" if st0["removed"] else "deleted_elsewhere")
         return finish(res, api)
-    me = None
+    if (st0 is None or not st0["callID"]) and leaves_no_trace(t):
+        return finish(dict(out, outcome="empty", state=st0), api)
     try:
-        code, d = api.call("GET", "/v1/me")
-        me = parse_me(_json_obj(d)) if code == 200 else None
+        if me is None:
+            code, d = api.call("GET", "/v1/me")
+            me = parse_me(_json_obj(d)) if code == 200 else None
     except NotSignedIn:
         return finish(dict(out, outcome="not_signed_in", error="not_signed_in", state=st0), api)
     except (Offline, ServerError):
@@ -1437,6 +1512,12 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
         result, saved, again = _run(ctx, me, title, start, minutes, recorded_seconds)
         if not again:
             break
+    if ctx.ahead is not None and me is not None and result == "done":
+        # the server kept a newer change (the phone, a colleague): it comes over now (rereadAfterPush), else with the pull
+        from . import call_pull, gmeet
+        with contextlib.suppress(NotSignedIn, Offline, ServerError):
+            if call_pull.merge(api, t, ctx.ahead, me, str(project.get("slug") or ""), gmeet.my_names(data)):
+                out["pulled"], saved = True, load_state(path) or saved
     res = dict(out, outcome=result, state=saved, sent=ctx.sent)
     if result == "not_signed_in":
         res["error"] = "not_signed_in"
@@ -1462,7 +1543,17 @@ def set_skip(transcript, skip: bool, project: Optional[dict] = None, sx3: bool =
 
 
 def remove_call(transcript, session: Optional[dict], server_url: str, http: Optional[Http] = None,
-                app_version: str = "dev", now: Optional[float] = None) -> dict:
+                app_version: str = "dev", now: Optional[float] = None, data: Optional[Path] = None) -> dict:
+    """_remove_call with the call's lock."""
+    with call_lock(data, transcript, LOCK_WAIT_S) as held:
+        if not held:
+            st = load_state(state_path(str(transcript)))
+            return {"ok": False, "error": "busy", "state": st, "status": status(st)}
+        return _remove_call(transcript, session, server_url, http, app_version, now)
+
+
+def _remove_call(transcript, session: Optional[dict], server_url: str, http: Optional[Http] = None,
+                 app_version: str = "dev", now: Optional[float] = None) -> dict:
     """"Delete from server" (deleteFromServer, CallDeleteServer): DELETE /v1/calls/{id}[?org_id=]; 200, 204, 404 and
     410 leave the call off the server for good (removed, never sent again by itself); the files stay."""
     path = state_path(str(transcript))
@@ -1590,7 +1681,7 @@ def main(argv=None) -> int:
     elif a.op == "skip":
         out = set_skip(a.file, not a.allow)
     elif a.op == "remove":
-        out = remove_call(a.file, req.get("session"), a.api, app_version=a.app_version)
+        out = remove_call(a.file, req.get("session"), a.api, app_version=a.app_version, data=data)
     else:
         out = sync_call(a.file, req.get("project") if isinstance(req.get("project"), dict) else {}, req.get("session"),
                         a.api, data=data, device=str(req.get("device") or ""), app_version=a.app_version,

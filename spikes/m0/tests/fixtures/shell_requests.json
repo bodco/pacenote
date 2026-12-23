@@ -15,6 +15,17 @@
       "email": "mike@example.com"
     }
   },
+  "pull": {
+    "in_work": [],
+    "lang": "en",
+    "session": {
+      "access": "shell",
+      "device_id": "d",
+      "email": "mike@example.com"
+    },
+    "sweep": true,
+    "sx3": true
+  },
   "server": {
     "example": {
       "id": "2026-12-23-1000-weekly-sync.app.md",

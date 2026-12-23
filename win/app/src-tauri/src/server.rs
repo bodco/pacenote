@@ -200,6 +200,7 @@ mod tests {
             "sync": crate::sync::request("sync", Some(&account), "PC-1"),
             "account": crate::account::request(&json!({ "op": "rights", "session": "dropped" }), Some(&account), "PC-1").unwrap(),
             "analytics": crate::analytics::flush_request(Some(&account)),
+            "pull": crate::pull::request(&account, "en", true),
         });
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spikes/m0/tests/fixtures/shell_requests.json");
         let text = serde_json::to_string_pretty(&doc).unwrap() + "\n";

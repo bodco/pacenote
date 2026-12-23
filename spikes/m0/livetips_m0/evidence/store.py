@@ -187,6 +187,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS topic_fts USING fts5(text, content='topic_sen
 """
 
 UID_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+_NAME_RX = re.compile(r"CREATE (?:VIRTUAL TABLE|TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)")
+SCHEMA_NAMES = frozenset(_NAME_RX.findall(SCHEMA))      # PB-347: a current store has every one of them
+FTS_NAMES = frozenset(_NAME_RX.findall(FTS))
+META_KEYS = ("schema_version", "rules_version", "evidence_uid", "created_at", "flag_state", "label_universe",
+             "slug_history")
+JOURNAL_SIZE_LIMIT = 64 * 1024 * 1024
 
 
 class Refused(Exception):
@@ -275,11 +281,29 @@ class Store:
         conn.execute("PRAGMA foreign_keys=ON")
         st = cls(path, conn, readonly)
         if not readonly:
-            conn.execute("PRAGMA journal_mode=WAL")
+            # PB-347: an open of a current store only reads (journal mode, schema, meta), so a short command never
+            # waits for the write lock a pass holds and never fails with "database is locked" at the open
+            if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA journal_size_limit={}".format(JOURNAL_SIZE_LIMIT))   # the WAL file is cut back after a reset
             ver = conn.execute("PRAGMA user_version").fetchone()[0]
             if ver > SCHEMA_VERSION:
                 conn.close()
                 raise Refused("the store is newer than this code (schema {})".format(ver))
+            have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+            if ver == SCHEMA_VERSION and SCHEMA_NAMES <= have:
+                st.fts = FTS_NAMES <= have
+                if not st.fts:
+                    try:
+                        with conn:
+                            conn.executescript(FTS)
+                        st.fts = True
+                    except sqlite3.OperationalError:
+                        pass
+                if st._meta_stale(uid or path.stem, root, slug):
+                    with conn:
+                        st._meta_defaults(uid or path.stem, root, slug)
+                return st
             with conn:
                 conn.executescript(SCHEMA)
                 try:
@@ -313,6 +337,33 @@ class Store:
             if slug not in hist:
                 self.set_meta("slug_history", json.dumps(hist + [slug]))
             self.set_meta("slug_hint", slug)
+
+    def _meta_stale(self, uid: str, root: str, slug: str) -> bool:
+        """PB-347: _meta_defaults would change something (a missing key, another root or a new slug); a read only."""
+        have = {r[0]: r[1] for r in self.conn.execute("SELECT key, value FROM meta")}
+        if any(k not in have for k in META_KEYS):
+            return True
+        if root and have.get("root_hint") != os.path.realpath(os.path.expanduser(root)):
+            return True
+        if slug:
+            try:
+                hist = json.loads(have.get("slug_history") or "[]")
+            except ValueError:
+                return True
+            if slug not in hist or have.get("slug_hint") != slug:
+                return True
+        return False
+
+    def checkpoint(self, mode: str = "PASSIVE"):
+        """PB-347: copy the WAL into the store between units of work. PASSIVE never waits for a reader or a writer (the
+        other modes wait and so block the short commands); journal_size_limit cuts the file back once the WAL restarts.
+        Outside any transaction; a busy store is left to the next checkpoint."""
+        if self.readonly or self.conn.in_transaction:
+            return None
+        try:
+            return tuple(self.conn.execute("PRAGMA wal_checkpoint({})".format(mode)).fetchone() or ())
+        except sqlite3.OperationalError:
+            return None
 
     def close(self) -> None:
         self.conn.close()

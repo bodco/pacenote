@@ -172,11 +172,15 @@ DEFAULTS = {
     # 0.9.6 (05.11 internal daily: a Spring line at 0.63, 0.19 over the floor, was dropped because the window was 0.592):
     # one of their lines at fact_min and this far above the noise floor holds the topic at once, like a strong window.
     "semantic_line_strong": 0.18,
-    "index_enabled": True,      # keep the project index fresh in the background during calls
-    "index_extra": [],          # extra folders to index (e.g. a workspace _notion mirror)
-    "index_live_max_chunks": 1500,  # at most this many chunks embedded per call (pre-index with `lt index`)
-    "index_batch": 4,           # chunks per embedding request while recording
+    # PB-339: no effect any more. The recorder never indexes during a call; the app runs `lt index` after it. The key
+    # stays so older config.json files keep loading.
+    "index_enabled": True,
+    "index_extra": [],          # extra folders the index reads (e.g. a workspace _notion mirror)
 }
+
+# PB-339 (owner, 23.12): the project index is never written during a call. It competed with Whisper for the CPU
+# (a call at 1.5x instead of 4x). The call only reads the index it finds; the app updates it after End call.
+INDEX_IN_CALL_REASON = "not during a call: lt index updates it after the call (the app runs it)"
 
 # Phrases Whisper invents on silence or noise. Compared after normalisation.
 HALLUCINATIONS = {
@@ -7713,9 +7717,7 @@ def main() -> int:
         status["semantic_reason"] = SEM_ERR
     else:
         status["semantic"] = "loading"
-    idx_on = sem_on and SEM is not None and cfg.get("index_enabled", True) not in (False, "false", "off", "0", 0)
-    status["index_reason"] = None if idx_on else ("disabled in config.json (index_enabled)" if sem_on and SEM else
-                                                  status["semantic_reason"])
+    status["index_reason"] = INDEX_IN_CALL_REASON if sem_on and SEM is not None else status["semantic_reason"]
 
     slot = {"free": False}      # PB-262: after the saved moment status.json may belong to the next call
 
@@ -8373,14 +8375,12 @@ def main() -> int:
                 log("tips and transcript paused in the window" if on else "tips and transcript resumed")
                 changed = True
             elif key == "semantic":
-                # Window switch "Local AI (Ollama)": off stops every embedding call and the indexing at once.
+                # Window switch "Local AI (Ollama)": off stops every embedding call at once.
                 on = _s(val).lower() in ("on", "true", "1", "yes")
                 status["semantic_switch"] = "on" if on else "off"
                 if sem_live is not None:
                     sem_live.set_enabled(on)
                     status.update(sem_live.status_fields())
-                    if not on:
-                        status.update(index_state="off", index_reason="Local AI turned off in the window")
                 else:
                     log(f"semantic: switch {'on' if on else 'off'} in the window, but unavailable: {status.get('semantic_reason')}")
                 changed = True
@@ -8426,71 +8426,9 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             log(f"sos: {e!r}")
 
-    def index_loop() -> None:
-        """Keep the project index (semantic.index_dir) fresh during the call: only new or changed files, newest
-        first, small batches, only while the ASR queue is empty, with pauses (Whisper comes first).
-        The lock in the index folder keeps it from writing at the same time as `lt index`."""
-        client = SEM.client_from_cfg(cfg, timeout=30.0, cache_size=8)
-        idx = SEM.ProjectIndex(cfg["project_dir"], sem_index.extras, client)
-        idx.load()
-        status.update(index_files=idx.counts()[0], index_chunks=idx.counts()[1])
-        budget = int(cfg.get("index_live_max_chunks", 1500) or 0)
-        exclude = {str(out.with_name(out.stem)) + "*"}       # this call's own files
-        ok, reason = client.health()
-        status.update(index_state="idle" if ok else "off", index_reason=None if ok else reason)
-        stop_ev.wait(20)                                      # let the call settle first
-        more = False
-
-        class _StopOrOff:
-            """update() stops between batches when the call stops or the window switch turns Local AI off."""
-            @staticmethod
-            def is_set() -> bool:
-                return stop_ev.is_set() or (sem_live is not None and not sem_live.enabled)
-        while not stop_ev.is_set():
-            if sem_live is not None and not sem_live.enabled:
-                status.update(index_state="off", index_reason="Local AI turned off in the window")
-                stop_ev.wait(1)
-                continue
-            ok, reason = client.health()
-            if not ok:
-                status.update(index_state="off", index_reason=reason)
-                stop_ev.wait(30)
-                continue
-            if budget <= 0:
-                status.update(index_state="idle", index_reason="per-call budget used: run lt index after the call")
-                stop_ev.wait(60)
-                continue
-            if segq.qsize() == 0:
-                status.update(index_state="indexing", index_reason=None)
-                try:
-                    res = idx.update(batch=int(cfg.get("index_batch", 4) or 4), max_chunks=min(200, budget),
-                                     # PB-272: lines wait for their batch now, so only a batch running or due holds it
-                                     should_yield=lambda: segq.qsize() > 0 or (sem_live is not None and (sem_live.wants_server() or sem_live.under_pressure())),
-                                     yield_sleep=0.5, pause_s=0.2, stop=_StopOrOff, lock_wait=0, exclude=exclude, timeout=30)
-                    budget -= res["chunks_added"]
-                    if sem_live is not None and res["chunks_added"]:
-                        sem_live.count("index_chunks", res["chunks_added"])
-                    more = res["remaining_files"] > 0
-                    if res["chunks_added"] or res["removed"]:
-                        log(f"index: +{res['chunks_added']} chunks ({res['new']} new, {res['changed']} changed, "
-                            f"{res['removed']} removed files) in {res['seconds']} s")
-                except SEM.IndexBusy:
-                    more = False
-                    status["index_reason"] = "busy: lt index is running"
-                except SEM.SemanticError as e:
-                    more = False
-                    status["index_reason"] = e.reason
-                except Exception as e:  # noqa: BLE001
-                    more = False
-                    log(f"index: {e!r}")
-                f_n, c_n = idx.counts()
-                status.update(index_state="idle", index_files=f_n, index_chunks=c_n)
-            stop_ev.wait(3 if more else 60)
-        status["index_state"] = "idle" if status.get("index_state") == "indexing" else status.get("index_state")
-
-    if sem_index is not None and idx_on:
-        threading.Thread(target=index_loop, daemon=True).start()
-    elif sem_index is not None:
+    # PB-339: no index_loop any more. The call reads the index it finds (SOS snippets, search requests); the files
+    # changed before or during the call are indexed by the app's `lt index` once the call ends.
+    if sem_index is not None:
         f_n, c_n = sem_index.counts()
         status.update(index_files=f_n, index_chunks=c_n)
 

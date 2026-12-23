@@ -56,11 +56,15 @@ def test_the_other_channels_keep_their_own_shapes():
     acc = SHAPES["account"]                              # account.rs: the page's fields flat, its session dropped
     assert acc["op"] == "rights" and acc["session"] == ACCOUNT and acc["device_name"] == "PC-1"
     assert SHAPES["analytics"] == {"session": ACCOUNT}   # analytics.rs flush_request
+    pull = SHAPES["pull"]                                # pull.rs: flat, the account and the phone pull's flags
+    assert pull["session"] == ACCOUNT and pull["lang"] == "en" and pull["sx3"] is True and pull["sweep"] is True
+    assert isinstance(pull["in_work"], list)
     # each reader takes these fields flat, where the shell puts them (notion.rs adds `record` and `manual` the same way)
     readers = {"livetips_m0.call_sync": ['req.get("session")', 'req.get("project")'],
                "livetips_m0.pn_account": ['req.get("device_name")'],
                "livetips_m0.notion_link": ['req.get("session")', 'req.get("record")', 'req.get("manual")'],
-               "livetips_m0.analytics": ['req.get("session")']}
+               "livetips_m0.analytics": ['req.get("session")'],
+               "livetips_m0.call_pull": ['req.get("session")', 'req.get("lang")', 'req.get("in_work")', 'req.get("sx3")', 'req.get("sweep")']}
     for module, reads in readers.items():
         src = inspect.getsource(importlib.import_module(module))
         assert all(r in src for r in reads) and 'req.get("args")' not in src, module

@@ -38,12 +38,27 @@ describe("the Server line", () => {
     await waitFor(() => expect(at).toHaveBeenLastCalledWith(null));
   });
 
-  it("says waiting with Sync now, then synced with Don't sync this call", async () => {
+  it("sends what changed when the page opens, and says so only by its state", async () => {
     answers.pn_call_sync = (a: unknown) => (a as { op: string }).op === "status"
+      ? { ok: true, status: { kind: "waiting" }, syncs: true } : { ok: true, status: { kind: "synced", at: "2026-12-04T10:30:00Z" } };
+    render(<ServerSyncRow t={t} lang="en" id="a.app.md" report={report} />);
+    expect(await screen.findByText(/Pacenote server: synced/)).toBeTruthy();
+    cleanup();
+    invoke.mockClear();
+    answers.pn_call_sync = { ok: true, status: { kind: "skipped" }, syncs: true };      // Don't sync this call stays so
+    render(<ServerSyncRow t={t} lang="en" id="a.app.md" report={report} />);
+    await screen.findByTestId("server-sync");
+    expect(invoke.mock.calls.map((c) => (c[1] as { op: string }).op)).toEqual(["status"]);
+  });
+
+  it("says waiting with Sync now, then synced with Don't sync this call", async () => {
+    let sent = 0;
+    answers.pn_call_sync = (a: unknown) => (a as { op: string }).op === "status" || !sent++
       ? { ok: true, status: { kind: "waiting" }, syncs: true }
       : { ok: true, status: { kind: "synced", at: "2026-12-04T10:30:00Z" }, sent: ["call", "summary"] };
     render(<ServerSyncRow t={t} lang="en" id="a.app.md" report={report} />);
     expect((await screen.findByTestId("server-sync")).textContent).toContain("Not synced yet");
+    await waitFor(() => expect(sent).toBe(1));
     fireEvent.click(screen.getByText("Sync now"));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_sync", { id: "a.app.md", op: "sync" }));
     expect((await screen.findByText(/Pacenote server: synced/))).toBeTruthy();
