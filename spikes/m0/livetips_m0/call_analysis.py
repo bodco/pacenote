@@ -60,6 +60,7 @@ def run_score(criteria, duration_s, own_lines):
 # PB-15 A3 (spec 5.1 steps 4 and 5, 4.3): the answer schema, the evidence validator and the retry-once rule. The same
 # rules as app/Sources/LiveTipsCore/CallAnalysisValidate.swift; both run Fixtures/call_analysis_evidence_cases.json
 # (pytest test_call_analysis_evidence_pb15, CoreChecks callAnalysisEvidencePB15 / callAnalysisMalformedPB15).
+# One difference until the Swift port (PB-317): a summary over the cap ends at a sentence end here (_cap_summary).
 # Answer schema (JSON object): criteria: [{criterion, level, explanation, evidence: [{quote, t}], better}], summary: one
 # line, went_well and next_time: up to 2 criterion keys each. Anything else is dropped; nothing of the model's object
 # is copied as is.
@@ -126,6 +127,54 @@ def _cap(s, n):
         if sp > 0:
             end = sp
     return s[:end].strip()
+
+
+# Words whose full stop is not a sentence end (PB-317): English and Ukrainian, lower case, without the stop.
+_ABBREVIATIONS = {"e.g", "i.e", "etc", "vs", "approx", "mr", "mrs", "ms", "dr", "prof", "inc", "ltd", "co", "st", "jr",
+                  "sr", "fig", "est", "min", "max", "avg", "u.s", "a.m", "p.m",
+                  "напр", "тис", "млн", "млрд", "грн", "ім", "вул", "див", "пор", "зокр", "прим", "проф", "доц", "акад",
+                  "т.д", "т.п", "т.ін", "т.ч", "т.зв", "р", "рр", "ст", "стор", "обл", "м", "с", "к", "тел", "ін"}
+
+
+def _is_sentence_end(s, i):
+    """True when s[i] (one of . ! ? and the ellipsis sign) ends a sentence: followed by a space or the end, not a decimal
+    number, an initial, an abbreviation, and not followed by a lower case letter."""
+    if s[i] not in ".!?…":
+        return False
+    if i + 1 < len(s) and not s[i + 1].isspace():
+        return False
+    if s[i] != ".":
+        return True
+    j = i + 1
+    while j < len(s) and s[j].isspace():
+        j += 1
+    if j < len(s) and s[j].islower():
+        return False
+    k = i
+    while k > 0 and not s[k - 1].isspace():
+        k -= 1
+    word = s[k:i].lower().lstrip("(\"'«“")
+    if word in _ABBREVIATIONS or (len(word) == 1 and word.isalpha() and s[k:i].isupper()):
+        return False
+    return True
+
+
+def _cap_summary(s, n):
+    """The summary within n code points: whole when it fits; else up to the last full sentence under the cap; else up
+    to a word end with an ellipsis (PB-317)."""
+    if len(s) <= n:
+        return s
+    best = -1
+    for i in range(min(n, len(s))):
+        if _is_sentence_end(s, i):
+            best = i + 1
+    if best > 0:
+        return s[:best].strip()
+    room = n - 1
+    cut = s[:room + 1]
+    sp = max((i for i in range(room + 1) if cut[i].isspace()), default=-1)
+    head = s[:sp] if sp > 0 else s[:room]
+    return head.rstrip(" ,;:-").strip() + "…"
 
 
 def _explanation(s):
@@ -241,7 +290,7 @@ def validate(answer, criteria, lines, roles, duration_s, own_lines):
     went_well = pick("went_well", lambda lv: lv in (1, 2))
     next_time = pick("next_time", lambda lv: lv in (0, 1, "not_observed"))
     summary = answer.get("summary")
-    summary = _cap(" ".join(summary.split()), SUMMARY_MAX_CHARS) if isinstance(summary, str) else ""
+    summary = _cap_summary(" ".join(summary.split()), SUMMARY_MAX_CHARS) if isinstance(summary, str) else ""
     score = run_score([{"weight": c["weight"], "level": r["level"]} for c, r in zip(criteria, out)], duration_s, own_lines)
     return {"criteria": out, "summary": summary, "went_well": went_well, "next_time": next_time,
             "state": score["state"], "score": score["score"]}
@@ -334,7 +383,8 @@ def render(line):
 
 
 def prompt(preset, its, lines, max_chars=PROMPT_MAX_CHARS):
-    """{"system", "user", "sent"} exactly as CallAnalysisJob.prompt builds it for a call that fits the cap."""
+    """{"system", "user", "sent"} exactly as CallAnalysisJob.prompt builds it for a call that fits the cap, but for the
+    summary line, which asks for whole sentences within SUMMARY_MAX_CHARS (PB-317, until the Swift port)."""
     if sum(len(render(ln)) + 1 for ln in lines) > max_chars:
         raise ValueError("the call is over the character cap; the replay takes only calls that fit")
     lang = transcript_lang(lines)
@@ -349,13 +399,14 @@ def prompt(preset, its, lines, max_chars=PROMPT_MAX_CHARS):
         "Explanation: 1 to {es} sentences on why this level. Better: one phrase the "
         "person could say instead, at most {bw} words, empty at level 2 and at \"na\"; use roles, "
         "not names, unless the name is said in the call.\n"
-        "Summary: one line. went_well and next_time: up to {hl} criterion keys each.\n"
+        "Summary: one line of whole sentences, at most {sc} characters. went_well and next_time: up to {hl} criterion "
+        "keys each.\n"
         "Write the explanation, better and summary in the language with code \"{lang}\".\n"
         "Answer with one JSON object only, no other text:\n"
         "{{\"criteria\": [{{\"criterion\": \"<key>\", \"level\": 0, \"explanation\": \"...\", \"evidence\": [{{\"quote\": \"...\", \"t\": \"HH:MM:SS\"}}], "
         "\"better\": \"...\"}}], \"summary\": \"...\", \"went_well\": [\"<key>\"], \"next_time\": [\"<key>\"]}}"
     ).format(ev=MAX_EVIDENCE, qw=QUOTE_MAX_WORDS, es=EXPLANATION_MAX_SENTENCES, bw=BETTER_MAX_WORDS, hl=MAX_HIGHLIGHTS,
-             lang=lang)
+             sc=SUMMARY_MAX_CHARS, lang=lang)
     u = "Standard: {}\n\nCriteria:\n".format(_text(preset, "name", lang))
     for i in its:
         u += "- key: {}".format(i["key"]) + (" (a flag: never scored, give 0 when it happened, else 2)" if i["flag"]
