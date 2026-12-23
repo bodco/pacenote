@@ -186,9 +186,9 @@ class ProviderCaps:
 # an open handle still lands in the renamed file. A reader sums by the `at` month of each line, never by a file name, so
 # a late line in an archive still counts. The Swift side (AIUsageCore.swift) follows the same names.
 LEDGER_NAME = "spend-ledger.jsonl"
-_ARCHIVE_RE = re.compile(r"^spend-ledger-(\d{4}-\d{2})(?:-\d+)?\.jsonl$")
+_ARCHIVE_RE = re.compile(r"^spend-ledger-(\d{4}-\d{2})(?:-(\d+))?\.jsonl$")
 _LEDGER_LOCK = threading.Lock()
-_CUR: dict = {}        # str(path) -> {"ino", "off", "sums": {month: {(route, job, token): usd}}}
+_CUR: dict = {}        # str(path) -> {"dev", "ino", "off", "sums": {month: {(route, job, token): usd}}}
 _ARC: dict = {}        # str(path) -> (size, mtime_ns, sums); an archive does not change, so it is read once
 
 
@@ -210,8 +210,8 @@ def ledger_archives(ledger, since=None) -> list:
     for n in names:
         m = _ARCHIVE_RE.match(n)
         if m and m.group(1) >= lo:
-            out.append(ledger.parent / n)
-    return out
+            out.append((m.group(1), int(m.group(2) or 1), ledger.parent / n))
+    return [p for _m, _n, p in sorted(out)]             # by month, then the number: -2 after the plain name, -10 after -2
 
 
 def _file_id(p):
@@ -289,6 +289,24 @@ def _last_line_month(path) -> str:
     return ""
 
 
+RETRY_BUSY = os.name == "nt"   # only Windows refuses an open while another process renames the file
+
+
+def append_ledger(ledger, text: str, tries: int = 10) -> None:
+    """Appends one ledger line. On Windows an open during another process's rename of the file is refused for a moment
+    (PermissionError): it is tried again for up to about 0.1 s, so a line written at the monthly rotation lands in the
+    new current file. Elsewhere, other errors and the last refusal are raised to the caller."""
+    for n in range(tries if RETRY_BUSY else 1):
+        try:
+            with open(ledger, "a", encoding="utf-8") as f:
+                f.write(text)
+            return
+        except PermissionError:
+            if not RETRY_BUSY or n == tries - 1:
+                raise
+            time.sleep(0.01)
+
+
 def rotate_ledger(ledger, month=None) -> bool:
     """Renames the current file to its archive when its newest line is from a month before `month`. True when there is
     nothing to do or it was done; False when the system refused (a Windows file in use): the next check tries again.
@@ -306,8 +324,10 @@ def rotate_ledger(ledger, month=None) -> bool:
             if os.name == "nt":
                 os.rename(ledger, dst)                  # refuses an existing name and a file another process holds open
             else:
+                before = _file_id(ledger)
                 os.link(ledger, dst)                    # refuses an existing name; the data stays in one file
-                os.unlink(ledger)
+                if _file_id(ledger) == before:          # another rotator may have renamed it and a writer started a
+                    os.unlink(ledger)                   # new current file: that one is never unlinked
             return True
         except FileExistsError:
             continue
@@ -318,27 +338,41 @@ def rotate_ledger(ledger, month=None) -> bool:
     return False
 
 
+def _current_id(ledger: Path):
+    """The file id the current sums were read from (None when there are none): the archive under that id is skipped."""
+    s = _CUR.get(str(ledger))
+    if not s:
+        return None
+    return (s["dev"], s["ino"]) if s["ino"] else (str(ledger),)
+
+
 def _current_sums(ledger: Path) -> dict:
     key = str(ledger)
     try:
-        st = os.stat(ledger)
-    except OSError:
+        f = open(ledger, "rb")
+    except FileNotFoundError:
         _CUR.pop(key, None)
         return {}
-    s = _CUR.get(key)
-    if s is None or s["ino"] != st.st_ino or st.st_size < s["off"]:
-        s = _CUR[key] = {"ino": st.st_ino, "off": 0, "sums": {}}     # a new file, or a shorter one: a full pass
-    if st.st_size > s["off"]:
+    except OSError:                                     # refused for a moment (a Windows rename): the sums read so far
+        return _CUR.get(key, {}).get("sums", {})
+    with f:
         try:
-            with open(ledger, "rb") as f:
-                f.seek(s["off"])
-                data = f.read()
+            st = os.fstat(f.fileno())                   # the file actually read: a rename after this keeps its id
         except OSError:
-            return s["sums"]
-        cut = data.rfind(b"\n")                          # a half-written last line waits for its end
-        if cut >= 0:
-            _scan(data[:cut].split(b"\n"), s["sums"])
-            s["off"] += cut + 1
+            return _CUR.get(key, {}).get("sums", {})
+        s = _CUR.get(key)
+        if s is None or s["ino"] != st.st_ino or s["dev"] != st.st_dev or st.st_size < s["off"]:
+            s = _CUR[key] = {"dev": st.st_dev, "ino": st.st_ino, "off": 0, "sums": {}}   # new or shorter: a full pass
+        if st.st_size > s["off"]:
+            try:
+                f.seek(s["off"])
+                data = f.read(st.st_size - s["off"])
+            except OSError:
+                return s["sums"]
+            cut = data.rfind(b"\n")                      # a half-written last line waits for its end
+            if cut >= 0:
+                _scan(data[:cut].split(b"\n"), s["sums"])
+                s["off"] += cut + 1
     return s["sums"]
 
 
@@ -368,7 +402,7 @@ def month_sums(ledger, month=None) -> dict:
         cur = _current_sums(ledger)
         if cur and max(cur) < month and rotate_ledger(ledger, month):
             cur = _current_sums(ledger)
-        total, ino = {}, _file_id(ledger)
+        total, ino = {}, _current_id(ledger)
         seen = {ino} if ino else set()
         parts = []
         for a in ledger_archives(ledger, month):

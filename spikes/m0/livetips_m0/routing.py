@@ -79,9 +79,8 @@ def spend_ledger(job: str, route: str, c, state_path) -> None:
     <state>/spend-ledger.jsonl; the app adds the preparation (job "prep"). Never the prompt or the reply."""
     try:
         row = ledger_row(job, route, c)
-        p = Path(state_path).with_name("spend-ledger.jsonl")
-        with open(p, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        from .cost import append_ledger             # PB-341: tried again while the monthly rotation renames the file
+        append_ledger(Path(state_path).with_name("spend-ledger.jsonl"), json.dumps(row) + "\n")
     except Exception:  # noqa: BLE001  the ledger never breaks a request
         pass
 

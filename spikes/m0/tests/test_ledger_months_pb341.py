@@ -125,18 +125,20 @@ def test_a_line_appended_during_the_rotation_is_never_lost(tmp_path):
     def writer():
         i = 0
         while not stop.is_set():
-            with open(p, "a", encoding="utf-8") as f:       # the way the engine writes: open, one line, close
-                f.write(line(THIS, usd=0.01, job="w%d" % i))
+            cost.append_ledger(p, line(THIS, usd=0.01, job="w%d" % i))     # open, one line, close; retried on Windows
             wrote.append(i)
             i += 1
     t = threading.Thread(target=writer)
     t.start()
-    time.sleep(0.05)
-    assert wrote                                             # this month's lines are already the newest ones
-    assert rotate_ledger(p, cost.shift_month(THIS, 1)) is True      # so rotate as at the next month: a real rename
-    time.sleep(0.05)
-    stop.set()
-    t.join()
+    try:
+        time.sleep(0.05)
+        assert wrote                                         # this month's lines are already the newest ones
+        # so rotate as at the next month: a real rename. Windows refuses it while the writer holds the file: tried again
+        assert any(rotate_ledger(p, cost.shift_month(THIS, 1)) for _ in range(2000))
+        time.sleep(0.05)
+    finally:
+        stop.set()
+        t.join()
     assert "spend-ledger-%s.jsonl" % THIS in names(tmp_path)
     assert all_lines(tmp_path) == 200 + len(wrote)
     got = month_sums(p)
@@ -159,3 +161,88 @@ def test_call_model_calls_reads_last_months_archive(tmp_path):
     (tmp_path / ("spend-ledger-%s.jsonl" % LAST)).write_text(line(LAST, job="after_notes", call="c1"), encoding="utf-8")
     (tmp_path / "spend-ledger.jsonl").write_text(line(THIS, job="after_notion", call="c1") + line(THIS, call="c2"), encoding="utf-8")
     assert call_model_calls(str(tmp_path / "ai-routes.json"), "c1") == {"calls": 2, "by_stage": {"after_notes": 1, "after_notion": 1}}
+
+
+def test_archives_come_oldest_first_with_the_numbered_ones_after_the_plain_name(tmp_path):
+    for n in ("", "-10", "-2"):
+        (tmp_path / ("spend-ledger-%s%s.jsonl" % (LAST, n))).write_text(line(LAST), encoding="utf-8")
+    (tmp_path / "spend-ledger-2001-01.jsonl").write_text(line("2001-01"), encoding="utf-8")
+    got = [a.name for a in cost.ledger_archives(tmp_path / "spend-ledger.jsonl")]
+    assert got == ["spend-ledger-2001-01.jsonl"] + ["spend-ledger-%s%s.jsonl" % (LAST, n) for n in ("", "-2", "-10")]
+
+
+@pytest.mark.skipif(cost.os.name == "nt", reason="the POSIX link and unlink path")
+def test_a_rotation_by_another_process_between_link_and_unlink_loses_no_new_line(tmp_path, monkeypatch):
+    p = tmp_path / "spend-ledger.jsonl"
+    p.write_text(line(LAST, usd=3.0), encoding="utf-8")
+    real = cost.os.link
+
+    def link_then_race(src, dst):
+        real(src, dst)
+        cost.os.rename(src, tmp_path / ("spend-ledger-%s-2.jsonl" % LAST))      # another process rotates the same file
+        with open(src, "a", encoding="utf-8") as f:                              # and a writer starts a new current file
+            f.write(line(THIS, usd=1.0))
+    monkeypatch.setattr(cost.os, "link", link_then_race)
+    assert rotate_ledger(p, THIS) is True
+    assert p.exists() and p.read_text(encoding="utf-8") == line(THIS, usd=1.0)
+    monkeypatch.setattr(cost.os, "link", real)
+    assert month_sums(p)[("api", "live", None)] == 1.0
+
+
+def test_a_rename_between_two_reads_is_not_counted_twice(tmp_path, monkeypatch):
+    p = tmp_path / "spend-ledger.jsonl"
+    p.write_text(line(THIS, usd=2.0), encoding="utf-8")
+    real = cost._current_sums
+
+    def read_then_rename(ledger):
+        out = real(ledger)
+        if p.exists():
+            cost.os.rename(p, tmp_path / ("spend-ledger-%s.jsonl" % THIS))       # another process renames it right after
+        return out
+    monkeypatch.setattr(cost, "_current_sums", read_then_rename)
+    assert month_sums(p)[("api", "live", None)] == 2.0
+
+
+def test_a_write_refused_for_a_moment_by_the_windows_rename_is_tried_again(tmp_path, monkeypatch):
+    import builtins
+    p = tmp_path / "spend-ledger.jsonl"
+    real, refused = builtins.open, []
+
+    def busy_open(path, *a, **k):
+        if str(path) == str(p) and len(refused) < 3:                             # the rename holds the file for a moment
+            refused.append(1)
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, *a, **k)
+    monkeypatch.setattr(cost, "RETRY_BUSY", True)                               # the Windows behaviour on any system
+    monkeypatch.setattr(builtins, "open", busy_open)
+    cost.append_ledger(p, line(THIS, usd=2.0))
+    monkeypatch.setattr(builtins, "open", real)
+    assert len(refused) == 3 and month_sums(p)[("api", "live", None)] == 2.0
+    monkeypatch.setattr(cost, "RETRY_BUSY", False)                              # elsewhere a refusal is not waited on
+    refused.clear()
+    monkeypatch.setattr(builtins, "open", busy_open)
+    with pytest.raises(PermissionError):
+        cost.append_ledger(p, line(THIS))
+    monkeypatch.setattr(builtins, "open", real)
+    assert len(refused) == 1
+
+
+def test_a_read_refused_for_a_moment_keeps_the_month_total_and_the_offset(tmp_path, monkeypatch):
+    import builtins
+    p = tmp_path / "spend-ledger.jsonl"
+    p.write_text(line(THIS, usd=2.0) * 4, encoding="utf-8")
+    assert month_sums(p)[("api", "live", None)] == 8.0
+    real, seen = builtins.open, []
+
+    def busy_open(path, *a, **k):
+        if str(path) == str(p):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, *a, **k)
+    monkeypatch.setattr(builtins, "open", busy_open)
+    assert month_sums(p)[("api", "live", None)] == 8.0                          # not 0 while the file is busy
+    monkeypatch.setattr(builtins, "open", real)
+    real_scan = cost._scan
+    monkeypatch.setattr(cost, "_scan", lambda lines, acc: (seen.append(len(lines)), real_scan(lines, acc))[1])
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(line(THIS, usd=1.0))
+    assert month_sums(p)[("api", "live", None)] == 9.0 and seen == [1]          # only the new line, no full pass

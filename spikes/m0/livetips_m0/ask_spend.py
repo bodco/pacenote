@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from . import filelock
-from .cost import ROUTE_PROVIDER, month_sums, price_for
+from .cost import ROUTE_PROVIDER, append_ledger, month_sums, price_for
 from .gemini_provider import THINKING_ROOM
 
 LOCK_WAIT_S = 10.0
@@ -203,8 +203,7 @@ class SpendBook:
             row["job"] = "ask"
             row["token"] = self.token_id
             try:
-                with open(self.ledger_path, "a", encoding="utf-8") as lf:
-                    lf.write(json.dumps(row) + "\n")
+                append_ledger(self.ledger_path, json.dumps(row) + "\n")     # PB-341: survives the monthly rename
             except OSError:
                 self.cost_usd = None
                 return

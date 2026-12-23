@@ -148,8 +148,14 @@ public enum AIUsageLedger {
     public static func archives(of path: String, since: String? = nil) -> [String] {
         let dir = (path as NSString).deletingLastPathComponent
         let lo = since.map { shift($0, by: -1) } ?? ""
-        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
-        return names.compactMap { n in archiveMonth(n).flatMap { $0 >= lo ? (dir as NSString).appendingPathComponent(n) : nil } }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        // by month, then the number: "-2" after the plain name and "-10" after "-2" (a plain name sort puts "-2" first)
+        let found: [(m: String, n: Int, p: String)] = names.compactMap { n in
+            guard let m = archiveMonth(n), m >= lo else { return nil }
+            let rest = n.dropFirst("spend-ledger-".count + 7).dropLast(".jsonl".count)
+            return (m, rest.isEmpty ? 1 : Int(rest.dropFirst()) ?? 1, (dir as NSString).appendingPathComponent(n))
+        }
+        return found.sorted { ($0.m, $0.n) < ($1.m, $1.n) }.map { $0.p }
     }
 
     /// Archives (oldest first) then the current file; each file once (two names of one file count once).

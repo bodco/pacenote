@@ -78,6 +78,12 @@ func spendLedgerPB341() {
     expect(AIUsageLedger.rotate(path: cur, month: month) && names() == ["spend-ledger-\(last)-2.jsonl", "spend-ledger-\(last).jsonl"],
            "PB-341: a taken archive name gets -2")
     expect(AIUsage.total(AIUsage.load(path: archivePath("spend-ledger-\(last).jsonl"))).usd == 4, "PB-341: the first archive is untouched")
+    // oldest first by month, then the number: the newest archive (the preparation estimate reads it) is the last one
+    write(line(last, "api", 1), archivePath("spend-ledger-\(last)-10.jsonl"))
+    write(line("2001-01", "api", 1), archivePath("spend-ledger-2001-01.jsonl"))
+    expect(AIUsageLedger.archives(of: cur).map { ($0 as NSString).lastPathComponent }
+           == ["spend-ledger-2001-01.jsonl", "spend-ledger-\(last).jsonl", "spend-ledger-\(last)-2.jsonl", "spend-ledger-\(last)-10.jsonl"],
+           "PB-341: archives come oldest first, -2 after the plain name and -10 after -2")
 
     // the month's lines that sit in an archive count in the month total (the old single file renamed whole)
     try? fm.removeItem(at: dir)
