@@ -318,19 +318,22 @@ final class GoogleService: ObservableObject {
         CalendarService.shared.refresh()
     }
 
-    func fetch(from: Date, to: Date) async -> [CalendarService.CalEvent] {
+    func fetch(from: Date, to: Date) async -> [CalendarService.CalEvent] { await fetchChecked(from: from, to: to).events }
+
+    /// The same, and whether every calendar answered: the Day screen keeps the week it has when one did not (offline).
+    func fetchChecked(from: Date, to: Date) async -> (events: [CalendarService.CalEvent], complete: Bool) {
         let f = ISO8601DateFormatter()
-        var out: [CalendarService.CalEvent] = []
+        var out: [CalendarService.CalEvent] = [], complete = true
         for c in calendars where isOn(c) {
             let url = "https://www.googleapis.com/calendar/v3/calendars/\(Self.q(c.calendarID))/events?singleEvents=true&orderBy=startTime&maxResults=250"
                 + "&timeMin=\(Self.q(f.string(from: from)))&timeMax=\(Self.q(f.string(from: to)))"
-            guard let o = try? await call(c.account, url) else { continue }
+            guard let o = try? await call(c.account, url) else { complete = false; continue }
             for item in (o["items"] as? [[String: Any]]) ?? [] {
                 guard let e = GoogleEvent.parse(item), !e.allDay, !e.cancelled, !e.declined else { continue }
                 out.append(Self.calEvent(e, calendar: c))
             }
         }
-        return out.sorted { $0.start < $1.start }
+        return (out.sorted { $0.start < $1.start }, complete)
     }
 
     static func calEvent(_ e: GoogleEvent, calendar c: GoogleCalendarInfo) -> CalendarService.CalEvent {

@@ -1107,3 +1107,30 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"] .tc-help{font-family:var(--pn-font-text);font-weight:600;font-size:13px}
 [data-style="volya"] .tc-rec.paused .dot{box-shadow:0 0 0 2px var(--pn-notready) inset}
 @media (prefers-reduced-motion:reduce){[data-style="volya"] .hero{animation:none}}
+
+/* ================= Daybook (23.12, owner): the tips window in the Day look =================
+   One face, round corners, hairlines; the accent only for the main button. The shared [data-style] rules above square every
+   corner and set 800 weights: these take them back. Every rule starts with [data-style="daybook"]. */
+[data-style="daybook"] .empty .t1,[data-style="daybook"] .hero .say,[data-style="daybook"] .tc-key,[data-style="daybook"] .tc-empty b,[data-style="daybook"] .present .step,[data-style="daybook"] .pm .step,[data-style="daybook"] .after.full h2{font-family:var(--pn-font-display);font-weight:600;letter-spacing:var(--pn-d-track);text-transform:none}
+[data-style="daybook"] .empty .t1,[data-style="daybook"] .hero .say{font-size:26px}
+[data-style="daybook"] .hero.long .say{font-size:21px}
+[data-style="daybook"] .hero.xlong .say,[data-style="daybook"] .hero.finish .say{font-size:19px}
+[data-style="daybook"] .kind,[data-style="daybook"] .grp,[data-style="daybook"] .dk-who,[data-style="daybook"] .spkbar .spks-h b,[data-style="daybook"] .hero .items.pts li.grp{font-weight:600;letter-spacing:0;text-transform:none}
+[data-style="daybook"] .hero{border:0;border-radius:var(--pn-radius-card);background:var(--pn-focus);padding:18px 20px 14px}
+[data-style="daybook"] .langbtn,[data-style="daybook"] .dk-b,[data-style="daybook"] .btn1,[data-style="daybook"] .btn2,[data-style="daybook"] .sbtn,[data-style="daybook"] .help,[data-style="daybook"] .endcall,[data-style="daybook"] .tc-b,[data-style="daybook"] .icon-btn.pause.resume,[data-style="daybook"] .onme{border-radius:var(--pn-radius-button);font-weight:600;letter-spacing:0;text-transform:none;font-size:13px}
+[data-style="daybook"] .btn2,[data-style="daybook"] .help,[data-style="daybook"] .dk-b:not(.pri),[data-style="daybook"] .tc-b{background:var(--pn-surface);border:1px solid var(--pn-rule-strong);color:var(--pn-ink)}
+[data-style="daybook"] .tc-b.on,[data-style="daybook"] .dk-b[aria-pressed="true"],[data-style="daybook"] .dk-b.pri{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="daybook"] .endcall{border-width:1px}
+[data-style="daybook"] .icon-btn{border-radius:var(--pn-radius-button)}
+[data-style="daybook"] .onme .n{border-radius:99px;font-weight:600}
+[data-style="daybook"] .menu,[data-style="daybook"] .popover,[data-style="daybook"] .aipop,[data-style="daybook"] .sheet,[data-style="daybook"] .ratebox,[data-style="daybook"] .after.full .series{border-radius:var(--pn-radius-card)}
+[data-style="daybook"] .menu button,[data-style="daybook"] .menu.langmenu .tipsin button,[data-style="daybook"] .seg2 button,[data-style="daybook"] .armcard .armseg button,[data-style="daybook"] .aist .aibtn,[data-style="daybook"] .who-side button,[data-style="daybook"] .who-chip,[data-style="daybook"] .ratebox .chip,[data-style="daybook"] .spk-chip,[data-style="daybook"] .spkbar .spk-chev,[data-style="daybook"] .tc-chip{border-radius:var(--pn-radius-chip)}
+[data-style="daybook"] .seg,[data-style="daybook"] .dk-seg{border-radius:99px}
+[data-style="daybook"] .ratebox input,[data-style="daybook"] .tc-askform input,[data-style="daybook"] .after.full input,[data-style="daybook"] .after.full textarea,[data-style="daybook"] .dk-txt p.nums{border-radius:var(--pn-radius-field)}
+[data-style="daybook"] .tab{font-size:14px;font-weight:500;letter-spacing:0;text-transform:none;border-bottom-width:2px}
+[data-style="daybook"] .tab[aria-selected="true"]{font-weight:600}
+[data-style="daybook"] .present,[data-style="daybook"] .after.full{border:1px solid var(--pn-rule);border-radius:var(--pn-radius-card);box-shadow:none}
+[data-style="daybook"] .app.pm-split .present.pm.dk{border-radius:var(--pn-radius-card)}
+[data-style="daybook"] .dk-num{border-radius:var(--pn-radius-tile)}
+[data-style="daybook"] body.card .tcard{border:1px solid var(--pn-rule);border-radius:var(--pn-radius-card)}
+@media (prefers-reduced-motion:reduce){[data-style="daybook"] .hero{animation:none}}

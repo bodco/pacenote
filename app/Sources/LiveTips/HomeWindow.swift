@@ -163,8 +163,11 @@ struct HomeView: View {
 
     var body: some View {
         Group {
-        NavigationStack(path: $nav.path) {
-            homeBody.navigationDestination(for: HomeNav.Route.self) { r in HomeRouteView(route: r) }
+        HStack(spacing: 0) {
+            if t.style == .daybook { dayRail }      // the side menu stays on every screen (Daybook/DayHome.swift)
+            NavigationStack(path: $nav.path) {
+                homeBody.navigationDestination(for: HomeNav.Route.self) { r in HomeRouteView(route: r) }
+            }
         }
     }
         .trackScreen("home")
@@ -212,6 +215,7 @@ struct HomeView: View {
     var homeBody: some View {
         Group {
         if t.style == .volya { volyaHomeBody }      // PB-77 (Volya layouts, Sources/LiveTips/Volya/VolyaHome.swift): same state, its own layout
+        else if t.style == .daybook { dayHomeBody }     // the Day screen (Sources/LiveTips/Daybook): same state, its own layout
         else {
         VStack(spacing: 0) {
             header
@@ -229,7 +233,7 @@ struct HomeView: View {
         .background(PN.C.bg)
         }
         }
-        .frame(minWidth: 680, minHeight: 560)
+        .frame(minWidth: t.style == .daybook ? 552 : 680, minHeight: 560)
         .onAppear { tick(); cal.refresh(); history.scan(); upnext.pruneHeld(); upnext.adoptPreparedEvents(); register.importOnce(); ntasks.keepFresh()
                     runner.refreshAuth(); if acct.signedIn { Task { await acct.loadInvites() } }
                     if demo && Self.shotState == "coming" { showAllCalls = true }
@@ -798,7 +802,8 @@ struct HomeView: View {
         let c = countdown(r)
         let w = t.heroWeight
         // PB-74 (Volya spec 4.2): no big numbers in Volya, the line takes the countdown's title size
-        let preSize: CGFloat = t.style == .volya ? t.countdown.pre : 44, numSize: CGFloat = t.style == .volya ? t.countdown.num : 56
+        let quiet = t.style == .volya || t.style == .daybook
+        let preSize: CGFloat = quiet ? t.countdown.pre : 44, numSize: CGFloat = quiet ? t.countdown.num : 56
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) { HomeMeta(text: metaLine(r)); HomeTagView(kind: k, text: txt) }
@@ -1632,6 +1637,7 @@ struct PastCallsView: View {
                                 .tracking(t.dTrack * 40).foregroundStyle(PN.C.text)
                         }
                         Spacer(minLength: 8)
+                        if t.style == .daybook { HomeLink(L("home.week.detailsTitle")) { HomeNav.shared.open(.stats) } }     // the Day screen has no This week block
                         CallFilters(org: $filterOrg, project: $filterProject, records: all)
                         TextField("", text: $find, prompt: Text(L("past.find"))).labelsHidden().pageField(30).frame(width: 200)
                     }

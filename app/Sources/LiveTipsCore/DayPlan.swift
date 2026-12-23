@@ -116,6 +116,47 @@ public enum DayPlan {
         let open = rivals.filter { r in !calls.contains { $0.overlaps(r) && choices.joined[$0.id] != nil } }
         return open.isEmpty ? .alone : .ask(open.map(\.id))
     }
+
+    // MARK: what was recorded
+
+    /// A recorded call as the day needs it: `title` is the slug both sides use.
+    public struct Recording: Equatable {
+        public var file: String, title: String, start: Date
+        public init(file: String, title: String, start: Date) { self.file = file; self.title = title; self.start = start }
+    }
+
+    /// Which recording belongs to which call of the day: the same title started from half an hour before the call to its
+    /// end; or, for a renamed call, a start from 10 minutes before to the end when only one call was on at that moment.
+    /// With two calls at that time and another title Pacenote does not guess: the recording stays a call of its own.
+    /// One recording per call (the nearest start), one call per recording.
+    public static func recordings(_ recs: [Recording], of calls: [(slot: Slot, title: String)]) -> [String: String] {
+        var out: [String: String] = [:], used = Set<String>()
+        func take(_ pairs: [(id: String, file: String, gap: TimeInterval)]) {
+            for p in pairs.sorted(by: { ($0.gap, $0.id, $0.file) < ($1.gap, $1.id, $1.file) }) where out[p.id] == nil && !used.contains(p.file) {
+                out[p.id] = p.file; used.insert(p.file)
+            }
+        }
+        func gap(_ r: Recording, _ s: Slot) -> TimeInterval { abs(r.start.timeIntervalSince(s.start)) }
+        take(recs.flatMap { r in
+            calls.filter { !r.title.isEmpty && $0.title == r.title && r.start >= $0.slot.start.addingTimeInterval(-1800) && r.start < $0.slot.end }
+                .map { ($0.slot.id, r.file, gap(r, $0.slot)) }
+        })
+        take(recs.filter { !used.contains($0.file) }.compactMap { r in
+            let on = calls.filter { r.start >= $0.slot.start.addingTimeInterval(-600) && r.start < $0.slot.end }
+            return on.count == 1 ? (on[0].slot.id, r.file, gap(r, on[0].slot)) : nil
+        })
+        return out
+    }
+
+    /// The call the screen opens on: the next one, counted as next until 5 minutes after its start (the same rule as Up
+    /// next), else one still going; nil when the day is over. A call left for another one is never opened by itself.
+    public static func opening(_ calls: [Slot], choices: Choices, now: Date) -> String? {
+        let open = calls.filter { c in
+            if case .left = standing(c, among: calls, choices: choices) { return false }
+            return c.end > now
+        }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+        return (open.first { $0.start > now.addingTimeInterval(-300) } ?? open.last)?.id
+    }
 }
 
 /// The colour of a project on the Day screen. Every project gets a slot of the palette once and keeps it: a project

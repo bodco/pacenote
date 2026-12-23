@@ -2187,6 +2187,24 @@ dot); the menu bar icon is the same in every style. Roadbook stays the default. 
 Volya's own screen layouts, panels and components come in the next ones, until then the screens keep today's layouts
 in Volya colours.
 
+**Daybook, the Day screen (preview).** Settings > General > Appearance offers Daybook, a style that changes how Home works,
+not only its colours. The menu stands on the left: New (start a call now, plan a call, transcribe a recording), Day, Calls,
+Tasks, Team and Console when you have them, Search and Settings; it stays there on every screen. Next to it is the week
+(Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
+its project's colour, given once and kept; a call without a project is grey. A tick means the brief is ready or the call is
+recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when
+the pointer rests on a call. The arrows open other weeks, and a click on a call opens it on the right:
+
+- **Ahead:** the main button, then what to check first, what to ask and what not to promise from the brief; without a brief,
+  what was said and left open on the last call of the series.
+- **Two at the same time:** both calls side by side and the question which one you join. Pacenote never picks for you. The
+  choice is kept on this Mac, and Swap changes it.
+- **Recorded:** the summary, next steps, decisions, open questions and risks, with Open call and the follow-up email.
+- **On a call:** Show tips, the Meeting Sheet and End the call.
+
+Statistics are on the Calls screen. The other screens, the tips window and the menu bar take Daybook's colours and shapes and
+keep their layout. No other style changes, and no update moves you to Daybook.
+
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
 using them yet, so nothing you see changes: title with up to two accent words, panel (a deep blue panel on Light, a glass
 card on Dark and inside another panel), card, chip and status chip (Ready, Needs you, Recording, Off, Information,

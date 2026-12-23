@@ -65,4 +65,21 @@ func dayPlanChecks() {
     expect(p.slot(nil) == nil && p.slot("unknown") == nil, "Day: a call without a project has no colour")
     let bad = try? JSONDecoder().decode(ProjectColours.self, from: Data(#"{"slots":{"a":42,"b":2}}"#.utf8))
     expect(bad?.slots == ["b": 2], "Day: a colour that is not in the palette is dropped")
+
+    // what was recorded, and the call the screen opens on
+    typealias R = DayPlan.Recording
+    let calls = [(slot: s("sync", 9, 0, 9, 30), title: "team-sync"), (slot: s("a", 10, 0, 11, 0), title: "orbit-review"), (slot: s("b", 10, 30, 11, 30), title: "northwind")]
+    let got = DayPlan.recordings([R(file: "1", title: "team-sync", start: at(18, 9, 2)), R(file: "2", title: "orbit-review", start: at(18, 9, 45)),
+                                  R(file: "3", title: "renamed", start: at(18, 10, 40))], of: calls)
+    expect(got == ["sync": "1", "a": "2"], "Day: a recording joins its call by title; a renamed one inside an overlap is not guessed")
+    expect(DayPlan.recordings([R(file: "4", title: "renamed", start: at(18, 9, 5))], of: calls) == ["sync": "4"], "Day: a renamed call joins the only call at that time")
+    let twice = DayPlan.recordings([R(file: "5", title: "team-sync", start: at(18, 9, 20)), R(file: "6", title: "team-sync", start: at(18, 9, 1))], of: calls)
+    expect(twice == ["sync": "6"], "Day: of two recordings of one call the nearest to its start is the call's")
+    let slots = calls.map(\.slot)
+    expect(DayPlan.opening(slots, choices: .init(), now: at(18, 8)) == "sync" && DayPlan.opening(slots, choices: .init(), now: at(18, 10, 3)) == "a",
+           "Day: the screen opens on the next call, also just after it began")
+    expect(DayPlan.opening(slots, choices: .init(), now: at(18, 10, 20)) == "b" && DayPlan.opening(slots, choices: .init(), now: at(18, 10, 50)) == "b"
+           && DayPlan.opening(slots, choices: .init(), now: at(18, 12)) == nil, "Day: later on the next one, then the one still going, then nothing")
+    var left = DayPlan.Choices(); left.join(slots[1], among: slots)
+    expect(DayPlan.opening(slots, choices: left, now: at(18, 10, 20)) == "a", "Day: a call left for another one is not opened by itself")
 }

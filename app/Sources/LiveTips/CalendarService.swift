@@ -258,6 +258,16 @@ final class CalendarService: ObservableObject {
             .first { $0.title.lowercased().contains(want.lowercased()) && $0.start > now }
     }
 
+    /// The Day screen: the events of any window in the ticked Mac calendars. `events` (Up next, reminders, the team's
+    /// calendar) keeps its own window and is not touched.
+    func window(from: Date, to: Date) -> [CalEvent] {
+        if let d = demo { return d.filter { $0.start < to && $0.end > from } }
+        guard access == .granted else { return [] }
+        let use = calendars.filter { !excluded.contains($0.calendarIdentifier) }
+        return use.isEmpty ? [] : fetch(from: from, to: to, calendars: use)
+    }
+    var isDemo: Bool { demo != nil }
+
     private func fetch(from: Date, to: Date, calendars use: [EKCalendar]) -> [CalEvent] {
         let pred = store.predicateForEvents(withStart: from, end: to, calendars: use)
         var out: [CalEvent] = []

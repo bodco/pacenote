@@ -1,0 +1,95 @@
+"""Daybook (owner, 23.12.2026): the fifth style, the look of the Day screen. It stands beside the others: nothing moves to
+it by itself, no other style changes, its text is readable in both modes and every project colour can carry white text."""
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).absolute().parents[2]
+APP = ROOT / "app"
+SRC = APP / "Sources" / "LiveTips"
+PKG = ROOT / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign"
+TOKENS = (PKG / "PNTheme+Tokens.swift").read_text()
+TIPS_CSS = (APP / "Resources" / "tips" / "tips.css").read_text(encoding="utf-8")
+MARK = "/* ================= Daybook"
+
+
+def colours(name):
+    body = re.search(r"static let " + name + r" = PNTheme\((.*?)\n        border:", TOKENS, re.S).group(1)
+    return dict(re.findall(r"\b(\w+): 0x([0-9A-F]{6})", body))
+
+
+def palette(name):
+    return re.findall(r"0x([0-9A-F]{6})", re.search(r"static let " + name + r": \[UInt32\] = \[(.*?)\]", TOKENS).group(1))
+
+
+def lum(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def ratio(a, b):
+    x, y = sorted((lum(a), lum(b)), reverse=True)
+    return (x + 0.05) / (y + 0.05)
+
+
+def over(top, share, ground):
+    return "".join("%02X" % round(int(top[i:i + 2], 16) * share + int(ground[i:i + 2], 16) * (1 - share)) for i in (0, 2, 4))
+
+
+@pytest.mark.parametrize("name", ["daybookLight", "daybookDark"])
+def test_text_is_readable_on_every_ground(name):
+    c = colours(name)
+    for ground in ("bg", "surface", "surface2", "focus"):
+        for ink in ("ink", "ink2", "ink3", "link", "readyText", "notreadyText", "recText", "danger", "answer", "docs"):
+            assert ratio(c[ink], c[ground]) >= 4.5, f"{name}: {ink} on {ground}"
+    assert ratio(c["onAccent"], c["accent"]) >= 4.5 and ratio("FFFFFF", c["rec"]) >= 4.5
+
+
+def test_project_colours_carry_white_text_and_quiet_blocks_stay_readable():
+    core = (APP / "Sources" / "LiveTipsCore" / "DayPlan.swift").read_text()
+    n = int(re.search(r"public static let count = (\d+)", core).group(1))
+    fill, light, dark = palette("fill"), palette("light"), palette("dark")
+    assert len(fill) == len(light) == len(dark) == n and len(set(fill)) == n
+    assert all(ratio("FFFFFF", f) >= 4.5 for f in fill)
+    # DayBlock: 16% of the colour in Light, 20% in Dark, the title in ink; a call that is over has 0.55 of it and ink2
+    view = (SRC / "Daybook" / "DayColumn.swift").read_text()
+    assert "static let tintLight = 0.16, tintDark = 0.20" in view
+    for tints, share, name in ((light, 0.16, "daybookLight"), (dark, 0.20, "daybookDark")):
+        c = colours(name)
+        for x in tints:
+            assert ratio(c["ink"], over(x, share, c["surface2"])) >= 4.5, f"{name} {x}"
+            assert ratio(c["ink2"], over(x, share * 0.55, c["surface2"])) >= 4.5, f"{name} {x} over"
+        assert ratio(c["ink3"], c["surface2"]) >= 4.5, name     # not recorded, not joined: no fill
+    assert "(quiet ? 0.55 : 1)" in view
+
+
+def test_offered_last_and_never_a_default():
+    theme = (PKG / "PNTheme.swift").read_text()
+    assert re.search(r"pickable: \[PNStyle\] = \[.*, \.daybook\]", theme)
+    settings = (APP / "Sources" / "LiveTipsCore" / "Settings.swift").read_text()
+    assert 'buildStyles = ["roadbook", "broadsheet", "volya"]' in settings       # a build cannot open in it
+    for f in (APP / "variants").glob("*.json"):
+        assert json.loads(f.read_text()).get("defaultStyle") != "daybook", f.name
+
+
+def test_card_text_in_both_languages():
+    for lang in ("en", "uk"):
+        t = json.loads((APP / "Resources" / "i18n" / f"{lang}.json").read_text())
+        assert t["set.appearance.daybook"] == "Daybook" and t["set.appearance.daybookDesc"]
+
+
+def test_tips_window_block_touches_daybook_only():
+    block = re.sub(r"/\*.*?\*/", "", TIPS_CSS[TIPS_CSS.index(MARK):], flags=re.S)
+    sels = [m.group(1) for m in re.finditer(r"([^{}@]+)\{[^{}]*\}", block)]
+    assert len(sels) > 20
+    for sel in sels:
+        assert all(p.strip().startswith('[data-style="daybook"]') for p in sel.split(",")), sel
+
+
+def test_home_takes_the_day_screen_in_daybook_only():
+    home = (SRC / "HomeWindow.swift").read_text()
+    assert "else if t.style == .daybook { dayHomeBody }" in home
+    assert "if t.style == .daybook { dayRail }" in home

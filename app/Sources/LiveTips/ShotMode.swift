@@ -146,6 +146,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "codriver" { codriverShots(theme); continue }
             if env["LT_SHOTS_ONLY"] == "site023" { siteShots(theme); continue }   // 0.23.0: the site pictures in Roadbook
             if env["LT_SHOTS_ONLY"] == "home024" { if lang == "en" { home024(theme) }; continue }   // 0.24 (R1): Home by the boards HM, HS, HB
+            if env["LT_SHOTS_ONLY"] == "day" { if lang == "en" || theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the Day screen (style Daybook)
             if env["LT_SHOTS_ONLY"] == "r5" { if lang == "en" || theme == "light" { r5(theme, uk: lang == "uk") }; continue }   // 0.25 (R5): Settings with Advanced closed and open
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
             if env["LT_SHOTS_ONLY"] == "r4" { if lang == "en" { r4(theme) }; continue }   // 0.25 (R4): Tracker and All past calls by the boards TR, TX, PC
@@ -515,6 +516,65 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             }
         }
         steps.append { [unowned self] in HomeView.shotState = ""; PNThemeModel.shared.style = PNStyle.buildDefault; self.next() }
+    }
+
+    /// The Day screen (style Daybook) on a full demo week: the next call, two calls at the same time, a recorded call,
+    /// a free day and the narrow window. Files: day-<state>-<theme>.png.
+    func dayShots(_ theme: String) {
+        let orbit = "Orbit SaaS Launch", play = "Internal Delivery Playbook", cal = Calendar.current
+        let monday = cal.date(byAdding: .day, value: -2, to: cal.startOfDay(for: ShotDemo.now)) ?? ShotDemo.now     // the frozen day is a Wednesday
+        func ev(_ id: String, _ t: String, _ day: Int, _ h: Double, _ mins: Double, _ project: String, _ who: [String]) -> CalendarService.CalEvent {
+            let s = monday.addingTimeInterval(Double(day) * 86400 + h * 3600)
+            return .init(id: id, seriesKey: "title:" + StartCallModel.slugify(t), title: t, start: s, end: s.addingTimeInterval(mins * 60),
+                         calendar: project.isEmpty ? "Work" : project, account: "mike@northwind.example", color: .systemBlue, attendees: who, link: nil, recurring: false)
+        }
+        let evs = [ev("m1", "Team sync", 0, 9, 30, play, ["Emily Ross"]), ev("m2", "Orbit pilot planning", 0, 11, 60, orbit, ["Emily Clark"]),
+                   ev("m3", "Hiring call", 0, 15, 45, "", ["David Kim"]),
+                   ev("t1", "Team sync", 1, 9, 30, play, ["Emily Ross"]), ev("t2", "Design review", 1, 13, 60, orbit, ["David Kim"]),
+                   ev("t3", "Release checklist review", 1, 15.5, 25, play, ["Sarah Lee"]),
+                   ev("w1", "Team sync", 2, 9, 25, play, ["Emily Ross"]),
+                   ev("w2", "Orbit weekly with the client", 2, 10, 20, orbit, ["Emily Clark", "David Kim"]),
+                   ev("w3", "Orbit weekly with the client", 2, 11, 60, orbit, ["Emily Clark", "David Kim", "Sarah Lee"]),
+                   ev("w4", "Hiring call", 2, 12.5, 30, "", ["Chris Hall"]),
+                   ev("w5", "Roadmap session", 2, 14, 60, play, ["Sarah Lee", "Emily Ross"]),
+                   ev("w6", "Orbit support call", 2, 14.5, 30, orbit, ["Emily Clark"]),
+                   ev("w7", "1:1 with Emily", 2, 16.5, 30, play, ["Emily Ross"]),
+                   ev("h1", "Team sync", 3, 9, 30, play, ["Emily Ross"]), ev("h2", "Pilot scoping", 3, 15, 60, orbit, ["Emily Clark"])]
+        func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, _ set: @escaping () -> Void) {
+            steps.append { [unowned self] in
+                set()
+                HomeWindow.window?.setContentSize(NSSize(width: w, height: h))
+                ShotDemoState.settle(after: 1.2) { [self] in
+                    if let win = HomeWindow.window { capture(win, "day-\(name)-\(theme)") }
+                    next()
+                }
+            }
+        }
+        steps.append { [unowned self] in
+            _ = PNFonts.once
+            PNThemeModel.shared.style = .daybook
+            HomeView.shotState = ""
+            CalendarService.shared.useDemo(evs)
+            CallHistory.shared.scanSync()
+            HomeNav.shared.path = []
+            DayModel.shared.today()
+            HomeWindow.window?.close(); HomeWindow.window = nil
+            HomeWindow.show(delegate: AppDelegate())
+            self.next(after: 1.6)
+        }
+        shot("next", 1280, 860) {}
+        shot("overlap", 1280, 860) { DayModel.shared.selected = "w5" }
+        shot("recorded", 1280, 860) { DayModel.shared.selected = "w2" }
+        shot("missed", 1280, 860) { DayModel.shared.selected = "w1" }
+        shot("narrow", 820, 860) { DayModel.shared.selected = nil }
+        shot("friday", 1280, 860) { DayModel.shared.open(monday.addingTimeInterval(4 * 86400)) }
+        shot("calls", 1280, 860) { DayModel.shared.today(); HomeNav.shared.path = [.pastCalls] }
+        steps.append { [unowned self] in
+            HomeNav.shared.path = []
+            HomeWindow.window?.close(); HomeWindow.window = nil
+            PNThemeModel.shared.style = PNStyle.buildDefault
+            self.next()
+        }
     }
 
     /// 0.25 (R2): the past and the upcoming call page by the boards CP, CT, UP, UT, SL, once per style and mode (English).
@@ -1036,7 +1096,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         let base = "window.setStatus({state:'recording',title:'Orbit weekly with the client',started_at:new Date(Date.now()-18*60000).toISOString()";
         // The Ukrainian pass hung twice right after Roadbook (18.11, cause not found): it covers Classic and Roadbook only
         // (Roadbook is where Barlow falls back for Cyrillic), so Broadsheet and Volya are skipped there.
-        for st in PNStyle.allCases where !(uk && (st == .broadsheet || st == .volya)) {
+        for st in PNStyle.allCases where !(uk && (st == .broadsheet || st == .volya || st == .daybook)) {
             let t = st.rawValue + "-" + theme
             steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
             steps.append { [unowned self] in HomeView.shotState = ""; self.home(t) }

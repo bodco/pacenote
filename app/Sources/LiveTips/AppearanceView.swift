@@ -1,5 +1,5 @@
 // Settings > General > Appearance (redesign, block 1, 2026-11-18; board SG-General r11, Settings-Appearance r3).
-// Style cards (Roadbook, Broadsheet, and Volya since PB-74; Classic left the picker in the theme pass, 19.11) drawn in the
+// Style cards (Roadbook, Broadsheet, Volya since PB-74, and Daybook; Classic left the picker in the theme pass, 19.11) drawn in the
 // current mode, and the mode: Same as the Mac, Light, Dark.
 // Both apply at once in every window (PNThemeModel for the style, NSApp.appearance for the mode).
 
@@ -14,7 +14,7 @@ struct AppearanceBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("set.appearance.style")).pnSection().foregroundStyle(PN.C.text)
-            HStack(alignment: .top, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                 ForEach(PNStyle.pickable) { s in
                     StyleCard(style: s, selected: PNStyle(config: style) == s) { style = s.rawValue }
                 }
@@ -77,12 +77,12 @@ struct StyleCard: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     miniMark(t)
-                    Text(t.cased("Pacenote")).font(t.font(.display, 15, .heavy)).tracking(t.dTrack * 15)
+                    Text(t.cased("Pacenote")).font(t.font(.display, 15, t.strong)).tracking(t.dTrack * 15)
                         .foregroundStyle(Color(pnHex: t.ink))
                 }
                 Rectangle().fill(Color(pnHex: t.ruleStrong)).frame(height: t.ruleHeavy)
                 Text("Orbit weekly, 10:30").font(t.font(.text, 11)).foregroundStyle(Color(pnHex: t.ink2)).lineLimit(1)
-                Text(t.cased("Start a call")).font(t.font(.display, 11, .heavy)).tracking(t.bTrack * 11)
+                Text(t.cased("Start a call")).font(t.font(.display, 11, t.strong)).tracking(t.bTrack * 11)
                     .foregroundStyle(Color(pnHex: t.onAccent))
                     .padding(.horizontal, 8).frame(height: 20)
                     .background(Color(pnHex: t.accent), in: RoundedRectangle(cornerRadius: r > 0 ? 4 : 0))

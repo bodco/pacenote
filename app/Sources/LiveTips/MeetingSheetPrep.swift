@@ -1995,7 +1995,7 @@ struct SheetSizeStep: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .lastTextBaseline, spacing: 12) {
                 // PB-74 (Volya spec 4.2): no big numbers in Volya, the count takes the countdown's title size
-                let big: CGFloat = th.style == .volya ? th.countdown.num : 56
+                let big: CGFloat = th.numSize(56) == 56 ? 56 : th.countdown.num
                 Text("~" + Self.short(total)).font(th.homeDisplay(big, th.heroWeight)).tracking(th.dTrack * big).monospacedDigit()
                     .foregroundStyle(PN.C.text)
                 Text(L("eb.s4.ofPass", ["w": Self.short(w)])).font(th.homeText(15)).foregroundStyle(PN.C.text2)

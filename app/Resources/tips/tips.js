@@ -248,7 +248,7 @@
   // ---------- State ----------
   const PREFS = window.LT_PREFS || {};
   // The app's styles (PNStyle). PB-74: Volya, so the tips window takes it at start and when Settings switches to it.
-  const STYLES = ['classic', 'roadbook', 'broadsheet', 'volya'];
+  const STYLES = ['classic', 'roadbook', 'broadsheet', 'volya', 'daybook'];
   const S = {
     lang: PREFS.ui_lang === 'uk' ? 'uk' : 'en', theme: 'auto',
     style: STYLES.includes(PREFS.ui_style) ? PREFS.ui_style : 'roadbook',     // redesign block 1: Settings > General > Appearance

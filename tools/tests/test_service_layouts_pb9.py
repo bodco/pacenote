@@ -184,7 +184,7 @@ def test_the_volya_half_is_built_from_the_volya_components_and_tokens():
 
 def test_four_styles_light_and_dark():
     theme = (ROOT / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme.swift").read_text(encoding="utf-8")
-    assert "case classic, roadbook, broadsheet, volya" in theme
+    assert "case classic, roadbook, broadsheet, volya, daybook" in theme
     # the board half serves every style but Volya, Classic included (one layout per style family, as R2 and R3)
     layout = code("ServiceLayout.swift")
     assert ".classic" not in layout.replace("PrepFieldLabel", "")

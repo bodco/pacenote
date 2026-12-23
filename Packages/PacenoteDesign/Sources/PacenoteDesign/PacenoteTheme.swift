@@ -78,13 +78,15 @@ public enum PN {
     // with lines instead of shadows, and the style's faces). Read inside a body, so a style change redraws.
     private static var theme: PNTheme { PNTheme.resolve(PNThemeModel.shared.style, dark: false) }
     private static var classicLook: Bool { PNThemeModel.shared.style == .classic }
+    /// Styles that draw a radius as the view wrote it: Classic, and Daybook (23.12), which is round everywhere.
+    private static var roundLook: Bool { classicLook || PNThemeModel.shared.style == .daybook }
     public enum Radius {
-        public static var s: CGFloat { PN.classicLook ? 6 : 0 }
-        public static var m: CGFloat { PN.classicLook ? 10 : 0 }
-        public static var l: CGFloat { PN.classicLook ? 14 : 0 }
+        public static var s: CGFloat { PN.roundLook ? 6 : 0 }
+        public static var m: CGFloat { PN.roundLook ? 10 : 0 }
+        public static var l: CGFloat { PN.roundLook ? 14 : 0 }
     }
-    /// A corner radius written as a number in a view: as written in Classic, square in Roadbook and Broadsheet.
-    public static func r(_ v: CGFloat) -> CGFloat { classicLook ? v : 0 }
+    /// A corner radius written as a number in a view: as written in Classic and Daybook, square in Roadbook and Broadsheet.
+    public static func r(_ v: CGFloat) -> CGFloat { roundLook ? v : 0 }
     /// PB-76: Volya draws rounded shapes (its own radius), Classic as written, Roadbook and Broadsheet square.
     public static var isVolya: Bool { PNThemeModel.shared.style == .volya }
     public static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }
@@ -109,8 +111,8 @@ public enum PN {
         public static var caption: SwiftUI.Font { PN.classicLook ? .system(size: 12) : PN.theme.font(.text, 12) }          // minimum size anywhere
         public static var body: SwiftUI.Font    { PN.classicLook ? .system(size: 14) : PN.theme.font(.text, 14) }
         public static var label: SwiftUI.Font   { PN.classicLook ? .system(size: 11, weight: .semibold) : PN.theme.font(.mono, 11, .semibold) } // UPPERCASE kind labels
-        public static var section: SwiftUI.Font { PN.classicLook ? .system(size: 13, weight: .semibold) : PN.theme.font(.display, PN.theme.secSize, .heavy) }
-        public static var title: SwiftUI.Font   { PN.classicLook ? .system(size: 26, weight: .bold) : PN.theme.font(.display, PN.theme.titleSize, .heavy) }
+        public static var section: SwiftUI.Font { PN.classicLook ? .system(size: 13, weight: .semibold) : PN.theme.font(.display, PN.theme.secSize, PN.theme.strong) }
+        public static var title: SwiftUI.Font   { PN.classicLook ? .system(size: 26, weight: .bold) : PN.theme.font(.display, PN.theme.titleSize, PN.theme.strong) }
     }
 }
 
@@ -119,10 +121,12 @@ public enum PN {
 // Broadsheet have square corners, a display face, capitals in Roadbook, and text on the accent in `onAccent`).
 
 extension PNTheme {
+    /// The weight of buttons and section heads: extra bold in the poster styles, semibold in Daybook (quiet type).
+    public var strong: Font.Weight { style == .daybook ? .semibold : .heavy }
     /// Text of a button (13 pt semibold system in Classic, the style's display face otherwise).
-    public var buttonFont: Font { style == .classic ? .system(size: 13, weight: .semibold) : font(.display, bSize, .heavy) }
+    public var buttonFont: Font { style == .classic ? .system(size: 13, weight: .semibold) : font(.display, bSize, strong) }
     public var buttonTracking: CGFloat { style == .classic ? 0 : bTrack * bSize }
-    public var heroFont: Font { style == .classic ? .system(size: 16, weight: .semibold) : font(.display, bigBtn, .heavy) }
+    public var heroFont: Font { style == .classic ? .system(size: 16, weight: .semibold) : font(.display, bigBtn, strong) }
     /// PB-74: from the style's tokens (Roadbook and Broadsheet 0, Volya 16).
     public var heroRadius: CGFloat { style == .classic ? 12 : radiusButton }
     public var badgeRadius: CGFloat { style == .classic ? 6 : radiusChip }
