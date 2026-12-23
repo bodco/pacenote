@@ -65,9 +65,12 @@ public extension CallSync {
         public var due: String              // "yyyy-MM-dd" or ""
         public var ownerUserID: String
         public var editedBy: String
-        public init(id: String, rev: Int, status: String, assignee: String = "", due: String = "", ownerUserID: String = "", editedBy: String = "") {
+        /// PB-325 (W3): the item's text on the server; "" from a server that gives none.
+        public var text: String
+        public init(id: String, rev: Int, status: String, assignee: String = "", due: String = "", ownerUserID: String = "", editedBy: String = "",
+                    text: String = "") {
             self.id = id; self.rev = rev; self.status = status; self.assignee = assignee; self.due = due
-            self.ownerUserID = ownerUserID; self.editedBy = editedBy
+            self.ownerUserID = ownerUserID; self.editedBy = editedBy; self.text = text
         }
     }
 
@@ -76,8 +79,51 @@ public extension CallSync {
             guard let id = i["id"] as? String, let rev = i["rev"] as? Int else { return nil }
             return RemoteItem(id: id.lowercased(), rev: rev, status: (i["status"] as? String) ?? "",
                               assignee: (i["assignee"] as? String) ?? "", due: String(((i["due_date"] as? String) ?? "").prefix(10)),
-                              ownerUserID: ((i["owner_user_id"] as? String) ?? "").lowercased(), editedBy: ((i["edited_by"] as? String) ?? "").lowercased())
+                              ownerUserID: ((i["owner_user_id"] as? String) ?? "").lowercased(), editedBy: ((i["edited_by"] as? String) ?? "").lowercased(),
+                              text: (i["text"] as? String) ?? "")
         }
+    }
+
+    /// PB-325 (W3): a text as this Mac keeps it (the rule of CallLists.plain): no "**", long dashes replaced, trimmed. The
+    /// phone's text is cleaned before it is written and before its key is made, so the next push finds the item again.
+    static func cleanText(_ s: String) -> String {
+        s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\u{2014}", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// PB-325 (W3): the server's text (cleaned) of a changed item when it is not the text this Mac holds under the item's
+    /// key (case and spacing ignored; only "#" and digits after the text is the repeat suffix). nil: same text, or none.
+    static func newText(_ c: ItemChange) -> String? {
+        let t = cleanText(c.item.text)
+        guard !t.isEmpty else { return nil }
+        let k = itemKey(t)
+        if k == c.key { return nil }
+        if c.key.hasPrefix(k + "#") {
+            let tail = c.key.dropFirst(k.count + 1)
+            if !tail.isEmpty, tail.allSatisfy({ $0.isASCII && $0.isNumber }) { return nil }
+        }
+        return t
+    }
+
+    /// PB-325 (W3): a decision's or risk's list (the texts, in order) with the phone's newer texts put in. Each entry is
+    /// found by its key as `withIDs` makes it. `applied` names the changes found ("part|key"); a change not found (the
+    /// item was edited or dropped here meanwhile) writes nothing and so keeps its old rev.
+    static func applyListText(_ texts: [String], changes: [ItemChange]) -> (texts: [String], applied: Set<String>) {
+        var seen: [String: Int] = [:], out = texts, applied = Set<String>()
+        for (n, t) in texts.enumerated() {
+            let base = itemKey(t)
+            seen[base, default: 0] += 1
+            let key = seen[base]! > 1 ? base + "#\(seen[base]!)" : base
+            guard let c = changes.first(where: { $0.key == key }), let new = newText(c) else { continue }
+            out[n] = new
+            applied.insert(c.part + "|" + c.key)
+        }
+        return (out, applied)
+    }
+
+    /// PB-325 (W3): the changes that may take their rev. A decision or risk with a new text counts only when its list was
+    /// written (`applied`); every other change passes.
+    static func landing(_ changes: [ItemChange], applied: Set<String>) -> [ItemChange] {
+        changes.filter { $0.part == "tasks" || newText($0) == nil || applied.contains($0.part + "|" + $0.key) }
     }
 
     /// PB-321 (PWA writes W1, spec 2.1): one place `/v1/sync` is read. `id` keys the cursor; `queryOrgID` is what the
@@ -127,9 +173,13 @@ public extension CallSync {
             guard let id = (r["id"] as? String)?.lowercased() else { continue }
             out[id] = taskSignature(status: r["status"] as? String ?? "", assignee: r["assignee"] as? String ?? "",
                                     due: String((r["due_date"] as? String ?? "").prefix(10)))
+                + textMark + itemKey(r["text"] as? String ?? "")      // PB-325: the text is part of what was sent
         }
         return out
     }
+
+    /// Separates the text of a sent task from its status, owner and due day in `sentTasks`.
+    private static let textMark = "\u{1e}"
 
     static func taskSignature(status: String, assignee: String, due: String) -> String {
         [status, assignee.trimmingCharacters(in: .whitespaces).lowercased(), due].joined(separator: "\u{1f}")
@@ -143,8 +193,11 @@ public extension CallSync {
         var c: [ItemChange] = [], f: [ItemChange] = []
         for ch in changes {
             let i = ch.item
-            if ch.part == "tasks", let s = sent[i.id.lowercased()], s == taskSignature(status: i.status, assignee: i.assignee, due: i.due) {
-                c.append(ch)
+            if ch.part == "tasks", let s = sent[i.id.lowercased()] {
+                // PB-325: a server text that is not the text sent is the phone's: the item lands, it is not confirmed
+                let parts = s.components(separatedBy: textMark)
+                let sameText = parts.count < 2 || i.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || itemKey(i.text) == parts[1]
+                if sameText, parts[0] == taskSignature(status: i.status, assignee: i.assignee, due: i.due) { c.append(ch) } else { f.append(ch) }
             } else { f.append(ch) }
         }
         return (c, f)
@@ -176,16 +229,26 @@ public extension CallSync {
 
     /// Takes the newer revs into the state. A decision's or risk's status is kept (sent back by the next PUT); a task
     /// given to me keeps the server's name for me. `me`: my user id; `myNames`: the names the server may use for me.
-    static func adopt(_ changes: [ItemChange], me: String, myNames: [String] = [], state: inout State) {
+    /// PB-325 (W3): an item whose text changed on the server moves to its new key (the text's), keeping its id and taking
+    /// the rev, so the next push is the same item with the new text. `cids`: the register ids of the tasks by their old key.
+    static func adopt(_ changes: [ItemChange], me: String, myNames: [String] = [], cids: [String: String] = [:], state: inout State) {
         for c in changes {
             guard var ref = state.items[c.part]?[c.key] else { continue }
             ref.rev = c.item.rev
+            if let cid = cids[c.key], !cid.isEmpty { ref.cid = cid }
             if c.part != "tasks" { ref.status = c.item.status.isEmpty ? nil : c.item.status }
             if c.part == "tasks" {
                 let a = c.item.assignee.trimmingCharacters(in: .whitespaces)
                 ref.assignee = givenToMe(c.item, me: me, myNames: myNames) && !a.isEmpty ? a : nil
             }
-            state.items[c.part]?[c.key] = ref
+            guard let t = newText(c) else { state.items[c.part]?[c.key] = ref; continue }
+            var items = state.items[c.part] ?? [:]
+            items[c.key] = nil
+            let base = itemKey(t)
+            var key = base, n = 1
+            while items[key] != nil { n += 1; key = base + "#\(n)" }
+            items[key] = ref
+            state.items[c.part] = items
         }
     }
 
@@ -212,6 +275,9 @@ public extension CallSync {
         default: break
         }
         var edit: [String: Any] = [:]
+        // PB-325 (W3): a newer text from the phone (or a colleague) goes into the register's item
+        let text = cleanText(r.text)
+        if !text.isEmpty, itemKey(text) != itemKey(c.text) { edit["text"] = String(text.prefix(2000)) }
         if givenToMe(r, me: me, myNames: myNames) {
             if !c.mine { edit["owner"] = "me" }
         } else if !r.assignee.trimmingCharacters(in: .whitespaces).isEmpty,
