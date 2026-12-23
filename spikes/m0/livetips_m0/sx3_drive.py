@@ -27,8 +27,10 @@ import argparse
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -43,6 +45,100 @@ FROM_WIRE = {v: k for k, v in WIRE.items()}
 ANSWERS = {"start": ("dry_run", "state"), "switch": ("state",), "switch_plan": ("switch_plan",), "upload_pending": ("pending",),
            "mirror_check": ("mirror",), "graph_upload": ("graph",), "graph_backfill": ("graph",)}
 QUIET = ("progress", "graph_progress", "state", "needs_fetch", "restored", "log")
+
+
+# ---------------------------------------------------------------- PB-279: the pause conditions of this PC
+# The worker pauses on a reason the host sends (the Mac's SX3Service does the same): a call, battery under 20%, a metered
+# network, in this order. A condition that cannot be read costs "run", never a crash.
+BATTERY_FLOOR = 20
+WATCH_S = 3.0                                                   # a call has no event to hear, so it is read every 3 s
+METERED_TTL_S = 60.0
+
+
+def pause_reason_of(c: dict) -> Optional[str]:
+    """SX3Engine.pauseReason: call first, then battery (on battery, level known and under 20%), then a metered network."""
+    if c.get("call"):
+        return "call"
+    p = c.get("percent")
+    if c.get("on_battery") and isinstance(p, int) and p < BATTERY_FLOOR:
+        return "battery"
+    if c.get("metered"):
+        return "metered"
+    return None
+
+
+def battery_of(ac_line_status: int, percent: int) -> tuple:
+    """(on battery, level) from SYSTEM_POWER_STATUS: ACLineStatus 0 is offline, BatteryLifePercent 255 is unknown."""
+    return ac_line_status == 0, (percent if 0 <= percent <= 100 else None)
+
+
+def metered_of(text: str) -> bool:
+    """`<NetworkCostType>|<Roaming>|<OverDataLimit>` of the internet connection profile: Fixed and Variable are metered."""
+    return str(text or "").split("|", 1)[0].strip() in ("Fixed", "Variable")
+
+
+def read_battery() -> tuple:
+    if os.name != "nt":
+        return False, None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
+                    ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+    st = Status()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):  # type: ignore[attr-defined]
+        return False, None
+    return battery_of(st.ACLineStatus, st.BatteryLifePercent)
+
+
+_COST = ("[void][Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime];"
+         "$p=[Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile();"
+         "if($p){$c=$p.GetConnectionCost();\"$($c.NetworkCostType)|$($c.Roaming)|$($c.OverDataLimit)\"}")
+
+
+class Metered:
+    """The connection cost, read through Windows PowerShell (no window, 8 s at most) and kept for a minute."""
+
+    def __init__(self) -> None:
+        self.at, self.value = 0.0, False
+
+    def __call__(self) -> bool:
+        if os.name != "nt":
+            return False
+        now = time.monotonic()
+        if self.at and now - self.at < METERED_TTL_S:
+            return self.value
+        self.at = now
+        try:
+            out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _COST], capture_output=True,
+                                 text=True, timeout=8, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            self.value = metered_of(out.strip())
+        except Exception:                                       # unknown costs run
+            self.value = False
+        return self.value
+
+
+def windows_conditions(data: Path) -> Callable[[], dict]:
+    """The reader of this PC: a call (state/call-active.json, as project memory reads it), the power, the network."""
+    metered = Metered()
+
+    def read() -> dict:
+        c: Dict[str, Any] = {"call": False, "on_battery": False, "percent": None, "metered": False}
+        try:
+            from .evidence import app as EA
+            c["call"] = bool(EA.call_active(Path(data) / "state" / "ai-state.json"))
+        except Exception:
+            pass
+        try:
+            c["on_battery"], c["percent"] = read_battery()
+        except Exception:
+            pass
+        try:
+            c["metered"] = bool(metered())
+        except Exception:
+            pass
+        return c
+    return read
 
 
 def support() -> Path:
@@ -87,6 +183,8 @@ class Host:
         self.api, self.data, self.slug, self.emit = api, data, slug, emit
         self.lines: "queue.Queue[Optional[str]]" = queue.Queue()
         self.events: List[dict] = []
+        self.sent = self.handled = 0
+        self.cond = threading.Condition()
 
     def stdin(self):
         while True:
@@ -94,9 +192,22 @@ class Host:
             if line is None:
                 return
             yield line
+            with self.cond:                                     # the reader asks for the next line: this one is applied
+                self.handled += 1
+                self.cond.notify_all()
 
     def send(self, op: dict) -> None:
+        with self.cond:
+            self.sent += 1
         self.lines.put(json.dumps(op))
+
+    def send_applied(self, op: dict, timeout: float = 2.0) -> None:
+        """Send and wait until the worker's reader has applied it, so the op that follows sees the pause."""
+        self.send(op)
+        end = time.monotonic() + timeout
+        with self.cond:
+            while self.handled < self.sent and time.monotonic() < end:
+                self.cond.wait(0.1)
 
     def write(self, line: str) -> None:
         for raw in line.splitlines():
@@ -147,9 +258,49 @@ def make_worker(host: Host, data: Path):
     return W.Worker(host.stdin(), host, str(data))
 
 
+class Watch:
+    """Sends the worker `pause {reason}` or `resume` when the pause reason of this PC changes (read every `every` s).
+    The first state is applied before the first op. A read that fails counts as "run"; the thread never dies."""
+
+    def __init__(self, host: Host, read: Callable[[], dict], every: float) -> None:
+        self.host, self.read, self.every, self.reason = host, read, every, None
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.loop, name="sx3-drive-conditions", daemon=True)
+
+    def now(self) -> Optional[str]:
+        try:
+            return pause_reason_of(self.read() or {})
+        except Exception:
+            return None
+
+    def tick(self, wait: bool = False) -> None:
+        why = self.now()
+        if why == self.reason:
+            return
+        self.reason = why
+        op = {"op": "pause", "reason": why} if why else {"op": "resume"}
+        if wait:
+            self.host.send_applied(op)
+        else:
+            self.host.send(op)
+
+    def loop(self) -> None:
+        while not self.stop.wait(self.every):
+            try:
+                self.tick()
+            except Exception:
+                pass
+
+    def end(self) -> None:
+        self.stop.set()
+        self.thread.join(2)
+
+
 def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[dict],
-          emit: Callable[[dict], None], worker_of: Callable[[Host, Path], Any] = make_worker) -> List[dict]:
-    """Run `ops` in one in-process worker; the answers in order (None where an op had none)."""
+          emit: Callable[[dict], None], worker_of: Callable[[Host, Path], Any] = make_worker,
+          conditions: Optional[Callable[[], dict]] = None, watch_s: float = WATCH_S) -> List[dict]:
+    """Run `ops` in one in-process worker; the answers in order (None where an op had none).
+    PB-279: with `conditions` the worker is told the pause reason of this PC, before the first op and on every change."""
     host = Host(api, data, slug, emit)
     w = worker_of(host, data)
     if not w.hello({"op": "hello", "v": 1, "api": api_url, "token": api.token(), "dedup_key": key}):
@@ -157,7 +308,11 @@ def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[
     t = threading.Thread(target=w.reader, name="sx3-drive-reader", daemon=True)
     t.start()
     out = []
+    watch = Watch(host, conditions, watch_s) if conditions else None
     try:
+        if watch:
+            watch.tick(wait=True)
+            watch.thread.start()
         for op in ops:
             w.run_op(op)
             out.append(answer(host.events, op["id"], op["op"]))
@@ -169,6 +324,10 @@ def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[
             if j:
                 w.run_op(j)
     finally:
+        if watch:
+            watch.end()
+            if watch.reason:
+                host.send({"op": "resume"})                     # never leave a worker waiting for a resume that cannot come
         host.lines.put(None)
         t.join(5)
     return out
@@ -208,7 +367,8 @@ def org_policy(me: dict, org: str) -> dict:
 
 
 def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
-         emit: Callable[[dict], None] = lambda e: None, worker_of=make_worker) -> dict:
+         emit: Callable[[dict], None] = lambda e: None, worker_of=make_worker,
+         conditions: Optional[Callable[[], dict]] = None) -> dict:
     data = data or support()
     slug, args, key = str(req.get("slug") or ""), req.get("args") if isinstance(req.get("args"), dict) else {}, str(req.get("dedup_key") or "")
     op = req.get("op")
@@ -216,7 +376,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         return {"ok": True, "skipped": "local"}                # a project on this PC only asks the server nothing
     p, me, org, sid = context(api, data, slug)
     cur = mode_of(p)
-    run = lambda ops: drive(api, api_url, data, slug, key, ops, emit, worker_of)
+    # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them
+    run = lambda ops, feed=conditions: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed)
     if op == "plan":
         to = args.get("to")
         k = kind_of(cur, to) if to in MODES else None
@@ -225,9 +386,9 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         if to == "local" and org_policy(me, org).get("allow_local_only") is False:
             return {"ok": True, "mode": cur, "kind": k, "refused": "org_no_local"}
         if k in ("m1_to_m2", "m1_to_m3"):
-            a = run([base_op(p, sid, org, "start", "plan", target=WIRE[to], dry_run=True)])[0]
+            a = run([base_op(p, sid, org, "start", "plan", target=WIRE[to], dry_run=True)], None)[0]
         else:
-            a = run([base_op(p, sid, org, "switch_plan", "plan", **{"from": WIRE[cur], "to": WIRE[to]})])[0]
+            a = run([base_op(p, sid, org, "switch_plan", "plan", **{"from": WIRE[cur], "to": WIRE[to]})], None)[0]
         return {"ok": a is not None and a.get("event") != "error", "mode": cur, "kind": k, "plan": a}
     if op == "start":
         to = args.get("to")
@@ -256,8 +417,12 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             ops.append(base_op(p, sid, org, "graph_backfill", "backfill"))
         if not any(o.get("uid") for o in ops) and op != "after_call":
             return {"ok": True, "skipped": "no_graph"}
-        res = run(ops)
-        return {"ok": all(a is not None and a.get("event") != "error" for a in res), "answers": res, "mode": cur}
+        res = run(ops, conditions if op == "after_call" else None)
+        out = {"ok": all(a is not None and a.get("event") != "error" for a in res), "answers": res, "mode": cur}
+        why = next((a.get("paused") for a in res if a and a.get("paused")), None)
+        if why:
+            out["paused"] = why                                 # files stay pending; the app asks again (sx3.rs)
+        return out
     if op == "export":
         return export(api, api_url, p, sid, me, str(args.get("dest") or ""))
     return {"ok": False, "error": "unknown op"}
@@ -309,7 +474,7 @@ def main(argv=None) -> int:
     elif not isinstance(req, dict) or req.get("op") not in OPS:
         res = {"ok": False, "error": "unknown op"}
     else:
-        res = SS.run_step(req, a.api, a.app_version, lambda api, r: step(api, r, a.api, emit=emit))
+        res = SS.run_step(req, a.api, a.app_version, lambda api, r: step(api, r, a.api, emit=emit, conditions=windows_conditions(support())))
     res["done"] = True
     emit(res)
     return 0

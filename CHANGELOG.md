@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: moving a project to the Pacenote server waits during a call, on low battery and on a metered network.** The core now tells the storage worker the same three conditions as the Mac (a call, battery under 20% where 20% and an unknown level run, a metered network); the window shows the pause and the move goes on by itself (PB-279).
 - **Mac: the upload of a call waits during a call, on low battery and on a metered network.** For a project kept on the server, no new file or call archive starts during a call, on battery under 20% (20% and an unknown level run) or on a metered network; what is confirmed stays, the rest stays pending and is sent by the next pass when the pause ends. The app tells the worker all three conditions for as long as it runs, so the move between storage modes pauses for them too (PB-279).
 - **A tip that updates an earlier one keeps its place.** The new tip now takes the old card's place instead of appearing as a new card at the bottom, and "The search found otherwise" waits while the answer it disputes is still on screen (PB-316).
 - **A thread's search no longer fails when the local model is not running.** If the preparation way is a model on your computer (Ollama) and it cannot be reached, the search tries the next way switched on in Settings > AI, and the search's record keeps which way it switched to (the tips window does not show it yet). When only the local model is switched on, it never goes to an API.
