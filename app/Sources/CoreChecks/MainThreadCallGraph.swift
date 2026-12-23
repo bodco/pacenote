@@ -43,7 +43,7 @@ enum MainThreadCallGraph {
     /// Source files of the six surfaces (file name prefixes).
     static let surfaceFiles: [String] = [
         "Home", "MenuBar", "UpNext", "CallPage", "MeetingSheet", "Prompter", "TranscribeWindow", "AfterCall",
-        "RecordingRow", "UpcomingCallPage", "FloatingCallControls",
+        "RecordingRow", "UpcomingCallPage", "FloatingCallControls", "Day",
     ]
 
     /// File system primitives. A body containing one of these touches the disk.
@@ -329,7 +329,7 @@ enum MainThreadCallGraph {
     static func sources(root: URL) -> [(String, String)] {
         let fm = FileManager.default
         var files: [(String, String)] = []
-        for dir in ["LiveTips", "LiveTipsCore"] {
+        for dir in ["LiveTips", "LiveTips/Daybook", "LiveTips/Volya", "LiveTipsCore"] {
             let d = root.appendingPathComponent(dir)
             for f in (try? fm.contentsOfDirectory(atPath: d.path))?.sorted() ?? [] where f.hasSuffix(".swift") {
                 if let t = try? String(contentsOfFile: d.appendingPathComponent(f).path, encoding: .utf8) { files.append((dir + "/" + f, t)) }

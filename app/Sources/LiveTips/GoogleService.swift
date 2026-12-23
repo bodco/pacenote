@@ -253,7 +253,8 @@ final class GoogleService: ObservableObject {
     func accessToken(_ email: String) async throws -> String {
         if let (t, exp) = tokens[email], exp > Date() { return t }
         guard let a = accounts.first(where: { $0.email == email }) else { throw GoogleError.noAccount }
-        guard let client = GoogleClientConfig.load() else { throw GoogleError.noClient }
+        // PB-164: the client file is read off the main thread (the Day screen and the timers renew the sign-in here)
+        guard let client = await Task.detached(operation: { GoogleClientConfig.load() }).value else { throw GoogleError.noClient }
         do {
             let o = try await tokenCall(["grant_type": "refresh_token", "refresh_token": a.refreshToken,
                                          "client_id": client.clientID, "client_secret": client.clientSecret])

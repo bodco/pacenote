@@ -10,6 +10,7 @@ enum MainThreadIOBaseline {
         "HomeView.tick", "WeekStats.body",
         "TranscribeView.input", "TranscribeModel.saveMarkdown", "TranscribeModel.saveWord", "TranscribeModel.writeExport",
         "UpNext.pruneHeld", "AheadCall.list", "UpNext.isLive", "UpNext.visible", "UpNext.prepState",
+        "DayModel.load",
     ]
 
     /// Review round 8, finding 1: a call start (every start point goes through launchAsync). Its main-thread steps reach no
@@ -86,7 +87,7 @@ enum MainThreadIOBaseline {
         "CallPageEdit.lastSituation", "CallPageEdit.tipsFile", "CallQualityEvents.recentFiles",
         "CallQualityEvents.sendOnce", "CallRecorder.open", "CallRecorder.record", "CommitmentRegister.append",
         "CommitmentRegister.readEvents", "CompanyPlaybook.manifest", "CompanyPlaybook.prune", "CompanyPlaybook.save",
-        "CompanyPlaybook.sync", "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DeckReader.exportWithKeynote",
+        "CompanyPlaybook.sync", "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DayModel.init", "DeckReader.exportWithKeynote",
         "DeckReader.read", "DeckReader.readPDF", "DiskSpace.free", "Economy.isOn", "EditLog.add", "EditLog.all",
         "EngineStatus.load", "EvidenceLists.mirrorIDs", "EvidenceLists.pageID", "EvidenceService.callEnded",
         "EvidenceService.callStarted", "EvidenceService.cleanCallActive", "EvidenceService.loadRequests",
@@ -120,7 +121,11 @@ enum MainThreadIOBaseline {
     /// `fromMain70e60c6`). Round 11: 272 after the merge of main 70e60c6 (one more launch root through its new code).
     /// 273 with PB-208: the Prepare brief "Create a project" button makes the default projects folder once, behind a click.
     /// 274 with PB-206 QA F1: Quit (app menu, menu bar panel button) clears the Screen Recording marker first.
-    static let maxRoots = 274
+    /// 303 with Daybook: the guard now reads the `Daybook/` and `Volya/` folders too (it saw only the top folder before) and
+    /// the Day screens are a surface. The older surfaces went from 274 to 271 (the Google client file is read off the main
+    /// thread); the 32 of the Day screens are clicks, the same helpers as the older screens use, and `DayModel.init`, which
+    /// reads two small files of the PM's choices once. Its load, which runs on its own, is a clean root.
+    static let maxRoots = 303
 
     /// Round 11: main-thread file access that came with the merge of main 70e60c6 (PB-165 store size, PB-167 built-in
     /// mirror, the engine version check). Reached at launch, behind a click (End call, Check for updates, Export
