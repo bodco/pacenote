@@ -11,7 +11,9 @@ the notes and the follow-up read them there, and the next start's sweep removes 
     python -m livetips_m0.m2_calls --api <server> --app-version <v>
     stdin {op, args}; stdout one JSON answer. Ops: rebuild {slug}, open {slug, id, session}.
 
-The access token stays in this process; the answer never carries a key, a token or a URL.
+The access token stays in this process; the answer never carries a key, a token or a URL. A failure names its
+`stage` (context, list, index, call_list, pick, fetch, open) and only codes and counts, for the shell's log (QA of
+7736983c: both ops failed on the live server with nothing logged).
 """
 from __future__ import annotations
 
@@ -118,13 +120,38 @@ def server_project(api, data: Path, slug: str) -> str:
     return sx3_drive.context(api, data, slug)[3]
 
 
+def _at(stage: str, r: dict) -> dict:
+    return r if r.get("ok") and not r.get("down") else {**r, "stage": stage}
+
+
+def _project_id(api, data: Path, slug: str):
+    """The server's project id, or the failure (stage `context`): GET /v1/me, then this PC's project ids."""
+    try:
+        sid = server_project(api, data, slug)
+    except SS.StepError as e:
+        return None, {"ok": False, "error": e.text, "code": e.code, "stage": "context"}
+    except CS.ServerError as e:
+        return None, {"ok": False, "error": "server", "code": getattr(e, "code", None), "stage": "context"}
+    if not RO.safe_id(sid):
+        return None, {"ok": False, "error": "no_project_id", "stage": "context"}
+    return sid, None
+
+
 def rebuild(api, data: Path, slug: str) -> dict:
     if _project(data, slug) is None:
-        return {"ok": False, "error": "unknown_project"}
-    r = server_objects(api, server_project(api, data, slug))
+        return {"ok": False, "error": "unknown_project", "stage": "context"}
+    sid, bad = _project_id(api, data, slug)
+    if bad:
+        return bad
+    r = _at("list", server_objects(api, sid))
     if not r.get("ok") or r.get("down"):
         return r
-    return {"ok": True, "down": False, **merge(data, slug, transcript_rows(r["items"]))}
+    rows = transcript_rows(r["items"])
+    try:
+        m = merge(data, slug, rows)
+    except OSError:
+        return {"ok": False, "error": "index_write", "stage": "index"}
+    return {"ok": True, "down": False, "objects": len(r["items"]), "transcripts": len(rows), **m}
 
 
 def row_of(data: Path, slug: str, md_id: str) -> Optional[dict]:
@@ -137,10 +164,12 @@ def row_of(data: Path, slug: str, md_id: str) -> Optional[dict]:
 def open_call(api, data: Path, slug: str, md_id: str, session: str, fetch: Optional[RO.Fetch] = None, api_url: str = "") -> dict:
     """Bring the text of one own call back from the server; {ok, path} names the transcript on this PC."""
     if not (W.is_transcript(md_id) and "/" not in md_id and "\\" not in md_id) or not RO.safe_id(session):
-        return {"ok": False, "error": "bad_id"}
+        return {"ok": False, "error": "bad_id", "stage": "open"}
     if _project(data, slug) is None:
-        return {"ok": False, "error": "unknown_project"}
-    project = server_project(api, data, slug)
+        return {"ok": False, "error": "unknown_project", "stage": "context"}
+    project, bad = _project_id(api, data, slug)
+    if bad:
+        return bad
     row = row_of(data, slug, md_id)
     if row is None or not RO.safe_id(row.get("call")):
         r = rebuild(api, data, slug)
@@ -148,22 +177,25 @@ def open_call(api, data: Path, slug: str, md_id: str, session: str, fetch: Optio
             return r
         row = row_of(data, slug, md_id)
     if row is None or not RO.safe_id(row.get("call")):
-        return {"ok": False, "error": "not_on_server"}
-    r = RO.server_items(api, project, row["call"])
+        return {"ok": False, "error": "not_on_server", "stage": "index", "row": row is not None}
+    r = _at("call_list", RO.server_items(api, project, row["call"]))
     if not r.get("ok") or r.get("down"):
         return r
     items = r["items"]
     picks = RO.picks(items, row["call"])
     ids = [p["id"] for p in picks if not p["media"] and p["name"].lower().endswith(TEXT)]
     if not any(p["name"] == md_id for p in picks if p["id"] in ids):
-        return {"ok": False, "error": "not_on_server"}
+        # counts only: how many objects the call has, how many could be opened, how many are its text files
+        return {"ok": False, "error": "not_on_server", "stage": "pick", "objects": len(items), "picks": len(picks),
+                "text": len(ids), "named": sum(1 for it in items if it.get("rel_path"))}
     out = RO.open_files(data, session, project, row["call"], ids, items, fetch or RO.core_fetch(api, api_url))
     if not out.get("ok") or out.get("down"):
-        return out
+        return {**out, "stage": "fetch", "reasons": sorted({str(v) for v in (out.get("failed") or {}).values()})}
     name_of = {p["id"]: p["name"] for p in picks}
     path = next((f for i, f in out["files"].items() if name_of.get(i) == md_id), None)
     if path is None:
-        return {"ok": False, "error": "not_opened", "failed": out.get("failed") or {}}
+        return {"ok": False, "error": "not_opened", "stage": "fetch",
+                "reasons": sorted({str(v) for v in (out.get("failed") or {}).values()})}
     return {"ok": True, "down": False, "path": path}
 
 

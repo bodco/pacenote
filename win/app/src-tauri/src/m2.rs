@@ -86,13 +86,27 @@ pub fn refusal(a: &Value) -> Option<String> {
     if a["ok"].as_bool() == Some(true) && a["down"] != true {
         return None;
     }
+    let plain = |e: &str| !e.is_empty() && e.len() <= 60 && e.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c));
+    // where it stopped (m2_calls: context, list, index, call_list, pick, fetch, open), the counts, the download reasons
+    let mut tail = String::new();
+    if let Some(s) = a["stage"].as_str().filter(|s| plain(s)) {
+        tail += &format!(" at {s}");
+    }
+    for k in ["objects", "picks", "text", "named"] {
+        if let Some(n) = a[k].as_u64() {
+            tail += &format!(" {k}={n}");
+        }
+    }
+    let reasons: Vec<&str> = a["reasons"].as_array().map(|r| r.iter().filter_map(|x| x.as_str()).filter(|x| plain(x)).take(5).collect()).unwrap_or_default();
+    if !reasons.is_empty() {
+        tail += &format!(" reasons={}", reasons.join(","));
+    }
     if a["down"] == true || a["offline"] == true {
-        return Some("down".into());
+        return Some(format!("down{tail}"));
     }
     let e = a["error"].as_str().unwrap_or("");
     let code = a["code"].as_i64().map(|c| format!(" {c}")).unwrap_or_default();
-    let plain = !e.is_empty() && e.len() <= 60 && e.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c));
-    Some(format!("{}{code}", if plain { e } else { "error" }))
+    Some(format!("{}{code}{tail}", if plain(e) { e } else { "error" }))
 }
 
 /// The calls whose every file the server confirmed that stay on this PC only for their Continue offer (60 minutes).
@@ -242,6 +256,12 @@ mod tests {
         assert_eq!(refusal(&json!({ "ok": true, "down": true })).as_deref(), Some("down"));
         assert_eq!(refusal(&json!({ "ok": false, "error": "not_on_server" })).as_deref(), Some("not_on_server"));
         assert_eq!(refusal(&json!({ "ok": false, "error": "http_403", "code": 403 })).as_deref(), Some("http_403 403"));
+        assert_eq!(refusal(&json!({ "ok": false, "error": "Forbidden", "code": 403, "stage": "context" })).as_deref(), Some("Forbidden 403 at context"));
+        assert_eq!(refusal(&json!({ "ok": false, "error": "not_on_server", "stage": "pick", "objects": 6, "picks": 6, "text": 0, "named": 0 })).as_deref(),
+                   Some("not_on_server at pick objects=6 picks=6 text=0 named=0"));
+        assert_eq!(refusal(&json!({ "ok": false, "error": "fetch", "stage": "fetch", "reasons": ["http_403", "C:\\x"] })).as_deref(),
+                   Some("fetch at fetch reasons=http_403"));
+        assert_eq!(refusal(&json!({ "ok": true, "down": true, "stage": "list" })).as_deref(), Some("down at list"));
         // a server's own words or a path never reach the log
         assert_eq!(refusal(&json!({ "ok": false, "error": "C:\\Users\\mike\\x.md: denied" })).as_deref(), Some("error"));
         assert!(!again(&Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false }))));

@@ -85,7 +85,7 @@ def test_a_lost_or_broken_index_is_rebuilt_from_the_server(gone):
             p.write_text(broken, encoding="utf-8")
         assert removed(data) == {}
         r = M.step(Api(fake), {"op": "rebuild", "args": {"slug": "orbit"}}, "https://api", data=data)
-        assert r == {"ok": True, "down": False, "added": 1}
+        assert (r["ok"], r["down"], r["added"], r["transcripts"]) == (True, False, 1, 1)
         row = removed(data)[md.name]
         assert row["call"] == call and row["slug"] == "orbit"
     again = M.step(Api(fake), {"op": "rebuild", "args": {"slug": "orbit"}}, "https://api", data=data)
@@ -95,9 +95,10 @@ def test_a_lost_or_broken_index_is_rebuilt_from_the_server(gone):
 def test_a_rebuild_without_network_or_refused_changes_nothing(gone):
     data, fake, md = gone
     before = (data / "state" / W.INDEX).read_bytes()
-    assert M.step(Api(fake, down=True), {"op": "rebuild", "args": {"slug": "orbit"}}, "https://api", data=data) == {"ok": True, "down": True}
+    assert M.step(Api(fake, down=True), {"op": "rebuild", "args": {"slug": "orbit"}}, "https://api", data=data) == \
+        {"ok": True, "down": True, "stage": "list"}
     r = M.step(Api(fake, status=403), {"op": "rebuild", "args": {"slug": "orbit"}}, "https://api", data=data)
-    assert r["ok"] is False and r["code"] == 403
+    assert r["ok"] is False and r["code"] == 403 and r["stage"] == "list"
     assert (data / "state" / W.INDEX).read_bytes() == before
 
 
@@ -144,7 +145,7 @@ def test_open_refuses_names_that_are_not_a_transcript(gone):
     data, fake, md = gone
     for bad in ("../x.md", "a\\b.md", md.name.replace(".md", ".json"), ""):
         r = M.step(Api(fake), {"op": "open", "args": {"slug": "orbit", "id": bad, "session": "own"}}, "https://api", data=data)
-        assert r == {"ok": False, "error": "bad_id"}
+        assert r == {"ok": False, "error": "bad_id", "stage": "open"}
     r = M.step(Api(fake), {"op": "open", "args": {"slug": "orbit", "id": md.name, "session": "../s"}}, "https://api", data=data)
     assert r["error"] == "bad_id"
     r = M.step(Api(fake), {"op": "open", "args": {"slug": "nope", "id": md.name, "session": "own"}}, "https://api", data=data)
@@ -155,7 +156,66 @@ def test_open_of_a_call_the_server_does_not_have(gone):
     data, fake, md = gone
     r = M.step(Api(fake), {"op": "open", "args": {"slug": "orbit", "id": "2026-12-01-0900-other.app.md", "session": "own"}},
                "https://api", data=data, fetch=fetch_of(fake))
-    assert r == {"ok": False, "error": "not_on_server"}
+    assert r == {"ok": False, "error": "not_on_server", "stage": "index", "row": False}
+
+
+# ---- QA of 7736983c: both ops failed on the live server and nothing said where ---------------------------------
+
+def test_every_failure_names_its_stage_with_codes_and_counts_only(gone, monkeypatch):
+    from livetips_m0 import server_step as SS
+    data, fake, md = gone
+    req = {"op": "open", "args": {"slug": "orbit", "id": md.name, "session": "own"}}
+
+    def refused(api, d, slug):
+        raise SS.StepError(403, "Forbidden")
+    monkeypatch.setattr(M, "server_project", refused)
+    for op in ("open", "rebuild"):
+        r = M.step(Api(fake), {**req, "op": op}, "https://api", data=data)
+        assert (r["ok"], r["stage"], r["code"]) == (False, "context", 403)
+    monkeypatch.setattr(M, "server_project", lambda api, d, slug: "")
+    assert M.step(Api(fake), req, "https://api", data=data)["error"] == "no_project_id"
+    monkeypatch.setattr(M, "server_project", lambda api, d, slug: T.PID)
+    class NoPaths(Api):                                          # the server cannot read the paths back
+        def call(self, method, path, body=None, headers=None):
+            code, b = super().call(method, path, body, headers)
+            if method == "GET" and path.startswith("/v1/objects?"):
+                o = json.loads(b)
+                for it in o.get("items") or []:
+                    it["rel_path"] = None
+                b = json.dumps(o).encode()
+            return code, b
+    r = M.step(NoPaths(fake), req, "https://api", data=data, fetch=fetch_of(fake))
+    assert r["stage"] == "pick" and r["objects"] >= 2 and r["named"] == 0 and "rel_path" not in str(r)
+
+
+def test_open_names_the_reasons_of_a_failed_download(gone):
+    data, fake, md = gone
+    r = M.step(Api(fake), {"op": "open", "args": {"slug": "orbit", "id": md.name, "session": "own"}}, "https://api", data=data,
+               fetch=lambda items, st: [{"id": it["id"], "ok": False, "reason": "http_403"} for it in items])
+    assert (r["ok"], r["stage"], r["reasons"]) == (False, "fetch", ["http_403"])
+
+
+def test_a_rebuild_against_the_server_runs_the_real_context(gone, monkeypatch):
+    """The fixture stubs server_project; here the project id comes from GET /v1/me and this PC's project ids, as on the
+    live server, so a key that does not match what the upload registered would show."""
+    data, fake, md = gone
+    monkeypatch.undo()
+    from livetips_m0 import call_sync as CS2
+    p = next(x for x in __import__("livetips_m0.projects", fromlist=["Registry"]).Registry(data).projects if x["slug"] == "orbit")
+    session = {"email": "mike@example.invalid", "access": "shell"}
+
+    class Me(Api):
+        session = None
+
+    api = Me(fake)
+    api.session = session
+    c = CS2.Ctx("", p, api, data, CS2.device_key(data), "", "", "", True, 0.0)
+    ids = CS2._read_project_ids(data)
+    ids[CS2.project_key("mike@example.invalid", "", True, p["slug"], "")] = T.PID
+    CS2._write_project_ids(data, ids)
+    (data / "state" / W.INDEX).unlink()
+    r = M.step(api, {"op": "rebuild", "args": {"slug": "orbit"}}, "https://api", data=data)
+    assert r["ok"] and r["added"] == 1 and r["transcripts"] == 1, r
 
 
 def test_search_reads_the_workspace_of_the_project(tmp_path):

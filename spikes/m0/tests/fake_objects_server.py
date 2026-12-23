@@ -192,6 +192,9 @@ class FakeObjectsServer(A.Transport):
                 and o.get("owner_id") is not None]
         if current_only:
             rows = [o for o in rows if self.current.get(self._path_of(o)) == o["object_id"]]
+        call = (query.get("call_id") or [None])[0]
+        if call is not None:                                   # as the server: `call_id = %(c)s` (a file kind has none)
+            rows = [o for o in rows if o.get("call_id") == call]
         rows.sort(key=lambda o: o["object_id"])
         start = int((query.get("cursor") or ["0"])[0])
         page = rows[start:start + self.list_page]
