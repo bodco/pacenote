@@ -124,7 +124,7 @@ def test_preparation_stands_in_the_main_window_in_daybook_only():
     day = (SRC / "Daybook" / "DayPrep.swift").read_text()
     assert "PNThemeModel.shared.style == .daybook" in day
     people = (SRC / "SheetPeopleView.swift").read_text()
-    assert "if th.style == .daybook { dayZone(ours: true); dayZone(ours: false) }" in people
+    assert "HStack(alignment: .top, spacing: 14) { dayZone(ours: true); dayZone(ours: false) }" in people
 
 
 def test_expert_ends_with_prepare_and_keeps_every_part():
