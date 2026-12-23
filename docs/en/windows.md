@@ -192,8 +192,17 @@ webm, avi, wmv) into a transcript like a call's, with the same speech model and 
 the languages spoken (Ukrainian and English together by default, so the speech engine decides) and how many people
 speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
 Everything runs on this PC; the source file is not changed. The transcript joins your calls in `Documents\Pacenote`
-(Open the call opens its page). Not while a call runs; links (YouTube, Google Drive and the like) are not on Windows
-yet.
+(Open the call opens its page). Not while a call runs.
+
+A link works too, once the optional Link downloader is installed: Install in the same card downloads yt-dlp's own
+Windows build from GitHub (24 MB) and refuses it when its checksum is not the one Pacenote was built
+with; the same check runs before every use, and Remove deletes it. Then paste a YouTube, Google Drive, Dropbox or direct
+link into Link. An empty title takes the link's own, the call gets the link's upload date, only the sound is downloaded
+when the site offers it apart, and the download is deleted after the transcript. The first start of the downloader can
+take half a minute while Windows checks the file. A link that needs a sign-in (a private video, a Drive file that is not
+shared, most Vimeo videos at the moment) cannot be downloaded: share it with Anyone with the link, or download the file
+yourself and use Choose file. A live stream is refused. Sites change, so an older downloader stops reading some of them:
+the card then says so, a newer Pacenote brings a newer downloader, and Update in the card replaces it.
 
 ## Continuing a call
 

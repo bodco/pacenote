@@ -5,7 +5,9 @@
 //                                                    packages core.lock does not have, with hashes (needs uv)
 //   node scripts/lock-core.mjs python <ver> <tag>    moves win/component/python.json to a new python-build-standalone
 //                                                    patch of the same minor; the SHA-256 must be in the release's SHA256SUMS
-// After either, the next build carries the new pins and the shell brings every PC in line on its next start.
+//   node scripts/lock-core.mjs ytdlp <version>       moves win/component/ytdlp.json (the optional Link downloader) to a
+//                                                    yt-dlp release; the SHA-256 must be in its SHA2-256SUMS
+// After any of them, the next build carries the new pins and the shell brings every PC in line on its next start.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -44,6 +46,37 @@ async function updatePython(version, tag) {
   Object.assign(pin, { version, tag, url: assetUrl(version, tag), sha256: sha, size: body.length });
   writeFileSync(PY, JSON.stringify(pin, null, 2) + "\n");
   console.log(`python.json: Python ${version} (${tag}), SHA-256 ${sha}, ${body.length} bytes`);
+}
+
+export function ytdlpUrl(version, file = "yt-dlp.exe") {
+  return `https://github.com/yt-dlp/yt-dlp/releases/download/${version}/${file}`;
+}
+
+/** A release's version (its date), and never an older one than the pin's: 2026.12.12 or 2026.12.12.1. */
+export function newerYtdlp(cur, next) {
+  if (!/^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/.test(next)) return false;
+  const [a, b] = [cur, next].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 4; i++) if ((b[i] ?? 0) !== (a[i] ?? 0)) return (b[i] ?? 0) > (a[i] ?? 0);
+  return false;
+}
+
+/** True when the release's SHA2-256SUMS names this file with this checksum. */
+export function inSums(sums, sha, file) {
+  return sums.split("\n").some((l) => l.trim().replace(/\s+\*?/, "  ") === `${sha}  ${file}`);
+}
+
+async function updateYtdlp(version) {
+  const path = join(DIR, "ytdlp.json");
+  const pin = JSON.parse(readFileSync(path, "utf8"));
+  if (!newerYtdlp(pin.version, version)) throw new Error(`${version} is not a release newer than ${pin.version}`);
+  const [res, sums] = await Promise.all([fetch(ytdlpUrl(version)), fetch(ytdlpUrl(version, "SHA2-256SUMS"))]);
+  if (!res.ok || !sums.ok) throw new Error(`download failed: ${res.status} ${sums.status}`);
+  const body = Buffer.from(await res.arrayBuffer());
+  const sha = createHash("sha256").update(body).digest("hex");
+  if (!inSums(await sums.text(), sha, pin.file)) throw new Error("the SHA-256 is not in the release's SHA2-256SUMS: refused");
+  Object.assign(pin, { version, url: ytdlpUrl(version), sha256: sha, size: body.length });
+  writeFileSync(path, JSON.stringify(pin, null, 2) + "\n");
+  console.log(`ytdlp.json: yt-dlp ${version}, SHA-256 ${sha}, ${body.length} bytes`);
 }
 
 function lock() {
@@ -108,12 +141,15 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (cmd === "python") {
     if (!v || !t) { console.error("usage: node scripts/lock-core.mjs python <version> <tag>"); process.exit(2); }
     await updatePython(v, t);
+  } else if (cmd === "ytdlp") {
+    if (!v) { console.error("usage: node scripts/lock-core.mjs ytdlp <version>"); process.exit(2); }
+    await updateYtdlp(v);
   } else if (cmd === "agent") {
     lockAgent();
   } else if (!cmd) {
     lock();
   } else {
-    console.error("usage: node scripts/lock-core.mjs [agent | python <version> <tag>]");
+    console.error("usage: node scripts/lock-core.mjs [agent | python <version> <tag> | ytdlp <version>]");
     process.exit(2);
   }
 }
