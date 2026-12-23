@@ -14,7 +14,7 @@ func pb328Checks() {
 
     // the member's project, linked to the organization project, kept on the server (M3)
     var acme = Project(name: "Acme", slug: "acme", root: "/tmp/pn328/Acme")
-    acme.evidenceUid = "5f0c2a4e-1111-4222-8333-944455556666"
+    acme.evidenceUid = "55555555-5555-5555-5555-555555555555"
     acme.orgProjectID = "op-1"; acme.orgProjectOrg = team
     acme.storageMode = .serverCopy
     var own = Project(name: "Home", slug: "home", root: "/tmp/pn328/Home")      // a personal project in M1
