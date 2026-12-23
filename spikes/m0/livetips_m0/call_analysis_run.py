@@ -52,14 +52,27 @@ def seconds(t: str) -> Optional[int]:
     return int(p[0]) * 3600 + int(p[1]) * 60 + int(p[2])
 
 
+def _overrides(md: Path) -> dict:
+    """The call's speakers.json `overrides` (line time -> the speaker the person moved it to); {} when there is none."""
+    try:
+        o = json.loads(call_layout.sidecar_of(str(md), ".speakers.json").read_text(encoding="utf-8"))
+        ov = o.get("overrides") if isinstance(o, dict) else None
+        return ov if isinstance(ov, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def parse(md: Path) -> List[dict]:
-    """The raw transcript's lines ("[10:00:01] Я (uk): ..."), the person's own marked `me`."""
+    """The raw transcript's lines ("[10:00:01] Я (uk): ..."), the person's own marked `me`: the microphone's label in
+    either language, unless the person moved the line to another speaker (as the call page counts it). Names, merges
+    and voice prints change no label, so they change no count."""
     out = []
+    moved = _overrides(Path(md))
     for raw in Path(md).read_text(encoding="utf-8", errors="replace").splitlines():
         m = LINE_RE.match(raw)
         if m:
             t, label, _tag, lang, text = m.groups()
-            out.append({"t": t, "text": text.strip(), "me": label.strip() in ME_LABELS, "lang": lang or ""})
+            out.append({"t": t, "text": text.strip(), "me": label.strip() in ME_LABELS and t not in moved, "lang": lang or ""})
     return out
 
 
@@ -68,8 +81,11 @@ def facts(lines: List[dict]) -> dict:
     b = seconds(lines[-1]["t"]) if lines else None
     d = (b - a if b >= a else b + 86400 - a) if a is not None and b is not None else 0
     own = sum(1 for ln in lines if ln["me"])
-    return {"duration_s": d, "own_lines": own, "lang": CA.transcript_lang(lines),
-            "too_short": d < CA.MIN_DURATION_S or own < CA.MIN_OWN_LINES}
+    # a click is stopped by the duration only; the own-lines limit stops the automatic run, which this client has none of
+    reason = "duration" if d < CA.MIN_DURATION_S else "own_lines" if own < CA.MIN_OWN_LINES else None
+    return {"duration_s": d, "own_lines": own, "lang": CA.transcript_lang(lines), "too_short": reason == "duration",
+            "limits": {"reason": reason, "minutes": round(d / 60, 1), "own_lines": own,
+                       "min_minutes": CA.MIN_DURATION_S / 60, "min_own_lines": CA.MIN_OWN_LINES}}
 
 
 def window(lines: List[dict], max_chars: int = MAX_CHARS, anchors=()) -> List[dict]:
@@ -227,7 +243,7 @@ def view(md) -> dict:
                       "next_time": [names.get((r.get("preset"), k), k) for k in res.get("next_time") or []],
                       "criteria": [dict(c, name=names.get((r.get("preset"), c.get("criterion")), c.get("criterion", "")))
                                    for c in res.get("criteria") or []]})
-    return {"ok": True, "runs": shown, "unreadable": unreadable, "too_short": f["too_short"],
+    return {"ok": True, "runs": shown, "unreadable": unreadable, "too_short": f["too_short"], "limits": f["limits"],
             "default": resolved(rules)["preset"],
             "presets": [{"key": p["key"], "name": CA._text(p, "name", lang), "needs_method": bool(p.get("method_criteria"))}
                         for p in rules.get("presets") or []]}
@@ -254,7 +270,7 @@ def run(md, preset: Optional[str] = None, state: Optional[Path] = None, ask=None
     lines = parse(md)
     f = facts(lines)
     if f["too_short"]:
-        return {"ok": False, "code": "too_short"}
+        return {"ok": False, "code": "too_short", "limits": f["limits"]}
     its = CA.items(p, method_key, method, f["lang"])
     if its is None:
         return {"ok": False, "code": "no_method_criteria"}
@@ -278,7 +294,7 @@ def run(md, preset: Optional[str] = None, state: Optional[Path] = None, ask=None
         if route in METERED and a.get("usd"):
             add_spend(state, now, float(a["usd"]))
         ans = CA.parse_answer(a.get("text") or "")
-        v = CA.validate(ans, criteria, vlines, {}, f["duration_s"], f["own_lines"]) if ans is not None else None
+        v = CA.validate(ans, criteria, vlines, {}, f["duration_s"], max(f["own_lines"], CA.MIN_OWN_LINES)) if ans is not None else None
         if v is None:
             continue
         stored = {"id": str(uuid.uuid4()), "at": now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -290,7 +306,7 @@ def run(md, preset: Optional[str] = None, state: Optional[Path] = None, ask=None
             return {"ok": False, "code": "unreadable"}
         except OSError as e:
             return {"ok": False, "code": "write_failed", "why": str(e)[:200]}
-        return dict(view(md), code="ok")
+        return dict(view(md), code="ok")   # by hand the own-lines limit never stops it; thin_evidence still applies
     return {"ok": False, "code": CA.INVALID_ANSWER}
 
 

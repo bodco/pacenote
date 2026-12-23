@@ -192,7 +192,65 @@ func callAnalysisJobPB15() {
     expect(J.run(input(f2, auto: false), ask: s2.ask) == .skipped("auto_off"), "PB-15 A7: analysis.auto off, no automatic run")
     let short = J.Transcript.parse(md: md.components(separatedBy: "\n").prefix(12).joined(separator: "\n"), me: "Me")
     expect(short.tooShort && J.run(input(f2, tr: short), ask: s2.ask) == .skipped("too_short"), "PB-15 A7: too short, no request")
-    expect(J.run(input(f2, trigger: .rerun, tr: short), ask: s2.ask) == .skipped("too_short"), "PB-15 A7: too short, no re-analysis request")
+    // PB-336: by hand only the duration stops a run; the own-lines limit does not (thin_evidence still applies)
+    expect(short.shortReason(manual: false) == .ownLines(short.ownLines) && short.shortReason(manual: true) == nil,
+           "PB-336: a call of minutes with few own lines misses the own-lines limit only")
+    let s2r = Stub(); s2r.answers["api"] = [.text(good, model: "m", usd: nil)]
+    let r2r = J.run(input(f2, trigger: .rerun, tr: short), ask: s2r.ask)
+    if case .written(let st) = r2r {
+        expect(s2r.asked == ["api"] && (st.result["state"] as? String) != "too_short", "PB-336: a re-analysis of a call with few own lines runs and is not too_short: \(st.result["state"] ?? "")")
+    } else { expect(false, "PB-336: a re-analysis of a call with few own lines runs: \(r2r)") }
+    let brief = J.Transcript(lines: (0..<12).map { .init(t: String(format: "10:00:%02d", $0 * 8), text: "Line \($0).", me: true) })
+    expect(brief.shortReason(manual: true) == .duration(seconds: 88) && J.run(input(f2, trigger: .rerun, tr: brief), ask: s2.ask) == .skipped("too_short"),
+           "PB-336: under 3 minutes stops even a re-analysis, no request")
+
+    // PB-336: the two shapes of the tester's calls: 8.7 min with 69 lines (7 of them the person's), 6.7 min with 71 (12)
+    let shapeA = J.Transcript.parse(md: shapeMD(lines: 69, seconds: 522, mineEvery: 10), me: "Me")
+    let shapeB = J.Transcript.parse(md: shapeMD(lines: 71, seconds: 402, mineEvery: 6), me: "Me")
+    expect(shapeA.lines.count == 69 && shapeA.durationS == 522 && shapeA.ownLines == 7 && shapeA.shortReason(manual: false) == .ownLines(7)
+           && shapeA.shortReason(manual: true) == nil && shapeA.logFacts == "minutes=8.7 own_lines=7 limits=3.0min,10",
+           "PB-336: 8.7 min, 69 lines, 7 own: the own-lines limit is missed, not the duration (\(shapeA.logFacts))")
+    expect(shapeB.lines.count == 71 && shapeB.durationS == 402 && shapeB.ownLines == 12 && shapeB.shortReason(manual: false) == nil
+           && shapeB.logFacts == "minutes=6.7 own_lines=12 limits=3.0min,10",
+           "PB-336: 6.7 min, 71 lines, 12 own: passes (\(shapeB.logFacts))")
+    let sA = Stub(); sA.answers["api"] = [.text(good, model: "m", usd: nil)]
+    expect(J.run(input(newCall(), tr: shapeA), ask: sA.ask) == .skipped("too_short") && sA.asked.isEmpty, "PB-336: 8.7 min with 7 own lines: no automatic request")
+    let sB = Stub(); sB.answers["api"] = [.text(good, model: "m", usd: nil)]
+    if case .written = J.run(input(newCall(), tr: shapeB), ask: sB.ask) { expect(sB.asked == ["api"], "PB-336: 6.7 min with 12 own lines is analyzed") }
+    else { expect(false, "PB-336: 6.7 min with 12 own lines is analyzed") }
+    let sA2 = Stub(); sA2.answers["api"] = [.text(good, model: "m", usd: nil)]
+    if case .written(let st) = J.run(input(newCall(), trigger: .rerun, tr: shapeA), ask: sA2.ask) {
+        expect((st.result["state"] as? String) != "too_short", "PB-336: by hand the 8.7 min call is analyzed")
+    } else { expect(false, "PB-336: by hand the 8.7 min call is analyzed") }
+    // what the page says: the limit missed and the measured value, with the button only for the own-lines limit
+    let sec = CallAnalysisSection.self
+    expect(sec.limitNote(shapeA.shortReason(manual: false)) == CallAnalysisSection.Text("analysis.too_short.own", ["n": "7", "limit": "10"])
+           && sec.limitNote(brief.shortReason(manual: false)) == CallAnalysisSection.Text("analysis.too_short.duration", ["min": "1.5", "limit": "3"])
+           && sec.limitNote(shapeB.shortReason(manual: false)) == nil,
+           "PB-336: the page names the limit and the measured value")
+    expect(sec.status(running: false, last: .skipped("too_short"), short: shapeA.shortReason(manual: false)) == sec.limitNote(.ownLines(7))
+           && sec.status(running: false, last: nil, short: .ownLines(7), hasRuns: false) == sec.limitNote(.ownLines(7))
+           && sec.status(running: false, last: nil, short: .ownLines(7), hasRuns: true) == nil
+           && sec.status(running: false, last: .skipped("too_short")) == CallAnalysisSection.Text("analysis.too_short"),
+           "PB-336: the state line quotes the limit also in a later session, and no note once a run exists")
+    expect(sec.canRunAnyway(.ownLines(7), hasRuns: false) && !sec.canRunAnyway(.ownLines(7), hasRuns: true)
+           && !sec.canRunAnyway(.duration(seconds: 90), hasRuns: false) && !sec.canRunAnyway(nil, hasRuns: false),
+           "PB-336: Analyze anyway only for the own-lines limit and only without a run")
+
+    // own lines are the microphone label's lines: a rename, a merge or an unrecognized voice changes no count
+    let tagged = shapeMD(lines: 69, seconds: 522, mineEvery: 10).replacingOccurrences(of: "Other [S1]", with: "Other [S3]")
+    let renamed: [String: Any] = ["clusters": ["S2": ["name": "Mike", "seconds": 90.0], "S3": ["name": "Emily", "seconds": 300.0]],
+                                  "merged": ["S3": "S2"], "overrides": [String: String](), "edited_at": 1.0]
+    expect(J.Transcript.parse(md: tagged, me: "Me", speakers: renamed).ownLines == 7 && J.Transcript.parse(md: tagged, me: "Me").ownLines == 7,
+           "PB-336: own lines survive renamed and merged speakers and an unrecognized voice")
+    expect(J.Transcript.parse(md: shapeMD(lines: 69, seconds: 522, mineEvery: 10, me: "Я"), me: "Me").ownLines == 7
+           && J.Transcript.parse(md: shapeMD(lines: 69, seconds: 522, mineEvery: 10, me: "Me"), me: "Я").ownLines == 7,
+           "PB-336: a call recorded under the other interface language still counts its own lines")
+    // lines the person moved to another speaker are not theirs, as on the call page
+    let moved: [String: Any] = ["clusters": ["S2": ["name": "Mike", "seconds": 90.0]], "merged": [String: String](),
+                                "overrides": ["00:00:00": "S2", "00:01:16": "S2"], "edited_at": 1.0]
+    expect(J.Transcript.parse(md: shapeMD(lines: 69, seconds: 522, mineEvery: 10), me: "Me", speakers: moved).ownLines == 5,
+           "PB-336: a line moved to another speaker is not counted as the person's")
     expect(J.run(input(f2, preset: sales), ask: s2.ask) == .skipped("no_method_criteria"), "PB-15 A7: Sales without its method, no request")
     expect(J.run(input(f2, plan: .noAI), ask: s2.ask) == .state(.noAI) && J.run(input(f2, plan: .localOnly), ask: s2.ask) == .state(.localOnly),
            "PB-15 A7: no AI allowed, the A6 state and no request")
@@ -275,4 +333,15 @@ func callAnalysisJobPB15() {
            && fm.contents(atPath: p9) == Data("{\"version\": 99}".utf8),
            "PB-15 A7: a re-analysis never replaces an unreadable file and pays for no request")
     try? fm.removeItem(atPath: root)
+}
+
+/// PB-336: a call of `lines` lines over `seconds`, the person's own (label `me`) at every `mineEvery`th line, the rest "Other [S1]".
+private func shapeMD(lines: Int, seconds: Int, mineEvery: Int, me: String = "Me") -> String {
+    var md = "# Live transcript: weekly-sync\n\n"
+    for i in 0..<lines {
+        let s = i * seconds / (lines - 1)
+        let t = String(format: "%02d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
+        md += i % mineEvery == 0 ? "[\(t)] \(me) (en): My line \(i) about the plan.\n" : "[\(t)] Other [S1] (en): Answer \(i) from the other side.\n"
+    }
+    return md
 }

@@ -100,7 +100,7 @@ final class CallAnalysisService: ObservableObject {
         let project = PyTool.project(of: job.file).project
         let connected = AIRoute.connected()
         DispatchQueue.global(qos: .utility).async {
-            let r = Self.runJob(job.file, trigger: job.trigger, preset: job.preset, config: c, me: me, stored: st.orgID,
+            let (r, facts) = Self.runJob(job.file, trigger: job.trigger, preset: job.preset, config: c, me: me, stored: st.orgID,
                                 onServer: !st.callID.isEmpty, project: project, connected: connected,
                                 apiAllowed: CallAnalysisJob.apiAllowed(call: job.apiAllowed, project: project?.apiAllowed), wholeCall: job.wholeCall)
             DispatchQueue.main.async {
@@ -110,7 +110,7 @@ final class CallAnalysisService: ObservableObject {
                     self.running = false
                     self.runningFile = nil
                     if !self.queue.contains(where: { $0.file == job.file }) { self.pending.remove(job.file) }
-                    AppLog.app("call analysis: \(job.trigger.rawValue) \(r.code) call=\(AppLog.stem(job.file))")
+                    AppLog.app("call analysis: \(job.trigger.rawValue) \(r.code) \(facts) call=\(AppLog.stem(job.file))")
                     NotificationCenter.default.post(name: Self.finished, object: job.file)
                     self.pump()
                 }
@@ -122,12 +122,15 @@ final class CallAnalysisService: ObservableObject {
 
     nonisolated static func runJob(_ file: String, trigger: CallAnalysisRoute.Trigger, preset chosen: String?, config c: AppConfig,
                                    me: PacenoteServer.Me?, stored: String, onServer: Bool, project: Project?,
-                                   connected: Set<String>, apiAllowed: Bool?, wholeCall: Bool) -> CallAnalysisJob.Result {
-        guard let md = try? String(contentsOfFile: file, encoding: .utf8) else { return .failed(code: "no_transcript", why: "") }
+                                   connected: Set<String>, apiAllowed: Bool?, wholeCall: Bool) -> (CallAnalysisJob.Result, String) {
+        guard let md = try? String(contentsOfFile: file, encoding: .utf8) else { return (.failed(code: "no_transcript", why: ""), "") }
         let rules = CallAnalysisPresets.parse(rulesText())
-        let tr = CallAnalysisJob.Transcript.parse(md: md, me: PyTool.meLabel)
+        let speakers = FileManager.default.contents(atPath: CallLayout.sidecar(of: file, ".speakers.json"))
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        let tr = CallAnalysisJob.Transcript.parse(md: md, me: PyTool.meLabel, speakers: speakers)
+        let facts = tr.logFacts       // PB-336: the measured minutes and own lines with the limits, in every log line
         let (resolved, teamPresets) = CallAnalysisTeamType.forCall(project: project, me: me, stored: stored, onServer: onServer, rules: rules)
-        guard let preset = rules.preset(chosen ?? resolved.preset) else { return .failed(code: "no_preset", why: chosen ?? resolved.preset) }
+        guard let preset = rules.preset(chosen ?? resolved.preset) else { return (.failed(code: "no_preset", why: chosen ?? resolved.preset), facts) }
         // A6: the project's AI permission first, a rejected key is not an AI to use
         let usable = AIKeyRejected.usable(connected, rejected: AIRoute.rejected())
         let plan = CallAnalysisRoute.plan(trigger: trigger, after: c.ai.route("after"), chain: c.ai.chain, connected: usable,
@@ -140,8 +143,9 @@ final class CallAnalysisService: ObservableObject {
             transcriptPath: file, transcript: tr, preset: preset, resolved: resolved, teamPresets: teamPresets,
             methodKey: method.key, method: method.criteria, wholeCall: wholeCall,
             plan: plan, roles: roles(file: file, lang: tr.lang), spend: spend)
-        return CallAnalysisJob.run(input, ask: { route, prompt in ask(route: route, prompt: prompt, file: file, config: c) },
-                                   spent: { s in try? s.json.write(to: URL(fileURLWithPath: spendPath), options: .atomic) })
+        let result = CallAnalysisJob.run(input, ask: { route, prompt in ask(route: route, prompt: prompt, file: file, config: c) },
+                                         spent: { s in try? s.json.write(to: URL(fileURLWithPath: spendPath), options: .atomic) })
+        return (result, facts)
     }
 
     nonisolated static var stateDir: String { (AIRoute.statePath as NSString).deletingLastPathComponent }

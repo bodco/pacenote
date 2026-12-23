@@ -187,7 +187,28 @@ public enum CallAnalysisSection {
     /// `no_method_criteria`, a written run) show nothing.
     /// A9: `rerun`, the last job was the person's "Analyse again with...": a run skipped by the monthly cap or for want
     /// of the Sales method's criteria says it did not finish, so the click never seems to do nothing.
-    public static func status(running: Bool, last: CallAnalysisJob.Result?, rerun: Bool = false) -> Text? {
+    /// PB-336: which limit a call misses and its measured value ("This call is 2.4 min long; ..." or "Too few of your own
+    /// lines: 7 of 10"), never a bare "too short" for a call of minutes.
+    public static func limitNote(_ s: CallAnalysisJob.Transcript.Short?) -> Text? {
+        switch s {
+        case .duration(let sec)?:
+            return Text("analysis.too_short.duration", ["min": String(format: "%.1f", sec / 60), "limit": String(Int(CallAnalysis.minDurationS / 60))])
+        case .ownLines(let n)?:
+            return Text("analysis.too_short.own", ["n": "\(n)", "limit": "\(CallAnalysis.minOwnLines)"])
+        case nil: return nil
+        }
+    }
+
+    /// The click that runs the analysis anyway is offered for the own-lines limit only (the duration limit holds by hand).
+    public static func canRunAnyway(_ s: CallAnalysisJob.Transcript.Short?, hasRuns: Bool) -> Bool {
+        if case .ownLines? = s { return !hasRuns }
+        return false
+    }
+
+    /// `short`: what the call misses for an automatic run (from its transcript); with no run yet it explains why, also
+    /// in a later session, where `last` is gone.
+    public static func status(running: Bool, last: CallAnalysisJob.Result?, rerun: Bool = false,
+                              short: CallAnalysisJob.Transcript.Short? = nil, hasRuns: Bool = true) -> Text? {
         if running { return Text("analysis.running") }
         switch last {
         case .skipped(let c)? where rerun && rerunSkips.contains(c): return Text("analysis.failed_plain")
@@ -200,8 +221,8 @@ public enum CallAnalysisSection {
             while w.hasSuffix(".") { w = String(w.dropLast()).trimmingCharacters(in: .whitespaces) }     // the text adds its own
             return w.isEmpty ? Text("analysis.failed_plain") : Text("analysis.failed", ["why": w])
         case .state(let p)?: return Text(p == .localOnly ? "analysis.local_only" : "analysis.no_ai")
-        case .skipped(let c)? where c == "too_short": return Text("analysis.too_short")
-        default: return nil
+        case .skipped(let c)? where c == "too_short": return limitNote(short) ?? Text("analysis.too_short")
+        default: return hasRuns ? nil : limitNote(short)
         }
     }
 
@@ -277,7 +298,7 @@ public enum CallAnalysisSection {
 
     /// Every key the section looks up (CoreChecks: in en.json and uk.json with the same placeholders).
     public static let keys: [String] = [
-        "analysis.title", "analysis.preset", "analysis.score", "analysis.too_short", "analysis.thin_evidence", "analysis.no_applicable",
+        "analysis.title", "analysis.preset", "analysis.score", "analysis.too_short", "analysis.too_short.duration", "analysis.too_short.own", "analysis.run_anyway", "analysis.thin_evidence", "analysis.no_applicable",
         "analysis.not_observed", "analysis.na", "analysis.level.met", "analysis.level.partly", "analysis.level.not_met",
         "analysis.evidence", "analysis.better", "analysis.copy", "analysis.went_well", "analysis.next_time", "analysis.for_me",
         "analysis.no_ai", "analysis.local_only", "analysis.sees_none", "analysis.sees_scores", "analysis.sees_evidence",

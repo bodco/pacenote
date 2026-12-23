@@ -21,6 +21,8 @@ struct CallAnalysisSectionView: View {
     let runs: [CallAnalysisRuns.Stored]
     let rules: CallAnalysisPresets.File
     let status: CallAnalysisSection.Text?
+    /// PB-336: the limit the call misses for an automatic run (nil: none); an own-lines miss offers "Analyze anyway".
+    var short: CallAnalysisJob.Transcript.Short?
     /// A quote's time: the transcript at that line.
     let jump: (String) -> Void
     @ObservedObject private var sm = SalesMethods.shared
@@ -76,6 +78,10 @@ struct CallAnalysisSectionView: View {
             if let s = status {
                 Text(L(s)).font(t.homeText(14)).foregroundStyle(PN.C.text2)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
+            }
+            if CallAnalysisSection.canRunAnyway(short, hasRuns: !runs.isEmpty) {
+                Button(L("analysis.run_anyway")) { service.again(file: file, preset: service.resolution(file).resolved.preset) }
+                    .disabled(busy || rules.presets.isEmpty).padding(.bottom, 16)
             }
             if let note = firstRunNote {
                 Text(L(note)).font(t.homeText(14)).foregroundStyle(PN.C.text2)

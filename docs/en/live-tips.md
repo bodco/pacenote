@@ -5019,7 +5019,9 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   kept as data in `rules/call-analysis.yaml`. Sales takes the criteria of the call's method from `rules/sales.yaml`
   and adds its own.
 - **What the tab shows.** The standard ("Standard: Support") and where it came from, then the percent of the
-  standard, or why there is none: too little of the call (under 3 minutes, or under 10 lines of your own speech), too
+  standard, or why there is none: too little of the call (an automatic analysis needs at least 3 minutes and 10 lines of your own speech; the tab
+  says which limit was missed and the measured value, for example "Too few of your own lines for an automatic analysis: 7 of 10",
+  and offers **Analyze anyway**, because a click is stopped only by the 3 minutes), too
   little evidence (under half of what applied left a trace in the call), or no criterion applied. One row per
   criterion with its level (met, partly, not met), "Not observed" when it applied but nothing in the call shows it,
   "Did not apply" only where the standard allows it (for example "Objections answered" when the client raised none).
