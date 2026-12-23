@@ -129,7 +129,8 @@ def test_this_pc_only_is_refused_where_the_organization_keeps_projects_on_the_se
     assert out["refused"] == "org_no_local" and FakeWorker.seen == []
 
 
-def test_a_move_answers_the_token_and_the_mode_then_runs_the_backfill_it_queued(tmp_path):
+def test_a_move_answers_the_token_and_the_mode_then_runs_the_backfill_it_queued(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "SP_OFFERED", D.MODES)              # the engine's move to M2, for when this PC offers it
     slug = setup(tmp_path, evidence_uid="ev-1")
     out, lines, h = run(tmp_path, {"op": "start", "slug": slug, "args": {"to": "server"}})
     assert out["ok"] and out["mode"] == "server" and out["answer"]["state"] == "done"
@@ -141,7 +142,8 @@ def test_a_move_answers_the_token_and_the_mode_then_runs_the_backfill_it_queued(
     assert [o["op"] for o in FakeWorker.seen[1:]] == ["start", "graph_backfill"]
 
 
-def test_a_switch_back_to_this_pc_clears_the_mode_and_a_bad_switch_runs_nothing(tmp_path):
+def test_a_switch_back_to_this_pc_clears_the_mode_and_a_bad_switch_runs_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "SP_OFFERED", D.MODES)              # the engine's switch to M2, for when this PC offers it
     slug = setup(tmp_path, storage_mode="server")
     out, _, _ = run(tmp_path, {"op": "switch", "slug": slug, "args": {"to": "server_copy", "plan_id": "p1"}})
     assert out["ok"] and out["mode"] == "server_copy"

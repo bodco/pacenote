@@ -52,6 +52,7 @@ LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing 
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
 MODES = ("local", "server", "server_copy")
+from .storage_prefs import OFFERED as SP_OFFERED  # noqa: E402  the modes this PC lets a project move to
 WIRE = {"local": "m1", "server": "m2", "server_copy": "m3"}
 FROM_WIRE = {v: k for k, v in WIRE.items()}
 # the event that answers each worker op (an `error` with the op's id answers any of them)
@@ -403,6 +404,10 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         if not sid:
             return {"ok": False, "error": "not_on_server"}
         return server_objects(api, sid, names)
+    if op in ("plan", "start", "switch") and args.get("to") == "server" and "server" not in SP_OFFERED:
+        # G8: "only on the server" is not offered on Windows until it passed live (storage_prefs.OFFERED); a project
+        # already kept so (moved by another computer) stays server-only and is never moved here
+        return {"ok": False, "error": "m2_later"}
     p, me, org, sid = context(api, data, slug)
     cur = mode_of(p)
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op

@@ -94,6 +94,7 @@ def test_only_the_confirmed_move_sends_calls_and_the_plan_counts_them(tmp_path, 
 
 
 def test_a_move_that_could_not_send_a_call_says_which_and_removes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "SP_OFFERED", D.MODES)              # the engine's move to M2, for when this PC offers it
     data, root, p = project(tmp_path)
     t = transcripts(root)
     monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", "proj-1"))

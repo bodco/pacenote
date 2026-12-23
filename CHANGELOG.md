@@ -5,6 +5,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: Pacenote server alone stays unavailable for a move (G8, M2).** Neither Settings nor any other path moves a
+  project there yet. A project another computer already keeps on the Pacenote server alone stays so on this PC: its
+  calls record into the temporary folder and leave only after a verified upload.
 - **Fixed on Windows: Home shows a call kept on the Pacenote server alone as one after its files left (G8, M2).** When
   a pass removed a call from this PC, Home kept the old row, and its page tried to open the files that were gone. Home
   now reads its calls again after every pass.
