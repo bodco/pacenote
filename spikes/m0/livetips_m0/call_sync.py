@@ -55,6 +55,7 @@ stdin for sync and remove: {"session": {...}, "project": {<projects.json entry>}
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime as dt
 import hashlib
@@ -62,6 +63,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import time
 import urllib.error
@@ -195,14 +197,18 @@ def save_state(st: dict, path) -> bool:
     """State.save: pretty, keys sorted, written atomically. nil values are left out, as the Swift encoder does."""
     out = {k: v for k, v in st.items() if v is not None}
     p = Path(path)
+    tmp = p.with_name(p.name + ".{}.tmp".format(os.getpid()))
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".{}.tmp".format(os.getpid()))
         with open(tmp, "w", encoding="utf-8", newline="") as f:
             f.write(json.dumps(_norm(out), indent=2, sort_keys=True, ensure_ascii=False))
+        if os.name == "nt" and p.exists():
+            os.chmod(p, stat.S_IREAD | stat.S_IWRITE)   # M3's copy is read-only, and Windows never replaces such a file
         os.replace(tmp, p)
         return True
     except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
         return False
 
 
