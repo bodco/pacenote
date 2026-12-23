@@ -317,6 +317,39 @@ def test_tasks_that_live_in_the_notes_enter_the_register_first(here):
     assert [i["status"] for i in reg(here).values() if i["text"] == text] == ["done"]
 
 
+def test_a_call_that_recorded_nothing_never_reaches_the_server(here):
+    new = here.live / "2026-12-21-1100-stopped.app.md"
+    new.write_text("# Stopped\n", encoding="utf-8", newline="")
+    here.clear()
+    r = S.sync_call(str(new), {"name": "Orbit", "slug": "orbit", "serverSync": True}, dict(SESSION), API, http=here,
+                    data=here.data, device="pc123456", now=NOW)
+    assert (r["outcome"], r["sent"]) == ("empty", []) and not here.puts()
+    meta = call_layout.recording_meta(new)                   # audio without a recognized speech stays a call
+    meta.parent.mkdir(parents=True, exist_ok=True)
+    meta.write_text("{}", encoding="utf-8")
+    assert not S.leaves_no_trace(new)
+
+
+def test_the_first_pull_sends_what_waited_in_the_last_30_days(here):
+    def add(name):
+        p = here.live / name
+        p.write_text("# Call\n[10:15:01] Me (en): hello\n", encoding="utf-8", newline="")
+        os.utime(p, (NOW - 3600, NOW - 3600))
+        return p
+    os.utime(here.t, (NOW - 3600, NOW - 3600))
+    recent, old, hidden, running = (add(n) for n in ("2026-12-20-0900-recent.app.md", "2026-10-01-0900-old.app.md",
+                                                    "2026-12-20-1000-hidden.app.md", "2026-12-20-1100-running.app.md"))
+    os.utime(running, (NOW - 5, NOW - 5))
+    (here.data / "state").mkdir(exist_ok=True)
+    (here.data / "state" / "hidden-calls.json").write_text(json.dumps({"calls": [{"file": str(hidden)}]}), encoding="utf-8")
+    assert [Path(t).name for t, _ in P.sweep_calls(here.data, NOW)] == [here.t.name, recent.name]
+    r = pull(here, sweep=True)
+    assert r["ok"] and r["swept"] == 1                       # the call already on the server had nothing new
+    assert S.load_state(S.state_path(str(recent)))["callID"] and not S.state_path(str(old)).exists()
+    assert sum(q["path"] == "/v1/me" for q in here.requests) == 1
+    assert "swept" not in pull(here)
+
+
 def test_signed_out_asks_nothing(here):
     here.clear()
     assert P.pull(here.data, None, API, http=here)["error"] == "not_signed_in" and here.requests == []

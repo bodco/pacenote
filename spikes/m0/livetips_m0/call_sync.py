@@ -39,8 +39,9 @@ Left out (Windows does not have the data or the service yet; Swift refs are Call
   - series_key: TeamCalls.seriesKey needs the per-user salt in the Mac Keychain (service 388-400); never sent.
   - talk share comes from call_stats.metrics (the Mac's CallMetrics) with the transcript's "me" label.
   - the project move (783-821), the deletion ledger gate (CallWriteGate, PB-6), the wiped-files rule of M2/M3
-    (448-452) and the 30-day sweep (102-148): the shell decides when to call `sync`.
-The pull of changes made on the phone or by a colleague (/v1/sync, CallPullCore) is `livetips_m0.call_pull`.
+    (448-452): the shell decides when to call `sync`.
+The pull of changes made on the phone or by a colleague (/v1/sync, CallPullCore) and the launch sweep of the last 30
+days (102-148) are `livetips_m0.call_pull`.
   - Notion and HubSpot: nothing in the sync itself uses them (a task's notion_url goes only when the register has it).
 
   python -m livetips_m0.call_sync status --file <transcript>
@@ -1193,6 +1194,9 @@ def project_id(c: Ctx, org_id: str, personal: bool) -> str:
     return pid
 
 
+_LINE = re.compile(r"^\[\d\d:\d\d:\d\d\]", re.M)
+
+
 def call_start(t: str) -> Optional[float]:
     """The call's start from its file name (YYYY-MM-DD-HHMM-<slug>, local time)."""
     m = call_layout.parse(os.path.basename(t))
@@ -1426,6 +1430,13 @@ def _run(c: Ctx, me: Optional[dict], title, start, minutes, recorded) -> Tuple[s
 LOCK_WAIT_S = 120.0
 
 
+def leaves_no_trace(transcript) -> bool:
+    """PB-335 (DeadCall.leavesNoTrace): the call ended before anything was recorded: no line, no recording. The Windows
+    recorder writes no reason file, so the call's own files say it. Such a call never gets a record on the server."""
+    s = _read(transcript)
+    return s is not None and not _LINE.search(s) and not call_layout.recording_meta(transcript).exists()
+
+
 def sync_call(transcript, project: dict, session: Optional[dict], server_url: str, http: Optional[Http] = None,
               data: Optional[Path] = None, **kw) -> dict:
     """_sync_call with the call's lock; a pull of the same call ends first."""
@@ -1440,8 +1451,8 @@ def _sync_call(transcript, project: dict, session: Optional[dict], server_url: s
               data: Optional[Path] = None, device: str = "", app_version: str = "dev", me_label: str = "Me",
               my_name: str = "", meta: Optional[dict] = None, sx3: bool = False, title: Optional[str] = None,
               start: Optional[float] = None, minutes: Optional[float] = None, recorded_seconds: Optional[float] = None,
-              now: Optional[float] = None) -> dict:
-    """Sends the call's changed parts. Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
+              now: Optional[float] = None, me: Optional[dict] = None) -> dict:
+    """Sends the call's changed parts (`me`: a parsed /v1/me the caller has just read). Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
     `session` is the session to save whenever the token was refreshed (the refresh token turns over)."""
     now = time.time() if now is None else now
     t = str(transcript)
@@ -1478,10 +1489,12 @@ def _sync_call(transcript, project: dict, session: Optional[dict], server_url: s
                                                    and not st0["removed"] and not st0["deletedElsewhere"]):
         res = dict(out, state=st0, outcome="skipped" if st0["skip"] else "removed" if st0["removed"] else "deleted_elsewhere")
         return finish(res, api)
-    me = None
+    if (st0 is None or not st0["callID"]) and leaves_no_trace(t):
+        return finish(dict(out, outcome="empty", state=st0), api)
     try:
-        code, d = api.call("GET", "/v1/me")
-        me = parse_me(_json_obj(d)) if code == 200 else None
+        if me is None:
+            code, d = api.call("GET", "/v1/me")
+            me = parse_me(_json_obj(d)) if code == 200 else None
     except NotSignedIn:
         return finish(dict(out, outcome="not_signed_in", error="not_signed_in", state=st0), api)
     except (Offline, ServerError):

@@ -34,6 +34,7 @@ CURSORS = "server-sync-cursors.json"
 PENDING = "server-sync-phone-pending.json"
 CAP = 200
 PAGES = 20
+SWEEP_DAYS, SWEEP_QUIET_S = 30, 180
 CALL_MD = re.compile(r"^\d{4}-\d{2}-\d{2}-\d{4}-.+\.md$")
 NOT_CALLS = (".notes.md", ".brief.md", ".named.md", ".agenda.md", ".meet.md")
 THEM = {"en": "Them", "uk": "Вони"}             # app/Resources/i18n: callEdit.them
@@ -306,30 +307,75 @@ def _write_map(p: Path, m: Dict[str, str]) -> None:
     phone_notes.write_text(p, json.dumps(m, indent=2, sort_keys=True))
 
 
-def known_calls(data: Path) -> Tuple[Dict[str, Tuple[str, dict]], bool]:
-    """The server's call id -> (transcript, project) of every call here that is on the server, and whether a record could
-    not be read now (then no cursor moves; a damaged one would hold them forever, so it does not)."""
+def _transcripts(data: Path) -> Iterable[Tuple[Path, dict]]:
+    """Every call's transcript in the projects of this computer, with its project."""
     from . import projects
-    out: Dict[str, Tuple[str, dict]] = {}
-    unreadable = False
     for p in projects.Registry(data).projects:
         live = Path(p.get("root") or "") / "live"
         if not p.get("root") or not live.is_dir():
             continue
         for f in call_layout.files(live):
-            if not CALL_MD.match(f.name) or f.name.endswith(NOT_CALLS):
+            if CALL_MD.match(f.name) and not f.name.endswith(NOT_CALLS):
+                yield f, p
+
+
+def sweep_calls(data: Path, now: float, sx3: bool = False) -> List[Tuple[str, dict]]:
+    """CallSyncService.sweep: the calls of the last 30 days, newest first. Not the hidden ones, and not one whose
+    transcript was written in the last minutes (a call that runs or is being finished sends itself at its end)."""
+    from .evidence import app as evidence_app
+    try:
+        rows = json.loads(evidence_app.hidden_path(Path(data)).read_text(encoding="utf-8")).get("calls")
+        hidden = {os.path.basename(_s(r.get("file"))) for r in rows if isinstance(r, dict)} if isinstance(rows, list) else set()
+    except (OSError, ValueError, AttributeError):
+        hidden = set()
+    out = []
+    for f, p in _transcripts(data):
+        start = S.call_start(str(f))
+        if start is None or start <= now - SWEEP_DAYS * 86400 or f.name in hidden or not S.project_syncs(p, sx3):
+            continue
+        try:
+            if now - f.stat().st_mtime < SWEEP_QUIET_S:
                 continue
-            kind, st, damaged = S.read_state(S.state_path(str(f)))
-            if kind == "failed" and not damaged:
-                unreadable = True
-            if kind == "state" and st["callID"] and not st["removed"] and not st["deletedElsewhere"]:
-                out[st["callID"].lower()] = (str(f), p)
+        except OSError:
+            continue
+        out.append((start, str(f), p))
+    return [(t, p) for _, t, p in sorted(out, key=lambda x: (-x[0], x[1]))]
+
+
+def _sweep(data: Path, api: "S.Api", me: dict, push: dict) -> int:
+    """Sends what changed in those calls; one that fails keeps its error in its own record. How many had something to send."""
+    n = 0
+    for t, p in sweep_calls(data, push["now"], push["sx3"]):
+        r = S.sync_call(t, p, api.session, me=me, **push)
+        n += bool(r.get("sent"))
+        if r.get("session"):
+            api.session, api.access = r["session"], None
+        if r.get("ended"):
+            api.ended, api.session = True, None
+            raise S.NotSignedIn()
+        if r.get("error") in ("offline", "not_signed_in"):
+            raise S.NotSignedIn() if r["error"] == "not_signed_in" else S.Offline("offline")
+    return n
+
+
+def known_calls(data: Path) -> Tuple[Dict[str, Tuple[str, dict]], bool]:
+    """The server's call id -> (transcript, project) of every call here that is on the server, and whether a record could
+    not be read now (then no cursor moves; a damaged one would hold them forever, so it does not)."""
+    out: Dict[str, Tuple[str, dict]] = {}
+    unreadable = False
+    for f, p in _transcripts(data):
+        kind, st, damaged = S.read_state(S.state_path(str(f)))
+        if kind == "failed" and not damaged:
+            unreadable = True
+        if kind == "state" and st["callID"] and not st["removed"] and not st["deletedElsewhere"]:
+            out[st["callID"].lower()] = (str(f), p)
     return out, unreadable
 
 
 def pull(data: Path, session: Optional[dict], server_url: str, http: Optional["S.Http"] = None, app_version: str = "dev",
          lang: str = "en", in_work: Iterable[str] = (), sx3: bool = False, me_label: str = "Me", my_name: str = "",
-         device: str = "", now: Optional[float] = None) -> dict:
+         device: str = "", now: Optional[float] = None, sweep: bool = False) -> dict:
+    """`sweep` (the first pull after the app starts): first the calls of the last 30 days send what changed."""
     data = Path(data)
     if not shell_access.signed(session):
         return {"ok": False, "error": "not_signed_in", "merged": 0, "files": []}
@@ -345,9 +391,11 @@ def pull(data: Path, session: Optional[dict], server_url: str, http: Optional["S
         me = S.parse_me(S._json_obj(d)) if code == 200 else None
         if me is None or not me["user_id"]:
             raise S.ServerError(code, S.problem_text(d, code))
-        if not _pull(data, api, me, out, lang, list(in_work), dict(
-                server_url=server_url, http=http, data=data, device=device, app_version=app_version, me_label=me_label,
-                my_name=my_name, sx3=sx3, now=now)):
+        push = dict(server_url=server_url, http=http, data=data, device=device, app_version=app_version,
+                    me_label=me_label, my_name=my_name, sx3=sx3, now=now)
+        if sweep:
+            out["swept"] = _sweep(data, api, me, push)
+        if not _pull(data, api, me, out, lang, list(in_work), push):
             out["ok"] = False
             out.setdefault("error", "later")
     except S.NotSignedIn:
@@ -468,7 +516,7 @@ def main(argv=None) -> int:
         return 2
     work = req.get("in_work")
     out = pull(data, req.get("session"), a.api, app_version=a.app_version, lang=_s(req.get("lang")) or "en",
-               in_work=[x for x in work if isinstance(x, str)] if isinstance(work, list) else [], sx3=req.get("sx3") is True,
+               in_work=[x for x in work if isinstance(x, str)] if isinstance(work, list) else [], sx3=req.get("sx3") is True, sweep=req.get("sweep") is True,
                me_label=_s(req.get("me_label")) or "Me", my_name=_s(req.get("my_name")))
     sys.stdout.write(json.dumps(out, sort_keys=True, ensure_ascii=False) + "\n")
     return 0

@@ -34,8 +34,8 @@ import json
 import math
 import os
 import re
+import secrets
 import sys
-import threading
 import time
 import unicodedata
 import urllib.error
@@ -361,22 +361,34 @@ def read_cache(data: Path) -> dict:
         return {}
 
 
+CACHE_RETRY_S = 1.0
+
+
 def write_cache(data: Path, c: dict) -> None:
+    """Two `pn_account` processes may write at once (status and steps side by side): each write has its own temp file,
+    a replace Windows refuses (the other writer or a reader has the file open) is tried again for a moment, and then
+    the old cache stays. A cache write never fails the op; the next op writes it again."""
     p = cache_path(data)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name("{}.{}.{}.tmp".format(p.name, os.getpid(), threading.get_ident()))     # two steps may write at once
-    tmp.write_text(json.dumps(c, indent=2, sort_keys=True), encoding="utf-8")
+    tmp = p.with_name("{}.{}-{}.tmp".format(p.name, os.getpid(), secrets.token_hex(4)))
     try:
-        for left in range(20, -1, -1):
+        tmp.write_text(json.dumps(c, indent=2, sort_keys=True), encoding="utf-8")
+        end = time.monotonic() + CACHE_RETRY_S
+        while True:
             try:
                 os.replace(tmp, p)
                 return
-            except PermissionError:         # Windows: another step has the file open for a moment
-                if not left:
-                    raise
+            except PermissionError:
+                if time.monotonic() >= end:
+                    return
                 time.sleep(0.05)
+    except OSError:
+        return
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def cache_from(o: dict, etag: str, now: float, old: dict) -> dict:

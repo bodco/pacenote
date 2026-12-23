@@ -266,7 +266,8 @@ Every call in the recent list opens its call page:
   a Pacenote account signed in, the call's notes, decisions, tasks, risks, its Meeting Sheet and its numbers go to the
   server after the call, as on the Mac; never the audio, the transcript, the tips or the participants' emails. The
   call page's Server line says synced, waiting or why not, with Sync now; Don't sync this call keeps one call back.
-  An opened call page, an edited decision or risk and rewritten notes send what changed.
+  An opened call page, an edited decision or risk and rewritten notes send what changed; after Pacenote starts, the
+  calls of the last 30 days that waited are sent too. A call stopped before anything was recorded is never sent.
 - Changes made on your phone: a task you tick, a task, decision or risk you edit and a note you add in the Pacenote
   phone web app come to this computer, as on the Mac. Pacenote asks the server every 2 minutes while its window is in
   front, every 10 minutes in the background, when you come back to the window and when you open the Tracker or a

@@ -23,9 +23,11 @@ struct State {
     running: bool,
     again: bool,
     last: Option<Instant>,
+    /// The launch sweep ran: the calls of the last 30 days sent what changed (once there is a session).
+    swept: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { running: false, again: false, last: None });
+static STATE: Mutex<State> = Mutex::new(State { running: false, again: false, last: None, swept: false });
 static IN_WORK: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 
 fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
@@ -60,9 +62,9 @@ impl Drop for NotesWork {
     }
 }
 
-pub fn request(session: &Value, lang: &str) -> Value {
+pub fn request(session: &Value, lang: &str, sweep: bool) -> Value {
     let work: Vec<String> = lock(&IN_WORK).iter().flatten().map(|p| p.display().to_string()).collect();
-    json!({ "session": session, "lang": lang, "in_work": work, "sx3": true })
+    json!({ "session": session, "lang": lang, "in_work": work, "sx3": true, "sweep": sweep })
 }
 
 pub fn command(python: &Path, core: &Path, data: &Path, api: &str, version: &str) -> Command {
@@ -93,7 +95,11 @@ fn once(app: &AppHandle) -> Result<Value, String> {
     let version = app.package_info().version.to_string();
     let ctx = session::Ctx { python: &core.python, core: &core.root, data: &data, line: &line, version: &version };
     let cmd = command(&core.python, &core.root, &data, &line.api, &version);
-    let answer = session::run(&ctx, "pull", cmd, &request(&saved, &crate::ui_lang()), &mut step, |_| {})?;
+    let sweep = !lock(&STATE).swept;
+    let answer = session::run(&ctx, "pull", cmd, &request(&saved, &crate::ui_lang(), sweep), &mut step, |_| {})?;
+    if answer["swept"].is_number() {
+        lock(&STATE).swept = true;
+    }
     Ok(session::settle(&line, &step, answer))
 }
 
@@ -193,11 +199,11 @@ mod tests {
     fn the_core_gets_the_notes_in_work_and_never_a_refresh_token_on_the_line() {
         let md = Path::new("C:/p/live/2026-12-22-1000-pull-test.app.md");
         let w = NotesWork::begin(md);
-        let r = request(&json!({ "email": "mike@example.com", "access": "shell" }), "uk");
+        let r = request(&json!({ "email": "mike@example.com", "access": "shell" }), "uk", true);
         assert!(r["in_work"].as_array().unwrap().iter().any(|p| p.as_str() == Some(&md.display().to_string())));
-        assert_eq!((&r["lang"], &r["sx3"]), (&json!("uk"), &json!(true)));
+        assert_eq!((&r["lang"], &r["sx3"], &r["sweep"]), (&json!("uk"), &json!(true), &json!(true)));
         drop(w);
-        assert!(!request(&json!({}), "en")["in_work"].as_array().unwrap().iter().any(|p| p.as_str() == Some(&md.display().to_string())));
+        assert!(!request(&json!({}), "en", false)["in_work"].as_array().unwrap().iter().any(|p| p.as_str() == Some(&md.display().to_string())));
         let c = command(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), "https://api.example.com", "0.1.0");
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["-m", "livetips_m0.call_pull", "--api", "https://api.example.com", "--app-version", "0.1.0"]);
