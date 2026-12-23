@@ -571,7 +571,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   `🎙` mic mute and `⚙` (one menu for everything else). A small "Tips paused" pill shows while tips are
   paused.
 - **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
-  a second click closes the panel). The language button next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) is there
+  a second click closes the panel). The language button next to mic, pause and the bulb (`UA`, `EN`, `UA+EN`) is there
   for the whole call. Its menu has every language the speech model knows, with a search (by name or code): tick up to
   five, say which is the main one with **Make main**, then **Done** or a click outside; Esc changes nothing, **Only
   this** switches to one language in one click. For the first 16 seconds of a call a line under the header says "This

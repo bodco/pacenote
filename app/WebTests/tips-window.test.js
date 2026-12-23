@@ -167,7 +167,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', metaKey: true, shiftKey: true, bubbles: true })); true`); await sleep(150);
       assert.ok(!(await b.evaluate(SNAPSHOT)).paneOff, 'open again');
     });
-    await test('language chip: UK/EN code at 12 px, a menu with every language and ticks, Done sends call_lang', async () => {
+    await test('language chip: UA/EN code at 12 px, a menu with every language and ticks, Done sends call_lang', async () => {
       assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'EN');
       assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('langBtn')).fontSize`), '12px');
       await b.evaluate(`document.getElementById('langBtn').click(); true`); await sleep(150);
@@ -180,7 +180,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`document.getElementById('langDone').click(); true`); await sleep(150);
       const s1 = await b.evaluate(SNAPSHOT);
       assert.deepStrictEqual(await posted(), ['call_lang=en+uk']);
-      assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'EN+UK', 'the chip follows at once, main language first');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'EN+UA', 'the chip follows at once, main language first');
       assert.strictEqual(await b.evaluate(`document.getElementById('langBtn').getAttribute('aria-busy')`), 'true');
       assert.deepStrictEqual(jsErrors(b, s1), []);
     });
@@ -194,7 +194,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await tick('uk'); await sleep(150);
       await b.evaluate(`window.setStatus({ state: 'recording', call_lang: 'en+uk', me_lang: 'en', langs: ['en', 'uk'] }); true`); await sleep(200);
       assert.strictEqual(await b.evaluate(`document.getElementById('langBtn').getAttribute('aria-busy')`), null, 'echo cleared the pending state');
-      assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'EN+UK');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'EN+UA');
       await b.evaluate(`document.getElementById('langBtn').click(); true`); await sleep(150);
       assert.strictEqual(await b.evaluate(`document.querySelectorAll('#langMenu .tipsin button').length`), 2);
       await b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`); await sleep(100);
@@ -209,7 +209,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.ok(ch.left + ch.w <= 520, 'chip inside the window');
       const mic = await b.evaluate(rect('micBtn'));
       assert.ok(tr.left + tr.w <= mic.left && mic.left - (tr.left + tr.w) <= 12, 'Transcript right before the mic (PB-125) ' + JSON.stringify({ tr, mic }));
-      assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'UK+EN');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'UA+EN');
       assert.ok(await b.evaluate(`document.documentElement.scrollWidth <= 520`), 'no horizontal overflow');
     });
     await openQ(1100, '?call_lang=uk+en');
