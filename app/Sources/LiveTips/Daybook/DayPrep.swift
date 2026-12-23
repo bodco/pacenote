@@ -412,7 +412,11 @@ struct DayQuick: View {
 
     private func source(_ s: DraftSource) -> some View {
         let bad = s.checked && SheetDraft.badAccess.contains(s.access)
-        let hint = [s.reason ?? "", s.tokens.map { "~" + SheetLabels.tokens($0) } ?? "", s.why.joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: "\n")
+        var lines: [String] = []
+        if let r = s.reason { lines.append(r) }
+        if let n = s.tokens { lines.append("~" + SheetLabels.tokens(n)) }
+        lines += s.why
+        let hint: String = lines.filter { !$0.isEmpty }.joined(separator: "\n")
         return chip(s.id, s.title, bad: bad ? SheetLabels.access(source: s) : "", quiet: !s.checked, help: hint.isEmpty ? s.title : hint) {
             ScrollView { SheetDraftSourceRow(draft: draft, source: draft.dayBind(s.id)) }.frame(width: 520).frame(maxHeight: 460).fixedSize(horizontal: false, vertical: true)
         }
@@ -501,7 +505,9 @@ struct DayExpert: View {
             .buttonStyle(.plain).keyboardShortcut(.cancelAction).help(L("day.prep.back"))
             DayPrepSwitch(draft: draft, wide: true).padding(.bottom, 10)
             let bad = draft.dayBad.count
-            row(1, "person", (draft.preset?.name ?? draft.presetID) + ", " + L("day.prep.nPeople", ["n": "\(draft.dayPeople)"]).lowercased(), bad: model.target.isEmpty ? L("call.chooseProject") : "")
+            let kind: String = draft.preset?.name ?? draft.presetID
+            let people: String = L("day.prep.nPeople", ["n": "\(draft.dayPeople)"]).lowercased()
+            row(1, "person", "\(kind), \(people)", bad: model.target.isEmpty ? L("call.chooseProject") : "")
             row(3, "folder", L("day.prep.nRead", ["n": "\(draft.sources.filter(\.checked).count)"]), bad: bad > 0 ? L("day.prep.nBad", ["n": "\(bad)"]) : "")
             row(2, "text.alignleft", L("day.prep.nSections", ["n": "\(draft.blocks.filter(\.visible).count)"]))
             Spacer(minLength: 12)
@@ -615,13 +621,7 @@ struct DayMeetingPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 DayHead(text: L("day.prep.kind")).help(L("sheet.ui.s1.kindSub"))
                 FlowLayout(spacing: 8, lineSpacing: 8) {
-                    ForEach(lib.presets.filter { !$0.mine } + lib.presets.filter(\.mine)) { p in
-                        let on = draft.presetID == p.id
-                        Button { draft.pickPreset(p.id) } label: { DayChipLabel(text: p.name, on: on) }.buttonStyle(.plain)
-                            .help((p.mine ? L("sheet.ui.s1.myPresets") + "\n" : "") + L("sheet.ui.s1.blocks", ["n": "\(p.blocks.count)"])
-                                  + (on && draft.presetSuggested ? "\n" + L("sheet.ui.s1.suggested", ["name": p.name]) : ""))
-                            .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
-                    }
+                    ForEach(presets) { p in kindChip(p) }
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -667,6 +667,26 @@ struct DayMeetingPane: View {
         }
     }
 
+    /// The shared kinds, then the PM's own.
+    private var presets: [SheetPresetInfo] {
+        let shared = lib.presets.filter { !$0.mine }, mine = lib.presets.filter { $0.mine }
+        return shared + mine
+    }
+
+    private func kindChip(_ p: SheetPresetInfo) -> some View {
+        let on = draft.presetID == p.id
+        return Button { draft.pickPreset(p.id) } label: { DayChipLabel(text: p.name, on: on) }
+            .buttonStyle(.plain).help(kindHint(p)).accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
+    }
+
+    private func kindHint(_ p: SheetPresetInfo) -> String {
+        var lines: [String] = []
+        if p.mine { lines.append(L("sheet.ui.s1.myPresets")) }
+        lines.append(L("sheet.ui.s1.blocks", ["n": "\(p.blocks.count)"]))
+        if draft.presetSuggested, draft.presetID == p.id { lines.append(L("sheet.ui.s1.suggested", ["name": p.name])) }
+        return lines.joined(separator: "\n")
+    }
+
     private func field<V: View>(_ name: String, @ViewBuilder _ v: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 6) { Text(name).font(t.homeText(13)).foregroundStyle(PN.C.text2); v() }
     }
@@ -692,7 +712,11 @@ struct DaySourcesPane: View {
         let tops = draft.sources.filter { $0.parentURI == nil }
         let bad = Set(draft.dayBad.map(\.id))
         let sorted = tops.filter { bad.contains($0.id) } + tops.filter { !bad.contains($0.id) }
-        let ids = sorted.flatMap { s in [s.id] + (s.uri == nil ? [] : draft.sources.filter { $0.parentURI == s.uri }.map(\.id)) }
+        var ids: [String] = []
+        for s in sorted {
+            ids.append(s.id)
+            if let u = s.uri { for p in draft.sources where p.parentURI == u { ids.append(p.id) } }
+        }
         return ids + draft.sources.map(\.id).filter { !ids.contains($0) }
     }
 
@@ -737,25 +761,36 @@ struct DaySourcesPane: View {
 
     private func add() { draft.add(pasted: paste); paste = "" }
 
+    private func candidate(_ c: DraftSource) -> some View {
+        let name: String = L("sheet.ui.add") + ": " + c.title
+        return Button { draft.take(candidate: c.id) } label: {
+            HStack(spacing: 12) {
+                Text(c.title).font(t.homeText(15)).foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(c.why.first ?? "").font(t.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(1)
+                Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28)
+            }
+            .frame(height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(name).help(candidateHint(c))
+    }
+
+    private func candidateHint(_ c: DraftSource) -> String {
+        var lines: [String] = []
+        if let p = c.path ?? c.uri { lines.append(p) }
+        if let a = c.anchor { lines.append(a) }
+        lines += c.why
+        if let n = c.tokens { lines.append("~" + SheetLabels.tokens(n)) }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     /// The files of the project that may fit; each is taken by its own plus.
     @ViewBuilder private var folder: some View {
         let list = all ? draft.candidates : Array(draft.candidates.prefix(6))
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 DayHead(text: L("day.prep.folder")).padding(.bottom, 4).help([draft.candidateNote, L("ea.s3.never")].filter { !$0.isEmpty }.joined(separator: "\n"))
-                ForEach(list) { c in
-                    Button { draft.take(candidate: c.id) } label: {
-                        HStack(spacing: 12) {
-                            Text(c.title).font(t.homeText(15)).foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Text(c.why.first ?? "").font(t.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(1)
-                            Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28)
-                        }
-                        .frame(height: 40).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel(L("sheet.ui.add") + ": " + c.title)
-                    .help(([c.path ?? c.uri ?? "", c.anchor ?? ""] + c.why + [c.tokens.map { "~" + SheetLabels.tokens($0) } ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n"))
-                }
+                ForEach(list) { c in candidate(c) }
                 if !all && draft.candidates.count > list.count { HomeLink(L("day.more", ["n": "\(draft.candidates.count - list.count)"])) { all = true } }
             }
         } else if !draft.candidateNote.isEmpty {

@@ -117,6 +117,8 @@ struct SheetPeopleView: View {
 
     private func dayRow(_ p: DraftPerson, ours: Bool) -> some View {
         let moves = L("sheet.people.move", ["name": p.name, "side": L(ours ? "sheet.ui.s1.theirs" : "sheet.ui.s1.ours")])
+        let who: String = p.company.isEmpty ? p.name : p.name + ", " + p.company
+        let hint: String = p.you ? p.name : who + "\n" + L("day.prep.dragPerson")
         return HStack(spacing: 8) {
             Text(DayPeople.initials(p.name)).font(th.homeText(11, .semibold)).foregroundStyle(p.you ? PN.C.bg : PN.C.text)
                 .frame(width: 28, height: 28).background(p.you ? PN.C.text : PN.C.text.opacity(0.1), in: Circle()).accessibilityHidden(true)
@@ -131,7 +133,7 @@ struct SheetPeopleView: View {
             }
         }
         .padding(.leading, 4).frame(height: 40).contentShape(Rectangle())
-        .help(p.you ? p.name : (p.company.isEmpty ? p.name : p.name + ", " + p.company) + "\n" + L("day.prep.dragPerson"))
+        .help(hint)
         .modifier(ChipDrag(enabled: !p.you, id: p.id, dragging: $dragging))
     }
 
