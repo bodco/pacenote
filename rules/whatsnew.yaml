@@ -555,3 +555,33 @@ items:
     title_uk: "Додані люди лишаються в дзвінку"
     body_en: "A name you add to the other side or take off it is kept in the sheet, the preparation and Start call, also after a restart."
     body_uk: "Ім'я, яке ви додали до іншої сторони або прибрали з неї, зберігається в аркуші, підготовці та на старті дзвінка, також після перезапуску."
+  - id: daybook_look
+    version: 0.35.0
+    title_en: "Daybook, a new look (preview)"
+    title_uk: "Daybook, новий вигляд (попередній перегляд)"
+    body_en: "Your day as a time line with every call on it, one menu on the left and explanations behind hints. Turn it on in Settings > General > Appearance; your current style stays until you do."
+    body_uk: "Ваш день як стрічка часу з усіма дзвінками, одне меню ліворуч, а пояснення сховані в підказках. Увімкніть його в Налаштування > Загальні > Вигляд; доти лишається ваш поточний стиль."
+  - id: call_language_seen
+    version: 0.35.0
+    title_en: "The language of a call, before it starts"
+    title_uk: "Мова дзвінка ще до старту"
+    body_en: "The menu bar names the languages of the next call, and in Daybook they stand next to Start call. Pick up to five from the whole list, the main one first; during a call the language button is always in sight."
+    body_uk: "Рядок меню показує мови наступного дзвінка, а в Daybook вони стоять поруч із кнопкою старту. Оберіть до п'яти з повного списку, головна перша; під час дзвінка кнопка мови завжди на виду."
+  - id: team_call_blocks
+    version: 0.35.0
+    title_en: "A colleague's call reads like your own"
+    title_uk: "Дзвінок колеги читається як ваш"
+    body_en: "A team lead sees decisions, next steps, risks and open questions as blocks instead of raw text."
+    body_uk: "Лід бачить рішення, наступні кроки, ризики й відкриті питання блоками, а не сирим текстом."
+  - id: meet_right_record
+    version: 0.35.0
+    title_en: "Voices named from the right meeting"
+    title_uk: "Імена голосів із правильної зустрічі"
+    body_en: "Pacenote keeps the Google Meet code with the call, so another meeting's record no longer names its voices."
+    body_uk: "Pacenote зберігає код Google Meet разом із дзвінком, тож запис іншої зустрічі більше не дає імена його голосам."
+  - id: crash_l10n
+    version: 0.35.0
+    title_en: "A rare crash is fixed"
+    title_uk: "Виправлено рідкісне аварійне закриття"
+    body_en: "Pacenote could close by itself while a window was drawn."
+    body_uk: "Pacenote міг сам закритися, поки малювалося вікно."

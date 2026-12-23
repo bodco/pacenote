@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+## 0.35.0 (2026-12-24)
+
 - **Mac: a rare crash while a window was drawn is fixed.** The interface words were read by two parts of the app at the same moment, before they were fully loaded, and Pacenote could close by itself. It could happen in every style.
 - **Windows: the team's calls by people and days, with comments.** In the Team tab people are buttons (one, several or everyone), and the calls show as a list, a day with a column for each person, a week or a month. Where your organization has it turned on, a lead comments on a colleague's call, on a moment, a task, a decision or a risk, with replies; Who can open it gives other people Open, Comment or Edit; and Shared with me lists the calls opened to you, also when you lead nobody. The person who held the call sees the comments on their own call page. Tested on recorded-shape answers, not on a real server.
 - **Windows: a colleague's call reads like your own.** A team lead saw the notes as raw text (`###`, `[14:05:16]`) across the whole window. Now the notes have headings and lists in a column that is easy to read, the time stands after each line, the tab with the participants is called People, and "auto" no longer shows as a kind of call, there and on the Mac.
