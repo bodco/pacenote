@@ -140,7 +140,7 @@ struct DayButtons<V: View>: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10, content: content)
             HStack(spacing: 6, content: content).environment(\.dayTight, true)
-            FlowLayout(spacing: 6, lineSpacing: 8, content: content).environment(\.dayTight, true)
+            FlowLayout(spacing: 6, lineSpacing: 8) { content() }.environment(\.dayTight, true)
         }
     }
 }
