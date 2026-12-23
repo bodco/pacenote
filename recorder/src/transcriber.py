@@ -341,6 +341,7 @@ class LangShare:
         self.langs = list(langs) or ["uk"]
         self.secs: dict[str, float] = {}
         self.t0: float | None = None
+        self.check = LangCheck()                # PB-345: a language switch starts the language checks again
 
     def add(self, lang: str | None, secs: float) -> float:
         """Credit the seconds to `lang` in the live share when it is in the set; returns the seconds credited (0.0 when
@@ -379,6 +380,56 @@ class LangShare:
         if len(self.langs) == 1 or t - self.t0 < self.warmup_s or not any(self.secs.values()):
             return self.langs[0]
         return max(self.langs, key=lambda l: (self.secs.get(l, 0.0), -self.langs.index(l)))
+
+
+# rules/asr.yaml > lang_check (mirrored here, a test keeps the two in step)
+LANG_CHECK = {"sparse": False, "first_segments": 3, "pause_s": 20.0, "recheck_every": 8}
+
+
+class LangCheck:
+    """PB-345 (P-7): on a call with several languages the detector is one more encoder pass per segment. With the rule
+    on it runs per side only on the side's first segments, after a pause over pause_s, on every recheck_every-th
+    segment and when the decode in the side's current language was unsure or came out in another language or script;
+    between those the side keeps its current language. Off: the detector runs on every segment, as before."""
+
+    def __init__(self, rules: dict | None = None):
+        self.seen: dict[str, int] = {}          # segments per side where the detector heard a language clearly
+        self.since: dict[str, int] = {}         # segments per side since its last detection
+        self.end: dict[str, float] = {}         # the end of the side's last segment
+        self.ran = self.skipped = 0
+        self._rules: object = ()
+        self.use(rules)
+
+    def use(self, rules: dict | None) -> "LangCheck":
+        """The rule with a call's own `lang_check` (cfg) over it; read again only when that dict changes."""
+        if rules is not self._rules:
+            self._rules = rules
+            r = dict(LANG_CHECK, **(rules or {}))
+            self.sparse = bool(r["sparse"])
+            self.first = int(r["first_segments"])
+            self.pause_s = float(r["pause_s"])
+            self.every = int(r["recheck_every"] or 0)
+        return self
+
+    def need(self, ch: str, t_start: float) -> bool:
+        if not self.sparse or self.seen.get(ch, 0) < self.first or ch not in self.end:
+            return True
+        gap = t_start - self.end[ch]
+        return gap > self.pause_s or gap < -1.0 or bool(self.every and self.since.get(ch, 0) >= self.every)
+
+    def done(self, ch: str, t_end: float, detected: bool, heard: bool = True) -> None:
+        """`heard`: the detector heard a language of the set clearly; only those count as the side's first segments
+        (noise or an unclear start does not settle the side's language)."""
+        if detected and heard:
+            self.seen[ch] = self.seen.get(ch, 0) + 1
+        self.since[ch] = 0 if detected else self.since.get(ch, 0) + 1
+        self.end[ch] = max(t_end, self.end.get(ch, t_end))
+        if detected:
+            self.ran += 1
+        else:
+            self.skipped += 1
+        if self.sparse and (self.ran + self.skipped) % 100 == 0:
+            log(f"language check: the detector ran on {self.ran} of {self.ran + self.skipped} segments")
 
 
 # rules/asr_filters.yaml > silence_stop_phrases (mirrored here, a test keeps the two in step)
@@ -565,16 +616,39 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     main = lang_share.dominant(seg.t_start)         # the language most spoken so far is the main one
     heard = foreign = None
     short = seg.duration < cfg["sticky_short"]
+    check = skip = None
     if seg.channel == "me" and cfg["me_lang"] != "auto" and not me_set:
         lang = main = heard = cfg["me_lang"]
     else:
         # The PM's mic switches only between own languages (e.g. uk <-> en), never to ru by mistake.
         allowed = me_set if seg.channel == "me" and me_set else None
-        lang, heard, foreign = whisper.choose(seg.audio, allowed, main, last_lang[seg.channel] if short else main)
+        pool = allowed or getattr(whisper, "langs", None) or []
+        if len(pool) > 1 and getattr(whisper, "detector", None) is not None and hasattr(lang_share, "check"):
+            check = lang_share.check.use(cfg.get("lang_check"))     # PB-345: is the detector needed for this one?
+            if last_lang.get(seg.channel) in pool and not check.need(seg.channel, seg.t_start):
+                skip = last_lang[seg.channel]       # the side keeps its current language, the decode checks it
+        if skip:
+            lang = skip
+        else:
+            lang, heard, foreign = whisper.choose(seg.audio, allowed, main, last_lang[seg.channel] if short else main)
         if lang is None and short:
             lang = last_lang[seg.channel]           # no detector: a short segment keeps the channel's language
     auto = lang is None                             # Whisper picks the language: what it says is the evidence
     dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
+    if skip:
+        t, tag, tr = dec
+        if (getattr(dec, "low_conf", False) or tag != skip or tr or script_mismatch(t, tag)
+                or not norm(clean_text(t, prompt_words))):
+            # PB-345: unsure, empty, or in another language or script: the detector runs after all, and the segment is
+            # decoded again only when it hears another language than the side's current one
+            lang, heard, foreign = whisper.choose(seg.audio, allowed, main, skip)
+            if lang != skip or foreign:
+                dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
+            skip = None
+        else:
+            heard = skip                            # a clean decode in the side's language counts as heard in it
+    if check is not None:
+        check.done(seg.channel, seg.t_end, skip is None, heard is not None)
     text, lang, translated_from = dec
     low_conf = bool(getattr(dec, "low_conf", False))
     raw = text

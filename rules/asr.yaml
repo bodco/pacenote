@@ -80,6 +80,18 @@ backlog:
   # line embedding wait until the queue is back at resume_secondary_at. Both moments are logged.
   pause_secondary_over: 20
   resume_secondary_at: 2
+# PB-345 (P-7): on a call with several languages the language detector is one more encoder pass per segment. With
+# sparse on it runs per side only on the side's first first_segments segments, after a pause over pause_s seconds, on
+# every recheck_every-th segment (0 = never) and when the decode in the side's current language was unsure, empty or
+# in another language or script (then the segment is decoded again in the language heard). Off until the mixed
+# reference set was measured with it on the Mac (WER no more than 0.5 points worse, decode time at least 20% lower).
+# Both platforms. Mirrored in recorder/src/transcriber.py (LANG_CHECK); spikes/m0/tests/test_lang_check_pb345.py
+# keeps the two in step.
+lang_check:
+  sparse: false
+  first_segments: 3
+  pause_s: 20.0
+  recheck_every: 8
 # W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
 # CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
 # shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py
