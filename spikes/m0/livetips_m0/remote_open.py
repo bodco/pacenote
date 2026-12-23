@@ -278,8 +278,10 @@ def open_files(data: Path, session: str, project: str, call: str, ids: List[str]
 
 
 def step(api, req: dict, api_url: str, data: Optional[Path] = None, fetch: Optional[Fetch] = None) -> dict:
+    from . import server_step as SS
     data = data or support()
-    a = req.get("args") if isinstance(req.get("args"), dict) else {}
+    a = SS.fields(req)
+    page = SS.page_of(a)
     op = req.get("op")
     if op == "list":
         return listing(api, str(a.get("project") or ""), str(a.get("call") or ""))
@@ -289,14 +291,14 @@ def step(api, req: dict, api_url: str, data: Optional[Path] = None, fetch: Optio
         if not r.get("ok"):
             return r
         if r.get("down"):
-            if safe_id(a.get("session")):
-                close(data, str(a["session"]))
+            if safe_id(page):
+                close(data, page)
             return {"ok": True, "down": True, "files": {}, "failed": {}}
         items = r["items"]
         ids = [str(x) for x in a.get("ids") or [] if isinstance(x, str)]
-        return open_files(data, str(a.get("session") or ""), project, call, ids, items, fetch or core_fetch(api, api_url))
+        return open_files(data, page, project, call, ids, items, fetch or core_fetch(api, api_url))
     if op == "close":
-        return close(data, str(a.get("session") or ""))
+        return close(data, page)
     if op == "sweep":
         return sweep(data)
     return {"ok": False, "error": "unknown op"}

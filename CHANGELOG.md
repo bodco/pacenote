@@ -5,6 +5,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
+  tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
+  projects are kept got none of what the window sent, so they always failed ("Could not open the call").
 - **Windows: Pacenote server alone stays unavailable for a move (G8, M2).** Neither Settings nor any other path moves a
   project there yet. A project another computer already keeps on the Pacenote server alone stays so on this PC: its
   calls record into the temporary folder and leave only after a verified upload.

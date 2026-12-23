@@ -183,6 +183,14 @@ mod tests {
     }
 
     #[test]
+    fn the_name_of_an_open_copy_travels_as_page_and_never_as_the_session() {
+        // QA of 7736983c: `session` is the account's here, so a page's open copy is named by `page` (remote_open, m2_calls)
+        let r = request("open", &json!({ "page": "own", "slug": "orbit", "id": "x.app.md" }), Some(&json!({ "email": "mike@example.com" })));
+        assert_eq!((r["page"].as_str(), r["slug"].as_str(), r["op"].as_str()), (Some("own"), Some("orbit"), Some("open")));
+        assert_eq!(r["session"], json!({ "email": "mike@example.com" }));
+    }
+
+    #[test]
     fn a_session_the_page_sends_is_never_trusted() {
         let r = request("orgs", &json!({"session": {"refresh_token": "page"}, "org": "a"}), Some(&json!({"email": "mike@example.com"})));
         assert_eq!(r["session"], json!({"email": "mike@example.com"}));

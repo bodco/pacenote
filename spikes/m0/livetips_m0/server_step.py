@@ -31,6 +31,23 @@ def obj(d: bytes) -> Any:
         return None
 
 
+def fields(req: dict) -> dict:
+    """A step's fields as the Windows shell sends them (server.rs `request`: at the top level, next to `op` and the
+    account's `session`), or nested under `args` (the older shape some callers and tests use)."""
+    a = req.get("args")
+    return a if isinstance(a, dict) else req
+
+
+def page_of(a: dict) -> str:
+    """The name of a page's open copy (`page`). The shell keeps the account's session under `session` (a dict), so the
+    page's name is never read from there; a string `session` is the older nested shape."""
+    p = a.get("page")
+    if isinstance(p, str):
+        return p
+    s = a.get("session")
+    return s if isinstance(s, str) else ""
+
+
 def get_json(api: "CS.Api", path: str, ok=(200,)) -> Any:
     """GET path; the JSON answer, or StepError with the server's plain problem text."""
     code, d = api.call("GET", path)

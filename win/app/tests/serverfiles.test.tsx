@@ -31,15 +31,17 @@ describe("a colleague's files on the server", () => {
     expect(player.getAttribute("src")).toBe("http://pnrec.localhost/o1");
     expect(invoke).toHaveBeenCalledWith("pn_play_opened", { path: "C:\\data\\workspace\\obj-2" });
     expect(invoke).not.toHaveBeenCalledWith("pn_open_opened", expect.anything());
-    const sid = ops("open")[0]!.args.session;
-    expect(ops("open")[0]!.args).toEqual({ session: sid, project: "proj-1", call: "c1", ids: ["obj-2"] });
+    // `page`, never `session`: the shell drops a page's `session` and puts the account's there (server.rs request)
+    const sid = ops("open")[0]!.args.page;
+    expect(typeof sid === "string" && sid.length > 0).toBe(true);
+    expect(ops("open")[0]!.args).toEqual({ page: sid, project: "proj-1", call: "c1", ids: ["obj-2"] });
     fireEvent.click(screen.getByRole("button", { name: "weekly.app.md" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_open_opened", { path: "C:\\data\\workspace\\obj-1" }));
     fireEvent.click(screen.getByRole("button", { name: "weekly.recording.m4a" }));      // opened already: no second download
     await waitFor(() => expect(invoke.mock.calls.filter((c) => c[0] === "pn_play_opened")).toHaveLength(2));
     expect(ops("open")).toHaveLength(2);
     unmount();
-    await waitFor(() => expect(ops("close")[0]!.args).toEqual({ session: sid }));
+    await waitFor(() => expect(ops("close")[0]!.args).toEqual({ page: sid }));
   });
 
   it("says the server is unreachable and shows no file at all", async () => {

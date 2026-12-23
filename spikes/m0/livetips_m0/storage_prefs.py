@@ -305,8 +305,9 @@ def status(api, data: Path, me: dict) -> dict:
 
 
 def step(api, req: dict, data: Optional[Path] = None, server_id: Optional[Callable[[str], str]] = None) -> dict:
+    from . import server_step as SS
     data = data or support()
-    a = req.get("args") if isinstance(req.get("args"), dict) else {}
+    a = SS.fields(req)
     op = req.get("op")
     if op == "status":
         return status(api, data, me_of(api))

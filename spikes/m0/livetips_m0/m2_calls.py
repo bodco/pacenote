@@ -201,12 +201,12 @@ def open_call(api, data: Path, slug: str, md_id: str, session: str, fetch: Optio
 
 def step(api, req: dict, api_url: str, data: Optional[Path] = None, fetch: Optional[RO.Fetch] = None) -> dict:
     data = data or support()
-    a: Dict[str, Any] = req.get("args") if isinstance(req.get("args"), dict) else {}
+    a: Dict[str, Any] = SS.fields(req)
     slug = str(a.get("slug") or "")
     if req.get("op") == "rebuild":
         return rebuild(api, data, slug)
     if req.get("op") == "open":
-        return open_call(api, data, slug, str(a.get("id") or ""), str(a.get("session") or ""), fetch, api_url)
+        return open_call(api, data, slug, str(a.get("id") or ""), SS.page_of(a), fetch, api_url)
     return {"ok": False, "error": "unknown op"}
 
 

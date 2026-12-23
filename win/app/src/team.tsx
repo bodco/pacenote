@@ -320,7 +320,7 @@ export function ServerFiles({ t, project, call }: { t: T; project: string; call:
       if (a.down || a.offline) { setFiles([]); setNote(t("storage.serverDown")); return; }
       if (a.ok) setFiles(a.files ?? []);
     }, () => {});
-    return () => { live = false; void run("close", { session: sid }).catch(() => {}); };
+    return () => { live = false; void run("close", { page: sid }).catch(() => {}); };
   }, [project, call]);
   const show = (f: ServerFile, path: string) => {
     if (f.media) invoke<{ url: string }>("pn_play_opened", { path }).then((r) => setPlay({ url: r.url, video: !/\.(m4a|mp3|wav|aac|ogg)$/i.test(f.name) }), (e) => setNote(String(e)));
@@ -329,7 +329,7 @@ export function ServerFiles({ t, project, call }: { t: T; project: string; call:
   const open = (f: ServerFile) => {
     if (opened[f.id]) { show(f, opened[f.id]!); return; }
     setNote(null);
-    run<{ files?: Record<string, string>; failed?: Record<string, string>; down?: boolean }>("open", { session: sid, project, call, ids: [f.id] }).then((a) => {
+    run<{ files?: Record<string, string>; failed?: Record<string, string>; down?: boolean }>("open", { page: sid, project, call, ids: [f.id] }).then((a) => {
       if (a.down || a.offline) { setFiles([]); setOpened({}); setNote(t("storage.serverDown")); return; }
       if (!a.ok) { setNote(t("team.err.server", { text: a.error ?? "" })); return; }
       const got = a.files ?? {};

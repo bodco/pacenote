@@ -2456,7 +2456,7 @@ async fn pn_m2_open(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> 
     let slug = sheet::current_slug(&data).ok_or("No project")?;
     let version = app.package_info().version.to_string();
     off_main(move || {
-        let a = server::run(&core.python, &core.root, &data, &line::current(), &version, "livetips_m0.m2_calls", "open", &serde_json::json!({ "slug": slug, "id": id, "session": "own" }))?;
+        let a = server::run(&core.python, &core.root, &data, &line::current(), &version, "livetips_m0.m2_calls", "open", &serde_json::json!({ "slug": slug, "id": id, "page": "own" }))?;
         if let Some(c) = m2::refusal(&a) {
             tips::log_window(&data, &format!("storage: open {}: {c}", if a["down"] == true || a["offline"] == true { "(down)" } else { "" }));
         }
