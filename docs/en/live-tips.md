@@ -4727,7 +4727,14 @@ recorded" with why: the model was still loading, the recorder did not start, or 
 every run of a log starts with a header (date and time zone, app, Python and packages, macOS, the call), lines carry
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
-that looks like a key is cut.
+that looks like a key is cut. Since PB-344 versions.txt also names the Mac (model, chip, memory, performance and
+efficiency cores, Low Power Mode), and during a call logs/perf.jsonl gets one line every 5 s: CPU and memory per part of
+Pacenote (the app, the recorder, the tips engine, the embedding server, the indexer, project memory, the storage worker,
+the audio helper, translation), how many processes each part has, the load, the power source, the thermal state and the
+memory pressure. Only fixed part names and numbers: never a process name, a folder or an argument. The file rotates by
+size and goes into the export. At End call app.log says the call's average energy (`call: energy 450 mW average ...`),
+and when the app stays unresponsive for more than 30 s it writes the top frames of its main thread once
+(`stall: main thread stalled for 30 s, top frames: ...`; code names only).
 Copy diagnostics is one click away in Settings > About and Settings > Components, next to Retry on every failed component, on the System check screen, in Help and in the menu bar panel; after a click it says what was copied and that it can be pasted into the bug report. It puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).

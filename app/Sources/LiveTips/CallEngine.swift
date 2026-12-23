@@ -475,6 +475,7 @@ final class CallEngine {
         }
         recorder = p
         CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])     // PB-274: call_ended on_battery and energy_mw
+        PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) })     // PB-344: logs/perf.jsonl every 5 s
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
@@ -2066,6 +2067,8 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             let power = CallEnergy.shared.end()       // PB-274: on_battery and energy_mw of this call, before a next start
+            PerfSampler.shared.stop()                 // PB-344
+            if let power { AppLog.app(PerfSampler.energyLine(power)) }      // PB-344: the same energy in app.log
             // PB-130: the quality facts and the judge of a continued part read the whole call's minutes (call_ended: this part's)
             let callMins = resumed > 0 ? ResumableCall.wholeCallMinutes(partSeconds: Date().timeIntervalSince(s), priorSeconds: priorSeconds)
                                        : min(max(mins, 0), 1440)

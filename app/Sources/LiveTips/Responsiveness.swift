@@ -51,6 +51,8 @@ enum MainThreadWatch {
     private static let queue = DispatchQueue(label: "pacenote.mainwatch", qos: .utility)
     nonisolated(unsafe) private static var timer: DispatchSourceTimer?
     nonisolated(unsafe) private static var inFlight = false      // read and written on `queue` only
+    nonisolated(unsafe) private static var postedAt: TimeInterval = 0     // `queue` only: when the probe in flight was posted
+    nonisolated(unsafe) private static var run = StallRun()               // `queue` only (PB-344)
     nonisolated(unsafe) private static var lastBeat: TimeInterval = 0   // main thread only
     nonisolated(unsafe) private static var longest = 0                  // main thread only
 
@@ -59,9 +61,17 @@ enum MainThreadWatch {
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now() + 2, repeating: 0.1, leeway: .milliseconds(20))
         t.setEventHandler {
+            let now = ProcessInfo.processInfo.systemUptime
+            // PB-344: a run of stalls over 30 s logs the top frames of the main thread once (taken while it is busy)
+            let stalled = inFlight && now - postedAt > StallMeter.budget
+            if run.observe(now: now, stalled: stalled) {
+                let frames = MainStack.symbols(MainStack.capture(thread: MainStack.mainThread))
+                AppLog.app(MainStack.line(runSeconds: Int(StallRun.after), symbols: frames))
+            }
             guard !inFlight else { return }
             inFlight = true
-            let posted = ProcessInfo.processInfo.systemUptime
+            let posted = now
+            postedAt = posted
             DispatchQueue.main.async {
                 let ran = ProcessInfo.processInfo.systemUptime
                 if let ms = StallMeter.stall(posted: posted, ran: ran) {
