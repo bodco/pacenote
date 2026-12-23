@@ -256,6 +256,21 @@ def test_the_account_keeps_the_trimmed_me_for_call_analysis_and_logout_drops_it(
     assert not cache.exists()
 
 
+@pytest.mark.parametrize("before", [{"device": "e" * 32}, {"user": "d" * 32}])
+def test_a_new_sign_in_reads_the_plan_again_when_the_cached_one_was_signed_for_another(server, tmp_path, before):
+    """The session ended without Sign out, so the old rights stay cached: fresh, with the same etag, but signed for
+    the last sign-in's device (or another person). They used to count as fresh, and the plan was Solo for 6 hours."""
+    now = time.time()
+    A.write_cache(tmp_path, {"schema": 1, "fetched_at": A.iso(now - 60), "org_etags": {ORG: "e1"},
+                             "orgs": [jws(ent_record(**before))]})
+    out = run(server, tmp_path, op="login", email="mike@example.com", password="correct horse battery")
+    assert out["rights"]["basis"] == "live" and out["rights"]["plan"] == "Solo"
+    s = out["session"]
+    n = sum(p == "/v1/entitlements" for _, p, _, _ in server.seen)
+    assert run(server, tmp_path, op="status", session=s)["rights"]["basis"] == "live"
+    assert sum(p == "/v1/entitlements" for _, p, _, _ in server.seen) == n, "a plan that counts is not read again"
+
+
 def test_resolve_trusts_only_this_person_this_device_and_the_variant_key(tmp_path):
     now = time.time()
     good = {"orgs": [jws(ent_record())], "fetched_at": A.iso(now)}
