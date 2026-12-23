@@ -5,6 +5,7 @@ pub mod account;
 pub mod agent;
 pub mod ai;
 pub mod aijobs;
+pub mod analysis;
 pub mod audio;
 pub mod browser;
 pub mod datafolder;
@@ -813,6 +814,16 @@ fn pn_call_start(
                     tips::log_window(&data, &format!("sync: {e}"));
                 }
                 let _ = app.emit("pn://call-sync", ());
+                // C13 (A7): the call's analysis after it ends, when the person's switch is on (the core checks it,
+                // and skips a call that has a run); a thread of its own, its outcome in the log only
+                {
+                    let (p, r, d, m) = (python.clone(), core_root.clone(), data.clone(), md.clone());
+                    std::thread::spawn(move || {
+                        if let Some(v) = analysis::after_call(&p, &r, &d, &m, &line::current().credential_target) {
+                            tips::log_window(&d, &format!("call analysis: auto {}", v.get("code").and_then(|c| c.as_str()).unwrap_or("?")));
+                        }
+                    });
+                }
                 // B16: the call's notes are there: project memory reads this call (after_notes), never during a call
                 let key = secret::get(&secret::target(&identifier2)).ok().flatten();
                 evidence::tick(&python, &core_root, &data, serde_json::json!({"trigger": "after_notes"}), key);
@@ -2327,26 +2338,30 @@ async fn pn_console_open(app: AppHandle, bundled: State<'_, Bundled>, next: Opti
 
 /// W15 (C13): the call analysis of a saved call against a standard (`livetips_m0.call_analysis_run`, the Mac's
 /// CallAnalysisJob): `view` reads `<stem>.analysis.json`, `run` makes one run on the key or Claude Code (one request,
-/// one retry for a malformed answer, the month's cap on the key), with `preset` for "Analyse again with".
+/// one retry for a malformed answer, the month's cap on the key), with `preset` for "Analyse again with"; C13: `delete`
+/// takes every run of the call (never under a run), `view` also says how the after-call switch resolves (`analysis.rs`).
 #[tauri::command]
 async fn pn_call_analysis(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String, preset: Option<String>) -> Result<serde_json::Value, String> {
-    if op != "view" && op != "run" {
+    // C13: the page's view, run and delete; the run after a call (`auto`) only from the call loop
+    if op == "auto" || !analysis::OPS.contains(&op.as_str()) {
         return Err("Unknown analysis action".into());
     }
     let md = calls::transcript(&project_dir(&app)?, &id)?;
-    let preset: String = preset.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
+    let preset = analysis::preset(preset);
     let (core, data) = core_and_data(&bundled)?;
-    let key = if op == "run" { aijobs::key_or_code(&line::current().credential_target)? } else { None };
+    let target = line::current().credential_target;
+    let key = if analysis::asks(&op) { aijobs::key_or_code(&target)? } else { None };
+    #[cfg(windows)]
+    let user = if op == "view" { analysis::session_user(secret::get(&account::session_target(&target)).ok().flatten().as_deref()) } else { String::new() };
+    #[cfg(not(windows))]
+    let user = String::new();
     off_main(move || {
-        let mut c = if op == "run" {
-            aijobs::command(&core.python, &core.root, &data, "livetips_m0.call_analysis_run", key.as_deref(), "after", "call_analysis")
+        let mut c = if analysis::asks(&op) {
+            aijobs::command(&core.python, &core.root, &data, analysis::MODULE, key.as_deref(), "after", "call_analysis")
         } else {
-            history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_analysis_run")
+            history::module_cmd(&core.python, &core.root, &data, analysis::MODULE)
         };
-        c.arg(&op).arg("--md").arg(&md).arg("--state").arg(data.join("state"));
-        if !preset.is_empty() {
-            c.args(["--preset", &preset]);
-        }
+        c.args(analysis::args(&op, &md, &data.join("state"), &preset, &user));
         one_shot(c)
     })
     .await

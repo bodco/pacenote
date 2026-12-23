@@ -13,7 +13,7 @@ use crate::account;
 
 /// The core modules a page may reach, with the steps each one takes.
 pub const MODULES: &[(&str, &[&str])] = &[
-    ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views"]),
+    ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views", "analysis"]),
     ("livetips_m0.calendar_share", &["settings", "set", "home"]),
     ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete"]),
 ];

@@ -495,6 +495,11 @@ def account_and_rights(srv: Server, data: Path, keys: dict, access: str, s: dict
     s = dict(s, email=me["email"], name=me["name"])
     if me["user_id"]:
         s["user_id"] = me["user_id"]
+    try:  # C13: the trimmed /v1/me call analysis reads offline (CallAnalysisMeCache), bound to this person
+        from . import call_analysis_team as CAT
+        CAT.write_cache(data / "state", o)
+    except OSError:
+        pass
     c = read_cache(data)
     if due(c, now, {g["id"]: g["etag"] for g in me["orgs"]}):
         c = fetch_entitlements(srv, data, keys, access, c, s, now)
@@ -848,6 +853,8 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
                     cache_path(data).unlink()
                 except OSError:
                     pass
+                from . import call_analysis_team as CAT
+                CAT.remove_cache(data / "state")
             return {"ok": True, "signed_in": False, "ended": True}
     except Offline as e:
         if op == "status" and s:

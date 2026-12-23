@@ -173,5 +173,8 @@
   "problem.speakers": "Could not read the speakers of this call.",
   "w15.firstCheck.later": "You can go on: Settings > Help and diagnostics checks again later.",
   "w15.quality.sub": "A few times a week, after a prepared call of 10 minutes or more, your AI (the Claude key or Claude Code) scores up to 20 tips against the transcript, a minute after the notes and never during a call. The transcript goes only to that AI; the scores stay on this PC. Works only with Help improve Pacenote on.",
-  "w15.quality.needsAnalytics": "Help improve Pacenote is off, so no tips are rated."
+  "w15.quality.needsAnalytics": "Help improve Pacenote is off, so no tips are rated.",
+  "analysiswin.delete.confirm": "Delete the analysis of this call from this PC? Every run of it goes. The call itself stays.",
+  "analysiswin.running_wait": "This call is being analyzed right now. Try again when it is done.",
+  "analysiswin.no_method": "The Sales standard needs the call's sales method, and Pacenote could not read it."
 }
