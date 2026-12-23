@@ -41,14 +41,16 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
 const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
   "toLocal.m", "toServer.m", "toServerFromCopy.m"]);
 /** PB-279: the Mac's pause texts (storage.migrate.paused.*), used until win/app/src/i18n/shared.json lists the keys. */
-const PAUSED: Record<string, Record<string, string>> = {
-  en: { call: "Paused during a call", battery: "Paused: battery is under 20%", metered: "Paused on a metered network" },
+type PausedWords = { call: string; battery: string; metered: string } & Record<string, string>;
+const PAUSED_EN: PausedWords = { call: "Paused during a call", battery: "Paused: battery is under 20%", metered: "Paused on a metered network" };
+const PAUSED: Record<string, PausedWords> = {
+  en: PAUSED_EN,
   uk: { call: "Призупинено на час дзвінка", battery: "Призупинено: заряд батареї нижче 20%", metered: "Призупинено в мережі з обмеженим трафіком" },
 };
 export function pausedText(t: T, reason: string, lang = "en"): string {
   const k = `storage.migrate.paused.${reason}`;
   const got = t(k);
-  const own = PAUSED[lang] ?? PAUSED.en;
+  const own: PausedWords = PAUSED[lang] ?? PAUSED_EN;
   return got && got !== k ? got : own[reason] ?? own.call;
 }
 
