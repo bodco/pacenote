@@ -75,6 +75,73 @@ test('a streamed gist is replaced by the full tip with the same uid, a retract r
   assert.strictEqual(get().cards.length, 0);
 });
 
+// PB-316: a tip that updates an earlier one (the engine writes a retract with replaced_by) takes the old card's place
+function tipRow(uid, t, gist, phrase, extra) { return Object.assign({ t, kind: 'tip', level: 'orange', uid, gist, phrase, topic: 'exports' }, extra || {}); }
+function ids(get) { return get().cards.map((c) => c.id); }
+
+test('PB-316: the retract comes before the new card: the new card takes the old place, not the bottom', () => {
+  const { f, get } = make();
+  f.addItems([tipRow('a1', '10:40:00', 'Mike asks: export?', 'Spring release.')]);
+  f.addItems([tipRow('b1', '10:40:10', 'Emily asks: budget?', 'Within the estimate.', { topic: 'budget' })]);
+  f.addItems([tipRow('c1', '10:40:20', 'Mike asks: rollout?', 'Plan it for April.', { topic: 'rollout' })]);
+  f.addItems([{ kind: 'retract', uid: 'a1', replaced_by: 'd1' }]);
+  f.addItems([tipRow('d1', '10:40:30', 'Mike asks: export date?', 'Spring release, around April.')]);
+  assert.deepStrictEqual(ids(get), ['u:d1', 'u:b1', 'u:c1']);
+});
+
+test('PB-316: the new card already on screen moves into the old place when the retract arrives', () => {
+  const { f, get } = make();
+  f.addItems([tipRow('a1', '10:40:00', 'Mike asks: export?', 'Spring release.')]);
+  f.addItems([tipRow('b1', '10:40:10', 'Emily asks: budget?', 'Within the estimate.', { topic: 'budget' })]);
+  f.addItems([tipRow('d1', '10:40:30', 'Mike asks: export date?', 'Spring release, around April.', { partial: true })]);
+  assert.deepStrictEqual(ids(get), ['u:a1', 'u:b1', 'u:d1']);
+  f.addItems([{ kind: 'retract', uid: 'a1', replaced_by: 'd1' }]);
+  assert.deepStrictEqual(ids(get), ['u:d1', 'u:b1']);
+  f.addItems([tipRow('d1', '10:40:31', 'Mike asks: export date?', 'Spring release, around April.')]);
+  assert.deepStrictEqual(ids(get), ['u:d1', 'u:b1']);
+});
+
+test('PB-316: the window orders by time: the replaced card stays at the old place, the hero is the newest other card', () => {
+  const { f, get } = make();
+  f.addItems([tipRow('a1', '10:40:00', 'Mike asks: export?', 'Spring release.')]);
+  f.addItems([tipRow('b1', '10:40:10', 'Emily asks: budget?', 'Within the estimate.', { topic: 'budget' })]);
+  f.addItems([{ kind: 'retract', uid: 'a1', replaced_by: 'd1' }]);
+  f.addItems([tipRow('d1', '10:40:30', 'Mike asks: export date?', 'Spring release, around April.')]);
+  const list = get().cards.slice().sort((a, b) => b.at - a.at);     // tips.js visibleCards: newest first by time
+  assert.deepStrictEqual(list.map((c) => c.id), ['u:b1', 'u:d1']);
+  const page = cardPage(list, { shown: 'u:a1', shownAt: NOW }, NOW);   // the shown id left: no crash, the newest shows
+  assert.strictEqual(page.card.id, 'u:b1');
+});
+
+test('PB-316: the new card above the old one leaves no ghost of the old card', () => {
+  const { f, get } = make();
+  f.addItems([tipRow('d1', '10:40:00', 'Mike asks: export date?', 'Spring release.', { partial: true })]);
+  f.addItems([tipRow('b1', '10:40:10', 'Emily asks: budget?', 'Within the estimate.', { topic: 'budget' })]);
+  f.addItems([tipRow('a1', '10:40:20', 'Mike asks: export?', 'Spring release.')]);
+  f.addItems([{ kind: 'retract', uid: 'a1', replaced_by: 'd1' }]);
+  assert.deepStrictEqual(ids(get), ['u:d1', 'u:b1']);
+});
+
+test('PB-316: a pin and a done mark of the old card carry over to the card that takes its place', () => {
+  const { f, get } = make();
+  f.addItems([tipRow('a1', '10:40:00', 'Mike asks: export?', 'Spring release.')]);
+  f.addItems([tipRow('b1', '10:40:10', 'Emily asks: budget?', 'Within the estimate.', { topic: 'budget' })]);
+  f.mark('u:a1', { state: 'done' });
+  f.addItems([{ kind: 'retract', uid: 'a1', replaced_by: 'd1' }]);
+  f.addItems([tipRow('d1', '10:40:30', 'Mike asks: export date?', 'Spring release, around April.')]);
+  assert.strictEqual(get().cards[0].id, 'u:d1');
+  assert.strictEqual(get().cards[0].state, 'done');
+});
+
+test('PB-316: a plain retract still removes the card and leaves nothing waiting', () => {
+  const { f, get } = make();
+  f.addItems([tipRow('a1', '10:40:00', 'Mike asks: export?', 'Spring release.')]);
+  f.addItems([tipRow('b1', '10:40:10', 'Emily asks: budget?', 'Within the estimate.', { topic: 'budget' })]);
+  f.addItems([{ kind: 'retract', uid: 'a1' }]);
+  f.addItems([tipRow('d1', '10:40:30', 'Mike asks: export date?', 'Spring release, around April.')]);
+  assert.deepStrictEqual(ids(get), ['u:b1', 'u:d1']);
+});
+
 test('said, hide and an edit survive an update of the same card', () => {
   const { f, get } = make();
   f.addItems([{ t: '10:40:00', kind: 'tip', level: 'red', uid: 'y', gist: 'Q?', phrase: 'A.' }]);

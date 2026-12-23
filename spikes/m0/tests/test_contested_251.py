@@ -152,7 +152,7 @@ def test_pm_against_the_search_is_shown_once_and_keeps_the_answer(tmp_path):
     eng._sheet = lambda: None
     clock["t"] = 36012.0
     eng.tips.append({"kind": "answer", "gist": "🔎 Email templates are editable in the Admin Panel", "q": "templates",
-                     "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+                     "src": "10:00:11", "at": "10:00:12", "_at": 35500.0})
     _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
     _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Alex?", 2, 36030.0)
     tips, _ = _out(tmp_path)
@@ -163,6 +163,53 @@ def test_pm_against_the_search_is_shown_once_and_keeps_the_answer(tmp_path):
     assert eng._contested_live() == []
     ans = {"kind": "answer", "gist": "🔎 Templates", "items": ["Email templates are editable in the Admin Panel"]}
     assert eng._contested_scrub(ans) == 0
+
+
+def _pm_vs_search_engine(tmp_path, answer_at):
+    pm = {"id": "A1", "who": "PM", "t": "10:00:10", "what": "email templates are editable in the Admin Panel",
+          "said": "the templates are hardcoded", "say": "A correction: the templates are already editable in the Admin Panel."}
+    eng, clock, seen = _engine(tmp_path, [[pm], [pm], [pm]])
+    eng._sheet = lambda: None
+    clock["t"] = 36012.0
+    ans = {"kind": "answer", "gist": "🔎 Email templates are editable in the Admin Panel", "q": "templates",
+           "src": "10:00:11", "at": "10:00:12"}
+    if answer_at is not None:       # the engine's own search answers (find, deep lookup) are appended without _at
+        ans["_at"] = answer_at
+    eng.tips.append(ans)
+    return eng, clock, ans
+
+
+def test_pb316_a_search_answer_without_a_stamp_is_held_by_its_shown_time(tmp_path):
+    from test_engine import _feed, _out
+    eng, clock, _ = _pm_vs_search_engine(tmp_path, None)
+    _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
+    tips, timing = _out(tmp_path)
+    assert not [t for t in tips if t.get("trigger") == "contested_fact"]
+    assert any(s.get("why") == "found_on_screen" for s in timing), timing
+
+
+def test_pb316_no_search_found_otherwise_card_while_the_found_answer_is_on_screen(tmp_path):
+    """PB-316 (5): the PM contradicts a found answer that is still on screen: no card over it. Once the answer has left
+    (retracted), the same claim still gets its card: it was held, not spent."""
+    from test_engine import _feed, _out
+    eng, clock, ans = _pm_vs_search_engine(tmp_path, 36012.0)
+    _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
+    tips, timing = _out(tmp_path)
+    assert not [t for t in tips if t.get("trigger") == "contested_fact"]
+    assert any(s.get("outcome") == "contested_skip" and s.get("why") == "found_on_screen" for s in timing), timing
+    eng.tips[:] = [t for t in eng.tips if t is not ans]
+    _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Mike?", 2, 36030.0)
+    tips, _ = _out(tmp_path)
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
+
+
+def test_pb316_an_old_found_answer_no_longer_holds_the_card_back(tmp_path):
+    from test_engine import _feed, _out
+    eng, clock, _ = _pm_vs_search_engine(tmp_path, 35000.0)
+    _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
+    _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Mike?", 2, 36030.0)
+    tips, _ = _out(tmp_path)
+    assert len([t for t in tips if t.get("trigger") == "contested_fact"]) == 1
 
 
 def test_no_sheet_and_no_answers_add_nothing_to_the_call_picture(tmp_path):
@@ -279,7 +326,7 @@ def test_an_answer_to_a_heard_search_is_in_the_pool_and_gives_one_card(tmp_path)
     eng._sheet = lambda: None
     eng.tips.append({"kind": "answer", "trigger": "heard", "gist": "🔎 Looking it up", "q": "x", "at": "10:00:09"})
     eng.tips.append({"kind": "answer", "trigger": "heard_answer", "gist": "🔎 Email templates are editable in the Admin Panel",
-                     "q": "templates", "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+                     "q": "templates", "src": "10:00:11", "at": "10:00:12", "_at": 35500.0})
     _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
     _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Alex?", 2, 36030.0)
     tips, _ = _out(tmp_path)
@@ -316,7 +363,7 @@ def test_part_two_numbers_its_found_answers_again_without_losing_a_new_contest(t
     eng._sheet = lambda: None
     clock["t"] = 36012.0
     eng.tips.append({"kind": "answer", "gist": "🔎 Email templates are editable in the Admin Panel", "q": "templates",
-                     "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+                     "src": "10:00:11", "at": "10:00:12", "_at": 35500.0})
     _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
     assert [e["id"][:2] for e in eng.contested] == ["A:"]
     pm2 = dict(pm, t="10:01:38", what="reports export to PDF only", said="reports export to Excel",
@@ -326,7 +373,7 @@ def test_part_two_numbers_its_found_answers_again_without_losing_a_new_contest(t
     eng2.seed_from_tips(tmp_path / "o" / "demo-call.app.tips.jsonl")
     clock2["t"] = 36100.0
     eng2.tips.append({"kind": "answer", "gist": "🔎 Reports export to PDF only", "q": "reports", "src": "10:01:39",
-                      "at": "10:01:40", "_at": 36100.0})
+                      "at": "10:01:40", "_at": 35500.0})
     _feed(eng2, clock2, "[10:01:38] Me (en): Reports export to Excel as well.", 1, 36101.0)
     assert len(eng2.contested) == 2 and eng2.contested[0]["id"] != eng2.contested[1]["id"]
 
@@ -433,9 +480,9 @@ def test_two_found_answers_with_one_claim_give_one_card(tmp_path):
     eng._sheet = lambda: None
     clock["t"] = 36012.0
     eng.tips.append({"kind": "answer", "gist": "🔎 Email templates are editable in the Admin Panel", "q": "templates",
-                     "src": "10:00:11", "at": "10:00:12", "_at": 36012.0})
+                     "src": "10:00:11", "at": "10:00:12", "_at": 35500.0})
     eng.tips.append({"kind": "answer", "gist": "🔎 The Admin Panel lets you edit every email template", "q": "edit",
-                     "src": "10:00:11", "at": "10:00:13", "_at": 36012.5})
+                     "src": "10:00:11", "at": "10:00:13", "_at": 35500.0})
     _feed(eng, clock, "[10:00:10] Me (en): The email templates are hardcoded for now.", 1, 36013.0)
     _feed(eng, clock, "[10:00:30] Other (en): Can we change them later, Alex?", 2, 36030.0)
     tips, _ = _out(tmp_path)

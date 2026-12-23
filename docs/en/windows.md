@@ -115,8 +115,9 @@ language (they follow the language of Windows).
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
    type a question. A tip's buttons work as on the Mac: rate it, Shorter and Said reach the tips engine.
-   The Correct context button is not in the Windows tips window yet (PB-312); typing `/context` and the correction
-   works (it takes effect at once; Windows makes no new preparation after it).
+   The Correct context button is in the strip under the header, as on the Mac: it puts `/context` in the question
+   field, you type the correction and press Enter (typing `/context` yourself works the same). It takes effect at
+   once; Windows makes no new preparation after it.
    The call type you pick in the tips window's menu (client call, stand-up, daily, 1:1, rehearsal) is kept for that
    meeting (the same title) and the next call of it starts with it; Reset lets Pacenote decide again.
    With Settings > Live tips during a call > Compact card, the call opens as a small card at the top centre of the

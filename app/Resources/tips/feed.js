@@ -41,6 +41,7 @@
   Feed.prototype.reset = function () {
     this.cards = [];            // newest last
     this.byId = {};
+    this.takes = {};            // PB-316: new card id -> the place of the card it replaces (retract with replaced_by came first)
     this.edits = {};            // id -> {say} corrected in the window
     this.local = {};            // id -> {state, pinned, rating} set in the window
     this.cardSeen = {};
@@ -205,7 +206,13 @@
       } else if (old.rating && !c.rating) c.rating = old.rating;
       this.cards[this.cards.indexOf(old)] = c;
     } else {
-      this.cards.push(c);
+      const take = this.takes[c.id];     // PB-316: the card whose retract named this one (replaced_by) left its place for it
+      delete this.takes[c.id];
+      if (take) {
+        c.at = Math.min(take.at, c.at); c.pinned = take.pinned || c.pinned; if (take.state !== 'active') c.state = take.state;
+        const prev = take.after ? this.cards.findIndex((x) => x.id === take.after) : -1;
+        if (prev < 0 && take.after) this.cards.push(c); else this.cards.splice(prev + 1, 0, c);
+      } else this.cards.push(c);
       if (this.cards.length > 60) { const gone = this.cards.shift(); delete this.byId[gone.id]; }
     }
     this.byId[c.id] = c;
@@ -260,7 +267,30 @@
     // them in recorderHeld (the recorder's "❓" rows are never shown here, see case 'question')
     if (k === 'call_mode') { this.callMode = { kind: String(it.call_kind || ''), mode: String(it.tips_mode || 'full'), source: String(it.source || '') }; return true; }
     switch (k) {
-      case 'retract': { const id = 'u:' + it.uid, c = this.byId[id]; if (c) { this.cards.splice(this.cards.indexOf(c), 1); delete this.byId[id]; } return true; }
+      case 'retract': {
+        const id = 'u:' + it.uid, c = this.byId[id];
+        if (!c) return true;
+        const at = this.cards.indexOf(c), rid = it.replaced_by ? 'u:' + it.replaced_by : '';
+        // PB-316: the retract says which card replaces this one (replaced_by): the new card takes this card's place,
+        // it is not a new card at the bottom. The new card may be on screen already (its streamed gist) or arrive next.
+        const next = rid && rid !== id ? this.byId[rid] : null;
+        if (next) {
+          const ni = this.cards.indexOf(next);
+          if (ni < at) this.cards.splice(at, 1);                 // already above: it stays, only the old card goes
+          else { this.cards[at] = next; this.cards.splice(ni, 1); }
+          next.at = Math.min(c.at, next.at); next.pinned = c.pinned || next.pinned;
+          if (c.state !== 'active') next.state = c.state;
+        } else {
+          this.cards.splice(at, 1);
+          if (rid && rid !== id) {
+            const keys = Object.keys(this.takes);
+            if (keys.length >= 20) delete this.takes[keys[0]];
+            this.takes[rid] = { after: at > 0 ? this.cards[at - 1].id : '', at: c.at, pinned: c.pinned, state: c.state };
+          }
+        }
+        delete this.byId[id];
+        return true;
+      }
       case 'context_reset':
         // only automatic tips go; answers, the speech card and the brief stay until the new prep replaces them
         this.cards.forEach((c) => { if (!c.pinned && c.raw.kind === 'tip') c.state = 'hidden'; });
