@@ -5,6 +5,7 @@
 // person (teamanalysis.tsx), at the organization's lead-view level.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { screenView } from "./screenview";
 import type { T } from "./i18n";
@@ -260,6 +261,8 @@ export function ViewsCard({ t, lang }: { t: T; lang: string }) {
   const [rows, setRows] = useState<{ call_id: string; title: string; viewer: string; at: string | null; reason_key: string | null }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
+  const account = useAccountChanges();
+  useEffect(() => { setRows(null); setErr(null); setSignedOut(false); }, [account]);
   const show = () => step<{ views: typeof rows }>("views").then(
     (a) => (a.ok ? setRows(a.views ?? []) : a.signed_in === false ? setSignedOut(true) : setErr(errorText(t, a))),
     (e) => setErr(String(e)));

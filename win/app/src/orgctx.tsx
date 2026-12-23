@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { T } from "./i18n";
 import type { Answer } from "./team";
+import { useAccountChanges } from "./account";
 import { cardProblem } from "./orgs";
 
 const MOD = "livetips_m0.org_projects";
@@ -356,12 +357,13 @@ export function PlaybookCard({ t, lang }: { t: T; lang: string }) {
   const [inCall, setInCall] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
+  const account = useAccountChanges();
   const take = (a: { orgs: PbRow[]; in_call: boolean } & Answer & { key?: string }) => {
     if (a.signed_in === false) { setRows(null); return; }
     if (!a.ok) { setNote({ text: cardProblem(t, a), error: true }); return; }
     setRows(a.orgs); setInCall(a.in_call); setNote(null);
   };
-  useEffect(() => { step<{ orgs: PbRow[]; in_call: boolean }>("status", {}, "livetips_m0.company_sync").then(take, () => setRows(null)); }, []);
+  useEffect(() => { step<{ orgs: PbRow[]; in_call: boolean }>("status", {}, "livetips_m0.company_sync").then(take, () => setRows(null)); }, [account]);
   if (!rows) return null;
   const sync = () => {
     setBusy(true);

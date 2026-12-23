@@ -25,6 +25,7 @@ import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
 import { TrackerScreen } from "./tracker";
 import { TasksAddedToast } from "./taskflow";
+import { useAccountChanges } from "./account";
 import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
 import { action, screenView } from "./screenview";
@@ -72,7 +73,8 @@ export function App() {
   const modes = useModes(() => { setNotesId(null); setScreen("settings"); });
   // E7: the Team tab shows for a team lead or C-level (the organizations whose team they see)
   const [teamOrgsList, setTeamOrgs] = useState<Org[]>([]);
-  useEffect(() => { teamOrgs().then(setTeamOrgs); }, [screen]);
+  const account = useAccountChanges();
+  useEffect(() => { teamOrgs().then(setTeamOrgs); }, [screen, account]);
   // W15 (D1): a regular meeting starts with the setup of its last call (type, audience, interview role)
   useEffect(() => {
     const name = title.trim();

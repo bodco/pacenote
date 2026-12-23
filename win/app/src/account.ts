@@ -1,5 +1,6 @@
 // W12 (slice 5, parity G1 and G3): the Pacenote account in the window. The logic is the core's livetips_m0.pn_account,
 // reached through the shell's pn_account; this file holds the answer types and the few pure rules the page needs.
+import { useEffect, useState } from "react";
 import { optional } from "./optional";
 
 export type AccountError = { key: string; args: Record<string, string | number>; type: string; status: number };
@@ -42,6 +43,24 @@ export type AiWay = { key: boolean; claudeCode: boolean; route: "api" | "code" |
  * key is not known yet. */
 export function noAi(c: { hasKey: boolean | null; aiReady?: boolean | null }): boolean {
   return c.hasKey === false && c.aiReady !== true;
+}
+
+// The account card tells the rest of the window that the person signed in, signed out or changed: a card that asked
+// before keeps a "signed out" answer (or the last account's data) until Settings is opened again.
+const changed = new Set<() => void>();
+export function accountChanged(): void {
+  changed.forEach((f) => f());
+}
+
+/** A number that grows with every account change: put it in the deps of an effect that asks something of the account. */
+export function useAccountChanges(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const f = () => setN((x) => x + 1);
+    changed.add(f);
+    return () => { changed.delete(f); };
+  }, []);
+  return n;
 }
 
 /** One request to the account. `null`: this build has no account (the command is missing). */
