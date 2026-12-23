@@ -46,6 +46,7 @@ from . import workspace_m2 as W
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
        "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
+NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
 MODES = ("local", "server", "server_copy")
 WIRE = {"local": "m1", "server": "m2", "server_copy": "m3"}
@@ -562,6 +563,8 @@ def main(argv=None) -> int:
         res = {"ok": True, "key": base64.b64encode(os.urandom(32)).decode("ascii")}
     elif not isinstance(req, dict) or req.get("op") not in OPS:
         res = {"ok": False, "error": "unknown op"}
+    elif req.get("op") in NO_SESSION_OPS:                       # offline: runs signed out too, the shell sends no session
+        res = step(None, req, a.api, emit=emit)
     else:
         res = SS.run_step(req, a.api, a.app_version, lambda api, r: step(api, r, a.api, emit=emit, conditions=windows_conditions(support())))
     res["done"] = True

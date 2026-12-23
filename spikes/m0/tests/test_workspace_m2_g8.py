@@ -423,6 +423,33 @@ def test_workspace_start_needs_no_server(tmp_path, monkeypatch):
     assert D.verify_of("") is None and D.verify_of("AAAA") is None
 
 
+def test_workspace_start_runs_with_no_saved_session(tmp_path, monkeypatch):
+    # the start cleanup is offline: signed out it still ran into "not signed in" and the crash scan never ran
+    import io as _io
+    import sys
+    D, data, md, key, _ = _drive_setup(tmp_path, monkeypatch, {})
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(data))
+    monkeypatch.setattr(sys, "stdin", _io.StringIO(json.dumps({"op": "workspace_start", "slug": "", "dedup_key": key}) + "\n"))
+    out = _io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    assert D.main(["--api", "https://api.invalid"]) == 0
+    res = json.loads(out.getvalue().strip().splitlines()[-1])
+    assert res["ok"] and res["wiped"] and res["done"] and not md.exists()
+
+
+def test_a_server_step_with_no_saved_session_still_says_signed_out(tmp_path, monkeypatch):
+    import io as _io
+    import sys
+    from livetips_m0 import sx3_drive as D
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "stdin", _io.StringIO(json.dumps({"op": "after_call", "slug": "orbit"}) + "\n"))
+    out = _io.StringIO()
+    monkeypatch.setattr(sys, "stdout", out)
+    D.main(["--api", "https://api.invalid"])
+    res = json.loads(out.getvalue().strip().splitlines()[-1])
+    assert res["signed_in"] is False
+
+
 def test_the_preparation_joins_a_call_recorded_in_the_workspace(tmp_path):
     from livetips_m0 import prepcall
     data, fake, _ = setup(tmp_path)

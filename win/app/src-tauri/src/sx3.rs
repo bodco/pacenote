@@ -18,6 +18,12 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     "mirror", "exclusions", "copy", "own_keep", "notice_dismiss",
     // G8 (M2): the crash scan and the start cleanup of the temporary workspace
     "workspace_start"];
+/// Steps that ask the server nothing and run signed out too (the core's NO_SESSION_OPS): no session goes to them.
+pub const NO_SESSION_OPS: &[&str] = &["workspace_start"];
+
+pub fn needs_session(op: &str) -> bool {
+    !NO_SESSION_OPS.contains(&op)
+}
 
 pub fn key_target(identifier: &str) -> String {
     format!("{identifier}/sx3_dedup_key")
@@ -142,6 +148,14 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked" }));
     }
+    if !needs_session(op) {
+        // G8 (M2): the crash scan and the start cleanup are offline; signed out they still run, with the dedup key only
+        #[cfg(windows)]
+        let key = dedup_key(python, core, data, line, version)?;
+        #[cfg(not(windows))]
+        let key = String::new();
+        return spawn(python, core, data, line, version, &request(op, slug, args, None, &key), on_event);
+    }
     let ctx = session::Ctx { python, core, data, line, version };
     let (mut step, Some(saved)) = session::begin(line)? else {
         return Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false }));
@@ -178,6 +192,19 @@ mod tests {
         for s in steps {
             assert!(OPS.contains(&s), "{s}");
         }
+    }
+
+    #[test]
+    fn the_start_cleanup_runs_signed_out_and_gets_no_session() {
+        // it ran into "not signed in" while signed out, so the crash scan and the start cleanup never ran
+        assert!(!needs_session("workspace_start"));
+        assert!(needs_session("after_call") && needs_session("mirror") && needs_session("plan"));
+        let core = include_str!("../../../../spikes/m0/livetips_m0/sx3_drive.py");
+        let list = core.split("\nNO_SESSION_OPS = (").nth(1).and_then(|s| s.split(')').next()).expect("NO_SESSION_OPS");
+        let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert_eq!(steps, NO_SESSION_OPS);
+        let r = request("workspace_start", "", &json!({ "session": { "refresh_token": "x" } }), None, "K");
+        assert!(r.get("session").is_none() && r["args"] == json!({}));
     }
 
     #[test]
