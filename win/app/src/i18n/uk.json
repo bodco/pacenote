@@ -453,5 +453,14 @@
   "storagePrefsWin.notSaved": "Збережено на цьому ПК. Pacenote надішле це на сервер Pacenote під час наступного запуску.",
   "storagePrefsWin.nothing": "Усі ваші проєкти вже зберігаються так.",
   "storagePrefsWin.request": "{project} зберігається на сервері Pacenote як «{mode}»: це змінили на іншому комп'ютері.",
-  "callpageWin.m2ReadOnly": "Цей дзвінок зберігається на сервері Pacenote і відкритий звідти: тут його можна читати, а зміни в ньому на Windows поки недоступні."
+  "callpageWin.m2ReadOnly": "Цей дзвінок зберігається на сервері Pacenote і відкритий звідти: тут його можна читати, а зміни в ньому на Windows поки недоступні.",
+  "google.meet.on": "Читає запис Google Meet дзвінка з посиланням Meet: учасників і транскрипт Meet, якщо його вмикали.",
+  "google.meet.off": "Запис Google Meet дзвінка поки не читається.",
+  "google.meet.allow": "Дозволити запис Meet",
+  "google.meet.allowed": "{email} тепер може читати запис Google Meet дзвінка.",
+  "google.meet.notAllowed": "{email} не дозволив читати запис Google Meet.",
+  "meet.needAccount": "Спершу дозвольте запис Meet для акаунта Google у Налаштуваннях > Google.",
+  "meet.error.scope": "Google не дав запис Meet: дозвольте запис Meet ще раз у Налаштуваннях > Google.",
+  "meet.error.offline": "Немає зв'язку з Google. Спробуйте за хвилину.",
+  "meet.error.google": "Google зараз не може дати запис Meet. Спробуйте пізніше."
 }

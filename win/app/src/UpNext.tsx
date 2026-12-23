@@ -2,16 +2,18 @@
 // Start begins the call with the event's title and tells the shell which event it came from, so the event leaves the
 // list once its recording takes over (PB-197). A past call without a recording stays as Missed for 2 hours.
 import { useEffect, useState } from "react";
-import type { Ctx } from "./ctx";
+import type { CallEvent, Ctx } from "./ctx";
 import { optional } from "./optional";
 import { groups, parseUpNext, REFRESH_MS, startsIn, whenText, type UpEvent, type UpNextData } from "./calendar";
 import { usePageTimer } from "./pagetimer";
 import { openMeeting } from "./launch";
 
 /** The call's calendar event from an Up next row. */
-export function eventOf(e: UpEvent): { id: string; endMs: number | null; link: boolean } {
+export function eventOf(e: UpEvent): CallEvent {
   const end = Date.parse(e.end);
-  return { id: e.id, endMs: Number.isFinite(end) ? end : null, link: !!e.link };
+  const start = Date.parse(e.start);
+  const meet = e.link && /^https:\/\/meet\.google\.com\//.test(e.link) ? e.link : null;
+  return { id: e.id, endMs: Number.isFinite(end) ? end : null, link: !!e.link, startMs: Number.isFinite(start) ? start : null, meetLink: meet };
 }
 
 export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean; goSettings: () => void }) {

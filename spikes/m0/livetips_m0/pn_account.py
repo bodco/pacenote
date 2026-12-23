@@ -10,7 +10,8 @@ One JSON request on stdin, one JSON answer on stdout. The password and the refre
 are never printed or logged. Requests: `{"op": ..., ...}`; the shell adds `session` (the saved one, if any),
 `device_name` and `app_version`.
 
-ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout, console_handoff;
+ops: methods, login, two_factor, register, verify, resend, forgot, reset, status, rights, logout, console_handoff,
+google, google_link;
 W15 (G2), two-factor sign-in in Settings: two_factor_status, two_factor_setup, two_factor_confirm,
 two_factor_recovery, two_factor_off.
 
@@ -18,8 +19,11 @@ The answer: `{"ok": bool, ...}`. `session` in an answer is the new session to sa
 use), `ended: true` means forget the saved session (signed out, or the server ended it). `error` is
 `{"key": <i18n key>, "args": {...}, "type": <server type>, "status": <HTTP status>}`. Everything else is for the page.
 
-Sign-in is email and password (server 0.13.0, B13): Google sign-in needs the line's Google client and comes with the
-Google accounts of slice 4. Entitlements are the server's signed records (Ed25519, `kid` keys of the build variant,
+Sign-in is email and password (server 0.13.0, B13) or Google (parity G1, PacenoteAccount.finishSignIn): the shell gets
+Google's ID token with `livetips_m0.gcal idtoken` (only `openid email profile`, apart from the calendar's Google
+accounts) and sends it here once as `id_token` (op google, POST /v1/auth/google). A 409 `link_required` (the address
+has a password account) answers `link` (id, email, expires_in); op google_link sends that id with the password
+(POST /v1/auth/google/link) and signs in. The ID token is never kept or printed. Entitlements are the server's signed records (Ed25519, `kid` keys of the build variant,
 `app/variants/<id>.json > entitlementKeys`), checked on every read, cached in `<data>/state/entitlements.json` in the
 Mac's format; offline never takes anything away (spec 6.3).
 """
@@ -202,8 +206,14 @@ def message(p: dict, context: str = "signIn") -> dict:
         "invalid_email": ("account.err.emailFormat", {}), "undeliverable": ("account.err.undeliverable", {}),
         "email_signin_off": ("account.err.off", {}), "email_taken": ("account.err.emailTaken", {}),
         "link_required": ("account.err.linkRequired", {}),
+        "link_expired": ("account.err.linkExpired", {}), "google_taken": ("account.err.googleTaken", {}),
     }
-    if t == "invalid_credentials":
+    if context == "google" and t == "email_taken":
+        # the Google route's email_taken: the address belongs to an account of another Google account (D48.6)
+        key, args = "account.err.googleEmailTaken", {}
+    elif context == "google" and st == 401:
+        key, args = "account.err.googleRefused", {}
+    elif t == "invalid_credentials":
         key, args = "account.err.credentials", {}
     elif t == "invalid_code":
         n = p.get("attempts_left")
@@ -306,13 +316,18 @@ def record(p: dict) -> Optional[dict]:
     if isinstance(t, dict) and parse_iso(t.get("ends_at")) is not None:
         trial = {"ends_at": parse_iso(t["ends_at"]), "state": "ended" if t.get("state") == "ended" else "active"}
     mods = {k: v["level"] for k, v in (p.get("modules") or {}).items() if isinstance(v, dict) and isinstance(v.get("level"), str)}
-    quotas = {k: {"limit": num(v.get("limit")), "used": num(v.get("used")) or 0.0, "state": v.get("state") or "ok"}
+    quotas = {k: {"limit": num(v.get("limit")), "used": num(v.get("used")) or 0.0, "state": v.get("state") or "ok",
+                  "period": v.get("period") if isinstance(v.get("period"), str) else None,
+                  "resets_at": v.get("resets_at") if parse_iso(v.get("resets_at")) is not None else None}
               for k, v in (p.get("quotas") or {}).items() if isinstance(v, dict)}
     return {"org_id": p["org_id"].lower(), "sub": p["sub"].lower(), "device_id": p["device_id"].lower(),
             "iat": num(p["iat"]), "exp": num(p["exp"]),
             # a hidden plan (Internal) has no id and says "Custom" in display_as
             "plan": pl.get("display_as") or pl.get("name") or "Custom",
-            "trial": trial, "modules": mods, "quotas": quotas,
+            "trial": trial, "modules": mods, "quotas": quotas, "plan_id": pl.get("id") if isinstance(pl.get("id"), str) else None,
+            "can_request_plan": p.get("can_request_plan") is True,
+            # G7 (D45, server 0.11.0): the organization's analytics policy, `on` or `member_choice`; None otherwise
+            "usage_analytics": p.get("usage_analytics") if p.get("usage_analytics") in ("on", "member_choice") else None,
             "required_plan": {k: v.get("required_plan") for k, v in (p.get("modules") or {}).items()
                               if isinstance(v, dict) and v.get("required_plan")}}
 
@@ -326,7 +341,10 @@ def catalog_of(p: dict) -> Optional[dict]:
         if isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("levels"), list) and m["levels"]:
             mods[m["id"]] = (m.get("kind") or "local", m["levels"], m.get("default") or m["levels"][0], m.get("available", True) is not False)
     fb = p.get("fallback") if isinstance(p.get("fallback"), dict) else {}
-    return {"modules": mods, "fallback": fb.get("modules") if isinstance(fb.get("modules"), dict) else {}}
+    qm = {q["id"]: q.get("module") or "" for q in p.get("quotas") or [] if isinstance(q, dict) and isinstance(q.get("id"), str)}
+    return {"modules": mods, "fallback": fb.get("modules") if isinstance(fb.get("modules"), dict) else {}, "quota_module": qm,
+            "fallback_quotas": {k: (v or {}).get("limit") for k, v in (fb.get("quotas") or {}).items() if isinstance(v, dict)}
+            if isinstance(fb.get("quotas"), dict) else {}}
 
 
 def cache_path(data: Path) -> Path:
@@ -415,9 +433,30 @@ def resolve(c: dict, user_id: Optional[str], device_id: Optional[str], now: floa
     trial_left = None
     if rec and rec.get("trial") and rec["trial"]["state"] == "active":
         trial_left = max(0, math.ceil((rec["trial"]["ends_at"] - now) / 86400))
-    return {"basis": basis, "stale_days": stale_days, "org": rec["org_id"] if rec else "",
-            "plan": rec["plan"] if rec else "", "trial_days_left": trial_left, "levels": levels,
-            "locked": sorted(locked), "quotas_exhausted": exhausted, "all_plans_free": c.get("all_plans_free", True) is not False}
+    out = {"basis": basis, "stale_days": stale_days, "org": rec["org_id"] if rec else "",
+           "plan": rec["plan"] if rec else "", "trial_days_left": trial_left, "levels": levels,
+           "locked": sorted(locked), "quotas_exhausted": exhausted, "all_plans_free": c.get("all_plans_free", True) is not False}
+    # G3 (ModuleGate, Entitlements.Rights.state): what a closed entry needs to say, for the page's gates
+    known = basis in ("live", "stale") and rec is not None
+    qmod = (cat or {}).get("quota_module") or QUOTA_MODULE
+    quotas = {}
+    if known:
+        quotas = {q: v for q, v in rec.get("quotas", {}).items() if q in qmod}
+    elif basis == "soloFallback":
+        fq = ((cat or {}).get("fallback_quotas") or {})
+        quotas = {q: {"limit": num(l), "used": 0.0, "state": "ok", "period": None, "resets_at": None} for q, l in fq.items() if q in qmod}
+    out.update({"ranks": {m: lv for m, (_k, lv, _d, _a) in modules.items()},
+                "required_plan": dict(rec.get("required_plan") or {}) if known else {},
+                "can_request_plan": bool(rec.get("can_request_plan")) if known else False,
+                "plan_id": rec.get("plan_id") if known else None,
+                "quotas": quotas, "quota_module": {q: m for q, m in qmod.items() if m}})
+    # G7 (Rights.analyticsPolicy, AnalyticsOrgLine): from the verified records only, never from /v1/me
+    policy = {o: r["usage_analytics"] for o, r in recs.items() if r.get("usage_analytics")} if basis in ("live", "stale") else {}
+    names = c.get("org_names") if isinstance(c.get("org_names"), dict) else {}
+    dorg = (org or (c.get("default_org") if isinstance(c.get("default_org"), str) else "") or "").lower() if basis != "signedOut" else ""
+    out.update({"analytics_policy": policy, "default_org": dorg,
+                "analytics_orgs": sorted(str(names[o]) for o, v in policy.items() if v == "on" and names.get(o))})
+    return out
 
 
 # MARK: network
@@ -498,6 +537,11 @@ def account_and_rights(srv: Server, data: Path, keys: dict, access: str, s: dict
     c = read_cache(data)
     if due(c, now, {g["id"]: g["etag"] for g in me["orgs"]}):
         c = fetch_entitlements(srv, data, keys, access, c, s, now)
+    # G7: the default organization and the team names, for the analytics policy when the window asks offline (op rights)
+    names = {g["id"]: g["name"] for g in me["orgs"] if g["kind"] != "personal" and g["name"]}
+    if c and (c.get("default_org") != me["default_org"] or c.get("org_names") != names):
+        c = dict(c, default_org=me["default_org"], org_names=names)
+        write_cache(data, c)
     return {"ok": True, "session": s, "account": me,
             "rights": resolve(c, s.get("user_id"), s.get("device_id"), now, keys, me["default_org"])}
 
@@ -836,8 +880,14 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             return out
         if op in TWO_FACTOR_OPS:
             return two_factor_settings(op, req, srv, s, now)
+        if op in ("plans", "choose_plan", "start_team"):
+            return plan_ops(op, req, srv, s, data, now)
         if op == "console_handoff":
             return console_handoff(srv, s, req.get("next", ""), req.get("console", ""), now)
+        if op == "google":
+            return google_sign_in(srv, data, keys, req, now)
+        if op == "google_link":
+            return google_link(srv, data, keys, req, now)
         if op == "logout":
             try:
                 s2, access, _ = refreshed(srv, s, now)
@@ -859,6 +909,136 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             return {"ok": True, "signed_in": False, "ended": True}
         return local_error("account.err.network", msg=str(e))
     return local_error("account.err.unknownOp", op=str(op)[:40])
+
+
+def google_sign_in(srv: "Server", data: Path, keys: dict, req: dict, now: float) -> dict:
+    """POST /v1/auth/google with Google's ID token (parity G1). 409 link_required: nothing is merged silently, the page
+    asks for the account's password (op google_link)."""
+    tok = req.get("id_token") if isinstance(req.get("id_token"), str) else ""
+    if not tok or len(tok) > 4096 or tok.count(".") != 2:
+        return local_error("account.err.badRequest")
+    email = google_email(tok)
+    st, o, h = srv.sign_in("/v1/auth/google", {"id_token": tok}, req.get("device_name") or "")
+    if st == 409:
+        p = problem_of(st, o, h.get("retry-after"))
+        lid = o.get("link_id") if isinstance(o, dict) else None
+        if p["type"] == "link_required" and isinstance(lid, str) and lid:
+            exp = o.get("expires_in") if isinstance(o.get("expires_in"), int) else 600
+            return {"ok": True, "link": {"id": lid, "email": email, "expires_in": max(60, exp)}}
+    ch = two_factor_challenge(st, o, now)
+    if ch:
+        return {"ok": True, "two_factor": ch}
+    return adopt(srv, data, keys, o, email, now) if st == 200 else fail(st, o, h, "google")
+
+
+def google_link(srv: "Server", data: Path, keys: dict, req: dict, now: float) -> dict:
+    """POST /v1/auth/google/link after link_required: the password joins Google to the account and signs in."""
+    lid = req.get("link_id") if isinstance(req.get("link_id"), str) else ""
+    if not lid:
+        return local_error("account.err.linkExpired")
+    email = clean_email(req.get("email", ""))
+    st, o, h = srv.sign_in("/v1/auth/google/link", {"link_id": lid[:100], "password": req.get("password", "")},
+                           req.get("device_name") or "")
+    ch = two_factor_challenge(st, o, now)
+    if ch:
+        return {"ok": True, "two_factor": ch}
+    return adopt(srv, data, keys, o, email, now) if st == 200 else fail(st, o, h, "link")
+
+
+def google_email(id_token: str) -> str:
+    """The email claim of the ID token Google just gave this computer over TLS (the server checks the signature)."""
+    try:
+        part = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (IndexError, ValueError):
+        return ""
+    e = claims.get("email") if isinstance(claims, dict) else None
+    return clean_email(e) if isinstance(e, str) else ""
+
+
+# MARK: plans (G3, SelfServe.swift)
+
+ORG_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def plans_of(o: Any) -> dict:
+    """GET /v1/plans: beta, and the plans people can choose in the server's order (a plan without an id is dropped)."""
+    o = o if isinstance(o, dict) else {}
+
+    def items(v):
+        return [{"id": m["id"], "label": m.get("label") or m["id"], "level": m.get("level") or ""}
+                for m in (v if isinstance(v, list) else []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    out = []
+    for p in o.get("plans") if isinstance(o.get("plans"), list) else []:
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not p["id"]:
+            continue
+        pr = p.get("price") if isinstance(p.get("price"), dict) else None
+        price = None
+        if pr and isinstance(pr.get("amount_cents"), int):
+            price = {"amount_cents": pr["amount_cents"], "currency": pr.get("currency") or "USD",
+                     "per": pr.get("per") or "seat_month", "min_seats": pr.get("min_seats") or 1}
+        qs = [{"id": q["id"], "label": q.get("label") or q["id"], "limit": num(q.get("limit")), "period": q.get("period") or ""}
+              for q in (p.get("quotas") if isinstance(p.get("quotas"), list) else []) if isinstance(q, dict) and isinstance(q.get("id"), str)]
+        out.append({"id": p["id"], "name": p.get("name") or p["id"], "description": p.get("description") or "",
+                    "price": price, "trial_days": p.get("trial_days") if isinstance(p.get("trial_days"), int) else 0,
+                    "teams": p.get("teams") is True, "included": items(p.get("included")), "missing": items(p.get("missing")),
+                    "quotas": qs})
+    return {"beta": o.get("beta") is not False, "plans": out}
+
+
+def misfit_of(o: Any) -> list:
+    """What does not fit a downgrade (409 with `misfit`): "Seats: 3 / 1"."""
+    if not isinstance(o, dict) or not isinstance(o.get("misfit"), list):
+        return []
+    f = lambda v: str(int(v)) if v == int(v) else f"{v:.1f}"
+    return [f"{m['label']}: {f(num(m.get('used')) or 0)} / {f(num(m.get('limit')) or 0)}"
+            for m in o["misfit"] if isinstance(m, dict) and isinstance(m.get("label"), str)]
+
+
+def plan_ops(op: str, req: dict, srv: "Server", s: Optional[dict], data: Path, now: float) -> dict:
+    """plans, choose_plan and start_team. The server decides who may switch (owner or admin) and what fits; after a
+    change the cached rights are due again, so the next status fetches the new signed records."""
+    if op == "plans":
+        s2, r, early = authed(srv, s, now, "GET", "/v1/plans")
+        if early is not None:
+            return early
+        st, o, h = r
+        if st == 404:
+            return dict(local_error("account.err.plansOld"), session=s2)
+        if st != 200:
+            return dict(fail(st, o, h, "plans"), session=s2)
+        return dict(plans_of(o), ok=True, session=s2)
+    plan = req.get("plan") if isinstance(req.get("plan"), str) else ""
+    if not ORG_ID.match(plan):
+        return local_error("account.err.badRequest")
+    if op == "choose_plan":
+        org = req.get("org") if isinstance(req.get("org"), str) else ""
+        if not ORG_ID.match(org):
+            return local_error("account.err.badRequest")
+        s2, r, early = authed(srv, s, now, "POST", f"/v1/orgs/{org}/plan", {"plan": plan})
+    else:
+        name = (req.get("name") or "").strip() if isinstance(req.get("name"), str) else ""
+        if not name or len(name) > 100:
+            return local_error("account.err.teamName")
+        s2, r, early = authed(srv, s, now, "POST", "/v1/orgs", {"name": name, "plan": plan})
+    if early is not None:
+        return early
+    st, o, h = r
+    if (op == "choose_plan" and st == 200) or (op == "start_team" and st == 201):
+        c = read_cache(data)
+        if c:
+            c["fetched_at"] = None
+            write_cache(data, c)
+        out = {"ok": True, "done": True, "session": s2}
+        if op == "start_team" and isinstance(o, dict) and isinstance(o.get("id"), str):
+            out["org"] = o["id"]
+        return out
+    if op == "choose_plan" and st == 409 and misfit_of(o):
+        return {"ok": False, "misfit": misfit_of(o), "error": {"key": "account.err.misfit", "args": {}, "type": "misfit", "status": 409},
+                "session": s2}
+    if st == 403:
+        return {"ok": False, "error": {"key": "account.err.askOwner", "args": {}, "type": "forbidden", "status": 403}, "session": s2}
+    return dict(fail(st, o, h, "plans"), session=s2)
 
 
 def code_started(st: int, o: Any, h: dict, id_key: str, known: Optional[str] = None) -> dict:

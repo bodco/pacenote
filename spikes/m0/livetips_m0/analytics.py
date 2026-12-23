@@ -31,6 +31,7 @@ anonymous, POST <api>/v1/telemetry/batch with Content-Type application/json and 
 after 14 days); anything else (offline, 401, 429, 5xx) stops the send and waits 1, 2, 4 ... minutes up to an hour.
 
   python -m livetips_m0.analytics consent --get | --on | --off   [--policy JSON]
+  python -m livetips_m0.analytics snapshot --props '{"google": true, "notion": false, "hubspot": false, "calendars": 2}' [--force]
   python -m livetips_m0.analytics track --event NAME [--props JSON] [--scr S] [--ms N] [--org ID] [--signed-in]
   python -m livetips_m0.analytics call --file <transcript .md> [--ended JSON] [--org ID] [--signed-in]
   python -m livetips_m0.analytics call --live <project live folder> [--org ID] [--signed-in]
@@ -809,6 +810,50 @@ def launch(data: Path, app_version: str, ms_to_ready: Optional[int], signed_in: 
             "crashed": clean_q is False, "snapshot_due": snapshot_due(_num(st.get("analytics.snapshotAt")), now)}
 
 
+def snapshot_props(data: Path, facts: dict, ui_lang: str = "") -> dict:
+    """AnalyticsTracker.snapshotIfDue: how the app is set up, as types and buckets (spec 6.2). The shell adds only
+    what lives in Credential Manager or its own files, as yes or no and counts (`facts`): google, notion, hubspot,
+    calendars. Never a name, a key or an address."""
+    from . import ai_setup, recording, projects
+    ai = ai_setup.read_settings(data)
+    raw = read_json(Path(data) / "settings.json") or {}
+    try:
+        rec = recording.load(data)
+    except Exception:
+        rec = {}
+    try:
+        reg = projects.Registry(data).projects
+    except Exception:
+        reg = []
+    ent = read_json(Path(data) / "state" / "entitlements.json") or {}
+    chain = [e for e in ai.get("chain") or [] if isinstance(e, dict) and e.get("on", True) is not False]
+    theme = raw.get("appearance") if raw.get("appearance") in ("system", "light", "dark") else "system"
+    lang = ui_lang or settings(data)["uiLanguage"]
+    n = lambda k: facts.get(k) if isinstance(facts.get(k), int) and not isinstance(facts.get(k), bool) else 0
+    return {"route_prep": provider(ai.get("prep")), "route_live": provider(ai.get("tips")),
+            "route_notes": provider(ai.get("after")), "route_sheet": provider(ai.get("prep")),
+            "fallback_chain": min(len(chain), 100) if ai.get("autoSwitch") else 0,
+            "tracker_on": raw.get("moduleTracker") is not False,
+            "recording_auto": rec.get("auto") is True,
+            "server_sync": any(p.get("serverSync") is True for p in reg),
+            "local_llm": ai.get("localFallback") is True,
+            "theme": theme, "ui_lang": "uk" if lang.startswith("uk") else "en",
+            "projects": bucket(sum(1 for p in reg if not p.get("sample"))),
+            "orgs": bucket(len(ent.get("orgs") or []) if isinstance(ent.get("orgs"), list) else 0),
+            "google": facts.get("google") is True, "notion": facts.get("notion") is True,
+            "hubspot": facts.get("hubspot") is True, "calendars": bucket(n("calendars"))}
+
+
+def snapshot(data: Path, facts: dict, ui_lang: str, signed_in: bool, policy: Dict[str, str], default_org: Optional[str],
+             force: bool = False, now: Optional[float] = None) -> dict:
+    """settings_snapshot once a day at the first launch of the day (or `force`: after an install or an AI change)."""
+    now = time.time() if now is None else now
+    if not force and not snapshot_due(_num(load_state(data).get("analytics.snapshotAt")), now):
+        return {"ok": True, "queued": False, "why": "not_due"}
+    return track(data, "settings_snapshot", snapshot_props(data, facts, ui_lang), signed_in=signed_in, policy=policy,
+                 default_org=default_org, now=now)
+
+
 def quit_app(data: Path, h: dict, signed_in: bool, policy: Dict[str, str], default_org: Optional[str],
              now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
@@ -1374,7 +1419,7 @@ def _obj(s: str) -> Optional[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pacenote product analytics for the Windows client: one JSON answer")
-    ap.add_argument("op", choices=("consent", "track", "call", "flush", "launch", "quit", "preview"))
+    ap.add_argument("op", choices=("consent", "track", "call", "flush", "launch", "quit", "preview", "snapshot"))
     ap.add_argument("--get", action="store_true")
     ap.add_argument("--on", action="store_true")
     ap.add_argument("--off", action="store_true")
@@ -1437,6 +1482,8 @@ def main(argv=None) -> int:
         out = launch(data, a.app_version, a.ms_to_ready, a.signed_in, policy, dorg, now)
     elif a.op == "quit":
         out = quit_app(data, hdr(), a.signed_in, policy, dorg, now)
+    elif a.op == "snapshot":
+        out = snapshot(data, props, a.ui_lang, a.signed_in, policy, dorg, force=a.force, now=now)
     else:
         out = preview(data, hdr(), now)
     sys.stdout.write(json.dumps(out, sort_keys=True) + "\n")

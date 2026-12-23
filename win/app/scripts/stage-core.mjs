@@ -34,7 +34,7 @@ export function stageCore(out = join(APP, "src-tauri", "core"), repo = REPO) {
     mkdirSync(dirname(join(out, f)), { recursive: true });
     copyFileSync(join(repo, f), join(out, f));
   }
-  for (const f of ["core.lock", "agent.lock", "python.json", "voices.json", "localai.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
+  for (const f of ["core.lock", "agent.lock", "python.json", "voices.json", "localai.json", "ytdlp.json"]) copyFileSync(join(repo, "win", "component", f), join(out, f));
   stageAudiocap(out, repo);
   stageMedia(out, repo);
   const version = appVersion(readFileSync(join(repo, "CHANGELOG.md"), "utf8")); // PB-290: the installer's version

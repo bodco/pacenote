@@ -5,7 +5,11 @@ reads audio with) into a 16 kHz mono WAV, then runs the recorder's `transcriber.
 fromfile.py) into a call folder of the project, so the recording is a call like any other: Home lists it, the call
 page shows it. The WAV is removed afterwards; the source file is never changed.
 
-  python -m livetips_m0.transcribe_file run --input FILE --project-dir P --recorder <data>/src/transcriber.py
+A link (YouTube, Vimeo, Google Drive, Dropbox, a direct address) is downloaded first by the recorder's fetchlink.py
+with the optional Link downloader: yt-dlp's own yt-dlp.exe, pinned in win/component/ytdlp.json and checked against its
+size and SHA-256 here before every use. Its title and date fill the call's; the download is removed afterwards.
+
+  python -m livetips_m0.transcribe_file run (--input FILE | --link URL --linkdl EXE --linkdl-pin JSON) --project-dir P --recorder <data>/src/transcriber.py
          --work DIR [--langs uk+en] [--title T] [--speakers N] [--ui-lang en]
 Prints the recorder's progress lines ({"stage": "prepare|transcribe|speakers|done|error", ...}) and ends with
 {"stage": "done", "md": ...} or {"stage": "error", "error": ...}.
@@ -14,8 +18,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -107,20 +113,95 @@ def emit(o: dict) -> None:
     print(json.dumps(o, ensure_ascii=False), flush=True)
 
 
+class LinkError(Exception):
+    def __init__(self, text: str, code: str = ""):
+        super().__init__(text)
+        self.code = code
+
+
+def check_downloader(exe: Path, pin: Path) -> None:
+    """The Link downloader is there and is the pinned file, byte for byte; LinkError otherwise (nothing is run)."""
+    if not exe.is_file():
+        raise LinkError("Transcribing a link needs the Link downloader.", "needs_component")
+    try:
+        p = json.loads(pin.read_text(encoding="utf-8"))
+        h = hashlib.sha256()
+        with open(exe, "rb") as f:
+            while b := f.read(1 << 20):
+                h.update(b)
+        same = exe.stat().st_size == int(p["size"]) and h.hexdigest() == str(p["sha256"]).lower()
+    except (OSError, ValueError, KeyError, TypeError):
+        same = False
+    if not same:
+        raise LinkError("The Link downloader on this PC is not the one this Pacenote was checked with. Install it again.",
+                        "bad_component")
+
+
+def fetch(url: str, a, job: Path) -> dict:
+    """The link's file in the job folder: {"file", "title", "date"}; its progress lines pass through."""
+    check_downloader(Path(a.linkdl or ""), Path(a.linkdl_pin or ""))
+    p = subprocess.Popen([sys.executable, str(Path(a.recorder).with_name("fetchlink.py")), url, str(job)],
+                         stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                         env=dict(os.environ, PN_YTDLP=str(a.linkdl), PYTHONIOENCODING="utf-8"))
+    res: dict = {}
+    for line in p.stdout:  # type: ignore[union-attr]
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and "ok" in o:
+            res = o
+        elif isinstance(o, dict) and o.get("stage"):
+            emit(o)
+    p.wait()
+    if not res.get("ok") or not Path(str(res.get("file") or "")).is_file():
+        raise LinkError(str(res.get("error") or "The link could not be downloaded.")[:300], str(res.get("code") or ""))
+    return res
+
+
+def link_when(day: str) -> dt.datetime:
+    """The upload date of a link (midnight, as on the Mac), now when the site gives none."""
+    try:
+        return dt.datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        return dt.datetime.now()
+
+
+def sweep(work: Path) -> None:
+    """What a stopped or crashed job left: one job runs at a time, so any job folder here is over."""
+    for d in work.iterdir() if work.is_dir() else ():
+        if re.fullmatch(r"[0-9a-f]{32}", d.name) and d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def run(a) -> int:
-    src = Path(a.input)
-    if not src.is_file():
+    link = (a.link or "").strip()
+    src = Path(a.input or "")
+    if not link and not src.is_file():
         emit({"stage": "error", "error": "The file is not there."})
         return 1
-    if src.suffix.lower().lstrip(".") not in EXTENSIONS:
+    if not link and src.suffix.lower().lstrip(".") not in EXTENSIONS:
         emit({"stage": "error", "error": "Pacenote cannot read this kind of file."})
         return 1
     langs = parse_langs(a.langs) or list(FALLBACK)
-    title = (a.title or "").strip()[:200] or src.stem[:200]
-    when = file_when(src)
+    sweep(Path(a.work))
     job = Path(a.work) / uuid.uuid4().hex
     wav = job / "audio.wav"
     try:
+        if link:
+            job.mkdir(parents=True, exist_ok=True)
+            emit({"stage": "download"})
+            try:
+                got = fetch(link, a, job)
+            except LinkError as e:
+                emit({"stage": "error", "error": str(e), "code": e.code})
+                return 1
+            src = Path(got["file"])
+            title = ((a.title or "").strip() or str(got.get("title") or "").strip() or "recording")[:200]
+            when = link_when(str(got.get("date") or ""))
+        else:
+            title = (a.title or "").strip()[:200] or src.stem[:200]
+            when = file_when(src)
         emit({"stage": "prepare"})
         try:
             total = decode(src, wav)
@@ -129,7 +210,7 @@ def run(a) -> int:
             return 1
         out = target(Path(a.project_dir), title, when)
         args = [sys.executable, a.recorder, "--from-file", str(wav), "--out", str(out), "--langs", "+".join(langs),
-                "--title", title, "--source", "file", "--source-ref", src.name, "--ui-lang", a.ui_lang or "en",
+                "--title", title, "--source", "link" if link else "file", "--source-ref", link or src.name, "--ui-lang", a.ui_lang or "en",
                 "--when", when.strftime("%Y-%m-%d %H:%M:%S"), "--project-dir", str(a.project_dir)]
         if a.speakers and a.speakers > 0:
             args += ["--speakers", str(int(a.speakers))]
@@ -163,6 +244,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("op", choices=["run", "langs"])
     ap.add_argument("--input")
+    ap.add_argument("--link")
+    ap.add_argument("--linkdl")
+    ap.add_argument("--linkdl-pin")
     ap.add_argument("--project-dir")
     ap.add_argument("--recorder")
     ap.add_argument("--work")
@@ -175,8 +259,8 @@ def main(argv=None) -> int:
     if a.op == "langs":
         emit({"ok": True, "langs": default_langs(a.settings_langs)})
         return 0
-    if not (a.input and a.project_dir and a.recorder and a.work):
-        emit({"stage": "error", "error": "--input, --project-dir, --recorder and --work are needed"})
+    if not ((a.input or a.link) and a.project_dir and a.recorder and a.work):
+        emit({"stage": "error", "error": "--input or --link, --project-dir, --recorder and --work are needed"})
         return 1
     os.makedirs(a.work, exist_ok=True)
     return run(a)

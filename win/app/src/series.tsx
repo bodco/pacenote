@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import type { T } from "./i18n";
 import { optional } from "./optional";
+import { allow } from "./gate";
 
 type Row = { id: string; title: string; date: string; time: string };
 export type SeriesView = { id: string; name: string; manual: boolean; project: string; members: Row[]; suggested: Row[]; earlier: Row[] };
@@ -26,8 +27,9 @@ export function SeriesPanel({ t, id, open, report }: { t: T; id: string; open: (
   const [picking, setPicking] = useState(false);
   const [q, setQ] = useState("");
   const [name, setName] = useState("");
+  // G3: changing a series needs the plan's call series (viewing stays open)
   const run = (op: string, args: Record<string, unknown> = {}) =>
-    optional<unknown>("pn_series", { op, id, ...args }).then((r) => {
+    (op === "view" ? Promise.resolve(true) : allow("series")).then((ok) => ok ? optional<unknown>("pn_series", { op, id, ...args }) : { available: false as const }).then((r) => {
       if (!r.available) return;
       const v = seriesOf(r.value);
       setS(v);

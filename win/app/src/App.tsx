@@ -26,6 +26,8 @@ import { StatsScreen } from "./stats";
 import { TeamScreen, teamOrgs, type Org } from "./team";
 import { markScreen } from "./stallwatch";
 import { action, screenView } from "./screenview";
+import { allow } from "./gate";
+import { GateHost } from "./plans";
 
 type Screen = "home" | "settings" | "stats" | "team";
 
@@ -223,6 +225,50 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const startNow = (titleIfEmpty: string | undefined, override: string | undefined, event: CallEvent | undefined, opts: typeof modes.opts) => {
+    setErr(null);
+    setMeetingOffer(null);
+    setMeetingEvent(null);
+    setLastFile(null);
+    setNotes(null);
+    setQuality(null);
+    setAfterCall(false);
+    setInCall(true);
+    inCallRef.current = true;
+    const name = override ?? (title.trim() || titleIfEmpty || title);
+    if (name !== title) setTitle(name);
+    const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link, eventStartMs: event.startMs ?? undefined, meetLink: event.meetLink ?? undefined } : {};
+    setFinishing(false);
+    invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(opts) } }).catch((e) => {
+      setInCall(false);
+      inCallRef.current = false;
+      // D2: one call per meeting; the shell names the window that holds it
+      const raw = e == null ? "" : String(e);
+      if (raw.startsWith("call.heldElsewhere")) {
+        const holder = raw.split(":").slice(1).join(":").trim();
+        report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
+      } else report("problem.start", e);
+    });
+  };
+  const continueNow = (name: string) => {
+    setErr(null);
+    setMeetingOffer(null);
+    setMeetingEvent(null);
+    setLastFile(null);
+    setNotes(null);
+    setQuality(null);
+    setAfterCall(false);
+    setInCall(true);
+    inCallRef.current = true;
+    setTitle(name);
+    invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
+      setInCall(false);
+      inCallRef.current = false;
+      // A22: the last call's transcript is still being finished in the background
+      if (String(e) === "eng.tailContinue") report(t("eng.tailContinue"), null);
+      else report("problem.continue", e);
+    });
+  };
   const ctx: Ctx = {
     t, lang, setLang, ov, hasKey,
     saveKey: (key) =>
@@ -265,48 +311,18 @@ export function App() {
     },
     finishing,
     startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => {
-      setErr(null);
-      setMeetingOffer(null);
-      setMeetingEvent(null);
-      setLastFile(null);
-      setNotes(null);
-      setQuality(null);
-      setAfterCall(false);
-      setInCall(true);
-      inCallRef.current = true;
-      const name = override ?? (title.trim() || titleIfEmpty || title);
-      if (name !== title) setTitle(name);
-      const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link } : {};
-      setFinishing(false);
-      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(modes.opts) } }).catch((e) => {
-        setInCall(false);
-        inCallRef.current = false;
-        // D2: one call per meeting; the shell names the window that holds it
-        const raw = e == null ? "" : String(e);
-        if (raw.startsWith("call.heldElsewhere")) {
-          const holder = raw.split(":").slice(1).join(":").trim();
-          report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
-        } else report("problem.start", e);
-      });
+      // G3 (ModuleGate, MenuBar.startCall): a plan without live tips shows why and starts nothing; a plan without
+      // the chosen recording level or Sales starts the call without them, as the Mac's recorder and Sales gates do
+      void (async () => {
+        if (!(await allow("live_tips"))) return;
+        let opts = modes.opts;
+        if (opts.recording !== "off" && !(await allow("recording", opts.recording))) opts = { ...opts, recording: "off" };
+        if (opts.sales && !(await allow("sales"))) opts = { ...opts, sales: false };
+        startNow(titleIfEmpty, override, event, opts);
+      })();
     },
     continueCall: (name: string) => {
-      setErr(null);
-      setMeetingOffer(null);
-      setMeetingEvent(null);
-      setLastFile(null);
-      setNotes(null);
-      setQuality(null);
-      setAfterCall(false);
-      setInCall(true);
-      inCallRef.current = true;
-      setTitle(name);
-      invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, continueCall: true } }).catch((e) => {
-        setInCall(false);
-        inCallRef.current = false;
-        // A22: the last call's transcript is still being finished in the background
-        if (String(e) === "eng.tailContinue") report(t("eng.tailContinue"), null);
-        else report("problem.continue", e);
-      });
+      allow("live_tips").then((ok) => ok && continueNow(name), () => continueNow(name));
     },
     openCall: (what, id) => invoke("pn_open_call", id ? { what, id } : { what }).catch((e) => report("problem.folder", e)),
     call, now, ending,
@@ -408,6 +424,7 @@ export function App() {
       <NoticeBar t={t} view={noticeView} />
       {body}
       <RecPicker t={t} m={modes} report={report} />
+      <GateHost t={t} lang={lang} goSettings={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }} />
     </div>
   );
 }

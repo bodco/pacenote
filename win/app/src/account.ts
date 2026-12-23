@@ -31,6 +31,10 @@ export type Answer = {
   resend_in?: number;
   google?: boolean;
   email?: boolean;
+  /** G1: Continue with Google met an account with a password: its password joins the two (op google_link). */
+  link?: { id: string; email: string; expires_in: number };
+  /** G1: Cancel ended the wait for Google. */
+  cancelled?: boolean;
 };
 export type AiWay = { key: boolean; claudeCode: boolean; route: "api" | "code" | "none" };
 
@@ -44,6 +48,18 @@ export function noAi(c: { hasKey: boolean | null; aiReady?: boolean | null }): b
 export async function account(req: Record<string, unknown>): Promise<Answer | null> {
   const r = await optional<Answer>("pn_account", { req });
   return r.available ? r.value : null;
+}
+
+/** G1: Continue with Google (the browser, then the server). `null`: this build has no Google sign-in command. */
+export async function googleSignIn(hint: string | null): Promise<Answer | null> {
+  const r = await optional<Answer>("pn_account_google", { hint });
+  return r.available ? r.value : null;
+}
+
+/** G1: whether this build has the Google client (pn_google_status.enabled), so the Google button is shown. */
+export async function googleInBuild(): Promise<boolean> {
+  const r = await optional<{ enabled?: boolean }>("pn_google_status");
+  return r.available && r.value?.enabled === true;
 }
 
 /** An answer carries a new sign-in: the account and its rights came with it. */

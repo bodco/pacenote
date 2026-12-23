@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
+import { allow } from "./gate";
 
 export type DriveAccount = { email: string; calendar: boolean; drive: boolean };
 export type DriveStatus = { enabled: boolean; accounts: DriveAccount[] };
@@ -137,6 +138,9 @@ export function CallDrive({ c, id }: { c: Ctx; id: string }) {
   }, [id]);
   if (!v || (v.parts.length === 0 && !v.transcript_link)) return null;
   const go = (recreate: boolean) => {
+    allow("drive").then((ok) => ok && goNow(recreate), () => goNow(recreate));
+  };
+  const goNow = (recreate: boolean) => {
     setBusy(true);
     setErr(null);
     optional<DriveResult>("pn_drive_upload", { id, recreate }).then((r) => {

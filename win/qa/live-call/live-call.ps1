@@ -22,6 +22,8 @@ param(
     [string]$ReportDir = (Join-Path $HOME 'work\Bodco\Pacenote\qa\windows'),
     [switch]$NoMeetingEnd,
     [switch]$HoldMic,
+    # keep the call for the owner's real-account checks (C11 Notion and HubSpot): no Delete call at the end
+    [switch]$Keep,
     [string]$Lock = (Join-Path $HOME 'code\Bodco\Pacenote\private\team\locks\windows-dev.lock'),
     [string]$Secrets = (Join-Path $HOME 'work\Secrets\secrets.env'),
     [int]$NotesTimeout = 300,
@@ -810,7 +812,10 @@ try {
     # ---------- Delete call (C11): this run's own call to the Recycle Bin; it has no Notion page, so no Notion step ----------
     [void](Click-Name (L 'nav.home') 'Button' 5)
     $row = Find (L 'home.recent.open' @{ title = $Title }) 'Button' 20
-    if ($row) {
+    if ($Keep) {
+        Check 'kept call: Home lists it' ([bool]$row)
+        Note "kept for the owner's checks (-Keep), Delete call not pressed: $Title ($md)"
+    } elseif ($row) {
         [void](Press $row)
         # C11 Made from this call: the decision and risk pages $stem.notion.json lists (fake ids; the box keeps them by default, so nothing is sent)
         Push-Location (Join-Path (Split-Path $App) 'core\spikes\m0')

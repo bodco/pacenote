@@ -81,5 +81,22 @@
   "localai.install.starting": "Починаю завантаження...",
   "localai.install.progress": "Завантаження моделі: {pct}%",
   "localai.install.failed": "Модель не встановлено: {why}",
-  "account.err.notSignedIn": "Ви не увійшли в Pacenote."
+  "account.err.notSignedIn": "Ви не увійшли в Pacenote.",
+  "account.google": "Продовжити з Google",
+  "account.google.sub": "Браузер відкриє Google. Pacenote отримує лише вашу адресу, імʼя і фото.",
+  "account.google.waiting": "Завершіть вхід у браузері.",
+  "account.google.cancel": "Скасувати",
+  "account.link.title": "Ця адреса вже має акаунт Pacenote",
+  "account.link.body": "{email} входить за паролем. Введіть його один раз, щоб підключити Google до того самого акаунта. Далі працюватимуть обидва способи.",
+  "account.link.submit": "Підключити Google і увійти",
+  "account.err.linkExpired": "Минуло забагато часу. Почніть знову з «Продовжити з Google».",
+  "account.err.googleTaken": "Цей Google-акаунт уже належить іншому акаунту Pacenote.",
+  "account.err.googleEmailTaken": "Ця адреса належить акаунту Pacenote, який входить через інший Google-акаунт. Увійдіть через нього.",
+  "account.err.googleRefused": "Сервер Pacenote не прийняв цей вхід через Google. Спробуйте ще раз.",
+  "account.plans.local": "Усе з дзвінком: підказки, Meeting Sheet, запис та інше, на цьому ПК або, для проєкту, що зберігається там, на сервері Pacenote, зашифровано.",
+  "account.module.transcribe.what": "Перетворює аудіо- чи відеофайл на транскрипт на цьому ПК.",
+  "account.err.misfit": "План поки не підходить.",
+  "account.err.askOwner": "План змінюють власник або адміністратор.",
+  "account.err.teamName": "Назвіть організацію (до 100 символів).",
+  "account.err.plansOld": "Сервер цього ще не вміє. Спробуйте після оновлення сервера або відкрийте консоль у браузері."
 }

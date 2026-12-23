@@ -63,6 +63,26 @@ mod imp {
     }
 }
 
+/// W15 (parity A17): a child with everything it starts, in a job of its own inside the shell's job. Dropping it ends
+/// the whole tree: ending only the first process would leave the recorder or the downloader it started running.
+pub struct Tree(#[cfg(windows)] #[allow(dead_code)] imp::Job);
+
+impl Tree {
+    pub fn of(child: &Child) -> Result<Tree, String> {
+        #[cfg(windows)]
+        {
+            let j = imp::Job::new()?;
+            j.assign(child)?;
+            Ok(Tree(j))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Ok(Tree())
+        }
+    }
+}
+
 /// Puts a just-started child into the shell's job. A failure is reported, not fatal: the child still runs, and Quit
 /// still stops it by its handle; only a crash of the shell could then leave it behind.
 pub fn adopt(child: &Child) -> Result<(), String> {

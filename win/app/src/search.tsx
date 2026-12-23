@@ -5,6 +5,7 @@ import type { Ctx } from "./ctx";
 import { answerOf, hitsOf, weekStats, type Answer, type Hit } from "./history";
 import { optional } from "./optional";
 import { ProblemText } from "./screens";
+import { allow } from "./gate";
 
 export function WeekStats({ c, today, openStats }: { c: Ctx; today?: Date; openStats?: () => void }) {
   const { t } = c;
@@ -31,6 +32,10 @@ export function CallSearch({ c, open }: { c: Ctx; open: (id: string) => void }) 
   const [state, setState] = useState<"idle" | "unavailable" | "error">("idle");
   const [err, setErr] = useState<string | null>(null);
   const run = () => {
+    if (q.trim().length < 3) return;
+    allow("search").then((ok) => ok && runNow(), () => runNow());
+  };
+  const runNow = () => {
     const words = q.trim();
     if (words.length < 3) return;
     setBusy(true);

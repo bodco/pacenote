@@ -32,6 +32,13 @@ export function action(name: string, scr: string = lastScreen(), send: (cmd: str
   send("pn_analytics", { op: "track", event: "action", props: { name }, scr }).catch(() => {});
 }
 
+/** A catalog event of its own (module_locked, plans_opened, plan_chosen, org_team_started): the core checks the
+ * names and values against rules/analytics.yaml and drops anything the catalog does not know. */
+export function track(event: string, props: Record<string, unknown>, scr: string = lastScreen(),
+  send: (cmd: string, args: unknown) => Promise<unknown> = (c, a) => invoke(c, a as Record<string, unknown>)) {
+  send("pn_analytics", { op: "track", event, props, scr }).catch(() => {});
+}
+
 export function resetScreenView() {
   last = null;
 }

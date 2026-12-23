@@ -96,6 +96,54 @@ pub fn install_localai(data: &Path, pin: &LocalAiPin, say: Say) -> Result<(), St
     Ok(())
 }
 
+/// W15 (parity A17): the optional Link downloader's pin (win/component/ytdlp.json): yt-dlp's own Windows build.
+pub const LINKDL_PIN: &str = "ytdlp.json";
+
+pub fn read_linkdl_pin(core: &Path) -> Option<Pin> {
+    let t = fs::read_to_string(core.join(LINKDL_PIN)).ok()?;
+    serde_json::from_str::<Pin>(&t).ok().filter(|p| !p.file.is_empty() && !p.file.contains(['\\', '/', ':']) && p.sha256.len() == 64)
+}
+
+pub fn linkdl_exe(data: &Path, pin: &Pin) -> PathBuf {
+    data.join("linkdl").join(&pin.file)
+}
+
+/// "missing", "installed" (the pinned file, byte for byte) or "old" (another file: this build pins a newer one).
+pub fn linkdl_state(data: &Path, pin: &Pin) -> &'static str {
+    let exe = linkdl_exe(data, pin);
+    match fs::metadata(&exe) {
+        Err(_) => "missing",
+        Ok(m) if m.len() != pin.size => "old",
+        Ok(_) => match fs::read(&exe) {
+            Ok(b) if sha256_hex(&b) == pin.sha256 => "installed",
+            _ => "old",
+        },
+    }
+}
+
+/// Downloads the pinned file into a staging folder, checks its size and SHA-256, then puts it in place. A failed or
+/// refused download leaves what is installed as it was.
+pub fn install_linkdl(data: &Path, pin: &Pin, say: Say) -> Result<(), String> {
+    if linkdl_state(data, pin) == "installed" {
+        return Ok(());
+    }
+    let stage = data.join("stage").join("linkdl");
+    fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    let part = stage.join(&pin.file);
+    let r = download(pin, &part, say).and_then(|_| {
+        let exe = linkdl_exe(data, pin);
+        fs::create_dir_all(data.join("linkdl")).map_err(|e| e.to_string())?;
+        rename_retry(&part, &exe).map_err(|e| format!("{}: {e}", exe.display()))
+    });
+    let _ = fs::remove_dir_all(&stage);
+    r
+}
+
+pub fn remove_linkdl(data: &Path) -> Result<(), String> {
+    let d = data.join("linkdl");
+    if d.exists() { fs::remove_dir_all(&d).map_err(|e| format!("{}: {e}", d.display())) } else { Ok(()) }
+}
+
 /// Where the recorder looks for the voice model: <data>/models/<file> (transcriber.py DEFAULTS speaker_model, ROOT =
 /// the line's folder on Windows).
 pub fn voice_model(data: &Path, pin: &Pin) -> PathBuf {
@@ -1056,6 +1104,58 @@ mod tests {
         let core = tmp("la-core");
         fs::write(core.join("localai.json"), r#"{"name":"x","dir":"..","files":[{"version":"v","url":"u","sha256":"s","size":1,"file":"a"}]}"#).unwrap();
         assert!(read_localai_pin(&core).is_none(), "the folder stays inside models");
+    }
+
+    #[test]
+    fn the_link_downloader_is_pinned_and_only_the_pinned_file_counts_as_installed() {
+        let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../component");
+        let pin = read_linkdl_pin(&core).expect("win/component/ytdlp.json");
+        assert!(pin.url.starts_with("https://github.com/yt-dlp/yt-dlp/releases/download/") && pin.url.contains(&pin.version));
+        let d = tmp("linkdl");
+        let pin = Pin { file: "yt-dlp.exe".into(), ..pin_of(b"the downloader") };
+        assert_eq!(linkdl_state(&d, &pin), "missing");
+        fs::create_dir_all(d.join("linkdl")).unwrap();
+        fs::write(linkdl_exe(&d, &pin), b"the downloadeR").unwrap(); // the same size, another file
+        assert_eq!(linkdl_state(&d, &pin), "old");
+        fs::write(linkdl_exe(&d, &pin), b"the downloader").unwrap();
+        assert_eq!(linkdl_state(&d, &pin), "installed");
+        install_linkdl(&d, &pin, &mut |_| panic!("nothing to download")).unwrap();
+        remove_linkdl(&d).unwrap();
+        remove_linkdl(&d).unwrap();
+        assert_eq!(linkdl_state(&d, &pin), "missing");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A small web server for one answer; the pin's url points at it.
+    fn served(body: &'static [u8], pin: &mut Pin) -> std::thread::JoinHandle<()> {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        pin.url = format!("http://{}/yt-dlp.exe", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut b = [0u8; 2048];
+            let _ = s.read(&mut b);
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+            let _ = s.write_all(body);
+        })
+    }
+
+    #[test]
+    fn a_link_downloader_with_another_checksum_is_refused_and_the_installed_one_stays() {
+        let d = tmp("linkdl-bad");
+        let mut pin = Pin { file: "yt-dlp.exe".into(), name: "the Link downloader".into(), ..pin_of(b"new downloader") };
+        fs::create_dir_all(d.join("linkdl")).unwrap();
+        fs::write(linkdl_exe(&d, &pin), b"older one").unwrap();
+        let h = served(b"bad downloader", &mut pin);
+        let e = install_linkdl(&d, &pin, &mut |_| {}).unwrap_err();
+        h.join().unwrap();
+        assert!(e.contains("checksum mismatch for the Link downloader"), "{e}");
+        assert_eq!(fs::read(linkdl_exe(&d, &pin)).unwrap(), b"older one");
+        assert!(!d.join("stage").join("linkdl").exists(), "the refused file is gone");
+        let h = served(b"new downloader", &mut pin);
+        install_linkdl(&d, &pin, &mut |_| {}).unwrap();
+        h.join().unwrap();
+        assert_eq!(linkdl_state(&d, &pin), "installed", "an older one is replaced");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

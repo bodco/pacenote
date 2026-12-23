@@ -101,8 +101,12 @@ function RateTips({ t, analytics }: { t: T; analytics: boolean }) {
 export function PrivacyCard({ t }: { t: T }) {
   const [on, setOn] = useState<boolean | null>(null);
   const [shown, setShown] = useState<number | null>(null);
+  // G7 (D45, AnalyticsOrgLine): organizations whose signed policy shares usage for work there, whatever the switch says
+  const [orgs, setOrgs] = useState<string[]>([]);
   useEffect(() => {
     optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent" }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
+    optional<{ ok: boolean; rights?: { analytics_orgs?: string[] } }>("pn_account", { req: { op: "rights" } })
+      .then((r) => r.available && r.value.ok && setOrgs(r.value.rights?.analytics_orgs ?? []), () => {});
   }, []);
   if (on === null) return null;
   const set = (v: boolean) => optional<{ ok: boolean; on: boolean }>("pn_analytics", { op: "consent", on: v }).then((r) => r.available && r.value.ok && setOn(r.value.on), () => {});
@@ -110,6 +114,7 @@ export function PrivacyCard({ t }: { t: T }) {
   return (
     <Card id="h-privacy" title={t("usage.privacy")}>
       <Check label={t("telemetry.toggle")} hint={t("telemetry.toggle.sub")} on={on} set={set} />
+      {orgs.map((name) => <p key={name} className="muted" data-testid="telemetry-org">{t("telemetry.orgOn", { org: name })}</p>)}
       <RateTips t={t} analytics={on} />
       <p>
         <button type="button" onClick={preview} title={t("w15.telemetry.previewHelp")}>{t("telemetry.preview")}</button>
