@@ -210,8 +210,8 @@ def _raw(port, payload, wait_reply=True):
         s.close()
         return None
     data = b""
-    while part := s.recv(65536):                         # to the end: the headers and the body may come apart
-        data += part
+    while chunk := s.recv(65536):   # headers and body are two writes; HTTP/1.0 closes after the answer
+        data += chunk
     s.close()
     return data
 
@@ -222,13 +222,14 @@ def _post_bytes(body):
             + str(len(b)).encode() + b"\r\n\r\n" + b)
 
 
-def _served(gone, first):
-    """A server that begins to answer only after `first(port)`: what it did waits in the listen queue."""
+def _served(gone):
+    """The port listens at once; requests wait in the queue until _start()."""
     eng = FakeEngine()
-    srv = E.ThreadingHTTPServer(("127.0.0.1", 0), E.make_handler(eng, gone=gone))
-    first(srv.server_address[1])
+    return E.ThreadingHTTPServer(("127.0.0.1", 0), E.make_handler(eng, gone=gone)), eng
+
+
+def _start(srv):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, eng
 
 
 def _wait(cond, secs=3.0):
@@ -241,8 +242,9 @@ def _wait(cond, secs=3.0):
 
 def test_closed_client_is_dropped_before_the_model_and_counted(capsys):
     gone = E.Gone()
-    # asked and closed before the server reads it: otherwise a fast server answers before the close is there
-    srv, eng = _served(gone, lambda port: _raw(port, _post_bytes({"input": "abc"}), wait_reply=False))
+    srv, eng = _served(gone)
+    _raw(srv.server_address[1], _post_bytes({"input": "abc"}), wait_reply=False)   # asked and left before it is served
+    _start(srv)
     try:
         assert _wait(lambda: gone.summary() is not None)
         assert eng.seen == [] and gone.n["dropped"] == 1
