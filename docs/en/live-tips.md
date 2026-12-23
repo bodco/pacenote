@@ -1678,6 +1678,18 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   changed less than 2 minutes ago (a brief or a transcript still being written) keeps its old search rows and is
   indexed once it settles: `lt index` waits for it (at most 10 minutes), a project memory pass leaves a brief to the
   next pass.
+- **Limits of a project memory pass (PB-347).** One pass on a large project ran for more than two days and other
+  project memory commands failed with "database is locked" meanwhile. Now a pass has a time and a CPU budget
+  (`rules/index.yaml > gentle > evidence_pass`: 30 minutes and 15 CPU minutes, counting the model server too, also on
+  the CPU model). At the limit it ends cleanly with status `budget` after at least one file or one group of vectors,
+  and the next pass goes on from there, so every pass moves forward. When a call, a preparation or a Meeting Sheet
+  build starts, the pass stops within a few seconds in every phase (reading files, embedding, topics, the integrity
+  check), keeps what it finished and ends with status `held`; topics and the integrity check run in a later pass. The
+  run is marked done only after topics and the integrity check. Embedding no longer happens inside a write, and
+  opening a project memory store no longer writes when it is current, so a short read or open by another command
+  does not wait for a pass. The write-ahead log is checkpointed between files and groups of vectors (and kept under
+  64 MB once it restarts) instead of growing to 1 GB. On the Mac `logs/evidence.log` gets a start line, at most one
+  progress line a minute (phase, n of N, CPU seconds, budget left) and an end line with the reason; no file names.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by

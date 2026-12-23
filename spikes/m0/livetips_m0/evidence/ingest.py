@@ -161,11 +161,15 @@ class LoopbackEmbedder:
         self.batch, self.pacer = max(0, int(batch)), pacer
         self.server_cpu_s = None            # PB-273: the server's CPU seconds from its last reply (None: not ours)
         self.server_backend = None          # PB-273: "coreml" or "cpu" from its last reply
+        # PB-347: a pass's PassLimits.held: a request in flight is given up at a hold (checked every stop_poll_s)
+        self.stop: Optional[Callable[[], bool]] = None
+        self.stop_poll_s = 0.5
 
     @classmethod
-    def gentle(cls, port: int = 11435, timeout: float = 20.0) -> "LoopbackEmbedder":
+    def gentle(cls, port: int = 11435, timeout: float = 20.0, limits=None) -> "LoopbackEmbedder":
         """The embedder of a pass: rules/index.yaml > gentle (batch, pause, load yield, the app's hold file, the
-        indexer CPU budget: the server's CPU from its replies plus this process)."""
+        indexer CPU budget: the server's CPU from its replies plus this process). limits (PB-347): the pass's
+        PassLimits; it counts the server's CPU, and a hold ends a budget sleep and a request in flight."""
         from .. import gentle as GT
         from .. import routing as R
         cfg = GT.load()
@@ -176,6 +180,9 @@ class LoopbackEmbedder:
         e.pacer = GT.Pacer(cfg, hold_path=hold,
                            cpu_meter=lambda: (e.server_cpu_s or 0.0) + time.process_time()
                            if e.server_backend not in (None, "cpu") else None)
+        if limits is not None:
+            limits.server_cpu = lambda: e.server_cpu_s
+            e.stop = e.pacer.stop = limits.held
         return e
 
     def __call__(self, texts: List[str]):
@@ -203,19 +210,37 @@ class LoopbackEmbedder:
         except OSError:
             return False
 
-    def _one(self, texts: List[str]):
+    def _post(self, body: bytes):
         import urllib.request
-        if not self._up():
-            return None
-        self.requests += 1
-        body = json.dumps({"model": "bge-m3", "input": texts}).encode("utf-8")
         req = urllib.request.Request("http://127.0.0.1:{}/api/embed".format(self.port), data=body,
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                d = json.loads(r.read().decode("utf-8"))
+                return json.loads(r.read().decode("utf-8"))
         except (OSError, ValueError):
             return None
+
+    def _post_or_stop(self, body: bytes):
+        """PB-347: the request on a helper thread while stop() is polled; at a hold the answer is given up (the pass
+        stops within a second; the server finishes that one batch and its answer is dropped with the thread)."""
+        import threading
+        box: list = []
+        t = threading.Thread(target=lambda: box.append(self._post(body)), name="embed-request", daemon=True)
+        t.start()
+        while t.is_alive():
+            t.join(self.stop_poll_s)
+            if t.is_alive() and self.stop():
+                return None
+        return box[0] if box else None
+
+    def _one(self, texts: List[str]):
+        if not self._up():
+            return None
+        if self.stop is not None and self.stop():
+            return None
+        self.requests += 1
+        body = json.dumps({"model": "bge-m3", "input": texts}).encode("utf-8")
+        d = self._post(body) if self.stop is None else self._post_or_stop(body)
         if not isinstance(d, dict):
             return None
         if isinstance(d.get("cpu_s"), (int, float)):
@@ -334,11 +359,13 @@ def _client_set(names: Iterable[str], labels: set) -> str:
 
 class Ctx:
     def __init__(self, store: S.Store, root: str, universe: List[str], labels: List[str], embedder, observed: str,
-                 valid_from: Optional[str], between: Optional[Callable] = None):
+                 valid_from: Optional[str], between: Optional[Callable] = None, limits=None):
         self.store, self.conn, self.root = store, store.conn, root
         self.universe, self.labels = set(universe), set(labels)
         self.embedder, self.observed, self.valid_from = embedder, observed, valid_from
         self.between = between
+        self.limits = limits                # PB-347: gentle.PassLimits of a real pass (None: no hold, budget or log)
+        self.to_embed: List[tuple] = []     # PB-347: (source id, [(snippet id, text)]) embedded after the write commits
         self.stems, self.rids = deny_lists(store)
         self.forgotten = forgotten_calls(store)
         self.report = {"new_revisions": 0, "unchanged": 0, "touched": 0, "moved": 0, "deleted": 0, "skipped": 0,
@@ -371,12 +398,16 @@ def born_state(ctx: Ctx, kind: str, call_key: Optional[str], ext_id: Optional[st
 def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_dirs=(), valid_from=None,
            embedder=None, tracker_path: Optional[str] = None, voices: Optional[Dict[str, str]] = None, slug: str = "",
            quiet_s: float = 600.0, call_active: bool = False, between: Optional[Callable] = None,
-           progress: Optional[Callable[[int, int], None]] = None, settle_s: float = 0.0) -> dict:
+           progress: Optional[Callable[[int, int], None]] = None, settle_s: float = 0.0, limits=None) -> dict:
     """One deterministic pass. The caller holds the project lock. Pending state requests are applied first, between
     sources (the stand-in for segments in S1) and before return. progress(done, total) (PB-158): before a file, at most
     once per whole percent (a project of thousands of files does not redraw Settings thousands of times).
     settle_s (PB-273, rules/index.yaml > gentle > pass > settle_s for a real pass): a call's brief changed less than
-    this long ago is still being written and waits for the next pass, like a transcript (quiet_s)."""
+    this long ago is still being written and waits for the next pass, like a transcript (quiet_s).
+    limits (PB-347, gentle.PassLimits): checked between files and between chunks of vectors. At a hold or a spent
+    budget the pass stops its work there: what it wrote stays, the files it did not reach, the deleted-file marks, the
+    Tracker and the voices wait for the next pass (report "stopped": "hold" or "budget"), last_pass is not moved, and
+    the pending requests, the lists, the purge of deleted calls and the snapshots still run before return."""
     root = os.path.realpath(os.path.expanduser(root))
     observed = S.now_utc()
     if slug:
@@ -390,7 +421,8 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     old_uni = set(store.meta_json("label_universe", []) or [])
     added = sorted(set(universe) - old_uni)
     rep_relabel = relabel(store, set(universe), added) if added and old_uni is not None else {}
-    ctx = Ctx(store, root, universe, CS.labels(root), embedder, observed, valid_from, between)
+    ctx = Ctx(store, root, universe, CS.labels(root), embedder, observed, valid_from, between, limits)
+    halt = (lambda: bool(limits.stop())) if limits is not None else (lambda: False)
     found = walk(root, web_dirs)
     now = time.time()
     # in-progress transcripts wait for the next pass (spec section 5.2 item 7)
@@ -417,7 +449,10 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     new = {u: i for u, i in found.items() if u not in known and not i.get("busy")
            and i.get("call_key") not in ctx.forgotten}
     texts: Dict[str, str] = {}
-    for u, i in new.items():
+    for u, i in list(new.items()):
+        if halt():                        # PB-347: a call started; the files not read yet wait for the next pass
+            new.pop(u)
+            continue
         texts[u] = read_text(i["path"])
         i["hash"] = S.sha(texts[u])
     moves = _match_moves(store, vanished, new)
@@ -443,50 +478,70 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     ingest_register(ctx)
     order = sorted(found, key=lambda u: (found[u]["kind"] == "link_sidecar", u))
     last_pct = -1
+    work = ("new_revisions", "touched", "forgotten")
     for n, u in enumerate(order):
+        if halt():
+            break
         pct = n * 100 // len(order)
         if progress and pct != last_pct:
             last_pct = pct
             progress(n, len(order))
+        if limits is not None:
+            limits.progress("files", n, len(order))
         i = found[u]
         if i.get("busy") or u in moved_new:
             ctx.report["skipped" if i.get("busy") else "unchanged"] += 1
             continue
+        before = sum(ctx.report[k] for k in work)
         ingest_file(ctx, u, i, texts.get(u))
+        if limits is not None:
+            if sum(ctx.report[k] for k in work) > before:
+                limits.done()           # an unchanged file is no unit: a budget stop always leaves real progress
+            if limits.checkpoint_due():
+                store.checkpoint()
         if between:
             between()
         if apply_pending(store):
             ctx.stems, ctx.rids = deny_lists(store)
             ctx.forgotten = forgotten_calls(store)
-    with store.conn:
-        for r in vanished:
-            if r["id"] in moved_old:
-                continue
-            if r["kind"] == "transcript" and found.get(r["uri"], {}).get("busy"):
-                continue
-            # still active: a hide, revoke or forget applied between sources (apply_pending) is never written over
-            store.conn.execute("UPDATE source SET state='deleted', state_reason='file deleted', state_at=? WHERE id=?"
-                               " AND state='active'", (observed, r["id"]))
-            ctx.report["deleted"] += 1
-    ingest_tracker(ctx, tracker_path)
-    ingest_voices(ctx, voices)
+    stopped = halt()
+    if not stopped:
+        # PB-347: after a stop a path not reached may be the new place of a vanished source: the marks wait
+        with store.conn:
+            for r in vanished:
+                if r["id"] in moved_old:
+                    continue
+                if r["kind"] == "transcript" and found.get(r["uri"], {}).get("busy"):
+                    continue
+                # still active: a hide, revoke or forget applied between sources (apply_pending) is never written over
+                store.conn.execute("UPDATE source SET state='deleted', state_reason='file deleted', state_at=? WHERE id=?"
+                                   " AND state='active'", (observed, r["id"]))
+                ctx.report["deleted"] += 1
+        ingest_tracker(ctx, tracker_path)
+        ingest_voices(ctx, voices)
     # a hide, unhide or revoke applied while the pass ran is newer than the lists it started with: that list stays
     # (section 13.1; the app may have quit before it could send it again)
     apply_state(store, hidden_calls=hidden_calls if store.meta("hidden_calls") == started_lists[0] else None,
                 revoked=revoked if store.meta("revoked") == started_lists[1] else None)
-    embed_missing(ctx)
+    if not halt():
+        embed_missing(ctx)              # stops at a hold or the budget too; the vectors left are caught up later
     with store.conn:
+        # the relabel at the start is done: the universe is kept even after a stop, so it never runs twice
         store.set_meta("label_universe", json.dumps(sorted(universe)))
         store.set_meta("label_tree_hash", S.sha("\n".join(sorted(universe))))
         store.set_meta("labels", json.dumps(sorted(ctx.labels)))
         store.set_meta("root_hint", root)
-        store.set_meta("last_pass", observed)
+        if not stopped:                 # every file was read (vectors still missing are not a stale store)
+            store.set_meta("last_pass", observed)
     apply_pending(store)
     purge_forgotten(store)      # PB-6: whatever of a deleted call reached the store on any path goes before the pass ends
     _reconcile(store)           # PB-53 G3: deleted files, moves and Tracker items gone reach the snapshots
     ctx.report["sources"] = store.one("SELECT count(*) FROM source")[0]
     if rep_relabel:
         ctx.report["relabel"] = rep_relabel
+    if limits is not None:
+        ctx.report["stopped"] = limits.reason
+        store.checkpoint()
     return ctx.report
 
 
@@ -623,6 +678,7 @@ def ingest_file(ctx: Ctx, uri: str, info: dict, text: Optional[str] = None) -> N
             sidecar_items(ctx, sid, rid, uri, text)
         elif info["kind"] == "project_state" and uri.endswith("decisions.md"):
             decisions_md_items(ctx, sid, rid)
+    embed_pending(ctx)
 
 
 def write_snippets(ctx: Ctx, sid: int, rid: int, uri: str, kind: str, text: str, vf: str) -> List[int]:
@@ -676,31 +732,74 @@ def write_snippets(ctx: Ctx, sid: int, rid: int, uri: str, kind: str, text: str,
             ctx.report["vectors_copied"] += 1
         else:
             need.append((snid, c["text"]))
-    # a hidden or revoked source is never sent to the embed server; embed_missing catches up once it is active
-    if need and ctx.embedder is not None and ctx.store.one("SELECT state FROM source WHERE id=?", (sid,))[0] == "active":
-        vecs = ctx.embedder([t for _i, t in need])
-        if vecs:
-            ctx.report["embed_requests"] += 1
-            for (snid, _t), v in zip(need, vecs):
-                ctx.conn.execute("UPDATE snippet SET vec=? WHERE id=?", (pack(v), snid))
+    # PB-347: the embed request runs after this write commits (embed_pending), never inside it: a request with its
+    # pauses and pacing could hold the write lock for minutes and every other command failed with "database is locked"
+    if need and ctx.embedder is not None:
+        ctx.to_embed.append((sid, need))
     return ids
 
 
+def embed_pending(ctx: Ctx) -> None:
+    """The vectors of the snippets a file just wrote, outside its transaction, then one short write. A hidden or
+    revoked source is never sent to the embed server (its state is read again here); embed_missing catches up once
+    it is active, and when the request stops early (a hold, the battery, the load, the server down)."""
+    todo, ctx.to_embed = ctx.to_embed, []
+    for sid, need in todo:
+        r = ctx.store.one("SELECT state FROM source WHERE id=?", (sid,))
+        if not r or r[0] != "active":
+            continue
+        vecs = ctx.embedder([t for _i, t in need])
+        if vecs:
+            ctx.report["embed_requests"] += 1
+            with ctx.conn:
+                ctx.conn.executemany("UPDATE snippet SET vec=? WHERE id=?",
+                                     [(pack(v), snid) for (snid, _t), v in zip(need, vecs)])
+
+
+MISSING_CHUNK = 64     # PB-347: snippets per embed_missing unit under a pass's limits (8 batches of the gentle embedder)
+
+
 def embed_missing(ctx: Ctx) -> None:
-    """One embed request for the current snippets of active file sources with no vector: a source restored from
-    hidden or revoked, or a pass when the embed server was down."""
+    """The current snippets of active file sources with no vector: a source restored from hidden or revoked, or a
+    pass when the embed server was down. Without limits one embed request for all of them; with a pass's limits
+    (PB-347) chunks of MISSING_CHUNK, each written in its own short transaction, with the hold and the budget checked
+    between chunks and a progress line; a chunk that comes back short (the embedder stopped) ends it."""
     if ctx.embedder is None:
         return
-    rows = ctx.store.q("SELECT sn.id, sn.text FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
-                       " ON s.id=rv.source_id WHERE s.state='active' AND rv.superseded_at IS NULL AND sn.vec IS NULL"
-                       " AND s.kind IN ({}) ORDER BY sn.id".format(",".join("?" * len(FILE_KINDS))), FILE_KINDS)
-    if not rows:
+    lim = ctx.limits
+    sql = ("SELECT sn.id, sn.text FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
+           " ON s.id=rv.source_id WHERE s.state='active' AND rv.superseded_at IS NULL AND sn.vec IS NULL"
+           " AND s.kind IN ({}){{}} ORDER BY sn.id{{}}".format(",".join("?" * len(FILE_KINDS))))
+    if lim is None:
+        rows = ctx.store.q(sql.format("", ""), FILE_KINDS)
+        if not rows:
+            return
+        vecs = ctx.embedder([r["text"] for r in rows])
+        if vecs:
+            ctx.report["embed_requests"] += 1
+            with ctx.conn:
+                ctx.conn.executemany("UPDATE snippet SET vec=? WHERE id=?", [(pack(v), r["id"]) for r, v in zip(rows, vecs)])
         return
-    vecs = ctx.embedder([r["text"] for r in rows])
-    if vecs:
-        ctx.report["embed_requests"] += 1
-        with ctx.conn:
-            ctx.conn.executemany("UPDATE snippet SET vec=? WHERE id=?", [(pack(v), r["id"]) for r, v in zip(rows, vecs)])
+    total = ctx.store.one(sql.format("", "").replace("sn.id, sn.text", "count(*)").replace(" ORDER BY sn.id", ""),
+                          FILE_KINDS)[0]
+    last, done = 0, 0
+    while done < total and not lim.stop():
+        lim.progress("embedding", done, total)
+        rows = ctx.store.q(sql.format(" AND sn.id>?", " LIMIT ?"), FILE_KINDS + (last, MISSING_CHUNK))
+        if not rows:
+            break
+        last = rows[-1]["id"]
+        vecs = ctx.embedder([r["text"] for r in rows]) or []
+        if vecs:
+            ctx.report["embed_requests"] += 1
+            with ctx.conn:
+                ctx.conn.executemany("UPDATE snippet SET vec=? WHERE id=?", [(pack(v), r["id"]) for r, v in zip(rows, vecs)])
+            lim.done()
+            if lim.checkpoint_due():
+                ctx.store.checkpoint()
+        done += len(rows)
+        if len(vecs) < len(rows):
+            break
 
 
 def write_marks(conn, snid: int, pmarks: set, chunk: dict, universe: set) -> None:

@@ -81,3 +81,15 @@ gentle:
     # load yield (a batch costs 80-160 CPU s there; sleeping for the budget would index about 12 times slower).
     indexer_cpu_pct: 15
     log_every_s: 60
+  # PB-347: the limits of one evidence pass (an 11 GB store ran one pass for more than two days). While the hold file
+  # says a call, a preparation or a Meeting Sheet build is on, the pass stops within a few seconds in every phase
+  # (files, embedding, topics, integrity check), keeps what it finished and the next pass goes on from there. At the
+  # wall time or the CPU budget (this process plus the embedding server, on the CPU model too) it ends cleanly with
+  # status budget after at least one unit of work. evidence.log gets a start line, a progress line at most every
+  # log_every_s and an end line with the reason. The WAL is checkpointed between units at most every
+  # checkpoint_every_s.
+  evidence_pass:
+    max_wall_s: 1800
+    max_cpu_s: 900
+    hold_check_s: 1.0
+    checkpoint_every_s: 30

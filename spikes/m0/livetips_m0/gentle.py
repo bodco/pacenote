@@ -12,6 +12,8 @@ vectors on power). Slower is fine; the PM must not feel it.
   on_battery() -> bool                      pmset (Windows: GetSystemPowerStatus) says battery (LT_INDEX_ON_BATTERY=1 from the app: never)
   Pacer(cfg, hold_path).go() -> bool        before every batch of an evidence pass: the pause, then stop on hold,
                                             battery or load; decided again on every call
+  PassLimits(cfg, hold_path)                PB-347: one evidence pass's hold check, wall and CPU budget and its
+                                            start, progress and end lines (evidence.log)
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ DEFAULTS: dict = {
     "hold_when": ["call", "preparation", "meeting_sheet", "battery"],
     "hold_file": "index-hold.json",
     "budget": {"main_thread_stall_ms": 250, "app_cpu_pct": 15, "indexer_cpu_pct": 15, "log_every_s": 60},
+    "evidence_pass": {"max_wall_s": 1800, "max_cpu_s": 900, "hold_check_s": 1.0, "checkpoint_every_s": 30},
 }
 
 # <sys/resource.h> on macOS: setpriority(PRIO_DARWIN_PROCESS) and setiopolicy_np
@@ -246,6 +249,18 @@ class Pacer:
         self._battery = (False, None)                # (answer, when): pmset at most every check_s
         self.sent = False                            # the last go() said True (a batch went): pause before the next
         self.stopped = ""                            # "hold", "battery" or "load" while go() says False
+        # PB-347: a pass's PassLimits.held; when set, the budget sleep is cut into steps of at most 1 s and ends at a hold
+        self.stop: Optional[Callable[[], bool]] = None
+
+    def _budget_sleep(self, s: float) -> None:
+        if self.stop is None:
+            self.sleep(s)
+            return
+        left = s
+        while left > 0 and not self.stop():
+            step = min(1.0, left)
+            self.sleep(step)
+            left -= step
 
     def _battery_now(self) -> bool:
         t = self.clock()
@@ -282,7 +297,7 @@ class Pacer:
         if not held and not battery:                 # a hold or the battery is seen at once, never after a budget sleep
             owed = self._owed()
             if owed > 0 and was != "budget":         # after a budget stop the next sources do not sleep again
-                self.sleep(min(owed, self.max_budget_sleep))
+                self._budget_sleep(min(owed, self.max_budget_sleep))
                 owed = self._owed()
                 held = hold_active(self.hold_path)   # a call may have started during the sleep
         if held:
@@ -300,3 +315,145 @@ class Pacer:
             cpu = self._cpu()
             self._mark = None if cpu is None else (cpu, self.clock())   # the stretch of this batch starts here
         return self.sent
+
+
+def _stderr_line(line: str) -> None:
+    """One line on stderr, which the app appends to logs/evidence.log."""
+    try:
+        sys.stderr.write("{} {}\n".format(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), line))
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+class PassLimits:
+    """PB-347: the limits of one evidence pass (rules/index.yaml > gentle > evidence_pass).
+
+    held()      the app's hold file, read at most every hold_check_s (a call, a preparation, a Meeting Sheet build)
+    stop()      between two units of work: "hold" at once, "budget" once the wall time or the CPU budget is spent and at
+                least one unit is done (so every pass moves forward), "" to go on; once set the reason stays
+    done(n)     n units finished (a file read in, a chunk of vectors written)
+    cpu_s()     the CPU seconds of this process and of the embedding server (server_cpu: its cumulative cpu_s) since
+                the start, on the CPU model too (the Pacer's per-batch budget paces only on CoreML)
+    sql_guard   a long SQLite statement (the integrity check, topic facts) ends with OperationalError at a hold
+    start, progress, end   the lines of evidence.log: counts and phases only, never a file name
+    """
+
+    def __init__(self, cfg: Optional[dict] = None, hold_path=None, clock: Callable[[], float] = time.monotonic,
+                 cpu: Callable[[], float] = time.process_time, log: Optional[Callable[[str], None]] = None,
+                 server_cpu: Optional[Callable[[], Optional[float]]] = None):
+        g = cfg or DEFAULTS
+        e = dict(DEFAULTS["evidence_pass"], **(g.get("evidence_pass") or {}))
+        self.max_wall = float(e.get("max_wall_s") or 0)
+        self.max_cpu = float(e.get("max_cpu_s") or 0)
+        self.hold_check_s = float(e.get("hold_check_s", 1.0) or 0.0)
+        self.sql_every = 20000              # SQLite steps between two hold checks inside a long statement
+        self.checkpoint_every = float(e.get("checkpoint_every_s") or 0)
+        self.log_every = float((g.get("budget") or {}).get("log_every_s", 60) or 60)
+        self.hold_path, self.clock, self.cpu = hold_path, clock, cpu
+        self.server_cpu = server_cpu
+        self.log = log or _stderr_line
+        self.t0, self.cpu0 = clock(), cpu()
+        self._srv_last: Optional[float] = None
+        self._srv_spent = 0.0
+        self._held = (False, None)
+        self._last_log: Optional[float] = None
+        self._last_ckpt = self.t0
+        self.units = 0
+        self.reason = ""
+
+    def held(self) -> bool:
+        t = self.clock()
+        if self._held[1] is None or t - self._held[1] >= self.hold_check_s:
+            self._held = (hold_active(self.hold_path), t)
+        return self._held[0]
+
+    def _server(self) -> float:
+        v = None
+        if self.server_cpu is not None:
+            try:
+                v = self.server_cpu()
+            except Exception:  # noqa: BLE001
+                v = None
+        if v is not None:
+            v = float(v)
+            if self._srv_last is not None:
+                self._srv_spent += v - self._srv_last if v >= self._srv_last else v    # lower: the server started again
+            self._srv_last = v
+        return self._srv_spent
+
+    def cpu_s(self) -> float:
+        return max(0.0, self.cpu() - self.cpu0) + self._server()
+
+    def wall_s(self) -> float:
+        return self.clock() - self.t0
+
+    def over(self) -> bool:
+        return bool((self.max_wall > 0 and self.wall_s() >= self.max_wall)
+                    or (self.max_cpu > 0 and self.cpu_s() >= self.max_cpu))
+
+    def stop(self) -> str:
+        if not self.reason:
+            if self.held():
+                self.reason = "hold"
+            elif self.units >= 1 and self.over():
+                self.reason = "budget"
+        return self.reason
+
+    def done(self, n: int = 1) -> None:
+        self.units += n
+
+    def checkpoint_due(self) -> bool:
+        """Between units: true at most every checkpoint_every_s (the caller checkpoints the WAL then)."""
+        t = self.clock()
+        if self.checkpoint_every > 0 and t - self._last_ckpt >= self.checkpoint_every:
+            self._last_ckpt = t
+            return True
+        return False
+
+    def _left(self) -> str:
+        wall = "{:.0f} s".format(max(0.0, self.max_wall - self.wall_s())) if self.max_wall > 0 else "no limit"
+        cpu = "{:.0f} s".format(max(0.0, self.max_cpu - self.cpu_s())) if self.max_cpu > 0 else "no limit"
+        return "budget left wall {}, cpu {}".format(wall, cpu)
+
+    def start(self) -> None:
+        self.log("evidence pass: start, budget wall {:.0f} s, cpu {:.0f} s".format(self.max_wall, self.max_cpu))
+
+    def progress(self, phase: str, n: int, total: int) -> None:
+        """At most one line per log_every_s: the phase, n of N, the CPU so far and the budget left."""
+        t = self.clock()
+        if self._last_log is not None and t - self._last_log < self.log_every:
+            return
+        self._last_log = t
+        self.log("evidence pass: {} {} of {}, cpu {:.0f} s, {}".format(phase, n, total, self.cpu_s(), self._left()))
+
+    def end(self, status: str, **counts) -> None:
+        bits = ", ".join("{} {}".format(k, v) for k, v in counts.items())
+        self.log("evidence pass: end, {}, {} units, wall {:.0f} s, cpu {:.0f} s{}".format(
+            status, self.units, self.wall_s(), self.cpu_s(), ", " + bits if bits else ""))
+
+    class _Guard:
+        def __init__(self, limits: "PassLimits", conn, every: int):
+            self.limits, self.conn, self.every = limits, conn, every
+
+        def __enter__(self):
+            self.conn.set_progress_handler(lambda: 1 if self.limits.held() else 0, self.every)
+            return self
+
+        def __exit__(self, *_exc):
+            self.conn.set_progress_handler(None, 0)
+            return False
+
+    def sql_guard(self, conn, every: Optional[int] = None) -> "PassLimits._Guard":
+        return PassLimits._Guard(self, conn, int(every or self.sql_every))
+
+
+def pass_limits(log: Optional[Callable[[str], None]] = None) -> PassLimits:
+    """The limits of a real pass: rules/index.yaml > gentle and the app's hold file next to call-active.json."""
+    try:
+        from . import routing as R
+    except ImportError:                     # loaded as a top-level module
+        import routing as R
+    cfg = load()
+    hold = Path(R.default_state_path()).with_name(str(cfg.get("hold_file") or "index-hold.json"))
+    return PassLimits(cfg, hold_path=hold, log=log)
