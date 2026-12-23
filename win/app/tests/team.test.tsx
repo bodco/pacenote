@@ -8,7 +8,7 @@ let answer: (a: Args) => unknown = () => ({ ok: true });
 const invoke = vi.fn(async (cmd: string, a?: unknown) => (cmd === "pn_server" ? answer(a as Args) : undefined));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
 
-import { TeamScreen, ViewsCard, errorText, length, percent, rowTitle, teamOrgs, type TeamCall } from "../src/team";
+import { TeamScreen, ViewsCard, errorText, length, percent, rowTitle, teamOrgs, type TeamCall, readable } from "../src/team";
 import { translator } from "../src/i18n";
 
 const t = translator("en");
@@ -70,5 +70,14 @@ describe("the Team tab", () => {
     const { container } = render(<ViewsCard t={t} lang="en" />);
     fireEvent.click(screen.getByText("Show who viewed my calls"));
     await waitFor(() => expect(container.querySelector("#h-views")).toBeNull());
+  });
+});
+
+describe("a colleague's notes", () => {
+  it("are shown without the file's head, the time after the line", () => {
+    const notes = "# Call notes: orbit weekly\nDate and time: 2026-12-22\nParticipants: theirs: Emily\n\n## Meeting notes\n\n### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- [14:05:16] Emily: option 2\n- Mike: no time here";
+    expect(readable(notes)).toBe("### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- Emily: option 2 (14:05)\n- Mike: no time here");
+    expect(readable("Plain words\n## Next")).toBe("Plain words\n## Next");
+    expect(readable("# Only a title")).toBe("");
   });
 });

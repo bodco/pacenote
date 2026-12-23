@@ -5,6 +5,7 @@
 // person (teamanalysis.tsx), at the organization's lead-view level.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Markdown } from "./markdown";
 import { optional } from "./optional";
 import { screenView } from "./screenview";
 import type { T } from "./i18n";
@@ -221,6 +222,21 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   );
 }
 
+/** A colleague's notes as text to read (TeamCalls.readable): without the file's own head, the time after the line. */
+export function readable(notes: string): string {
+  const blank = (s: string) => !s.trim();
+  let l = notes.replace(/\r\n/g, "\n").split("\n");
+  const trim = () => { while (l.length && blank(l[0] ?? "")) l = l.slice(1); };
+  trim();
+  if (l[0]?.startsWith("# ")) {
+    const next = l.findIndex((s, i) => i > 0 && /^###? /.test(s));
+    l = l.slice(next > 0 ? next : 1);
+    if (l[0]?.startsWith("## ") && l.slice(1).find((s) => !blank(s))?.startsWith("### ")) l = l.slice(1);
+  }
+  trim();
+  return l.map((s) => s.replace(/^(\s*[-*] )\[(\d{1,2}:\d{2})(?::\d{2})?\]\s*(.*\S)\s*$/, "$1$3 ($2)")).join("\n");
+}
+
 export function ColleagueCall({ t, lang, d, back, analysis }: { t: T; lang: string; d: Detail; back: () => void; analysis?: () => Promise<Shown | null> }) {
   const list = (key: string, rows: Line[]) => (
     <>
@@ -237,7 +253,7 @@ export function ColleagueCall({ t, lang, d, back, analysis }: { t: T; lang: stri
       {d.is_private ? <p>{t("team.private.page")}</p> : (
         <>
           <h3>{t("team.sec.summary")}</h3>
-          <p style={{ whiteSpace: "pre-wrap" }}>{d.summary || t("team.none")}</p>
+          {readable(d.summary) ? <div style={{ maxWidth: 760 }}><Markdown text={readable(d.summary)} /></div> : <p className="muted">{t("team.none")}</p>}
           {list("team.sec.decisions", d.decisions)}
           {list("team.sec.tasks", d.tasks)}
           {list("team.sec.risks", d.risks)}

@@ -6213,6 +6213,12 @@ func teamCalendarSX1() {
 // 0.20.0 (B9, server 0.12.0, D47): the team's calls. Series key, who gets the tab, periods, paths, answers.
 func teamCallsB9() {
     typealias T = TeamCalls
+    let notes = "# Call notes: orbit weekly\nDate and time: 2026-12-22\nParticipants: theirs: Emily\n\n## Meeting notes\n\n### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- [14:05:16] Emily: option 2\n- Mike: no time here"
+    expect(T.readable(notes) == "### TL;DR\nThe pilot starts on Monday.\n\n### Decisions\n- Emily: option 2 (14:05)\n- Mike: no time here",
+           "team: a colleague's notes are shown without the file's head, the time after the line")
+    expect(T.readable("Plain words\n## Next") == "Plain words\n## Next", "team: notes without a head stay as they are")
+    expect(T.readable("# Only a title") == "" && T.readable("") == "", "team: only a head is nothing to read")
+    expect(T.kind("auto").isEmpty && T.kind("Sales") == "Sales", "team: a call nobody gave a kind has none on the row")
     let salt = Data(repeating: 7, count: 32)
     let k1 = T.seriesKey(salt: salt, userID: "U-1", project: "orbit", title: "PM Stand-Up")
     let k2 = T.seriesKey(salt: salt, userID: "u-1", project: "orbit", title: "pm standup!")

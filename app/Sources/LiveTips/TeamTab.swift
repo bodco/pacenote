@@ -459,7 +459,7 @@ struct TeamCallRow: View {
                     if let s = item.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
                     if item.durationS > 0 { Text(TeamCalls.length(item.durationS)) }     // PB-122 app-T11: a search hit has no length
                     if !item.projectName.isEmpty { Text(item.projectName).lineLimit(1) }
-                    if !item.callType.isEmpty { Text(item.callType) }
+                    if !TeamCalls.kind(item.callType).isEmpty { Text(item.callType) }
                 }
                 .font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
@@ -708,7 +708,8 @@ struct TeamCallPage: View {
                     PNSegmented(selection: $section, options: sections(d).map { ($0, L("team.sec." + $0)) })
                         .labelsHidden().padding(.horizontal, 20).padding(.bottom, 8)
                     Divider()
-                    ScrollView { content(d).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+                    // a column to read: on a wide window a line of the notes ran across the whole screen
+                    ScrollView { content(d).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
                 }
             } else if let p = problem {
                 Text(p).font(PN.Font.body).foregroundStyle(PN.C.danger).padding(20)
@@ -813,7 +814,7 @@ struct TeamCallPage: View {
             HStack(spacing: 8) {
                 if let s = d.start { Text(s.formatted(date: .abbreviated, time: .shortened)) }
                 Text(TeamCalls.length(d.durationS))
-                if !d.callType.isEmpty { Text(d.callType) }
+                if !TeamCalls.kind(d.callType).isEmpty { Text(d.callType) }
                 Text(L("team.readonly"))
             }
             .font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -857,9 +858,8 @@ struct TeamCallPage: View {
         case "analysis": analysis(d)
         default:
             if d.summary.isEmpty { muted(L("team.none")) } else {
-                Text((try? AttributedString(markdown: d.summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                     ?? AttributedString(d.summary))
-                    .font(PN.Font.body).textSelection(.enabled)
+                // the same notes view as the person's own call, not the file's raw Markdown
+                MarkdownBlocks(text: TeamCalls.readable(d.summary)).font(PN.Font.body).lineSpacing(3)
             }
         }
     }

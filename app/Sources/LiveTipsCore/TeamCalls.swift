@@ -188,6 +188,27 @@ public enum TeamCalls {
     }
 
     /// The title a row shows: someone else's private call has none (D47.3).
+    /// The colleague's notes as text to read: without the notes file's own head (the title, date and people are above the
+    /// text already) and with the time of a line after it, short: "- [14:05:16] Mike: x" is "- Mike: x (14:05)".
+    public static func readable(_ notes: String) -> String {
+        var l = notes.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
+        l = Array(l.drop(while: blank))
+        if l.first?.hasPrefix("# ") == true {
+            let next = l.dropFirst().firstIndex { $0.hasPrefix("## ") || $0.hasPrefix("### ") }
+            l = Array(l.dropFirst(next ?? 1))
+            // "## Meeting notes" only holds the "###" sections; alone above them it says nothing
+            if l.first?.hasPrefix("## ") == true, l.dropFirst().first(where: { !blank($0) })?.hasPrefix("### ") == true { l.removeFirst() }
+        }
+        l = Array(l.drop(while: blank))
+        return l.map { s in
+            s.replacingOccurrences(of: "^(\\s*[-*] )\\[(\\d{1,2}:\\d{2})(?::\\d{2})?\\]\\s*(.*\\S)\\s*$", with: "$1$3 ($2)", options: .regularExpression)
+        }.joined(separator: "\n")
+    }
+
+    /// The kind of call for a row: nothing for "auto", which only means that nobody chose one.
+    public static func kind(_ type: String) -> String { type == "auto" ? "" : type }
+
     public static func title(_ i: Item, privateLabel: String, untitled: String) -> String {
         if i.isPrivate && (i.title ?? "").isEmpty { return privateLabel }
         return (i.title ?? "").isEmpty ? untitled : i.title!
