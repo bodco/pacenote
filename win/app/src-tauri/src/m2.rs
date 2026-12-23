@@ -114,6 +114,11 @@ pub fn live_folders(data: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// A file of the temporary workspace (`<data>\workspace\...`), not of a project folder.
+pub fn in_workspace(data: &Path, file: &Path) -> bool {
+    file.starts_with(data.join("workspace"))
+}
+
 /// WorkspaceService.projectID, as `workspace_m2.project_id`: `evidence_uid`, else the slug; letters, digits, `-` and
 /// `_` only, at most 80; "project" when nothing is left.
 pub fn project_id(p: &Value) -> String {
@@ -208,6 +213,14 @@ mod tests {
         assert_eq!(live_folders(&d), vec![d.join("workspace").join("orbit").join("live")]);
         assert_eq!(lookup_folders(&d), vec![d.join("workspace").join("orbit").join("live"), d.join("workspace").join(".open").join("x")]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_workspace_file_is_told_from_a_project_file() {
+        let d = Path::new("C:\\data");
+        assert!(in_workspace(d, Path::new("C:\\data\\workspace\\u1\\live\\a.app.md")));
+        assert!(!in_workspace(d, Path::new("C:\\proj\\live\\a.app.md")));
+        assert!(!in_workspace(d, Path::new("C:\\data\\workspace-open\\s\\a.md")));
     }
 
     #[test]

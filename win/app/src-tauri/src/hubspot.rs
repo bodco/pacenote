@@ -215,7 +215,7 @@ pub fn pn_hubspot_disconnect() -> Result<(), String> {
 #[tauri::command]
 pub async fn pn_hubspot_call(app: AppHandle, bundled: tauri::State<'_, crate::Bundled>, id: String, op: String,
                              extra: Option<Value>) -> Result<Value, String> {
-    let md = crate::calls::transcript(&crate::project_dir(&app)?, &id)?;
+    let md = crate::calls::for_change(&crate::project_dir(&app)?, &id, !["view", "plan", "search"].contains(&op.as_str()))?; // G8 (M2)
     let bundled = bundled.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let args = args_for(&op, &md.display().to_string(), &extra.unwrap_or(json!({})))?;

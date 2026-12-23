@@ -177,6 +177,8 @@ export function CallPage(props: PageProps) {
 
 function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
   const { t } = c;
+  // G8 (M2): a call opened from the server is read only here: an edit would stay in a copy that is never uploaded
+  const readOnly = c.recent.find((r) => r.id === id)?.onServer === true;
   const row = c.recent.find((r) => r.id === id);
   const [tab, setTab] = useState<Tab>(first ?? "summary");
   const [page, setPage] = useState<Page | null>(null);
@@ -212,19 +214,20 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
           </button>
         ))}
       </div>
-      {(tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
+      {readOnly && <p className="note" role="note" data-testid="m2-readonly">{t("callpageWin.m2ReadOnly")}</p>}
+      {!readOnly && (tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
       <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "summary" && (
           <>
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
             <CallRecording t={t} id={id} report={c.report} />
             <CallDrive c={c} id={id} />
-            <CallHubSpot c={c} id={id} />
-            <CallSales t={t} id={id} report={c.report} />
-            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
+            {!readOnly && <CallHubSpot c={c} id={id} />}
+            {!readOnly && <CallSales t={t} id={id} report={c.report} />}
+            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
             <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
-            <CallAnalysis t={t} id={id} report={c.report} />
-            <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />
+            {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
+            {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />}
             {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
           </>
         )}
@@ -238,8 +241,8 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
       <div className="row actions">
         <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
         <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
-        <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>
-        <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>
+        {!readOnly && <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>}
+        {!readOnly && <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>}
         <button onClick={back}>{t("notes.back")}</button>
       </div>
       {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}

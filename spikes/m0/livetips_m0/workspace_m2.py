@@ -233,13 +233,10 @@ def wipe_confirmed(data, p: dict, verify: Callable, active=()) -> dict:
     root = ws_root(data)
     if not (root / "manifest.json").exists():
         return {"wiped": [], "blocked": []}
-    ws = Workspace(root, verify=verify)
-    act = {rel(root, a) for a in active}
+    ws = Workspace(root, verify=verify, hold=hold_of(data, active))
     wiped, blocked = [], []
     try:
         for call in confirmed_calls(ws.entries(), project_id(p)):
-            if call in act:
-                continue
             r = ws.wipe_call(call)
             (wiped if r["wiped"] and not (r["blocked"] or r["failed"] or r["reclaimed"]) else blocked).append(call)
     except (ManifestError, ValueError, OSError):
@@ -265,12 +262,56 @@ def app_start(data, verify: Optional[Callable], active=()) -> dict:
         # stricter than the engine's per-file rule: a call leaves this PC whole, so a call with a file that waits stays
         needed += sorted({e["call"] for e in ents.values() if isinstance(e, dict) and e.get("call")
                           and e.get("state") not in ("confirmed", "downloaded")})
-        act = {rel(root, a) for a in active}
-        r = ws.wipe_app_start(needed_calls=needed + [a for a in act if a])
+        held = hold_of(data, active)
+        needed += sorted({e["call"] for e in ents.values() if isinstance(e, dict) and e.get("call") and held(e["call"])})
+        r = ws.wipe_app_start(needed_calls=needed)
     except (ManifestError, ValueError, OSError):
         return {"ok": False, "known": k, "wiped": [], "error": "manifest"}
     sync_index(data)
     return {"ok": k["ok"], "known": k, "wiped": r["wiped"], "missing_pending": r["missing_pending"]}
+
+
+JUDGE_FINAL = ("done", "partial", "failed", "expired", "not_eligible")   # quality_judge.FINAL_STATES
+JUDGE_HOLD_S = 48 * 3600.0
+
+
+def judge_pending(md: Path, now: Optional[float] = None) -> bool:
+    """The call's quality file waits for the judge's verdict: the call stays on this PC until it is written and
+    uploaded, so the rating is never written into a removed folder or lost. A verdict that never comes holds the call
+    at most JUDGE_HOLD_S after the file was written (the judge's own expiry closes it by then)."""
+    md = Path(md)
+    stem = md.name[:-3] if md.name.endswith(".md") else md.stem
+    q = call_layout.sidecar(md.parent / stem, ".quality.json")
+    try:
+        doc = json.loads(Path(q).read_text(encoding="utf-8"))
+        age = (time.time() if now is None else now) - Path(q).stat().st_mtime
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, dict) or age > JUDGE_HOLD_S:
+        return False
+    j = doc.get("judge") if isinstance(doc.get("judge"), dict) else {}
+    el = doc.get("eligibility") if isinstance(doc.get("eligibility"), dict) else {}
+    if j.get("state") in JUDGE_FINAL or (not j.get("state") and el.get("eligible") is False):
+        return False
+    return True
+
+
+def hold_of(data, active=()) -> Callable[[str], bool]:
+    """Which workspace calls stay although the server confirmed every file: the call Continue call may still pick up
+    (`active`, transcript paths) and a call whose judge has not written its verdict. The call key is its transcript's
+    path in the workspace."""
+    root = ws_root(data)
+    act = {rel(root, a) for a in active}
+    act.discard(None)
+
+    def hold(call: str) -> bool:
+        if call in act:
+            return True
+        try:
+            return judge_pending(root / call)
+        except (OSError, ValueError):
+            return True
+    return hold
 
 
 def waiting(data, slug: Optional[str] = None) -> dict:

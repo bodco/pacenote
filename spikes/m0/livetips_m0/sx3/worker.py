@@ -639,6 +639,7 @@ class Worker:
         if not op.get("workspace"):
             raise ValueError("workspace is required")
         ph.pending_conditions = self._conditions                 # PB-279: the pass reads the pauses before each file
+        ph.workspace_hold = getattr(self, "workspace_hold", None)  # G8 (Windows): calls kept although confirmed
         r = ph.upload_pending(op["workspace"])
         if self._stopping.is_set():
             raise _Stopping()                                    # a stop ends the pass; a pause is not an answer then

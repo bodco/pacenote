@@ -378,6 +378,11 @@ describe("the call page", () => {
     const order = calls.map((c) => c.cmd).filter((c) => c === "pn_m2_open" || c === "pn_call_page");
     expect(order[0]).toBe("pn_m2_open");
     expect(calls.find((c) => c.cmd === "pn_m2_open")?.args).toEqual({ id: ROW.id });
+    // read only there: the lists show without edits, no Delete, Change project or rewrite
+    expect(screen.getByTestId("m2-readonly").textContent).toContain("read it here");
+    expect(await screen.findByTestId("lists-readonly")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete call..." })).toBeNull();
+    expect(calls.some((c) => c.cmd === "pn_call_sync")).toBe(false);
     cleanup();
     calls.length = 0;
     ok = false;
@@ -392,6 +397,8 @@ describe("the call page", () => {
     await open();
     await screen.findByTestId("notes-body");
     expect(calls.some((c) => c.cmd === "pn_m2_open")).toBe(false);
+    expect(screen.getByRole("button", { name: "Delete call..." })).toBeTruthy();
+    expect(screen.queryByTestId("m2-readonly")).toBeNull();
   });
 
   it("a call page the core cannot read gets a plain lead", async () => {

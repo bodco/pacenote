@@ -452,5 +452,6 @@
   "storagePrefsWin.saved": "Saved. New projects start in {mode}.",
   "storagePrefsWin.notSaved": "Saved on this PC. Pacenote sends it to the Pacenote server at the next start.",
   "storagePrefsWin.nothing": "All your projects are already kept this way.",
-  "storagePrefsWin.request": "{project} is kept as {mode} on the Pacenote server: it was changed on another computer."
+  "storagePrefsWin.request": "{project} is kept as {mode} on the Pacenote server: it was changed on another computer.",
+  "callpageWin.m2ReadOnly": "This call is kept on the Pacenote server and opened from there: you can read it here, but changes to it are not on Windows yet."
 }

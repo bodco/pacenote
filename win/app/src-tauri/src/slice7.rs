@@ -496,7 +496,7 @@ pub(crate) async fn pn_cards(app: AppHandle, bundled: State<'_, Bundled>, cmd: S
 /// The Sales section of a call page (<stem>.sales.json), and a criterion corrected by hand (known, partly, open).
 #[tauri::command]
 pub(crate) async fn pn_call_sales(app: AppHandle, bundled: State<'_, Bundled>, id: String, key: Option<String>, state: Option<String>) -> Result<Value, String> {
-    let md = calls::transcript(&super::project_dir(&app)?, &id)?;
+    let md = calls::for_change(&super::project_dir(&app)?, &id, key.is_some())?; // G8 (M2): an opened copy is read only
     let (core, data) = ctx(&bundled)?;
     off(move || {
         let md = md.display().to_string();

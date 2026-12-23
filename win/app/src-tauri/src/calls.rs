@@ -205,6 +205,24 @@ pub fn local_transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// G8 (M2): a call opened from the Pacenote server (`<data>\workspace\.open`) is read only on Windows. An edit there
+/// would stay in a copy that is never uploaded (the Mac has the same gap), so a step that changes the call's files
+/// (`change`) is refused with this sentence; reading it works as for any call.
+pub const OPENED_COPY: &str = "This call is opened from the Pacenote server and is read only on this PC";
+
+pub fn for_change(project: &Path, id: &str, change: bool) -> Result<PathBuf, String> {
+    let md = transcript(project, id)?;
+    if change && opened_copy(&md) {
+        return Err(OPENED_COPY.into());
+    }
+    Ok(md)
+}
+
+/// A transcript opened from the server: under `<data>\workspace\.open`.
+pub fn opened_copy(md: &Path) -> bool {
+    data().is_some_and(|d| md.starts_with(d.join("workspace").join(".open")))
+}
+
 /// The notes text of the call `id` (from `list`). Errors are sentences the window can show.
 pub fn notes(project: &Path, id: &str) -> Result<String, String> {
     let md = transcript(project, id)?;
@@ -307,6 +325,10 @@ mod tests {
         fs::write(proj.join("live").join("2026-12-19-0900-here.app.md"), "# Live transcript: Here\n").unwrap();
         assert!(local_transcript(&proj, "2026-12-19-0900-here.app.md").is_ok());
         assert_eq!(local_transcript(&proj, "2026-12-01-0900-none.app.md").unwrap_err(), "Unknown call");
+        assert_eq!(for_change(&proj, "2026-12-20-0900-demo.app.md", true).unwrap_err(), OPENED_COPY);
+        assert!(for_change(&proj, "2026-12-20-0900-demo.app.md", false).is_ok());          // reading works
+        assert!(for_change(&proj, "2026-12-23-1000-weekly.app.md", true).is_ok());         // a waiting call is not a copy
+        assert!(for_change(&proj, "2026-12-19-0900-here.app.md", true).is_ok());
         let _ = fs::remove_dir_all(&d);
     }
 

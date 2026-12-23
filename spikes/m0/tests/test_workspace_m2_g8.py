@@ -286,8 +286,8 @@ def _drive_setup(tmp_path, monkeypatch, answer):
     monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
     seen = {}
 
-    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed):
-        seen["ops"] = ops
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        seen["ops"], seen["hold"] = ops, hold
         return [answer]
     monkeypatch.setattr(D, "drive", fake_drive)
     key = base64.b64encode(KEY).decode()
@@ -325,6 +325,94 @@ def test_the_call_that_may_be_continued_stays(tmp_path, monkeypatch):
          "parts": []}), encoding="utf-8")
     out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
     assert out["workspace"]["wiped"] == [] and md.exists()
+
+
+def test_the_worker_is_given_the_hold_for_its_own_wipe(tmp_path, monkeypatch):
+    import datetime as dt
+    D, data, md, key, seen = _drive_setup(tmp_path, monkeypatch, {"files": 0, "confirmed": 5, "stopped": None})
+    (data / "state").mkdir(exist_ok=True)
+    (data / "state" / "resumable-call.json").write_text(json.dumps(
+        {"file": str(md), "ended_at": dt.datetime.now().replace(microsecond=0).isoformat(), "request": {"title": "x"},
+         "parts": []}), encoding="utf-8")
+    D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+    assert seen["hold"] is not None and seen["hold"](MD) is True and seen["hold"]("orbit/live/x/other.app.md") is False
+
+
+# ---- what keeps a confirmed call on this PC: the worker's own wipe after its upload too ---------------------------
+
+def quality(md, state, eligible=True):
+    from livetips_m0 import call_layout
+    stem = md.name[:-3]
+    q = call_layout.sidecar(md.parent / stem, ".quality.json")
+    Path(q).parent.mkdir(parents=True, exist_ok=True)
+    doc = {"call": {"minutes": 12}, "eligibility": {"eligible": eligible}}
+    if state:
+        doc["judge"] = {"state": state}
+    Path(q).write_text(json.dumps(doc), encoding="utf-8")
+    return Path(q)
+
+
+def held_pass(data, s, active=()):
+    h = s.project(PID)
+    h.workspace_hold = W.hold_of(data, active)
+    r = h.upload_pending(W.project_dir(data, {"slug": "orbit"}))
+    W.wipe_confirmed(data, {"slug": "orbit"}, verify(s), active=active)
+    return r
+
+
+def test_the_worker_keeps_a_call_that_may_be_continued(tmp_path):
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    W.register(data, md)
+    held_pass(data, s, active=[md])
+    assert md.exists() and all(e["state"] == "confirmed" for k, e in entries(data).items() if k.startswith(CALL))
+    held_pass(data, s)
+    assert not md.exists()
+
+
+def test_a_call_waits_for_the_judge_and_its_rating_is_uploaded_before_it_leaves(tmp_path):
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    q = quality(md, "queued")
+    W.register(data, md)
+    held_pass(data, s)
+    assert md.exists() and q.exists()                       # the verdict is not written yet: nothing leaves
+    q = quality(md, "done")                                 # the judge wrote its verdict
+    W.known(data)                                           # the after-call pass registers the changed file
+    assert entries(data)[W.rel(W.ws_root(data), q)]["state"] == "pending"
+    held_pass(data, s)
+    assert not md.exists() and not q.exists()               # gone together, after the rating was uploaded (voice prints stay)
+    names = [o.get("rel_path") or "" for o in fake.objects.values()]
+    assert any(n.endswith(".work.zip") for n in names)      # the rating went up inside the call's archive
+
+
+@pytest.mark.parametrize("state,eligible,held", [("queued", True, True), ("running", True, True), (None, True, True),
+                                                 ("done", True, False), ("not_eligible", True, False),
+                                                 ("expired", True, False), (None, False, False)])
+def test_which_judge_states_hold_a_call(tmp_path, state, eligible, held):
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    quality(md, state, eligible)
+    assert W.judge_pending(md) is held
+    assert W.judge_pending(md, now=__import__("time").time() + W.JUDGE_HOLD_S + 60) is False   # never held for good
+    assert W.judge_pending(md.with_name("2026-12-01-0900-none.app.md")) is False
+
+
+def test_app_start_keeps_a_call_the_judge_still_owes(tmp_path):
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    W.register(data, md)
+    ws = Workspace(W.ws_root(data))
+    q = quality(md, "queued")
+    W.register(data, md)
+    for r in entries(data):
+        ws.stamp(r, s.hmac_file(W.ws_root(data) / r))
+        ws.confirm(r, ws.entries()[r]["hmac_plain"], "o-" + r, verified_at="2026-12-23T10:00:00Z")
+    W.app_start(data, verify(s))
+    assert md.exists() and q.exists()
+    quality(md, "failed")
+    W.app_start(data, verify(s))                             # the changed rating is pending now: it still stays
+    assert md.exists()
 
 
 def test_workspace_start_needs_no_server(tmp_path, monkeypatch):

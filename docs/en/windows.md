@@ -349,10 +349,11 @@ and opens Settings) or Delete everywhere.
 A project another computer put on Pacenote server alone records its calls into a temporary folder in Pacenote's data
 folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.
 A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
-continue stays. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+continue stays, and so does a call whose quality rating is not written yet, until the rating is uploaded too. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
-notes from the server again, and without network it says the server cannot be reached. Deleting or moving such a call,
-and choosing Pacenote server alone for a project here, are not on Windows yet.
+notes from the server again, and without network it says the server cannot be reached. That page is read only on
+Windows. Deleting or moving such a call, changing it, and choosing Pacenote server alone for a project here are not on
+Windows yet.
 
 Not uploaded, in the same place, lists the folders and files of the project that stay on this PC: they are never
 uploaded, never searched on the server and never seen by your team. It starts with Pacenote's defaults (`.git/`,

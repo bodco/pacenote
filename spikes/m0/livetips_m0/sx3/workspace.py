@@ -116,13 +116,16 @@ def _atomic_write(path: Path, data: bytes, tmp_dir: Path | None = None) -> None:
 
 
 class Workspace:
-    def __init__(self, root, workspace_max_days: float = 7.0, verify=None):
+    def __init__(self, root, workspace_max_days: float = 7.0, verify=None, hold=None):
         self.root = Path(root)
         self.workspace_max_days = float(workspace_max_days)
         # G8: `verify(path, entry) -> bool` hashes a confirmed file again right before it is removed and says whether
         # it still matches the confirmed `hmac_plain` (the worker passes its keyed hash). False or an error keeps the
         # file and makes it pending: an edit that kept the size and mtime is never removed. None: size and mtime only.
         self.verify = verify
+        # G8: `hold(call) -> bool` keeps a whole call although every file is confirmed (Windows: a call that may still
+        # be continued, or whose quality judge has not written its verdict yet). None: nothing is held.
+        self.hold = hold
 
     # ---- paths -----------------------------------------------------------------------------------------------
 
@@ -428,6 +431,8 @@ class Workspace:
         with self._txn() as doc:
             mine = {r: e for r, e in doc["entries"].items() if isinstance(e, dict) and e.get("call") == call}
             blocked = sorted(r for r, e in mine.items() if e.get("state") not in WIPEABLE or self._unverified(e))
+            if not blocked and mine and self.hold is not None and self.hold(call):
+                blocked = sorted(mine)
             if blocked:
                 report["blocked"] = blocked
                 return report

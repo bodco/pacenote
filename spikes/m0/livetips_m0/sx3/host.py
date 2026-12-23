@@ -584,7 +584,8 @@ class ProjectHost:
                     os.path.abspath(self.session.workspace_root)):
             raise ValueError("workspace must be a folder in the support folder's workspace/")
         # G8: a confirmed file is hashed again with the same keyed hash right before it is removed
-        return Workspace(d.parent, verify=lambda path, e: self.hmac_file(path) == e.get("hmac_plain")), d.name
+        return Workspace(d.parent, verify=lambda path, e: self.hmac_file(path) == e.get("hmac_plain"),
+                         hold=getattr(self, "workspace_hold", None)), d.name
 
     def pending_here(self) -> Optional[List[str]]:
         """This Mac's pending workspace files of the project. Without a known workspace folder: [] when nothing in the

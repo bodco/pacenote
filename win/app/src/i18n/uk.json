@@ -452,5 +452,6 @@
   "storagePrefsWin.saved": "Збережено. Нові проєкти починаються в «{mode}».",
   "storagePrefsWin.notSaved": "Збережено на цьому ПК. Pacenote надішле це на сервер Pacenote під час наступного запуску.",
   "storagePrefsWin.nothing": "Усі ваші проєкти вже зберігаються так.",
-  "storagePrefsWin.request": "{project} зберігається на сервері Pacenote як «{mode}»: це змінили на іншому комп'ютері."
+  "storagePrefsWin.request": "{project} зберігається на сервері Pacenote як «{mode}»: це змінили на іншому комп'ютері.",
+  "callpageWin.m2ReadOnly": "Цей дзвінок зберігається на сервері Pacenote і відкритий звідти: тут його можна читати, а зміни в ньому на Windows поки недоступні."
 }

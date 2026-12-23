@@ -2337,7 +2337,7 @@ async fn pn_call_lists_edit(app: AppHandle, bundled: State<'_, Bundled>, id: Str
     if list != "decisions" && list != "risks" && list != "agenda" {
         return Err("Unknown list".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_page_edit");
@@ -2397,7 +2397,7 @@ async fn pn_call_analysis(app: AppHandle, bundled: State<'_, Bundled>, id: Strin
     if op != "view" && op != "run" {
         return Err("Unknown analysis action".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, op == "run")?; // G8 (M2): an opened copy is read only
     let preset: String = preset.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(40).collect();
     let (core, data) = core_and_data(&bundled)?;
     let key = if op == "run" { aijobs::key_or_code(&line::current().credential_target)? } else { None };
@@ -2497,7 +2497,8 @@ async fn pn_call_followup(
     written: Option<serde_json::Value>,
     op: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    // G8 (M2): the draft of an opened copy works (the Mac's followup.wiped), its hand edits are a change
+    let md = calls::for_change(&project_dir(&app)?, &id, op.as_deref() == Some("edits"))?;
     let edits_only = op.as_deref() == Some("edits");
     // W15: the key, or Claude Code on the person's account without one (as the notes do); the edits ask no AI
     let key = if edits_only { None } else { aijobs::key_or_code(&line::current().credential_target)? };
@@ -2574,7 +2575,7 @@ async fn pn_call_sync(app: AppHandle, bundled: State<'_, Bundled>, id: String, o
     if !sync::OPS.contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, op != "status")?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
     let slug = sheet::current_slug(&data);
@@ -2763,7 +2764,7 @@ async fn pn_call_speakers(app: AppHandle, bundled: State<'_, Bundled>, id: Strin
     if op == "edit" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: change the speakers after the call".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, op == "edit")?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
         let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -2842,6 +2843,17 @@ fn judge_pump(app: AppHandle) {
             let mut m = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
             m.args(["--md", &job.file, "--mark", &w]);
             let _ = one_shot(m);
+        }
+        // G8 (M2): a call kept on the server alone waited on this PC for the verdict (workspace_m2.judge_pending): the
+        // rating is uploaded now, and only then may the call leave
+        if m2::in_workspace(&data, std::path::Path::new(&job.file)) {
+            if let Some(slug) = m2::slug_of(&core.python, &core.root, &data, std::path::Path::new(&job.file)) {
+                let v = app.package_info().version.to_string();
+                let a = sx3::run(&core.python, &core.root, &data, &line::current(), &v, "after_call", &slug, &serde_json::json!({}), |_| {});
+                if m2::again(&a) {
+                    m2::keep_uploading(core.python.clone(), core.root.clone(), data.clone(), v, slug, |_| {});
+                }
+            }
         }
         judge_pump(app);
     });
@@ -2961,7 +2973,7 @@ fn notes_stale(md: &std::path::Path) -> bool {
 /// W15 (A14): Rewrite notes; the end comes as `pn://call-notes`, like the notes after a call.
 #[tauri::command]
 fn pn_notes_rewrite(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<(), String> {
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     let ident = line::current().credential_target;
     aijobs::key_or_code(&ident)?;

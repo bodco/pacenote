@@ -306,11 +306,15 @@ class Watch:
 
 def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[dict],
           emit: Callable[[dict], None], worker_of: Callable[[Host, Path], Any] = make_worker,
-          conditions: Optional[Callable[[], dict]] = None, watch_s: float = WATCH_S) -> List[dict]:
-    """Run `ops` in one in-process worker; the answers in order (None where an op had none).
+          conditions: Optional[Callable[[], dict]] = None, watch_s: float = WATCH_S,
+          hold: Optional[Callable[[str], bool]] = None) -> List[dict]:
+    """Run `ops` in one in-process worker; the answers in order (None where an op had none). G8: `hold` keeps a
+    workspace call from the worker's own wipe after its upload (`workspace_m2.hold_of`).
     PB-279: with `conditions` the worker is told the pause reason of this PC, before the first op and on every change."""
     host = Host(api, data, slug, emit)
     w = worker_of(host, data)
+    if hold is not None:
+        w.workspace_hold = hold
     if not w.hello({"op": "hello", "v": 1, "api": api_url, "token": api.token(), "dedup_key": key}):
         return [{"event": "error", "code": (host.events[-1] if host.events else {}).get("code") or "no_worker"}]
     t = threading.Thread(target=w.reader, name="sx3-drive-reader", daemon=True)
@@ -391,7 +395,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
     bop = lambda name, oid, **e: base_op(p, sid, org, name, oid, exclusions=ex, **e)
     # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them
-    run = lambda ops, feed=conditions: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed)
+    run = lambda ops, feed=conditions, hold=None: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed, hold=hold)
     if op == "plan":
         to = args.get("to")
         k = kind_of(cur, to) if to in MODES else None
@@ -433,7 +437,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             ops.append(bop("graph_backfill", "backfill"))
         if not any(o.get("uid") for o in ops) and op != "after_call":
             return {"ok": True, "skipped": "no_graph"}
-        res = run(ops, conditions if op == "after_call" else None)
+        res = run(ops, conditions if op == "after_call" else None,
+                  W.hold_of(data, active_calls(data)) if op == "after_call" and cur == "server" else None)
         out = {"ok": all(a is not None and a.get("event") != "error" for a in res), "answers": res, "mode": cur}
         if op == "after_call" and cur == "server_copy":
             out["copy"] = L.apply_pass(data, slug, res[0])
