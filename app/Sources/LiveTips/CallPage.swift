@@ -180,6 +180,7 @@ struct CallPageView: View {
     @State private var adding = Set<String>()
     @State private var tab = "summary"          // 0.9.0: Summary, Decisions, Tasks, Risks, Transcript (+ Sales)
     @State private var meetNote = ""          // 0.9.1: the Google Meet record, one line
+    @State private var meetAsk: MeetAsk?       // which Meet conference was this call (MeetPick)
     @State private var exportOpen = false
     @State private var transcriptAt: String? = nil     // 0.9.5.2: a time in the Meeting notes opens the transcript there
     @State private var making = false
@@ -514,6 +515,7 @@ struct CallPageView: View {
                 }
             }
             if !meetNote.isEmpty { Text(meetNote).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+            meetQuestion
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
         }
     }
@@ -1289,21 +1291,56 @@ struct CallPageView: View {
         }
     }
 
-    /// <stem>.meet.md next to the transcript; the call's own transcript is not changed, its unnamed voices get Meet names (0.9.4).
+    /// <stem>.meet.md as a sidecar of the call (CallLayout); the call's own transcript is not changed, its unnamed voices get Meet names (0.9.4).
     private func getMeet(_ r: CallHistory.Record) {
-        meetNote = L("meet.looking")
-        let end = r.end ?? r.start.addingTimeInterval((r.minutes ?? 60) * 60)
-        let code = CalendarService.shared.events.first { abs($0.start.timeIntervalSince(r.start)) < 1800 && $0.meetCode != nil }?.meetCode
-        let out = CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".meet.md")
+        meetNote = L("meet.looking"); meetAsk = nil
+        let end = r.end ?? r.start.addingTimeInterval((r.minutes ?? 60) * 60), file = file
         Task {
             do {
-                guard let m = try await GoogleService.shared.meet(code: code, start: r.start, end: end) else { meetNote = L("meet.none"); return }
-                // 0.9.4: the same as after End call: <stem>.meet.md and the voices named from Meet
-                MeetAfterCall.apply(stem: String(out.dropLast(8)), meet: m, title: r.title)
-                UsageLog.log("google_meet", ["transcript": !m.transcript.isEmpty])
-                meetNote = m.transcript.isEmpty ? L("meet.savedNoTranscript", ["n": "\(m.participants.count)"]) : L("meet.saved")
-                NSWorkspace.shared.open(URL(fileURLWithPath: out))
+                var code = r.meetCode
+                if code == nil { code = await CalendarService.shared.meetCode(title: r.title, start: r.start, end: end) }
+                switch try await GoogleService.shared.meet(code: code, start: r.start, end: end) {
+                case .none: meetNote = L("meet.none")
+                case .one(let m): await saveMeet(m, file: file, title: r.title)
+                case .ask(let list):       // not clear which meeting it was: the PM says, nothing is written before that
+                    var rows: [MeetAsk.Row] = []
+                    for c in list.prefix(6) { rows.append(.init(conference: c, label: MeetPick.label(c, people: await GoogleService.shared.meetPeople(c)))) }
+                    meetNote = ""; meetAsk = MeetAsk(file: file, title: r.title, rows: rows)
+                }
             } catch { meetNote = error.localizedDescription }
+        }
+    }
+
+    private func saveMeet(_ m: GoogleService.MeetResult, file: String, title: String) async {
+        // 0.9.4: the same as after End call: <stem>.meet.md and the voices named from Meet
+        let stem = CallSync.stem(file), out = CallLayout.sidecar(stem, ".meet.md")
+        await MeetAfterCall.save(stem: stem, meet: m, title: title)
+        UsageLog.log("google_meet", ["transcript": !m.transcript.isEmpty])
+        meetNote = m.transcript.isEmpty ? L("meet.savedNoTranscript", ["n": "\(m.participants.count)"]) : L("meet.saved")
+        NSWorkspace.shared.open(URL(fileURLWithPath: out))
+    }
+
+    /// Google has several meetings around this call, or one at another time: which one was it?
+    struct MeetAsk {
+        struct Row: Identifiable { var conference: MeetPick.Conference; var label: String; var id: String { conference.name } }
+        var file: String, title: String, rows: [Row]
+    }
+
+    @ViewBuilder private var meetQuestion: some View {
+        if let q = meetAsk, q.file == file {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("meet.which")).font(PN.Font.body).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                ForEach(q.rows) { row in
+                    HomeLink(row.label, size: 13) {
+                        meetAsk = nil; meetNote = L("meet.looking")
+                        Task {
+                            do { await saveMeet(try await GoogleService.shared.meet(row.conference), file: q.file, title: q.title) }
+                            catch { meetNote = error.localizedDescription }
+                        }
+                    }
+                }
+                HomeLink(L("meet.noneOfThese"), size: 13, color: PN.C.text2) { meetAsk = nil; meetNote = L("meet.none") }
+            }
         }
     }
 
