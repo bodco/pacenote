@@ -86,6 +86,10 @@ public enum TeamCalls {
         public var type = ""
         public var recordedOnly = false
         public var series = ""
+        /// Several people (server of December 2026; an older one ignores them, so the screen filters too).
+        public var owners: [String] = []
+        /// "team", or "shared": the calls of others opened to me by name.
+        public var scope = "team"
         public init(from: Date, to: Date) { self.from = from; self.to = to }
     }
 
@@ -114,9 +118,10 @@ public enum TeamCalls {
 
     /// GET /v1/calls with scope=team: a page of the team's calls (newest first).
     public static func listPath(org: String, filter f: Filter, cursor: String? = nil, limit: Int = 100) -> String {
-        var q = base(org, f) + [("scope", "team"), ("limit", "\(limit)")]
+        var q = base(org, f) + [("scope", f.scope), ("limit", "\(limit)")]
         if !f.team.isEmpty { q.append(("team", f.team)) }
         if !f.person.isEmpty { q.append(("owner", f.person)) }
+        q += f.owners.sorted().prefix(50).map { ("owners", $0) }
         if !f.project.isEmpty { q.append(("project", f.project)) }
         if !f.type.isEmpty { q.append(("type", f.type)) }
         if f.recordedOnly { q.append(("has_recording", "true")) }
@@ -128,12 +133,12 @@ public enum TeamCalls {
     public static func peoplePath(org: String) -> String { "/v1/team/people?" + query([("org_id", org)]) }
 
     public static func overviewPath(org: String, filter f: Filter) -> String {
-        "/v1/team/overview?" + query(base(org, f) + [("team", f.team), ("person", f.person)])
+        "/v1/team/overview?" + query(base(org, f) + [("team", f.team), ("person", f.person)] + f.owners.sorted().prefix(50).map { ("people", $0) })
     }
 
     public static func searchPath(org: String, q: String, filter f: Filter) -> String {
         "/v1/team/search?" + query(base(org, f) + [("q", q.trimmingCharacters(in: .whitespacesAndNewlines)),
-                                                    ("team", f.team), ("person", f.person)])
+                                                    ("team", f.team), ("person", f.person)] + f.owners.sorted().prefix(50).map { ("people", $0) })
     }
 
     /// The server's rule for a search: 2 to 200 characters, 1 to 8 words.
@@ -165,6 +170,8 @@ public enum TeamCalls {
         public var salesShare: Double? = nil
         /// PB-15 A17: the call's shared analysis (preset, state, score) when the list carries it (TeamCallAnalysis)
         public var analysis: TeamCallAnalysis.Summary? = nil
+        /// Comments on the call that I can see (CallSharing)
+        public var comments = 0
     }
 
     static func item(_ o: [String: Any]) -> Item? {
@@ -177,7 +184,7 @@ public enum TeamCalls {
                     hasRecording: (o["has_recording"] as? Bool) == true, hasTranscript: (o["has_transcript"] as? Bool) == true,
                     seriesKey: (o["series_key"] as? String) ?? "",
                     salesShare: (o["sales_plan_share"] as? Double) ?? (o["sales_plan_share"] as? Int).map(Double.init),
-                    analysis: TeamCallAnalysis.summary(o["call_analysis"]))
+                    analysis: TeamCallAnalysis.summary(o["call_analysis"]), comments: (o["comment_count"] as? Int) ?? 0)
     }
 
     private static func obj(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
@@ -446,6 +453,9 @@ public enum TeamCalls {
         public var who: String
         public var status: String
         public var due: String
+        public init(id: String, text: String, who: String = "", status: String = "", due: String = "") {
+            self.id = id; self.text = text; self.who = who; self.status = status; self.due = due
+        }
     }
 
     public struct Detail: Equatable {

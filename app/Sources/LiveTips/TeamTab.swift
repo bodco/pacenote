@@ -665,8 +665,8 @@ struct TeamCallPage: View {
     let orgID: String
     let callID: String
     @State var section: String
-    @State private var detail: TeamCalls.Detail?
-    @State private var problem: String?
+    @State var detail: TeamCalls.Detail?
+    @State var problem: String?
     /// PB-15 A17: the analysis answer, read once when the Analysis tab is opened (a served read is a "Who viewed" line).
     @State private var analysisData: Data?
     @State private var analysisRules: CallAnalysisPresets.File?
@@ -676,16 +676,20 @@ struct TeamCallPage: View {
     @ObservedObject private var sm = SalesMethods.shared
     // PB-122 app-T16: the call's files on the server, downloaded only when opened and wiped when the page closes
     @State private var remoteSession = RemoteOpen.newSession()
-    @State private var remotePicks: [RemoteOpen.Pick] = []
+    @State var remotePicks: [RemoteOpen.Pick] = []
     @State private var remoteFiles: [String: String] = [:]
-    @State private var remoteNote: String?
-    @State private var remoteDown = false
+    @State var remoteNote: String?
+    @State var remoteDown = false
+    // the style Daybook (Daybook/DayTeamCall.swift): comments, who can open it, edits
+    @StateObject var share = DayCallShare()
+    @ObservedObject var nav = HomeNav.shared
+    @Environment(\.pnTheme) var t
 
     /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
     private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
 
     /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: an Analysis tab at `scores` and `evidence`
-    private func sections(_ d: TeamCalls.Detail) -> [String] {
+    func sections(_ d: TeamCalls.Detail) -> [String] {
         ["summary", "decisions", "tasks", "risks", "sheet", "people"] + (d.sales == nil ? [] : ["sales"])
             + (TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate) ? ["analysis"] : [])
     }
@@ -698,6 +702,14 @@ struct TeamCallPage: View {
     }
 
     var body: some View {
+        Group { if t.style == .daybook { dayTeamPage } else { page } }
+        .task { await load(); await remoteList() }
+        .onDisappear { remoteClose() }
+        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
+        .trackScreen("team_call_page", sub: section, o: orgID)
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let d = detail {
                 head(d).padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
@@ -721,10 +733,6 @@ struct TeamCallPage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
-        .task { await load(); await remoteList() }
-        .onDisappear { remoteClose() }
-        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
-        .trackScreen("team_call_page", sub: section, o: orgID)
     }
 
     /// PB-122 app-T16: list the call's files (metadata only, no "who viewed" row); with the server down say so.
@@ -742,7 +750,7 @@ struct TeamCallPage: View {
     }
 
     /// Opening one file downloads it into the workspace (purpose open: the owner sees it in "Who viewed my calls").
-    private func remoteOpen(_ pick: RemoteOpen.Pick) {
+    func remoteOpen(_ pick: RemoteOpen.Pick) {
         if let f = remoteFiles[pick.id] { openOpened(f, kind: pick.item.kind); return }
         guard let env = RemoteOpen.appEnv(), let project = RemoteOpen.project(ofCall: callID) else { return }
         let session = remoteSession
@@ -771,10 +779,14 @@ struct TeamCallPage: View {
         remoteFiles = [:]
     }
 
-    private func load() async {
+    func load() async {
+        if let s = DayTeamShots.call, ShotDemo.active { detail = TeamCalls.detail(s.call); share.shotState(s.call, comments: s.comments, access: s.access); return }
         do {
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + callID + "?" + TeamCalls.query([("org_id", orgID)]))
-            if c == 200, let x = TeamCalls.detail(d) { detail = x } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
+            if c == 200, let x = TeamCalls.detail(d) {
+                detail = x
+                if t.style == .daybook { await share.start(org: orgID, call: callID, data: d) }
+            } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
         if section == "analysis" { await loadAnalysis() }
     }
@@ -846,7 +858,7 @@ struct TeamCallPage: View {
         }
     }
 
-    @ViewBuilder private func content(_ d: TeamCalls.Detail) -> some View {
+    @ViewBuilder func content(_ d: TeamCalls.Detail) -> some View {
         switch section {
         case "decisions": lines(d.decisions)
         case "tasks": lines(d.tasks)

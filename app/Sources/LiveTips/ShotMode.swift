@@ -543,12 +543,15 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                    ev("w6", "Orbit support call", 2, 14.5, 30, orbit, ["Emily Clark"]),
                    ev("w7", "1:1 with Emily", 2, 16.5, 30, play, ["Emily Ross"]),
                    ev("h1", "Team sync", 3, 9, 30, play, ["Emily Ross"]), ev("h2", "Pilot scoping", 3, 15, 60, orbit, ["Emily Clark"])]
+        let only = ProcessInfo.processInfo.environment["LT_SHOTS_DAY"]      // =team: only the team's pictures, light
+        if only != nil, theme.hasPrefix("dark") { return }
         func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, _ set: @escaping () -> Void) {
+            if let only, !name.hasPrefix(only) { return }
             steps.append { [unowned self] in
                 set()
                 HomeWindow.window?.setContentSize(NSSize(width: w, height: h))
                 ShotDemoState.settle(after: 1.2) { [self] in
-                    if let win = HomeWindow.window { capture(win, "day-\(name)-\(theme)") }
+                    if let win = HomeWindow.window { capture(win.attachedSheet ?? win, "day-\(name)-\(theme)") }
                     next()
                 }
             }
@@ -583,6 +586,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         shot("narrow", 820, 860) { DayModel.shared.selected = nil }
         shot("friday", 1280, 860) { DayModel.shared.open(monday.addingTimeInterval(4 * 86400)) }
         shot("calls", 1280, 860) { DayModel.shared.today(); HomeNav.shared.path = [.pastCalls] }
+        DayTeamShots.add(shot)
         // the preparation in the main window: Quick next to the day, Expert part by part
         func draft(_ mode: SheetMode, _ step: Int, much: Bool = false) {
             SheetShots.active = true                    // the pictures never start the sidecar

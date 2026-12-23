@@ -2216,6 +2216,13 @@ the pointer rests on a call. The arrows open other weeks, and a click on a call 
 the time, the project's colour and the name; the length, what came out of the call and the state of its notes are in the hint,
 and a right-click has the transcript, the follow-up email, the series, hide and delete.
 
+A team lead also has **Mine | Team** there. Team shows the calls of the people you see as a day (a column for each person), a
+week or a month; a click on a person shows only them, several can be chosen, Everyone takes the choice back. A tick means the
+notes are ready, a lock a private call, a dashed frame a call from the shared calendar that was not recorded. A click on a call
+opens it to read, a click on a day of the month opens that day. When your organization's server has call sharing, you can comment
+on a colleague's call or on one of its items. The line under the field says who will see the comment before you send it, and
+Only I see it keeps it to you. Who can open it gives a person or the rest of the team the right to open, comment or edit.
+
 **Preparing a call** happens in the same window. **Quick** stands on the call's page next to the day: what matters today, what
 Pacenote reads (a click on a source opens its settings, a source without access says so, the plus adds one), and the project,
 the kind of call, the people, the name and the time as short buttons. **Expert** takes the whole window for one call, without the calendar:

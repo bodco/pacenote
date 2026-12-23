@@ -113,6 +113,7 @@ struct HomeRouteView: View {
     }
 
     private var ownBar: Bool {
+        if t.style == .daybook, case .teamCall = route { return true }      // Daybook/DayTeamCall.swift
         switch route { case .call, .upcoming, .tracker, .pastCalls, .series, .stats: return true; default: return false }      // 0.25 (R4): Tracker, All past calls
     }
 

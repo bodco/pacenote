@@ -23,11 +23,15 @@ extension PastCallsView {
         return s.prefix(1).uppercased() + s.dropFirst()
     }
 
-    var dayBody: some View {
+    /// Mine or, for a lead, the team's (DayTeam.swift).
+    var dayBody: some View { DayCallsSides { dayMine } }
+
+    private var dayMine: some View {
         let missed = filterOrg.isEmpty && filterProject.isEmpty && find.isEmpty ? upnext.missed : []
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 12) {
+                    DayCallsSwitch()
                     TextField("", text: $find, prompt: Text(L("past.find"))).labelsHidden().textFieldStyle(.plain)
                         .font(t.homeText(15)).padding(.horizontal, 14).frame(height: 44)
                         .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
