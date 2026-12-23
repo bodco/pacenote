@@ -1,0 +1,68 @@
+error: cannot lock ref 'refs/remotes/origin/claude/project-thread-s516n4': is at 229764ae2ea80daac5c16fe0887531b604f55932 but expected 294ea35938a7ab13e0f2e8c6ef3b190f3bf5ad35
+MACBUILD app 256ab369a5 in pool slot 3 (other name cache) on MacBook-Pro-2, 27 GB free
+=== MACBUILD step swift RC 0 (449s)
+2222 |         // first, off the main thread, so the pass never confirms and wipes a call on a partial list. A failed sweep skips the pass.
+1385 |                     // pickedPrep, so crm_chosen stays false on this and every retry; a failed start gives the window back its
+ 88 |             AppLog.app("notion: token check before a tool \(ok ? "ok" : "failed")")
+ 88 |             AppLog.app("notion: token check before a tool \(ok ? "ok" : "failed")")
+ 88 |             AppLog.app("notion: token check before a tool \(ok ? "ok" : "failed")")
+ 88 |             AppLog.app("notion: token check before a tool \(ok ? "ok" : "failed")")
+236 |     /// when it throws, that item is left as it is and counted as failed. `result` hears each item's outcome.
+275 |                "meetings: the association a failed rollback left is returned with the first error")
+279 |     } catch { expect(false, "meetings: a failed rollback names what it left") }
+284 |                "meetings: after a failed notes update, only the association that could not be taken off is returned")
+288 |     } catch { expect(false, "meetings: a failed notes update names what it left") }
+...
+/Users/knubisoft/PacenoteTeam/macbuild/wt/app-pool3/app/Sources/CoreChecks/MainThreadRound10Checks.swift:144:32: warning: comparing non-optional value of type 'String' to 'nil' always returns false
+142 |         rewriteKeepingStamp(path, bad)
+143 |         let broken = offMain { ProjectRegistry.load(from: url) }
+144 |         expect(broken.lastUsed == nil || broken.lastUsed == "", "PB-164 r10 finding 3: a registry that does not decode gives an empty one")
+    |                                `- warning: comparing non-optional value of type 'String' to 'nil' always returns false
+145 |         let before = FileStamp.of(path: path)
+146 |         rewriteKeepingStamp(path, good)
+
+/Users/knubisoft/PacenoteTeam/macbuild/wt/app-pool3/app/Sources/CoreChecks/SX3Checks/IntM.swift:30:14: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 28 |     func newID() -> String { lock.lock(); defer { lock.unlock() }; n += 1; return "m-\(n)" }
+ 29 |     func request(_ c: SX3Engine.Command) async throws -> SX3Engine.Event {
+ 30 |         lock.lock(); cmds.append(c); lock.unlock()
+    |              `- warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 31 |         if throwAll { throw URLError(.cannotConnectToHost) }
+ 32 |         switch c {
+
+Foundation.NSLock.lock:2:11: note: 'lock()' declared here
+1 | class NSLock {
+2 | open func lock()}
+  |           `- note: 'lock()' declared here
+3 | 
+
+/Users/knubisoft/PacenoteTeam/macbuild/wt/app-pool3/app/Sources/CoreChecks/SX3Checks/IntM.swift:30:43: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 28 |     func newID() -> String { lock.lock(); defer { lock.unlock() }; n += 1; return "m-\(n)" }
+ 29 |     func request(_ c: SX3Engine.Command) async throws -> SX3Engine.Event {
+ 30 |         lock.lock(); cmds.append(c); lock.unlock()
+    |                                           `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 31 |         if throwAll { throw URLError(.cannotConnectToHost) }
+ 32 |         switch c {
+
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+1 | class NSLock {
+2 | open func unlock()}
+  |           `- note: 'unlock()' declared here
+3 | 
+
+[#TrailingClosureMatching]: <https://docs.swift.org/compiler/documentation/diagnostics/trailing-closure-matching>
+[9/11] Write Objects.LinkFileList
+[10/11] Linking CoreChecks
+Build complete! (448.49s)
+=== MACBUILD step core RC 0 (71s)
+...
+Building for production...
+[0/2] Write swift-version--1AB21518FC5DEDBE.txt
+Build of product 'CoreChecks' complete! (0.16s)
+pb164 micro-benchmark (temp files, not the app): AppConfig 200x uncached=17.36 ms vs cached=1.25 ms; 20-meeting switch sync=1.84 ms (avg 0.09 ms) vs cached=0.008 ms (avg 0.0004 ms)
+PB-183: 1000 commitments sorted in 76.4 ms (best of 3, budget 500 ms)
+PB-274: ri_energy_nj of CoreChecks 186835178247 -> 187329420823 nJ (1)
+core checks: 37031 passed, 0 failed
+MACBUILD_RESULT {"swift": 0, "core": 0}
+
+
+mac-build: RC 0, snapshot of uncommitted changes on top of f37de6aea, steps {"swift": 0, "core": 0}
