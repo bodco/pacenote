@@ -7,8 +7,8 @@ import LiveTipsCore
 private func pb330JSON(_ o: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: o)) ?? Data() }
 private func pb330Obj(_ d: Data?) -> [String: Any] { d.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:] }
 
-private let pb330Call = "0b9a3c1e-5d2f-4c7a-9e11-2f6b8d4a7c30"
-private let pb330Org = "7f3e2a10-1b4c-4d5e-8f60-9a7b6c5d4e3f"
+private let pb330Call = "33333333-3333-3333-3333-333333333333"
+private let pb330Org = "77777777-7777-7777-7777-777777777777"
 
 private func pb330Answer(enabled: Bool = true, canAdd: Bool = true) -> Data {
     pb330JSON(["enabled": enabled, "can_add": canAdd, "items": [
