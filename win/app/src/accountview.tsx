@@ -2,6 +2,8 @@
 // a forgotten password, the two-step code), the plan and what it keeps closed, how the AI is reached, and a short
 // note on Home. The password lives only in its field and in the one request; it is never kept.
 import { useEffect, useState } from "react";
+import { forgetRights, rememberRights, type GateRights } from "./gate";
+import { openPlans } from "./plans";
 import { account, googleInBuild, googleSignIn, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
 import { action } from "./screenview";
@@ -52,6 +54,9 @@ function RightsView({ t, r, offline }: { t: T; r: Rights; offline: boolean }) {
       {r.basis === "soloFallback" && <p className="muted">{t("account.fallback")}</p>}
       {offline && <p className="muted">{t("account.offline")}</p>}
       {locked.length > 0 && <p>{t("account.locked", { list: locked.map((m) => t(`account.module.${m}`)).join(", ") })}</p>}
+      {r.basis !== "signedOut" && (
+        <p><button type="button" title={t("plans.compare.help")} onClick={() => openPlans({ from: "account" })} data-testid="compare-plans">{t("plans.compare")}</button></p>
+      )}
     </div>
   );
 }
@@ -100,7 +105,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
     Promise.all([googleInBuild(), account({ op: "methods" })]).then(([inBuild, m]) => setGoogle(inBuild && m?.google !== false), () => {});
   }, []);
 
-  const load = () => account({ op: "status" }).then(setState, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
+  const load = () => account({ op: "status" }).then((a) => { if (a?.rights) rememberRights(a.rights as GateRights); setState(a); }, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
   useEffect(() => { load(); }, []);
 
   if (state === undefined) return <section className="card"><h2>{t("account.title")}</h2><p className="muted">{t("account.loading")}</p></section>;
@@ -135,6 +140,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
       if (signedIn(a)) {
         setPassword("");
         setCode("");
+        if (a.rights) rememberRights(a.rights as GateRights);
         setState({ ...a, signed_in: true });
         setLink(null);
         setMode("signIn");
@@ -160,7 +166,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
         {!state.offline && <TwoFactorSection t={t} lang={lang} email={a.email} />}
         <LockRow t={t} />
         <ErrorLine t={t} e={err} />
-        <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => setState({ ok: true, signed_in: false, rights: x.rights }))}>{t("account.signOut")}</button>
+        <button disabled={busy} onClick={() => send({ op: "logout" }, (x) => { forgetRights(); setState({ ok: true, signed_in: false, rights: x.rights }); })}>{t("account.signOut")}</button>
       </section>
     );
   }

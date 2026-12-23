@@ -92,5 +92,11 @@
   "account.err.linkExpired": "Минуло забагато часу. Почніть знову з «Продовжити з Google».",
   "account.err.googleTaken": "Цей Google-акаунт уже належить іншому акаунту Pacenote.",
   "account.err.googleEmailTaken": "Ця адреса належить акаунту Pacenote, який входить через інший Google-акаунт. Увійдіть через нього.",
-  "account.err.googleRefused": "Сервер Pacenote не прийняв цей вхід через Google. Спробуйте ще раз."
+  "account.err.googleRefused": "Сервер Pacenote не прийняв цей вхід через Google. Спробуйте ще раз.",
+  "account.plans.local": "Усе з дзвінком: підказки, Meeting Sheet, запис та інше, на цьому ПК або, для проєкту, що зберігається там, на сервері Pacenote, зашифровано.",
+  "account.module.transcribe.what": "Перетворює аудіо- чи відеофайл на транскрипт на цьому ПК.",
+  "account.err.misfit": "План поки не підходить.",
+  "account.err.askOwner": "План змінюють власник або адміністратор.",
+  "account.err.teamName": "Назвіть організацію (до 100 символів).",
+  "account.err.plansOld": "Сервер цього ще не вміє. Спробуйте після оновлення сервера або відкрийте консоль у браузері."
 }

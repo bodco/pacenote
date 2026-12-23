@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { fromResult, prepBaseFor, setPrepared, usePrepared } from "./prep";
 import { progressText, type PrepResult } from "./sheet";
+import { allow } from "./gate";
 
 export function LivePrep({ c }: { c: Ctx }) {
   const { t } = c;
@@ -32,14 +33,14 @@ export function LivePrep({ c }: { c: Ctx }) {
     if (base) args.base = base;
     if (correction.trim()) args.correction = correction.trim();
     action(base ? "prepare_again" : "prepare", "home"); // G7: Prepare now or again during the call
-    invoke<PrepResult>("pn_prepare", { args }).then((r) => {
+    allow("meeting_sheet").then((ok) => ok ? invoke<PrepResult>("pn_prepare", { args }) : Promise.reject(null)).then((r) => {
       setBusy(false);
       if (r.prepared) {
         setPrepared(fromResult(r, title));
         setMadeAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
         setCorrection("");
       } else setFailed(t(r.key || "prep.err.other"));
-    }, (e) => { setBusy(false); setFailed(String(e)); });
+    }, (e) => { setBusy(false); if (e !== null) setFailed(String(e)); });
   };
   return (
     <section className="card" aria-labelledby="h-live-prep" data-testid="live-prep">

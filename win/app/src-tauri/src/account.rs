@@ -17,7 +17,9 @@ pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify
     // W15 (G2): two-factor sign-in in Settings (pn_account two_factor_*)
     "two_factor_status", "two_factor_setup", "two_factor_confirm", "two_factor_recovery", "two_factor_off",
     // G1: the password that joins Google to an account after `link_required` (op google itself starts in the shell)
-    "google_link"];
+    "google_link",
+    // parity G3: compare plans (PlansView.swift, SelfServe.swift)
+    "plans", "choose_plan", "start_team"];
 
 /// G1: the listener of the Google sign-in in progress (its redirect address), so Cancel can end it at once.
 static GOOGLE_WAIT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);

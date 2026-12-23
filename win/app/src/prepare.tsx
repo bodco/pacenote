@@ -14,6 +14,7 @@ import {
   parseSources, progressText, type Preset, type PrepResult, type SitePlan, type SizeReport, type Source, type SourceCheck,
 } from "./sheet";
 import { SheetView } from "./sheetview";
+import { allow } from "./gate";
 
 type Problem = { key: string; detail: string | null };
 
@@ -79,7 +80,11 @@ export function PrepareCard({ c }: { c: Ctx }) {
     ...o,
   });
 
+  // G3 (ModuleGate): Expert needs the plan's expert Meeting Sheet, Quick any level above off
   const run = (o?: Partial<{ refresh: boolean; base: string }>) => {
+    allow("meeting_sheet", mode === "expert" ? "expert" : undefined).then((ok) => ok && runNow(o), () => runNow(o));
+  };
+  const runNow = (o?: Partial<{ refresh: boolean; base: string }>) => {
     setBusy(true);
     setStep(null);
     setProblem(null);

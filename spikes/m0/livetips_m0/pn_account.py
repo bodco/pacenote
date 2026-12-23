@@ -316,13 +316,16 @@ def record(p: dict) -> Optional[dict]:
     if isinstance(t, dict) and parse_iso(t.get("ends_at")) is not None:
         trial = {"ends_at": parse_iso(t["ends_at"]), "state": "ended" if t.get("state") == "ended" else "active"}
     mods = {k: v["level"] for k, v in (p.get("modules") or {}).items() if isinstance(v, dict) and isinstance(v.get("level"), str)}
-    quotas = {k: {"limit": num(v.get("limit")), "used": num(v.get("used")) or 0.0, "state": v.get("state") or "ok"}
+    quotas = {k: {"limit": num(v.get("limit")), "used": num(v.get("used")) or 0.0, "state": v.get("state") or "ok",
+                  "period": v.get("period") if isinstance(v.get("period"), str) else None,
+                  "resets_at": v.get("resets_at") if parse_iso(v.get("resets_at")) is not None else None}
               for k, v in (p.get("quotas") or {}).items() if isinstance(v, dict)}
     return {"org_id": p["org_id"].lower(), "sub": p["sub"].lower(), "device_id": p["device_id"].lower(),
             "iat": num(p["iat"]), "exp": num(p["exp"]),
             # a hidden plan (Internal) has no id and says "Custom" in display_as
             "plan": pl.get("display_as") or pl.get("name") or "Custom",
-            "trial": trial, "modules": mods, "quotas": quotas,
+            "trial": trial, "modules": mods, "quotas": quotas, "plan_id": pl.get("id") if isinstance(pl.get("id"), str) else None,
+            "can_request_plan": p.get("can_request_plan") is True,
             "required_plan": {k: v.get("required_plan") for k, v in (p.get("modules") or {}).items()
                               if isinstance(v, dict) and v.get("required_plan")}}
 
@@ -336,7 +339,10 @@ def catalog_of(p: dict) -> Optional[dict]:
         if isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("levels"), list) and m["levels"]:
             mods[m["id"]] = (m.get("kind") or "local", m["levels"], m.get("default") or m["levels"][0], m.get("available", True) is not False)
     fb = p.get("fallback") if isinstance(p.get("fallback"), dict) else {}
-    return {"modules": mods, "fallback": fb.get("modules") if isinstance(fb.get("modules"), dict) else {}}
+    qm = {q["id"]: q.get("module") or "" for q in p.get("quotas") or [] if isinstance(q, dict) and isinstance(q.get("id"), str)}
+    return {"modules": mods, "fallback": fb.get("modules") if isinstance(fb.get("modules"), dict) else {}, "quota_module": qm,
+            "fallback_quotas": {k: (v or {}).get("limit") for k, v in (fb.get("quotas") or {}).items() if isinstance(v, dict)}
+            if isinstance(fb.get("quotas"), dict) else {}}
 
 
 def cache_path(data: Path) -> Path:
@@ -425,9 +431,24 @@ def resolve(c: dict, user_id: Optional[str], device_id: Optional[str], now: floa
     trial_left = None
     if rec and rec.get("trial") and rec["trial"]["state"] == "active":
         trial_left = max(0, math.ceil((rec["trial"]["ends_at"] - now) / 86400))
-    return {"basis": basis, "stale_days": stale_days, "org": rec["org_id"] if rec else "",
-            "plan": rec["plan"] if rec else "", "trial_days_left": trial_left, "levels": levels,
-            "locked": sorted(locked), "quotas_exhausted": exhausted, "all_plans_free": c.get("all_plans_free", True) is not False}
+    out = {"basis": basis, "stale_days": stale_days, "org": rec["org_id"] if rec else "",
+           "plan": rec["plan"] if rec else "", "trial_days_left": trial_left, "levels": levels,
+           "locked": sorted(locked), "quotas_exhausted": exhausted, "all_plans_free": c.get("all_plans_free", True) is not False}
+    # G3 (ModuleGate, Entitlements.Rights.state): what a closed entry needs to say, for the page's gates
+    known = basis in ("live", "stale") and rec is not None
+    qmod = (cat or {}).get("quota_module") or QUOTA_MODULE
+    quotas = {}
+    if known:
+        quotas = {q: v for q, v in rec.get("quotas", {}).items() if q in qmod}
+    elif basis == "soloFallback":
+        fq = ((cat or {}).get("fallback_quotas") or {})
+        quotas = {q: {"limit": num(l), "used": 0.0, "state": "ok", "period": None, "resets_at": None} for q, l in fq.items() if q in qmod}
+    out.update({"ranks": {m: lv for m, (_k, lv, _d, _a) in modules.items()},
+                "required_plan": dict(rec.get("required_plan") or {}) if known else {},
+                "can_request_plan": bool(rec.get("can_request_plan")) if known else False,
+                "plan_id": rec.get("plan_id") if known else None,
+                "quotas": quotas, "quota_module": {q: m for q, m in qmod.items() if m}})
+    return out
 
 
 # MARK: network
@@ -846,6 +867,8 @@ def run(req: dict, api: str, keys: dict, data: Path, version: str, now: Optional
             return out
         if op in TWO_FACTOR_OPS:
             return two_factor_settings(op, req, srv, s, now)
+        if op in ("plans", "choose_plan", "start_team"):
+            return plan_ops(op, req, srv, s, data, now)
         if op == "console_handoff":
             return console_handoff(srv, s, req.get("next", ""), req.get("console", ""), now)
         if op == "google":
@@ -918,6 +941,91 @@ def google_email(id_token: str) -> str:
         return ""
     e = claims.get("email") if isinstance(claims, dict) else None
     return clean_email(e) if isinstance(e, str) else ""
+
+
+# MARK: plans (G3, SelfServe.swift)
+
+ORG_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def plans_of(o: Any) -> dict:
+    """GET /v1/plans: beta, and the plans people can choose in the server's order (a plan without an id is dropped)."""
+    o = o if isinstance(o, dict) else {}
+
+    def items(v):
+        return [{"id": m["id"], "label": m.get("label") or m["id"], "level": m.get("level") or ""}
+                for m in (v if isinstance(v, list) else []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    out = []
+    for p in o.get("plans") if isinstance(o.get("plans"), list) else []:
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not p["id"]:
+            continue
+        pr = p.get("price") if isinstance(p.get("price"), dict) else None
+        price = None
+        if pr and isinstance(pr.get("amount_cents"), int):
+            price = {"amount_cents": pr["amount_cents"], "currency": pr.get("currency") or "USD",
+                     "per": pr.get("per") or "seat_month", "min_seats": pr.get("min_seats") or 1}
+        qs = [{"id": q["id"], "label": q.get("label") or q["id"], "limit": num(q.get("limit")), "period": q.get("period") or ""}
+              for q in (p.get("quotas") if isinstance(p.get("quotas"), list) else []) if isinstance(q, dict) and isinstance(q.get("id"), str)]
+        out.append({"id": p["id"], "name": p.get("name") or p["id"], "description": p.get("description") or "",
+                    "price": price, "trial_days": p.get("trial_days") if isinstance(p.get("trial_days"), int) else 0,
+                    "teams": p.get("teams") is True, "included": items(p.get("included")), "missing": items(p.get("missing")),
+                    "quotas": qs})
+    return {"beta": o.get("beta") is not False, "plans": out}
+
+
+def misfit_of(o: Any) -> list:
+    """What does not fit a downgrade (409 with `misfit`): "Seats: 3 / 1"."""
+    if not isinstance(o, dict) or not isinstance(o.get("misfit"), list):
+        return []
+    f = lambda v: str(int(v)) if v == int(v) else f"{v:.1f}"
+    return [f"{m['label']}: {f(num(m.get('used')) or 0)} / {f(num(m.get('limit')) or 0)}"
+            for m in o["misfit"] if isinstance(m, dict) and isinstance(m.get("label"), str)]
+
+
+def plan_ops(op: str, req: dict, srv: "Server", s: Optional[dict], data: Path, now: float) -> dict:
+    """plans, choose_plan and start_team. The server decides who may switch (owner or admin) and what fits; after a
+    change the cached rights are due again, so the next status fetches the new signed records."""
+    if op == "plans":
+        s2, r, early = authed(srv, s, now, "GET", "/v1/plans")
+        if early is not None:
+            return early
+        st, o, h = r
+        if st == 404:
+            return dict(local_error("account.err.plansOld"), session=s2)
+        if st != 200:
+            return dict(fail(st, o, h, "plans"), session=s2)
+        return dict(plans_of(o), ok=True, session=s2)
+    plan = req.get("plan") if isinstance(req.get("plan"), str) else ""
+    if not ORG_ID.match(plan):
+        return local_error("account.err.badRequest")
+    if op == "choose_plan":
+        org = req.get("org") if isinstance(req.get("org"), str) else ""
+        if not ORG_ID.match(org):
+            return local_error("account.err.badRequest")
+        s2, r, early = authed(srv, s, now, "POST", f"/v1/orgs/{org}/plan", {"plan": plan})
+    else:
+        name = (req.get("name") or "").strip() if isinstance(req.get("name"), str) else ""
+        if not name or len(name) > 100:
+            return local_error("account.err.teamName")
+        s2, r, early = authed(srv, s, now, "POST", "/v1/orgs", {"name": name, "plan": plan})
+    if early is not None:
+        return early
+    st, o, h = r
+    if (op == "choose_plan" and st == 200) or (op == "start_team" and st == 201):
+        c = read_cache(data)
+        if c:
+            c["fetched_at"] = None
+            write_cache(data, c)
+        out = {"ok": True, "done": True, "session": s2}
+        if op == "start_team" and isinstance(o, dict) and isinstance(o.get("id"), str):
+            out["org"] = o["id"]
+        return out
+    if op == "choose_plan" and st == 409 and misfit_of(o):
+        return {"ok": False, "misfit": misfit_of(o), "error": {"key": "account.err.misfit", "args": {}, "type": "misfit", "status": 409},
+                "session": s2}
+    if st == 403:
+        return {"ok": False, "error": {"key": "account.err.askOwner", "args": {}, "type": "forbidden", "status": 403}, "session": s2}
+    return dict(fail(st, o, h, "plans"), session=s2)
 
 
 def code_started(st: int, o: Any, h: dict, id_key: str, known: Optional[str] = None) -> dict:

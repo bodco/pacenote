@@ -92,5 +92,11 @@
   "account.err.linkExpired": "That took too long. Start again with Continue with Google.",
   "account.err.googleTaken": "That Google account already belongs to another Pacenote account.",
   "account.err.googleEmailTaken": "This email belongs to a Pacenote account that signs in with another Google account. Sign in with that one.",
-  "account.err.googleRefused": "The Pacenote server did not accept this Google sign-in. Try again."
+  "account.err.googleRefused": "The Pacenote server did not accept this Google sign-in. Try again.",
+  "account.plans.local": "Everything with the call: tips, Meeting Sheet, recording and the rest, on this PC or, for a project kept there, on the Pacenote server, encrypted.",
+  "account.module.transcribe.what": "Turns an audio or video file into a transcript on this PC.",
+  "account.err.misfit": "The plan does not fit yet.",
+  "account.err.askOwner": "The owner or an admin changes the plan.",
+  "account.err.teamName": "Name the organization (up to 100 characters).",
+  "account.err.plansOld": "The server does not offer this yet. Try again after it updates, or open the console in your browser."
 }
