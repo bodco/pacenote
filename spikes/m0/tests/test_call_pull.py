@@ -3,6 +3,7 @@ phone's notes the way calls.py and pwa_write.py do (server 0.25.1)."""
 import json
 import os
 import stat
+import uuid
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from livetips_m0 import call_layout, call_lists, call_page_edit, call_pull as P, call_sync as S, commitments, phone_notes
 from test_call_sync_w15 import API, NOW, PERSONAL, SESSION, USER, RevFake, call  # noqa: F401 (fixture)
 
-ORG = "11111111-2222-4333-8444-555555555555"
+ORG = str(uuid.UUID(int=323, version=4))
 KNOWN = "/v1/calls/call-1"
 
 
