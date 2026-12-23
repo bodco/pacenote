@@ -82,7 +82,7 @@ public enum CarryOver {
     }
 
     /// The same for several (from, to) pairs: the first pair whose `from` is a whole-component prefix wins. A leading
-    /// "~" is expanded before the comparison, so "~/work/Tools/LiveTips" is found too.
+    /// "~" is expanded before the comparison, so a path written from the home folder ("~/...") is found too.
     public static func rewritePaths(_ value: Any, pairs: [(String, String)], count: inout Int) -> Any {
         if let s = value as? String {
             let e = (s as NSString).expandingTildeInPath
