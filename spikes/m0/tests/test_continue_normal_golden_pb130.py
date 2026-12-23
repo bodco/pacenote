@@ -43,6 +43,8 @@ def run_normal_start(T, tmp_path: Path, monkeypatch, ui_lang: str) -> dict:
     monkeypatch.setattr(T, "now", lambda: AT)
     if hasattr(T, "ASR") and hasattr(T.ASR, "rules_for"):   # W4: the golden is a Mac start (the Mac's model list)
         monkeypatch.setattr(T.ASR, "rules_for", lambda platform=None: T.ASR.RULES)
+    if hasattr(T, "_os_key"):       # PB-292: and the Mac's microphone words in the header (Windows names its own inputs)
+        monkeypatch.setattr(T, "_os_key", lambda platform=None: "mac")
     monkeypatch.setattr(sys, "argv", ["transcriber.py", "--from-control", "--fake-whisper"])
     statuses = []
     real = T.write_json_atomic

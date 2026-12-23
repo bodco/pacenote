@@ -375,9 +375,19 @@ try {
         $homeText = Text-Of (Main-Window)
     }
     Check 'Home: AI is available (no "needs key" note)' (-not ($homeText -match (Rx 'home.call.needsKey'))) ''
-    # an installed build that was updated keeps its speech engine: Start call must not wait for a reinstall
+    # an installed build that was updated keeps its speech engine: Start call must not wait for a reinstall, unless
+    # the new build pins other packages (its core.lock differs from the lock in component.json): then the packages
+    # step is the person's by design (setup.rs, the_status_follows_the_pins_so_a_new_build_updates_every_pc)
     $needsEngine = $homeText -match (Rx 'home.call.needsEngine')
-    Check 'Home: the speech engine is ready (no "install it first" note)' (-not $needsEngine)
+    $lockNew = try { (Get-FileHash -Algorithm SHA256 (Join-Path (Split-Path $App) 'core\core.lock') -ErrorAction Stop).Hash.ToLower() } catch { '' }
+    $lockHave = try { (Get-Content -Raw (Join-Path $Data 'component.json') -ErrorAction Stop | ConvertFrom-Json).lock } catch { '' }
+    $lockChanged = [bool]$lockNew -and [bool]$lockHave -and $lockNew -ne $lockHave
+    if ($lockChanged) {
+        Note "the new build pins other packages (core.lock $($lockNew.Substring(0,8)), installed $($lockHave.Substring(0,8))): Home asks for the speech engine by design"
+        Check 'Home: a new core.lock asks for the speech engine ("install it first" note)' $needsEngine
+    } else {
+        Check 'Home: the speech engine is ready (no "install it first" note)' (-not $needsEngine)
+    }
     if ($UpdateFrom) {
         $pm = Join-Path $Data 'bin\pnmedia.exe'
         Check 'update path: the update put bin\pnmedia.exe back with no reinstall' ((Test-Path $pm) -and -not $needsEngine)

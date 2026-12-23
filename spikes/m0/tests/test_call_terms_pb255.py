@@ -122,6 +122,7 @@ def test_recording_after_the_call_gets_the_sheet_terms_and_keeps_the_text(T, tmp
     import numpy as np
     from test_fromfile_086 import load, write_wav
     F = load("lt_fromfile_pb255", "fromfile.py")
+    monkeypatch.setitem(sys.modules, "webrtcvad", None)     # the energy VAD: webrtcvad hears no speech in a tone
     root = tmp_path / "root"
     root.mkdir()
     (root / "config.json").write_text("{}", encoding="utf-8")

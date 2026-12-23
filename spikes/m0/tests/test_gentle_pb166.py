@@ -190,13 +190,14 @@ def test_on_battery_reads_pmset_and_the_override(monkeypatch):
     out = {"s": "Now drawing from 'Battery Power'\n -InternalBattery-0 80%; discharging;\n"}
     monkeypatch.delenv("LT_INDEX_ON_BATTERY", raising=False)
     run = lambda: out["s"]                                              # noqa: E731
-    assert G.on_battery(run=run) is True
+    mac = {"platform": "darwin"}        # pmset is the Mac's reader on any machine; Windows: test_win_core_texts_pb292
+    assert G.on_battery(run=run, **mac) is True
     out["s"] = "Now drawing from 'AC Power'\n"
-    assert G.on_battery(run=run) is False
-    assert G.on_battery(run=lambda: (_ for _ in ()).throw(OSError())) is False     # unknown counts as AC
+    assert G.on_battery(run=run, **mac) is False
+    assert G.on_battery(run=lambda: (_ for _ in ()).throw(OSError()), **mac) is False     # unknown counts as AC
     out["s"] = "Now drawing from 'Battery Power'\n"
     monkeypatch.setenv("LT_INDEX_ON_BATTERY", "1")                      # defaults key indexOnBattery, from the app
-    assert G.on_battery(run=run) is False
+    assert G.on_battery(run=run, **mac) is False
 
 
 def test_pacer_resumes_after_a_hold_ends(tmp_path):

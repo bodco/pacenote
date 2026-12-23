@@ -11,6 +11,7 @@ Synthetic data only: the names Mike and Emily."""
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
 from test_sx3_mirror import CALL, NOTES, copy_file, hm, mirror, set_text, world
@@ -80,6 +81,7 @@ def test_an_edited_visible_file_is_still_restored_and_saved_aside(tmp_path):
 def test_a_deleted_service_file_still_comes_back_from_the_server(tmp_path):
     w = world(tmp_path)
     copy_file(w, QUALITY, b"q1", member=True)
+    os.chmod(w.root / QUALITY, stat.S_IREAD | stat.S_IWRITE)    # Windows does not delete a read-only file
     os.unlink(w.root / QUALITY)
     res = mirror(w).check()
     assert res.restored == {QUALITY: "deleted"} and (w.root / QUALITY).read_bytes() == b"q1"
