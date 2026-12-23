@@ -35,6 +35,23 @@ struct DayRailItem: View {
     }
 }
 
+/// Console for whoever runs something, and Platform as its own row for Pacenote staff. Both open the same tab.
+struct DayConsoleRows: View {
+    let open: Bool
+    let staff: Bool
+    let go: () -> Void
+    @ObservedObject private var session = ConsoleSession.shared
+
+    var body: some View {
+        let platform = staff && (session.zone == .platform || session.platformBusy)
+        DayRailItem(symbol: "building.2", title: L("console.tab"), on: open && !platform) { session.showOrganization(); go() }
+        if staff {
+            DayRailItem(symbol: "square.3.layers.3d", title: L("console.zone.platform"), on: open && platform) { session.showPlatform(); go() }
+                .overlay(alignment: .topTrailing) { PlatformHealthBadge().padding(8) }
+        }
+    }
+}
+
 extension HomeView {
     /// The side menu. It stays on every screen of the window; the shortcuts of the day work only on the day itself.
     var dayRail: some View {
@@ -65,8 +82,7 @@ extension HomeView {
             if trackerOn { DayRailItem(symbol: "checklist", title: L("day.nav.tasks"), help: L("home.nav.tracker"), on: on == .tracker) { dayGo(.tracker) } }
             if TeamStore.visible { DayRailItem(symbol: "person.2", title: L("team.tab"), on: on == .team) { dayGo(.team) } }
             if acct.me?.showsConsole == true {
-                DayRailItem(symbol: "building.2", title: L("console.tab"), on: on == .console) { dayGo(.console) }
-                    .overlay(alignment: .topTrailing) { if acct.me?.staff == true { PlatformHealthBadge().padding(8) } }
+                DayConsoleRows(open: on == .console, staff: acct.me?.staff == true) { dayGo(.console) }
             }
             if !history.records.isEmpty {
                 DayRailItem(symbol: "magnifyingglass", title: L("day.nav.search"), help: L("memory.help")) { MemoryWindow.show() }

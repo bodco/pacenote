@@ -102,3 +102,13 @@ def test_calls_take_the_list_by_day_in_daybook_only():
     # everything the old list offered is still reachable
     for part in ("PastCallRow.menuItems", "CallFilters(", "open(.stats)", "upnext.remove", 'L("past.find")'):
         assert part in calls, part
+
+
+def test_console_and_platform_are_rows_of_the_side_menu():
+    day = (SRC / "Daybook" / "DayHome.swift").read_text()
+    assert "if acct.me?.showsConsole == true {\n                DayConsoleRows(" in day
+    rows = day.split("struct DayConsoleRows", 1)[1].split("extension HomeView", 1)[0]
+    assert rows.index('L("console.tab")') < rows.index("if staff {") < rows.index('L("console.zone.platform")')
+    tab = (SRC / "ConsoleTab.swift").read_text()
+    # the switch between the two zones stays in every other style
+    assert "if t.style == .daybook, acct.me?.staff == true {" in tab and "} else if acct.me?.staff == true {" in tab

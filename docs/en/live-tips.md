@@ -2189,7 +2189,7 @@ in Volya colours.
 
 **Daybook, the Day screen (preview).** Settings > General > Appearance offers Daybook, a style that changes how Home works,
 not only its colours. The menu stands on the left: New (start a call now, plan a call, transcribe a recording), Day, Calls,
-Tasks, Team and Console when you have them, Search and Settings; it stays there on every screen. Next to it is the week
+Tasks, Team and Console when you have them, Platform for Pacenote staff, Search and Settings; it stays there on every screen. Next to it is the week
 (Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
 its project's colour, given once and kept; a call without a project is grey. A tick means the brief is ready or the call is
 recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when

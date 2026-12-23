@@ -120,7 +120,10 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             platformBusy = false
             // PB-154: Platform refused with no console page shown yet: the person's own page under the note, not an empty tab
             let shown = PacenoteServer.isConsoleURL(web.url) && web.url?.path != "/auth/app"
-            if !opened, !shown { Task { await self.open(force: true) } }
+            if !opened, !shown {
+                if phase == .opening { phase = .idle }     // set by showPlatform(): open() must not wait for itself
+                Task { await self.open(force: true) }
+            }
         }
         // PB-154 round 2: the flow is PacenoteServer.openPlatformHandoff (CoreChecks); a failure keeps the page asked for
         let outcome = await PacenoteServer.openPlatformHandoff(next: next,
@@ -143,6 +146,17 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             platformNote = why; platformRetry = retry; zone = currentZone()
         }
     }
+
+    /// Daybook's side menu: Platform is its own row. With no console page yet the tab's own open() must not load the
+    /// organization over Platform, so the phase says "opening" from the start.
+    func showPlatform() {
+        guard !platformBusy, zone != .platform || phase != .ready else { return }
+        if phase != .ready { phase = .opening }
+        Task { await openPlatform() }
+    }
+
+    /// Daybook's side menu: the Console row, the organization page also after Platform.
+    func showOrganization() { if zone == .platform { openOrganization() } }
 
     /// The Organization tab: the person's organization page (or their own page).
     func openOrganization() {
@@ -305,13 +319,17 @@ private struct ConsoleWeb: NSViewRepresentable {
 struct ConsoleTabView: View {
     @ObservedObject var session = ConsoleSession.shared
     @ObservedObject var acct = PacenoteAccount.shared
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
         Group {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(L("console.tab")).font(PN.sys(15, .semibold)).foregroundStyle(PN.C.text)
-                if acct.me?.staff == true {
+                Text(t.style == .daybook && session.zone == .platform ? L("console.zone.platform") : L("console.tab"))
+                    .font(PN.sys(15, .semibold)).foregroundStyle(PN.C.text)
+                if t.style == .daybook, acct.me?.staff == true {
+                    EmptyView()      // the side menu has a row for each zone
+                } else if acct.me?.staff == true {
                     // 0.19.0: staff, two tabs (Platform asks Google again in the app after 12 hours)
                     PNSegmented(selection: Binding(get: { session.zone }, set: { z in
                         if z == .platform { Task { await session.openPlatform() } } else { session.openOrganization() }
