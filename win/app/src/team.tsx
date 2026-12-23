@@ -8,10 +8,12 @@ import { optional } from "./optional";
 import type { T } from "./i18n";
 
 const MOD = "livetips_m0.team_calls";
+const OPEN = "livetips_m0.remote_open";
 export type Org = { id: string; name: string; allow_local_only: boolean };
 export type TeamCall = {
   id: string; owner_id: string; owner_name: string; project_name: string; title: string | null; start: string | null;
   duration_s: number; is_private: boolean; has_summary: boolean; has_sheet: boolean; has_recording: boolean; series_key: string;
+  project_id?: string;
 };
 type Person = { id: string; name: string; email: string };
 type Numbers = { calls: number; private_calls: number; hours: number; sheet_share: number | null; tips_shown: number;
@@ -116,9 +118,12 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
     if (q.trim().length < 2) return;
     guard(step<{ hits: Hit[] }>("search", { org, q, filter })).then((a) => setHits(a?.hits ?? []));
   };
-  const openCall = (id: string) => guard(step<{ call: Detail }>("call", { org, id })).then((a) => a && setOpen(a.call));
+  const [openProject, setOpenProject] = useState("");
+  const openCall = (id: string, project = "") => guard(step<{ call: Detail }>("call", { org, id })).then((a) => { if (a) { setOpenProject(project); setOpen(a.call); } });
+  // G8: a page left open when the app stopped leaves no colleague's file on this PC
+  useEffect(() => { void invoke("pn_server", { module: OPEN, op: "sweep", args: {} }).catch(() => {}); }, []);
 
-  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} />;
+  if (open) return <ColleagueCall t={t} lang={lang} d={open} project={openProject} back={() => setOpen(null)} />;
   const lead = orgs.find((o) => o.id === org);
   return (
     <section className="card" aria-labelledby="h-team">
@@ -163,7 +168,7 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
               <ul className="plain" data-testid="team-hits">
                 {hits.map((h) => (
                   <li key={h.call.id}>
-                    <button className="link" onClick={() => openCall(h.call.id)}>{rowTitle(t, h.call)}</button>{" "}
+                    <button className="link" onClick={() => openCall(h.call.id, h.call.project_id ?? "")}>{rowTitle(t, h.call)}</button>{" "}
                     <span className="muted">{t(`team.field.${h.field}`)} {h.snippet}</span>
                   </li>
                 ))}
@@ -174,7 +179,7 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
               {calls.map((c) => (
                 <li key={c.id} className="row">
                   {c.is_private ? <span title={t("team.private.help")}>{rowTitle(t, c)}</span>
-                    : <button className="link" onClick={() => openCall(c.id)}>{rowTitle(t, c)}</button>}
+                    : <button className="link" onClick={() => openCall(c.id, c.project_id ?? "")}>{rowTitle(t, c)}</button>}
                   <span className="muted">{c.owner_name || t("team.someone")} · {day(c.start, lang)} · {length(c.duration_s)}</span>
                 </li>
               ))}
@@ -205,7 +210,63 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   );
 }
 
-export function ColleagueCall({ t, lang, d, back }: { t: T; lang: string; d: Detail; back: () => void }) {
+type ServerFile = { id: string; kind: string; name: string; rel: string; media: boolean };
+
+function session(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  return c?.randomUUID ? c.randomUUID() : `s-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+}
+
+/** G8 and A20a (the Mac's RemoteOpen in TeamTab): the call's files on the Pacenote server. Listing writes no "who viewed"
+ *  row; opening one downloads it into `<data>\workspace\.open` for this page only (the owner sees it in "Who viewed
+ *  my calls"), and closing the page removes it. A recording plays here, never in another app. */
+export function ServerFiles({ t, project, call }: { t: T; project: string; call: string }) {
+  const [sid] = useState(session);
+  const [files, setFiles] = useState<ServerFile[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Record<string, string>>({});
+  const [play, setPlay] = useState<{ url: string; video: boolean } | null>(null);
+  const run = <R,>(op: string, args: Record<string, unknown>) => invoke<R & Answer>("pn_server", { module: OPEN, op, args });
+  useEffect(() => {
+    if (!project) return;
+    let live = true;
+    run<{ files?: ServerFile[]; down?: boolean }>("list", { project, call }).then((a) => {
+      if (!live) return;
+      if (a.down || a.offline) { setFiles([]); setNote(t("storage.serverDown")); return; }
+      if (a.ok) setFiles(a.files ?? []);
+    }, () => {});
+    return () => { live = false; void run("close", { session: sid }).catch(() => {}); };
+  }, [project, call]);
+  const show = (f: ServerFile, path: string) => {
+    if (f.media) invoke<{ url: string }>("pn_play_opened", { path }).then((r) => setPlay({ url: r.url, video: !/\.(m4a|mp3|wav|aac|ogg)$/i.test(f.name) }), (e) => setNote(String(e)));
+    else invoke("pn_open_opened", { path }).catch((e) => setNote(String(e)));
+  };
+  const open = (f: ServerFile) => {
+    if (opened[f.id]) { show(f, opened[f.id]!); return; }
+    setNote(null);
+    run<{ files?: Record<string, string>; failed?: Record<string, string>; down?: boolean }>("open", { session: sid, project, call, ids: [f.id] }).then((a) => {
+      if (a.down || a.offline) { setFiles([]); setOpened({}); setNote(t("storage.serverDown")); return; }
+      if (!a.ok) { setNote(t("team.err.server", { text: a.error ?? "" })); return; }
+      const got = a.files ?? {};
+      setOpened((o) => ({ ...o, ...got }));
+      const failed = Object.values(a.failed ?? {});
+      if (failed.length) setNote(t("team.err.server", { text: failed.sort().join(", ") }));
+      if (got[f.id]) show(f, got[f.id]!);
+    }, (e) => setNote(String(e)));
+  };
+  if (!project) return null;
+  return (
+    <div data-testid="server-files">
+      {files.length > 0 && <p>{files.map((f) => <button key={f.id} onClick={() => open(f)}>{f.name}</button>)}</p>}
+      {play && (play.video
+        ? <video controls autoPlay src={play.url} data-testid="opened-player" style={{ maxWidth: "100%" }} />
+        : <audio controls autoPlay src={play.url} data-testid="opened-player" />)}
+      {note && <p className="muted" role="status">{note}</p>}
+    </div>
+  );
+}
+
+export function ColleagueCall({ t, lang, d, back, project = "" }: { t: T; lang: string; d: Detail; back: () => void; project?: string }) {
   const list = (key: string, rows: Line[]) => (
     <>
       <h3>{t(key)}</h3>
@@ -232,6 +293,7 @@ export function ColleagueCall({ t, lang, d, back }: { t: T; lang: string; d: Det
               <br /><span className="muted">{t("team.drive.note")}</span>
             </p>
           )}
+          <ServerFiles t={t} project={project} call={d.id} />
         </>
       )}
     </section>
