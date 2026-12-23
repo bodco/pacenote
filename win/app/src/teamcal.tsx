@@ -100,7 +100,7 @@ export function TeamCalendarLine({ t, goSettings }: { t: T; goSettings: () => vo
   );
 }
 
-type Home = { lead: boolean; calls: (TeamCall & { org_id: string })[]; shared: Shared[]; failed: boolean; calls_failed: boolean };
+type Home = { lead: boolean; calls: (TeamCall & { org_id: string })[]; shared: Shared[]; failed: boolean; calls_failed: boolean; sharing?: string[]; me?: string };
 
 export function storedFilter(): Filter {
   const v = typeof localStorage === "undefined" ? null : localStorage.getItem(FILTER_KEY);
@@ -165,14 +165,15 @@ function when(iso: string | null, lang: string, today = false): string {
 
 /** The team's recent calls (Team tag) and the Team calendar on a lead's Home. */
 export function HomeTeam({ t, lang, team }: { t: T; lang: string; team: ReturnType<typeof useTeamHome> }) {
-  const [open, setOpen] = useState<Detail | null>(null);
+  const [open, setOpen] = useState<{ d: Detail; org: string; author: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   if (!team.lead || !team.showsTeam || !team.home) return null;
   const h = team.home;
-  const openCall = (org: string, id: string) =>
+  const openCall = (org: string, id: string, author: string) =>
     invoke<{ call: Detail } & Answer>("pn_server", { module: "livetips_m0.team_calls", op: "call", args: { org, id } })
-      .then((a) => (a.ok ? setOpen(a.call) : setErr(errorText(t, a))), (e) => setErr(String(e)));
-  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} />;
+      .then((a) => (a.ok ? setOpen({ d: a.call, org, author }) : setErr(errorText(t, a))), (e) => setErr(String(e)));
+  if (open) return <ColleagueCall t={t} lang={lang} d={open.d} author={open.author} back={() => setOpen(null)}
+    share={h.sharing?.includes(open.org) ? { org: open.org, me: h.me ?? "" } : undefined} />;
   const note = emptyNote(h.shared.length, team.loaded, h.failed);
   return (
     <>
@@ -180,7 +181,7 @@ export function HomeTeam({ t, lang, team }: { t: T; lang: string; team: ReturnTy
         <ul className="calls" data-testid="team-recent">
           {h.calls.map((c) => (
             <li key={c.org_id + "|" + c.id}>
-              <button className="callrow" title={t("teamcal.row.help")} disabled={c.is_private} onClick={() => openCall(c.org_id, c.id)}>
+              <button className="callrow" title={t("teamcal.row.help")} disabled={c.is_private} onClick={() => openCall(c.org_id, c.id, c.owner_name)}>
                 <span className="ctitle">{rowTitle(t, c)}</span>
                 <span className="muted">{[c.owner_name || t("team.someone"), c.project_name, c.duration_s > 0 ? length(c.duration_s) : ""].filter(Boolean).join(" · ")}</span>
                 <span className="tag">{t("teamcal.tag.team")}</span>

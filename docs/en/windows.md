@@ -446,11 +446,32 @@ minute and 5 minutes, then waits for Reindex now.
 ## Team
 
 A team lead or C-level in a team organization gets a Team tab, as on the Mac: the calls of the people they see in the
-chosen period (7, 30 or 90 days or this quarter), one person or everyone, a search of titles, summaries, decisions,
+chosen period (7, 30 or 90 days or this quarter), one person, several or everyone, a search of titles, summaries, decisions,
 tasks and risks, and an overview of numbers per person. A colleague's call opens read only (summary, decisions, tasks,
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
 that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
+
+People and days: the people are buttons; press one or several, and with none pressed you see everyone. Next to List are
+Day, Week and Month with the previous and the next one and Today. Day has a column for each person on a time line, and
+calls at the same time stand side by side. Week is Monday to Friday, with a Saturday or Sunday only when it has calls.
+Month shows how many calls each day had and whose; a click opens the day. Days are counted in this PC's time zone. A
+period shows at most its latest 1000 calls and says so when there are more.
+
+Comments and who can open a call (only when your organization has this turned on):
+
+- On a colleague's call you can comment on the whole call, on a moment (minutes and seconds from the start), or on one
+  decision, task or risk, and reply. A comment is seen by you and the person who held the call, or only by you. The person
+  who held the call writes to everyone who can open it, or only to themselves. You can change and delete your own
+  comments; the person who held the call can also delete a comment they see.
+- **Who can open it** on the call's page (for the person who held the call and their lead) gives other people of the team,
+  or the rest of the team, Open, Comment or Edit; each has the ones before it in it. Open shows the summary, decisions,
+  tasks, risks and the links to the recording, never the Meeting Sheet or the call analysis. Edit also changes and adds
+  decisions, tasks and risks, never the summary. The person who held the call and their lead are always there; to hide a
+  call from a lead, make it private. If someone changed the list while you had it open, nothing is overwritten and you
+  can load the current one.
+- **Shared with me** in the Team tab lists the calls opened to you, also when you lead nobody.
+- On your own call's page the comments and Who can open it show when the call is on the Pacenote server.
 
 Call analysis for a lead: when your organization's lead view is on (Scores and criteria, or with evidence), a call row
 shows its standard and score ("Support 78%") and a colleague's call has Analysis, read only when you open it (which

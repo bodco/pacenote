@@ -13,7 +13,8 @@ use crate::account;
 
 /// The core modules a page may reach, with the steps each one takes.
 pub const MODULES: &[(&str, &[&str])] = &[
-    ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views", "analysis"]),
+    ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views", "analysis",
+        "sharing", "comments", "comment_add", "comment_edit", "comment_delete", "access", "access_set", "item_edit", "item_add"]),
     ("livetips_m0.calendar_share", &["settings", "set", "home"]),
     ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete",
         "move", "card_local", "state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index",
@@ -194,6 +195,7 @@ mod tests {
     fn only_listed_modules_and_steps_reach_the_core() {
         assert!(allowed("livetips_m0.team_calls", "calls"));
         assert!(!allowed("livetips_m0.team_calls", "delete"));
+        assert!(allowed("livetips_m0.team_calls", "comments") && allowed("livetips_m0.team_calls", "access_set"));
         assert!(!allowed("livetips_m0.pn_account", "login"));
     }
 

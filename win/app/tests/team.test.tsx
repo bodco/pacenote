@@ -46,7 +46,7 @@ describe("the Team tab", () => {
     render(<TeamScreen t={t} lang="en" orgs={[{ id: "org-a", name: "Northwind", allow_local_only: true }]} />);
     expect((await screen.findByTestId("team-calls")).textContent).toContain("Private call");
     const calls = invoke.mock.calls.map((c) => c[1] as Args).filter((a) => a.op === "calls");
-    expect(calls[0]).toEqual({ module: "livetips_m0.team_calls", op: "calls", args: { org: "org-a", filter: { period: "days30", person: "" } } });
+    expect(calls[0]).toEqual({ module: "livetips_m0.team_calls", op: "calls", args: { org: "org-a", filter: { period: "days30", people: [] } } });
     expect(screen.queryAllByRole("button", { name: "Private call" })).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Pricing" }));
     expect(await screen.findByText("We agreed.")).toBeTruthy();
