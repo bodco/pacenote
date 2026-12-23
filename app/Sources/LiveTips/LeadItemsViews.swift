@@ -445,7 +445,7 @@ struct LeadTaskRow: View {
                     }
                 }
             }
-            .padding(.leading, 2).padding(.bottom, 4)
+            .padding(.leading, t.style != .daybook ? 2 : r.tick ? 30 : 0).padding(.bottom, 4)       // Daybook: under the text, not under the box
         }
     }
 

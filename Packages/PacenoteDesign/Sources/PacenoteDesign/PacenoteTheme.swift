@@ -258,7 +258,7 @@ public struct PNTextRole: ViewModifier {
     public func body(content: Content) -> some View {
         switch role {
         case .section:
-            content.font(PN.Font.section).textCase(t.style == .classic ? nil : .uppercase).tracking(t.secTrack * t.secSize)
+            content.font(PN.Font.section).textCase(t.style == .classic || t.style == .daybook ? nil : .uppercase).tracking(t.secTrack * t.secSize)
         case .label:
             content.font(PN.Font.label).textCase(t.caps ? .uppercase : nil).tracking(t.lblTrack * 11)
         case .title:

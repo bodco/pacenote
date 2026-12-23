@@ -68,6 +68,19 @@ struct DayPeople: View {
     }
 }
 
+/// When and who in one line; in a narrow window who goes under it, so the time is never cut.
+struct DayHeadRow<Lead: View, People: View>: View {
+    @ViewBuilder let lead: () -> Lead
+    @ViewBuilder let people: () -> People
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { lead(); Spacer(minLength: 0); people() }
+            VStack(alignment: .leading, spacing: 8) { lead(); people() }
+        }
+    }
+}
+
 /// The coloured head: when, who, the name, one line at most, the buttons.
 struct DayHero<Lead: View, Actions: View>: View {
     let fill: Color
@@ -82,11 +95,7 @@ struct DayHero<Lead: View, Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                lead().font(t.homeText(15, .semibold)).lineLimit(1)
-                Spacer(minLength: 0)
-                DayPeople(names: people, ground: fill)
-            }
+            DayHeadRow { lead().font(t.homeText(15, .semibold)).lineLimit(1) } people: { DayPeople(names: people, ground: fill) }
             .frame(minHeight: 34)
             name.padding(.top, 22)
             if !text.isEmpty {

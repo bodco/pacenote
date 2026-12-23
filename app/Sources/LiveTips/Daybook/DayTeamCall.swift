@@ -69,9 +69,9 @@ extension TeamCallPage {
         let who = share.info.ownerName.isEmpty ? owner : share.info.ownerName, p = notes.people
         let when = [who, d.start.map(PastCallsView.dayName) ?? "", hours, mins].filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            DayHeadRow {
                 Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L(lead.list(callID)?.offersAdd == true ? "lead.readonlyExceptTasks" : "team.readonly") + (who.isEmpty ? "" : "\n" + L("team.page.voice", ["name": who])))
-                Spacer(minLength: 0)
+            } people: {
                 DayPeople(names: d.isPrivate && d.title == nil ? [] : p.ours + p.theirs + p.other, ground: fill)
             }
             .frame(minHeight: 32)
@@ -130,6 +130,7 @@ extension TeamCallPage {
             }
             .padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .id(section)            // another place opens from its top, with its name and the way back
     }
 
     private func dayNotes(_ d: TeamCalls.Detail, wide: Bool) -> some View {

@@ -421,6 +421,7 @@ extension CallPageView {
             }
             .padding(.bottom, 28).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .id(tab)                             // another place opens from its top, with its name and the way back
         .scrollIndicators(.never)            // the lines end where the head and the player end
         .mask(DayListEdge())
     }

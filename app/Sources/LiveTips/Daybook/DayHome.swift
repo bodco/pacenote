@@ -393,9 +393,13 @@ struct DayBoard: View {
         let mins = Int((r.slot.start.timeIntervalSince(now) / 60).rounded(.up))
         let day = ShotDemo.isToday(r.slot.start) ? L("home.today") : DayStrip.format(r.slot.start, "EEEE")
         let soon = !over(r) && mins > 0 && mins < 90 ? L("day.in", ["n": "\(mins)"]) : !over(r) && mins <= 0 ? L("day.begun") : ""
-        return HStack(spacing: 10) {
-            Text(day + ", " + HomeView.hhmm(r.slot.start)).monospacedDigit()
-            if !soon.isEmpty { Text(soon).opacity(0.85) }
+        let time = Text(day + ", " + HomeView.hhmm(r.slot.start)).monospacedDigit()
+        return ViewThatFits(in: .horizontal) {       // no room: "in 35 min" goes, the time stays
+            HStack(spacing: 10) {
+                time
+                if !soon.isEmpty { Text(soon).opacity(0.85) }
+            }
+            time
         }
         .help([DayStrip.full(r.slot.start), times(r), r.projectName, home.platform(r.event)].filter { !$0.isEmpty }.joined(separator: "\n"))
     }
