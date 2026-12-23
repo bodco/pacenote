@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import call_lists
+from . import call_layout, call_lists
 from .oneshot import emit
 
 LISTS = ("decisions", "risks")
@@ -53,6 +54,21 @@ def last_situation(path: Path) -> dict:
     return {}
 
 
+def _add_line(path: Path, line: str) -> None:
+    """One line at the end of the call's tips file. In the read-only copy of a project on the server (M3) Windows refuses
+    an append, so the whole file is replaced as the app's own write (call_layout.replace_service)."""
+    if path.exists() and not os.access(path, os.W_OK) and call_layout.is_service(path):
+        tmp = path.with_name("{}.{}.tmp".format(path.name, os.getpid()))
+        try:
+            tmp.write_bytes(path.read_bytes() + line.encode("utf-8"))
+            call_layout.replace_service(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return
+    with open(path, "a", encoding="utf-8", newline="") as f:
+        f.write(line)
+
+
 def save(md: Path, name: str, items, now: str | None = None) -> dict:
     """One list replaced by the PM's rows. Decisions keep the owner a decision with the same text has now; the other
     list and the asks of the last picture stay as they are."""
@@ -83,8 +99,7 @@ def save(md: Path, name: str, items, now: str | None = None) -> dict:
     o["source"] = "call_page"
     o["lists"] = [name]
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="") as f:
-        f.write(json.dumps(o, ensure_ascii=False, sort_keys=True) + "\n")
+    _add_line(path, json.dumps(o, ensure_ascii=False, sort_keys=True) + "\n")
     from .call_history import lists_of
     return {"ok": True, "lists": lists_of(md)}
 
@@ -131,8 +146,7 @@ def save_agenda(md: Path, items, now: str | None = None) -> dict:
          "edited": now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     path = tips_file(md)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="") as f:
-        f.write(json.dumps(o, ensure_ascii=False, sort_keys=True) + "\n")
+    _add_line(path, json.dumps(o, ensure_ascii=False, sort_keys=True) + "\n")
     from .call_history import lists_of
     return {"ok": True, "lists": lists_of(md)}
 

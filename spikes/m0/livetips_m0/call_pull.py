@@ -200,9 +200,9 @@ def _title(t: str) -> str:
         return Path(t).stem
 
 
-def apply_tasks(changes: List[dict], t: str, slug: str, uid: str, names: List[str], lang: str) -> Dict[str, str]:
-    """The register takes the changes; the register id of every one that found its item, by key. A register that cannot
-    be written now takes none, so those items keep their old rev and the server's values stay the newer ones."""
+def apply_tasks(changes: List[dict], t: str, slug: str, uid: str, names: List[str], lang: str) -> Optional[Dict[str, str]]:
+    """The register takes the changes; the register id of every one that found its item, by key. None when a register
+    cannot be written now (the read-only copy of a project on the server, M3): it takes none, so those items keep their old rev and the server's values stay the newer ones."""
     live, at = call_layout.live_folder(t), commitments.now_iso()
     lists = call_lists.read(Path(t))
     try:
@@ -223,17 +223,20 @@ def apply_tasks(changes: List[dict], t: str, slug: str, uid: str, names: List[st
                 if ev:
                     events[c["id"]] = ev
         if events:      # every copy of an item keeps its history, as a tick in the window (register_view.act)
-            for f in register_view.registers(live):
+            registers = register_view.registers(live)
+            if any(f.exists() and not os.access(f, os.W_OK) for f in map(commitments.path_for, registers)):
+                return None                         # none of the copies, not only some of them
+            for f in registers:
                 held = {x for i in commitments.load(f) for x in [i["id"], *(i.get("ids") or [])]}
                 ev = [e for cid, es in events.items() if cid in held for e in es]
                 if ev:
                     commitments.append(f, ev)
         return landed
     except OSError:
-        return {}
+        return None
 
 
-def apply_lists(changes: List[dict], t: str) -> Set[Tuple[str, str]]:
+def apply_lists(changes: List[dict], t: str, held: Optional[List[str]] = None) -> Set[Tuple[str, str]]:
     """A decision or risk edited on the phone goes into the call's lists; (part, key) of what was written. One not found
     (edited or removed here meanwhile) writes nothing."""
     done: Set[Tuple[str, str]] = set()
@@ -250,14 +253,18 @@ def apply_lists(changes: List[dict], t: str) -> Set[Tuple[str, str]]:
             try:
                 call_page_edit.save(Path(t), part, rows)
                 done.update(hit)
-            except (OSError, ValueError):
+            except OSError:
+                if held is not None:
+                    held.append(t)
+            except ValueError:
                 pass
     return done
 
 
-def merge(api: "S.Api", t: str, org: str, me: dict, slug: str = "", names: Iterable[str] = (), lang: str = "en") -> Optional[int]:
+def merge(api: "S.Api", t: str, org: str, me: dict, slug: str = "", names: Iterable[str] = (), lang: str = "en",
+          held: Optional[List[str]] = None) -> Optional[int]:
     """Reads one of my calls again and takes the newer items: how many, None to try again later. The caller holds the
-    call's lock (call_sync.call_lock)."""
+    call's lock (call_sync.call_lock). `held` gets the call when a file here could not take a change now."""
     path = S.state_path(t)
     kind, started, _ = S.read_state(path)
     if kind == "failed":
@@ -282,7 +289,11 @@ def merge(api: "S.Api", t: str, org: str, me: dict, slug: str = "", names: Itera
     uid, mine = me["user_id"], [me["name"], *names]
     tasks = [c for c in changes if c["part"] == "tasks"]
     cids = apply_tasks(tasks, t, slug, uid, mine, lang) if tasks else {}
-    written = apply_lists(changes, t)
+    if cids is None:
+        cids = {}
+        if held is not None:
+            held.append(t)
+    written = apply_lists(changes, t, held)
     landed = [c for c in changes if (c["key"] in cids if c["part"] == "tasks"
                                      else new_text(c) is None or (c["part"], c["key"]) in written)]
     if not landed:
@@ -482,7 +493,8 @@ def _one(data: Path, api: "S.Api", cid: str, t: str, p: dict, org: str, me: dict
     with S.call_lock(data, t, 0) as held:
         if not held:
             return None                             # it is being sent now
-        n = merge(api, t, org, me, _s(p.get("slug")), names, lang)
+        blocked: List[str] = []
+        n = merge(api, t, org, me, _s(p.get("slug")), names, lang, blocked)
         kind, st, _ = S.read_state(S.state_path(t))
         if n is None or kind == "failed":
             return None
@@ -490,7 +502,7 @@ def _one(data: Path, api: "S.Api", cid: str, t: str, p: dict, org: str, me: dict
             pending.pop(cid, None)
             return n, 0
         what, k = phone_notes.take(api, t, st["callID"], S.org_query(org), lang, in_work)
-        if what == "wait":
+        if what == "wait" or (blocked and what == "done"):
             pending[cid] = org
         elif what == "done":
             pending.pop(cid, None)

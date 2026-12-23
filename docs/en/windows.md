@@ -274,7 +274,8 @@ Every call in the recent list opens its call page:
   Meeting Sheet; Refresh in the Tracker asks at once. The phone's note stands at the end of the call's notes under
   "From your phone" with its time, and stays there when you rewrite the notes. If the same task, decision or risk was
   changed in both places, the newer change on the server wins. A decision or risk whose text you changed here
-  meanwhile keeps your text. In a project kept on the server with a read-only copy here, a phone note stays on the server.
+  meanwhile keeps your text. In a project kept on the server with a read-only copy here, a phone note and a phone change to a task
+  stay on the server; a decision or a risk comes over.
 - Change project... moves the call to another project of yours: the transcript, the notes, the tips, the recording and
   the call's tasks go to the same call folder in the new project, and the call leaves its series. A file with the same
   name already there stops the move before anything moves. Never during a call.

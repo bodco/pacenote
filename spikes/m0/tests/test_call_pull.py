@@ -200,6 +200,28 @@ def test_a_read_only_copy_of_the_notes_is_left_alone(here):
     assert pull(here)["merged"] == 1
 
 
+def test_the_read_only_copy_takes_a_decision_and_a_task_waits(here):
+    """M3: the tips file is the app's own, the register is the server's copy and is never written."""
+    tips, register = call_page_edit.tips_file(here.t), commitments.path_for(here.live)
+    was = register.read_bytes()
+    here.edit("tasks", "Send the plan", status="done")
+    here.edit("risks", "Budget may slip", text="The budget may slip in May")
+    for p in (tips, register):
+        os.chmod(p, stat.S_IREAD)
+    try:
+        if os.access(register, os.W_OK):
+            pytest.skip("this user may write read-only files")
+        r = pull(here)
+        assert (r["ok"], r["merged"]) == (True, 1) and register.read_bytes() == was
+        assert "The budget may slip in May" in call_lists.read(here.t)["risks"]
+        assert not list(tips.parent.glob("*.tmp"))
+        assert pull(here)["merged"] == 0
+    finally:
+        for p in (tips, register):
+            os.chmod(p, stat.S_IREAD | stat.S_IWRITE)
+    assert pull(here)["merged"] == 1 and reg(here)["c-1"]["status"] == "done"
+
+
 def test_notes_written_again_keep_the_phone_s_notes(here):
     here.note("n1", "Ask about the venue")
     here.note("n2", "Deleted by hand")
