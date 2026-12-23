@@ -436,8 +436,10 @@ func mainThreadFileIOPB164() {
         expect(PrompterTickPolicy.afterCallPhase(sinceStart: 0, sinceChange: 0) == .fast, "PB-333: a fresh after-call run is fast")
         expect(PrompterTickPolicy.afterCallPhase(sinceStart: 300, sinceChange: 30) == .fast, "PB-333: fast while the feeds move")
         expect(PrompterTickPolicy.afterCallPhase(sinceStart: 300, sinceChange: 120) == .slow, "PB-333: slow after 2 quiet minutes")
-        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 21 * 60, sinceChange: 5) == .stop,
-               "PB-333: the after-call refresh stops 21 min after it started (Meet's last try is at 20 min)")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 21 * 60, sinceChange: 120) == .stop,
+               "PB-333: the after-call refresh stops when quiet 21 min after it started (Meet's last try is at 20 min)")
+        expect(PrompterTickPolicy.afterCallPhase(sinceStart: 30 * 60, sinceChange: 5) == .fast,
+               "PB-333 r1: a tail still arriving after 21 min keeps the refresh running")
         expect(PrompterTickPolicy.afterCallPhase(sinceStart: 20 * 60 + 10, sinceChange: 600) == .slow,
                "PB-333: Meet's 20 minute names still reach an open window")
         expect((1...4).allSatisfy { !PrompterTickPolicy.afterCallTickRuns(.slow, tick: $0) } && PrompterTickPolicy.afterCallTickRuns(.slow, tick: 5),
@@ -469,6 +471,29 @@ func mainThreadFileIOPB164() {
                "PB-333: the after-call screen is timed and sent to the web view only when it changed")
         expect(readSource("BackgroundStores.swift").contains("ActionTrail.span(\"live_status.publish\")"),
                "PB-333: the status poll's publish on main is timed")
+        let tailDone = pb333Section(pSrc, from: "func showTailDone(", to: "\n    }\n")
+        expect(tailDone.contains("if afterTicker == nil && !windowClosed { startAfterCallRefresh() }"),
+               "PB-333 r1: the finished tail runs a stopped after-call refresh again")
+
+        // 4) PB-333 r1, the cause named from the code: the 2 s status poll (10 s on battery) set every @Published value of
+        // LiveStatusStore each time, equal or not; each set is an objectWillChange, so Home (kept after it closes), Up next
+        // and Transcribe could be rebuilt by SwiftUI every poll, outside every timed step. Every set is change-only now.
+        let publish = pb333Section(readSource("BackgroundStores.swift"), from: "ActionTrail.span(\"live_status.publish\")",
+                                   to: "completion?(cfg, reg, st, live, month)")
+        let published = ["status", "isLive", "monthSpent", "engineProblems", "mirrorStatus", "mirrorMode",
+                         "mirrorNeedsAttention", "prepEstimateSeconds", "economyOn", "micMutedFile", "liveHasBrief",
+                         "resumable", "resumableFileExists", "rebuilds", "restoredNotionCall", "briefExists"]
+        for line in publish.split(separator: "\n") {
+            for name in published where line.contains("self.\(name) = ") || (line.contains("self.\(name)[") && line.contains("] = ")) {
+                expect(line.contains("if ") && (line.contains("!=") || line.contains("changed(")),
+                       "PB-333 r1: LiveStatusStore sets \(name) only when it changed: \(line.trimmingCharacters(in: .whitespaces))")
+            }
+        }
+        expect(publish.contains("changed(newStamps.status, prevStamps?.status)") && publish.contains("self.stamps = newStamps"),
+               "PB-333 r1: status, resumable and rebuilds are published when their file's stamp changed")
+        let stampsAt = pb333Section(readSource("BackgroundStores.swift"), from: "let newStamps = LiveStatusStamps(",
+                                    to: "let st = EngineStatus.load(path: statusPath)")
+        expect(!stampsAt.isEmpty, "PB-333 r1: the stamps are taken before the status is read (a write during the read is seen next poll)")
 
         // Blocker 2: autoAssign waits for the first background read of the AI lookups
         var gate = PrimeGate<Int>()

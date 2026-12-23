@@ -1201,6 +1201,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             push("window.addItems && window.addItems(\(js))")
         }
         pushAfter()
+        // PB-333 fix round 1: a stopped after-call refresh runs again, so the finished tail's lines reach the window
+        if afterTicker == nil && !windowClosed { startAfterCallRefresh() }
     }
 }
 

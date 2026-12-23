@@ -191,6 +191,21 @@ final class AIRouteCache: @unchecked Sendable {
     }
 }
 
+/// PB-333: one state file's path and FileStamp, taken on the poll queue.
+struct PolledStamp: Equatable, Sendable {
+    var path: String
+    var stamp: FileStamp?
+    static func of(_ path: String) -> PolledStamp { PolledStamp(path: path, stamp: FileStamp.of(path: path)) }
+}
+
+/// PB-333: the stamps of the state files whose values are not Equatable (status, resumable call, rebuilds). A file whose
+/// stamp did not change since the last publish is not published again.
+struct LiveStatusStamps: Equatable, Sendable {
+    var status: PolledStamp
+    var resumable: PolledStamp
+    var rebuilds: PolledStamp
+}
+
 /// Snapshot of background-polled live state shared by the menu bar, Home, call pages, and Transcribe window.
 @MainActor
 final class LiveStatusStore: ObservableObject {
@@ -222,6 +237,8 @@ final class LiveStatusStore: ObservableObject {
     @Published private(set) var briefExists: [String: Bool] = [:]
 
     private var inFlight = false
+    /// PB-333: the stamps of the three state files as of the last publish; nil before the first one.
+    private var stamps: LiveStatusStamps?
     private var lastSlowCheck = Date.distantPast
     private var lastMirrorWorkRoot = ""
 
@@ -257,6 +274,7 @@ final class LiveStatusStore: ObservableObject {
         let prevMirrorAttention = mirrorNeedsAttention
         let prevPrepEstimate = prepEstimateSeconds
         let prevMirrorRoot = lastMirrorWorkRoot
+        let prevStamps = stamps
 
         BackgroundIO.pollQueue.async {
             let fm = FileManager.default
@@ -265,7 +283,12 @@ final class LiveStatusStore: ObservableObject {
             let appRoot = cfg.effectiveAppRoot(appSupport: AppPaths.support.path)
             let stateDir = (appRoot as NSString).appendingPathComponent("state")
 
-            let st = EngineStatus.load(path: (stateDir as NSString).appendingPathComponent("status.json"))
+            // PB-333: stamped before the reads, so a write during a read shows as a change on the next poll (never stale)
+            let statusPath = (stateDir as NSString).appendingPathComponent("status.json")
+            let newStamps = LiveStatusStamps(status: .of(statusPath),
+                                        resumable: .of((stateDir as NSString).appendingPathComponent(ResumableCall.fileName)),
+                                        rebuilds: .of((stateDir as NSString).appendingPathComponent(ResumedRebuild.fileName)))
+            let st = EngineStatus.load(path: statusPath)
             let live = CallLiveState.isLive(engineRunning: engineRunning, statusState: st.state)
             let month = SpendLedger.monthSpent()
             let micMuted = fm.fileExists(atPath: (appRoot as NSString).appendingPathComponent("control/mic_muted"))
@@ -356,25 +379,32 @@ final class LiveStatusStore: ObservableObject {
                     }
                     AppConfigStore.shared.apply(cfg, generation: cfgGen)
                     ProjectRegistryStore.shared.apply(reg)
-                    self.status = st
-                    self.isLive = live
-                    self.monthSpent = month
-                    self.engineProblems = probs
-                    self.mirrorStatus = mStatus
-                    self.mirrorMode = mMode
-                    self.mirrorNeedsAttention = mAttention
-                    self.prepEstimateSeconds = prepEst
-                    self.economyOn = econ
-                    self.micMutedFile = micMuted
-                    self.liveHasBrief = liveBrief
-                    self.resumable = resumable
-                    self.resumableFileExists = resumableExists
-                    self.rebuilds = rebuilds
+                    // PB-333 (the likely cause of the tester's stalls, named from the code, no sample): every @Published
+                    // set sends objectWillChange, equal value or not, and Home (its window is kept after it closes), Up
+                    // next and Transcribe observe this store, so ~14 sets every 2 s (10 s on battery) can make SwiftUI
+                    // rebuild them each poll, after this span and so outside every timed step. Only a changed value is set now; the three state
+                    // files without Equatable values are set when their stamp changed (or on the first poll).
+                    let changed = { (a: PolledStamp, b: PolledStamp?) in b == nil || a != b }
+                    if changed(newStamps.status, prevStamps?.status) { self.status = st }
+                    if self.isLive != live { self.isLive = live }
+                    if self.monthSpent != month { self.monthSpent = month }
+                    if self.engineProblems != probs { self.engineProblems = probs }
+                    if self.mirrorStatus != mStatus { self.mirrorStatus = mStatus }
+                    if self.mirrorMode != mMode { self.mirrorMode = mMode }
+                    if self.mirrorNeedsAttention != mAttention { self.mirrorNeedsAttention = mAttention }
+                    if self.prepEstimateSeconds != prepEst { self.prepEstimateSeconds = prepEst }
+                    if self.economyOn != econ { self.economyOn = econ }
+                    if self.micMutedFile != micMuted { self.micMutedFile = micMuted }
+                    if self.liveHasBrief != liveBrief { self.liveHasBrief = liveBrief }
+                    if changed(newStamps.resumable, prevStamps?.resumable) { self.resumable = resumable }
+                    if self.resumableFileExists != resumableExists { self.resumableFileExists = resumableExists }
+                    if changed(newStamps.rebuilds, prevStamps?.rebuilds) { self.rebuilds = rebuilds }
+                    self.stamps = newStamps
                     if let r = restored {
-                        self.restoredNotionCall = r
+                        if self.restoredNotionCall != r { self.restoredNotionCall = r }
                         CallEngine.shared.applyRestoredLastCall(r)
                     } else if needRestoreNotion {
-                        self.restoredNotionCall = nil
+                        if self.restoredNotionCall != nil { self.restoredNotionCall = nil }
                     }
                     for (k, v) in briefs {
                         if self.briefExists[k] != v { self.briefExists[k] = v }
