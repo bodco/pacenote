@@ -41,9 +41,16 @@ func sx3IntGHistory() {
     expect(!scan.isEmpty, "SX3 IntG: HomeData.scanDisk is found")
     expect(scan.contains("keepsWithoutFile(") && scan.contains("existing.insert(r.file)"),
            "SX3 IntG F: scanDisk keeps a server call's record although its file is gone")
+    // PB-328: the rule itself lives in LiveTipsCore (CallHistoryPlaces.keepsWithoutFile, asserted in PB328Checks)
     let rule = between(data, "static func keepsWithoutFile", "private nonisolated static func scanDisk")
-    expect(rule.contains("WorkspaceService.relative(") && rule.contains("onServer"),
+    expect(rule.contains("CallHistoryPlaces.keepsWithoutFile(") && rule.contains("CallSync.mode(of:"),
            "SX3 IntG F: the keep rule asks for a project on the server or a path under <support>/workspace/ (relative, not hasPrefix)")
+    let root = WorkspaceService.root(support: "/tmp/pn-support")
+    expect(CallHistoryPlaces.keepsWithoutFile(root + "/orbit/live/a/a.app.md", project: "Orbit", places: [], workspaceRoot: root)
+           && CallHistoryPlaces.keepsWithoutFile("/p/orbit/live/a.app.md", project: "Orbit", places: [("Orbit", .server)], workspaceRoot: root)
+           && !CallHistoryPlaces.keepsWithoutFile("/p/orbit/live/a.app.md", project: "Orbit", places: [("Orbit", .local)], workspaceRoot: root)
+           && !CallHistoryPlaces.keepsWithoutFile("/tmp/pn-support/workspace-open/s1/a.app.md", project: "Orbit", places: [], workspaceRoot: root),
+           "SX3 IntG F: a workspace path is kept, a project-folder path only while its project is on the server")
 }
 
 /// BUG E: no "Not synced yet" and no Sync now for a call whose files are on the server; Sync never runs without local files.

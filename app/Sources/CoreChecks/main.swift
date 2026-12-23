@@ -9595,6 +9595,7 @@ await callDeleteGateCRMPB6()
 await callDeleteHubSpotPlacePB6()
 await callDeleteServerPlacePB6()
 callOwnerChecks0342()
+pb328Checks()          // PB-328: a member's own wiped call of an organization project stays listed
 await callDeleteExtrasRunPB6()
 callDeleteSheetPB6()
 calendarEmptyPB209()
