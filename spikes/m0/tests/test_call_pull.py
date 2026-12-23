@@ -360,6 +360,33 @@ def test_a_project_kept_on_the_server_is_pulled_too(here, storage):
     assert "summary" in here.parts()                         # the notes with the phone's words went back
 
 
+def test_a_call_in_the_workspace_of_a_server_only_project(here, monkeypatch):
+    """M2: the call's files are in <data>/workspace/<projectID>, not under the project's root."""
+    import shutil
+    import sys
+    import types
+
+    import livetips_m0
+    ws = here.data / "workspace" / "p-1"
+    shutil.copytree(here.live, ws / "live")
+    shutil.rmtree(here.live)
+    m = types.ModuleType("livetips_m0.workspace_m2")
+    m.m2_projects = lambda data: [{"name": "Orbit", "slug": "orbit", "storage_mode": "server"}]
+    m.project_dir = lambda data, p: ws
+    monkeypatch.setitem(sys.modules, "livetips_m0.workspace_m2", m)
+    monkeypatch.setattr(livetips_m0, "workspace_m2", m, raising=False)
+    here.edit("tasks", "Send the plan", status="done")
+    assert pull(here, sx3=True)["merged"] == 1
+    assert {i["id"]: i["status"] for i in commitments.load(ws / "live")}["c-1"] == "done"
+    shutil.rmtree(ws / "live")                               # uploaded, checked and gone from this computer
+    (ws / "live").mkdir()
+    here.edit("tasks", "Book the room", status="done")
+    here.note("n1", "Ask about the venue")
+    r = pull(here, sx3=True)
+    assert (r["ok"], r["merged"], here.taken) == (True, 0, []) and not list((ws / "live").iterdir())
+    assert json.loads((here.data / P.PENDING).read_text(encoding="utf-8")) == {"call-1": ""}
+
+
 def test_a_call_being_sent_now_waits_for_the_next_pull(here):
     here.edit("tasks", "Send the plan", status="done")
     with S.call_lock(here.data, str(here.t), 0) as held:

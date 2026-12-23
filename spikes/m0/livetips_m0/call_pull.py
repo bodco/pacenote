@@ -318,12 +318,23 @@ def _write_map(p: Path, m: Dict[str, str]) -> None:
     phone_notes.write_text(p, json.dumps(m, indent=2, sort_keys=True))
 
 
+def _workspaces(data: Path) -> List[Tuple[Path, dict]]:
+    """The temporary folders of the projects kept only on the server (M2, workspace_m2 of parity G8). A call whose files
+    have left this computer has no transcript there, so nothing is written for it: its id waits until it is opened."""
+    try:
+        from . import workspace_m2
+    except ImportError:                 # a build without M2
+        return []
+    return [(Path(workspace_m2.project_dir(data, p)), p) for p in workspace_m2.m2_projects(data)]
+
+
 def _transcripts(data: Path) -> Iterable[Tuple[Path, dict]]:
     """Every call's transcript in the projects of this computer, with its project."""
     from . import projects
-    for p in projects.Registry(data).projects:
-        live = Path(p.get("root") or "") / "live"
-        if not p.get("root") or not live.is_dir():
+    roots = [(Path(p["root"]), p) for p in projects.Registry(data).projects if p.get("root")]
+    for root, p in roots + _workspaces(data):
+        live = root / "live"
+        if not live.is_dir():
             continue
         for f in call_layout.files(live):
             if CALL_MD.match(f.name) and not f.name.endswith(NOT_CALLS):
