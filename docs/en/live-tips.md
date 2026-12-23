@@ -571,13 +571,16 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   `🎙` mic mute and `⚙` (one menu for everything else). A small "Tips paused" pill shows while tips are
   paused.
 - **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
-  a second click closes the panel). The language chip next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) opens a
-  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase; the
+  a second click closes the panel). The language button next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) is there
+  for the whole call. Its menu has every language the speech model knows, with a search (by name or code): tick up to
+  five, say which is the main one with **Make main**, then **Done** or a click outside; Esc changes nothing, **Only
+  this** switches to one language in one click. For the first 16 seconds of a call a line under the header says "This
+  call is in English" with **Change** and a close button (the compact card shows it too). A pick changes only what is transcribed, from the next phrase; the
   call's output language still follows the language mostly spoken. The picked languages become the default for the
   next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
   English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
-  "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
-  says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
+  "Tips in" (UK or EN, when the call has both); switching to one language also moves the tips to it, once the recorder confirms (the message
+  says "Call and tips language"). Below 760 px the strip has two rows.
 - **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
   (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
   (keeps the call's languages and adds it), **Switch to Ukrainian** (that language only) and **Not now**. Add and
