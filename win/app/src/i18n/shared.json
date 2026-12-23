@@ -622,5 +622,6 @@
   "plans.level.full",
   "plans.level.shared",
   "plans.level.index",
-  "plans.compare.help"
+  "plans.compare.help",
+  "telemetry.orgOn"
 ]

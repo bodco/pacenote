@@ -75,6 +75,51 @@ pub fn ended(minutes: u64) -> Value {
     json!({ "minutes": minutes, "rated": 0 })
 }
 
+/// G7 (D45, Rights.analyticsPolicy): the organizations' signed `usage_analytics` policies and the default organization,
+/// as the last account answer of this run gave them (the core verified the records). None: not known yet.
+static POLICY: std::sync::Mutex<Option<(Value, String)>> = std::sync::Mutex::new(None);
+
+/// Keeps the policy of a `rights` answer: only `on` and `member_choice` values of organization ids, the rest dropped.
+pub fn remember_policy(rights: &Value) {
+    let mut m = serde_json::Map::new();
+    if let Some(o) = rights.get("analytics_policy").and_then(|v| v.as_object()) {
+        for (k, v) in o {
+            let ok_id = !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            if ok_id && matches!(v.as_str(), Some("on") | Some("member_choice")) {
+                m.insert(k.to_lowercase(), v.clone());
+            }
+        }
+    }
+    let dorg = rights.get("default_org").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+    if let Ok(mut p) = POLICY.lock() {
+        *p = Some((Value::Object(m), dorg));
+    }
+}
+
+fn known_policy() -> Option<(Value, String)> {
+    POLICY.lock().ok().and_then(|p| p.clone())
+}
+
+/// `--policy '{"<org>": "on"}' --default-org <id>` for the core.
+pub fn policy_args(policy: &Value, default_org: &str) -> Vec<String> {
+    let mut a = vec!["--policy".to_string(), policy.to_string()];
+    if !default_org.is_empty() {
+        a.extend(["--default-org".to_string(), default_org.to_string()]);
+    }
+    a
+}
+
+/// G7 (settings_snapshot): what only the shell knows, as yes or no and a count: a Google account, a Notion or HubSpot
+/// key in Credential Manager, the ticked calendars (a calendar not listed follows the default: primary on). Never a
+/// name, an address or a key.
+pub fn snapshot_facts(google: &[crate::gcal::Account], notion: bool, hubspot: bool) -> Value {
+    let calendars: usize = google.iter().map(|a| {
+        let on = a.calendars.values().filter(|v| **v).count();
+        if a.calendars.is_empty() { 1 } else { on }
+    }).sum();
+    json!({ "google": !google.is_empty(), "notion": notion, "hubspot": hubspot, "calendars": calendars })
+}
+
 /// Runs one step of the core. `flush` carries the saved session and applies the one the core answers.
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, lang: &str, args: &[String]) -> Result<Value, String> {
     let target = account::session_target(&line.credential_target);
@@ -85,6 +130,13 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     let signed_in = saved.is_some();
     let flush = args.first().map(|s| s == "flush").unwrap_or(false);
     let mut all = args.to_vec();
+    if signed_in && known_policy().is_none() {
+        // the cache on this PC, no network: the core checks the signed records and answers the policy
+        let _ = account::run(python, core, data, line, version, &json!({ "op": "rights" }));
+    }
+    if let Some((p, d)) = known_policy().filter(|_| signed_in) {
+        all.extend(policy_args(&p, &d));
+    }
     if flush {
         all.extend(["--api".into(), line.api.clone()]);
     }
@@ -134,6 +186,27 @@ mod tests {
         assert_eq!(page_args("track", None, Some("action"), Some(&p), Some("settings")).unwrap(), ["track", "--event", "action", "--props", r#"{"name":"open_console"}"#, "--scr", "settings"]);
         assert!(page_args("track", None, Some("Bad Event; rm"), None, None).is_err());
         assert!(page_args("flush", None, None, None, None).is_err(), "the page never sends");
+    }
+
+    #[test]
+    fn the_signed_policy_reaches_the_core_with_only_known_values() {
+        remember_policy(&json!({ "analytics_policy": { "ORG-1": "on", "o2": "member_choice", "o3": "off", "../x": "on" }, "default_org": "ORG-1" }));
+        let (p, d) = known_policy().unwrap();
+        assert_eq!(p, json!({ "org-1": "on", "o2": "member_choice" }));
+        assert_eq!(d, "org-1");
+        assert_eq!(policy_args(&p, &d), ["--policy", r#"{"o2":"member_choice","org-1":"on"}"#, "--default-org", "org-1"]);
+        assert_eq!(policy_args(&json!({}), ""), ["--policy", "{}"]);
+        remember_policy(&json!({}));
+        assert_eq!(known_policy().unwrap(), (json!({}), String::new()));
+    }
+
+    #[test]
+    fn the_snapshot_facts_are_yes_no_and_counts_only() {
+        let a = |e: &str, c: &[(&str, bool)]| crate::gcal::Account { email: e.into(), scopes: vec![], calendars: c.iter().map(|(k, v)| (k.to_string(), *v)).collect() };
+        let f = snapshot_facts(&[a("mike@example.com", &[]), a("emily@example.com", &[("primary", true), ("team", true), ("old", false)])], true, false);
+        assert_eq!(f, json!({ "google": true, "notion": true, "hubspot": false, "calendars": 3 }));
+        assert!(!f.to_string().contains("example.com"));
+        assert_eq!(snapshot_facts(&[], false, false)["calendars"], 0);
     }
 
     #[test]

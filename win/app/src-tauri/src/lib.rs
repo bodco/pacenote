@@ -1908,6 +1908,16 @@ pub fn track_action(app: &AppHandle, name: &str, scr: &str) {
 /// app_launch now, then this week's calls of every project and a send after 60 s and every hour (AnalyticsTracker).
 fn analytics_loop(app: AppHandle) {
     analytics_step(&app, &["launch".into()]);
+    // G7: settings_snapshot once a day at the first launch of the day (the core keeps the day)
+    if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+        let cred = line::current().credential_target;
+        #[cfg(windows)]
+        let has = |t: String| secret::get(&t).ok().flatten().is_some();
+        #[cfg(not(windows))]
+        let has = |_t: String| false;
+        let facts = analytics::snapshot_facts(&gcal::load(&data), has(notion::oauth_target(&cred)) || has(notion::key_target(&cred)), has(hubspot::key_target(&cred)));
+        analytics_step(&app, &["snapshot".into(), "--props".into(), facts.to_string()]);
+    }
     std::thread::sleep(std::time::Duration::from_secs(60));
     loop {
         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {

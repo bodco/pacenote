@@ -215,6 +215,12 @@ fn run_inner(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, 
     }
     #[cfg(not(windows))]
     let _ = (keep, target);
+    // G7 (D45): the signed analytics policy of the organizations goes to every analytics child of this run
+    if page_answer.get("ended").and_then(|v| v.as_bool()) == Some(true) {
+        crate::analytics::remember_policy(&json!({}));
+    } else if let Some(r) = page_answer.get("rights") {
+        crate::analytics::remember_policy(r);
+    }
     Ok(page_answer)
 }
 
