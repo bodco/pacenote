@@ -32,12 +32,12 @@ extension PastCallsView {
                         .font(t.homeText(15)).padding(.horizontal, 14).frame(height: 44)
                         .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
                         .accessibilityLabel(L("past.find"))
-                    CallFilters(org: $filterOrg, project: $filterProject, records: history.visible)
+                    CallFilters(org: $filterOrg, project: $filterProject, records: history.visible, showsOrg: false)
                     HomeIconButton(symbol: "chart.bar", label: L("home.week.detailsTitle")) { HomeNav.shared.open(.stats) }
                 }
                 .padding(.bottom, 8)
-                if !filterOrg.isEmpty || !filterProject.isEmpty {
-                    HomeLink(L("past.clear")) { filterOrg = ""; filterProject = "" }.padding(.horizontal, 14).padding(.vertical, 6)
+                if !filterProject.isEmpty {
+                    HomeLink(L("past.clear")) { filterProject = "" }.padding(.horizontal, 14).padding(.vertical, 6)
                 }
                 if shown.isEmpty && missed.isEmpty {
                     Text(L(history.visible.isEmpty ? "past.metaNone" : "past.none")).font(t.homeText(15)).foregroundStyle(PN.C.text2).padding(14)

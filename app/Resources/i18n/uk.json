@@ -5586,6 +5586,8 @@
  "day.nav.platform": "Платформа",
  "day.nav.search": "Пошук",
  "day.nav.settings": "Налаштування",
+ "day.nav.more": "Ще",
+ "day.org.help": "{org}. У Дзвінках видно лише її, день завжди показує всі дзвінки",
  "day.prevWeek": "Попередній тиждень",
  "day.nextWeek": "Наступний тиждень",
  "day.nCalls": "Дзвінків: {n}",

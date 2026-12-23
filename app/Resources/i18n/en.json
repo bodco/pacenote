@@ -5586,6 +5586,8 @@
  "day.nav.platform": "Platform",
  "day.nav.search": "Search",
  "day.nav.settings": "Settings",
+ "day.nav.more": "More",
+ "day.org.help": "{org}. Calls shows this one, the day always shows every call",
  "day.prevWeek": "Previous week",
  "day.nextWeek": "Next week",
  "day.nCalls": "Calls: {n}",

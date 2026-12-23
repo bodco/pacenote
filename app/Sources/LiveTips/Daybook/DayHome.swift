@@ -16,22 +16,92 @@ struct DayRailItem: View {
     var on = false
     let run: () -> Void
     @State private var hover = false
-    @Environment(\.pnTheme) private var t
 
     var body: some View {
-        Button(action: run) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(height: 20)
-                Text(title).font(t.homeText(12, on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(on || hover ? PN.C.text : PN.C.text2)
-            .frame(maxWidth: .infinity).frame(height: 56)
-            .background(on ? PN.C.bg : hover ? PN.C.text.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: t.radiusButton))
-            .contentShape(Rectangle())
-        }
+        Button(action: run) { DayRailFace(symbol: symbol, title: title, on: on, hover: hover) }
         .buttonStyle(.plain).onHover { hover = $0 }
         .help(help.isEmpty ? title : help)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The sign and the name of a row; the rows get lower in a low window (`dayRailHeight`).
+struct DayRailFace: View {
+    let symbol: String
+    let title: String
+    var on = false
+    var hover = false
+    @Environment(\.pnTheme) private var t
+    @Environment(\.dayRailHeight) private var height
+
+    var body: some View {
+        VStack(spacing: height < 56 ? 1 : 4) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(height: 20)
+            Text(title).font(t.homeText(12, on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(on || hover ? PN.C.text : PN.C.text2)
+        .frame(maxWidth: .infinity).frame(height: height)
+        .background(on ? PN.C.bg : hover ? PN.C.text.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: t.radiusButton))
+        .contentShape(Rectangle())
+    }
+}
+
+private struct DayRailHeightKey: EnvironmentKey { static let defaultValue: CGFloat = 56 }
+extension EnvironmentValues {
+    var dayRailHeight: CGFloat {
+        get { self[DayRailHeightKey.self] }
+        set { self[DayRailHeightKey.self] = newValue }
+    }
+}
+
+/// Which organization Calls shows (owner 23.12.2026: on top of the menu). Only with more than one organization. The day
+/// always shows every call: a call of another organization must not be missed.
+struct DayOrgPicker: View {
+    let me: PacenoteServer.Me
+    @Binding var org: String        // "" all
+    @Environment(\.pnTheme) private var t
+
+    var body: some View {
+        let o = me.org(org)
+        let name = o?.name ?? L("org.filter.all")
+        Menu {
+            Picker(L("org.head"), selection: Binding(get: { me.org(org) == nil ? "" : org }, set: { org = $0 })) {
+                Text(L("org.filter.all")).tag("")
+                ForEach(me.orgs) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Group {
+                    if let o { Text(PeopleSides.initials(o.name)).font(t.homeText(13, .semibold)) }
+                    else { Image(systemName: "building.2").font(.system(size: 14, weight: .medium)) }
+                }
+                .foregroundStyle(PN.C.text).frame(width: 34, height: 34)
+                .background(PN.C.text.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(PN.C.text2)
+            }
+            .frame(maxWidth: .infinity).frame(height: 40).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .help(L("day.org.help", ["org": name]))
+        .accessibilityLabel(L("org.team")).accessibilityValue(name)
+    }
+}
+
+/// Console and Platform behind one row, when the window is too low for both.
+struct DayConsoleMore: View {
+    let open: Bool
+    let staff: Bool
+    let go: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(L("console.tab")) { ConsoleSession.shared.showOrganization(); go() }
+            if staff { Button(L("day.nav.platform")) { ConsoleSession.shared.showPlatform(); go() } }
+        } label: { DayRailFace(symbol: "ellipsis", title: L("day.nav.more"), on: open) }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .help(staff ? L("console.tab") + ", " + L("day.nav.platform") : L("console.tab"))
+        .overlay(alignment: .topTrailing) { if staff { PlatformHealthBadge().padding(8) } }
     }
 }
 
@@ -54,10 +124,22 @@ struct DayConsoleRows: View {
 
 extension HomeView {
     /// The side menu. It stays on every screen of the window; the shortcuts of the day work only on the day itself.
+    /// The daily work on top, what is opened rarely below a line. A low window gets lower rows and one row "More".
     var dayRail: some View {
+        ViewThatFits(in: .vertical) {
+            dayRailColumn(low: false)
+            dayRailColumn(low: true).environment(\.dayRailHeight, 46)
+        }
+        .frame(width: 88)
+        .background(PN.C.surface2)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func dayRailColumn(low: Bool) -> some View {
         let on = nav.path.last
         let day = nav.path.isEmpty
-        return VStack(spacing: 6) {
+        return VStack(spacing: low ? 3 : 6) {
+            if let me = acct.me, me.showsOrgFilter { DayOrgPicker(me: me, org: $filterOrg) }
             Menu {
                 Button(L("home.callNow")) { newCallNow() }
                 Button(L("home.planCall")) { planCall() }
@@ -68,23 +150,20 @@ extension HomeView {
                     Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).frame(height: 20)
                     Text(L("day.new")).font(t.homeText(12, .semibold)).lineLimit(1)
                 }
-                .foregroundStyle(PN.C.onAccent).frame(maxWidth: .infinity).frame(height: 56)
+                .foregroundStyle(PN.C.onAccent).frame(maxWidth: .infinity).frame(height: low ? 48 : 56)
                 .background(PN.C.accentFill, in: RoundedRectangle(cornerRadius: t.radiusButton))
                 .contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .help(L("day.new.help")).accessibilityLabel(L("day.new"))
             .background { if day && !live { dayShortcut("n") { newCallNow() } } }
-            .padding(.bottom, 10)
+            .padding(.bottom, low ? 4 : 10)
 
             // from another screen it leads back to what was open on the day; on the day itself it leaves the preparation
             DayRailItem(symbol: "calendar", title: L("day.nav"), on: day) { if day { DayPrep.shared.hide() } else { nav.path = [] } }
             DayRailItem(symbol: "waveform", title: L("day.nav.calls"), help: L("home.allPast"), on: on == .pastCalls) { dayGo(.pastCalls) }
             if trackerOn { DayRailItem(symbol: "checklist", title: L("day.nav.tasks"), help: L("home.nav.tracker"), on: on == .tracker) { dayGo(.tracker) } }
             if TeamStore.visible { DayRailItem(symbol: "person.2", title: L("team.tab"), on: on == .team) { dayGo(.team) } }
-            if acct.me?.showsConsole == true {
-                DayConsoleRows(open: on == .console, staff: acct.me?.staff == true) { dayGo(.console) }
-            }
             if !history.records.isEmpty {
                 DayRailItem(symbol: "magnifyingglass", title: L("day.nav.search"), help: L("memory.help")) { MemoryWindow.show() }
                     .background { if day { dayShortcut("f") { MemoryWindow.show() } } }
@@ -93,12 +172,16 @@ extension HomeView {
             IntegrationHealthIcon()
             dayProblems
             if !VariantBadgeText.text.isEmpty { VariantBadge(text: VariantBadgeText.text) }
+            Rectangle().fill(PN.C.text.opacity(0.1)).frame(height: 1).padding(.horizontal, 6).padding(.vertical, low ? 2 : 4)
+            if acct.me?.showsConsole == true {
+                let staff = acct.me?.staff == true
+                if low { DayConsoleMore(open: on == .console, staff: staff) { dayGo(.console) } }
+                else { DayConsoleRows(open: on == .console, staff: staff) { dayGo(.console) } }
+            }
             DayRailItem(symbol: "slider.horizontal.3", title: L("day.nav.settings"), help: L("home.settings")) { SettingsWindow.show() }
         }
-        .padding(.horizontal, 5).padding(.top, 12).padding(.bottom, 14)      // 78 points: "Налаштування" at its full size
+        .padding(.horizontal, 5).padding(.top, low ? 6 : 12).padding(.bottom, low ? 8 : 14)      // 78 points: "Налаштування" at its full size
         .frame(width: 88)
-        .background(PN.C.surface2)
-        .accessibilityElement(children: .contain)
     }
 
     /// A menu cannot carry its first item's shortcut while it is closed: an unseen button does.

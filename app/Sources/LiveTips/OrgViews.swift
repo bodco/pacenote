@@ -133,12 +133,13 @@ struct CallFilters: View {
     @Binding var org: String          // "" all
     @Binding var project: String      // "" all, else a project root
     let records: [CallHistory.Record]
+    var showsOrg = true               // Daybook has the organization on top of its side menu
     @ObservedObject private var acct = PacenoteAccount.shared
 
     var body: some View {
         let projects = CallFilter.projects(in: records)
         HStack(spacing: 8) {
-            if let me = acct.me, me.showsOrgFilter {
+            if showsOrg, let me = acct.me, me.showsOrgFilter {
                 Menu {
                     Button(L("org.filter.all")) { org = "" }
                     Divider()
