@@ -82,6 +82,12 @@ public enum DeadCall {
     /// A call with no transcript line has nothing for the notes after the call, the Notion page, the tasks or the judge.
     public static func skipsNotes(lines: Int) -> Bool { lines <= 0 }
 
+    /// PB-335: the recorder state that registers a call's files in the workspace at the start: only `recording`, the
+    /// same state that makes the reason `silence` (`NothingRecorded.reason`). The model load and standby register
+    /// nothing, so a call stopped there is never in the manifest and no upload pass sends it; the after-call register
+    /// still takes every call that recorded.
+    public static func registersAtStart(state: String) -> Bool { state == "recording" }
+
     /// PB-335: a call that left no trace: the recorder ended before it recorded anything (the reason file says
     /// `model_loading` or `not_started`), no recording file exists for it and its transcript was not written after the
     /// reason. Such a call is not registered in the workspace and not sent to the server; its files stay on disk.

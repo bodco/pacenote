@@ -566,7 +566,6 @@ final class CallEngine {
             if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
                p.resume == nil || p.accepted != nil {
                 p.sidecarStarted = true
-                self.workspaceRegister(file: file)      // PB-122 app-T3: the call's first files are pending from the start
                 if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
@@ -583,6 +582,13 @@ final class CallEngine {
                         if p.apiAllowed { self.startSidecar(file: file, status: st) }
                     }
                 }
+            }
+            // PB-122 app-T3: the call's first files are pending from the start of the recording. PB-335: not during the
+            // model load or standby, so a call stopped before it recorded anything is never registered in the workspace
+            if !p.workspaceRegistered, let file = st.file, DeadCall.registersAtStart(state: st.state),
+               p.resume == nil || p.accepted != nil {
+                p.workspaceRegistered = true
+                self.workspaceRegister(file: file)
             }
             if !p.consentDone, !p.adopting, st.state == "recording" {
                 p.consentDone = true
@@ -2134,6 +2140,7 @@ extension CallEngine {
         guard let call = WorkspaceService.callKey(transcript: file, root: root) else { return }
         let bridge = workspaceBridge(c)
         Self.workspaceQueue.async {
+            if DeadCall.leavesNoTrace(transcript: file) { AppLog.app("workspace: register skipped, nothing was recorded"); return }   // PB-335
             self.workspaceNote("register", WorkspaceService.register(files: WorkspaceService.callFiles(transcript: file), call: call, root: root, bridge: bridge))
         }
         workspaceKick("register", after: 20)       // PB-122-int-C: the notes or the page written; the pass waits until all is done
@@ -2383,6 +2390,7 @@ final class CallPoll {
     let resume: ResumableCall?
     let apiAllowed: Bool
     var sidecarStarted = false
+    var workspaceRegistered = false   // PB-335: the start register waits for the first `recording`
     var adopting = false         // PB-99: the prep check runs; the consent and a sidecar restart wait for it
     var consentDone = false
     var accepted: Int?            // PB-130: the continue count the recorder accepted (its status resumed_n)

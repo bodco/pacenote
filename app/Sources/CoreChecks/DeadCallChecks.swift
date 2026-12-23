@@ -125,10 +125,33 @@ func deadCallPB172() {
     expect(fm.fileExists(atPath: loading) && fm.fileExists(atPath: NothingRecorded.path(transcript: loading)),
            "PB-335: the files of an empty call are never deleted")
 
-    // the two doors are closed in the app: the after-call register and the server sync ask the same rule
+    // round 1 review: End call during the model load registered the call at the start (pollStartSteps fired on
+    // loading_model). The poll's state sequences: a start register only after `recording`, i.e. exactly when the
+    // reason would be `silence` (audio exists); the model load, standby or never started register nothing.
+    let sequences: [[String]] = [["loading_model", "stopped"], ["loading_model", "standby", "stopped"], ["stopped"],
+                                 ["loading_model", "recording", "stopped"], ["standby", "recording", "recording", "stopped"]]
+    for seq in sequences {
+        var registers = 0, done = false
+        for s in seq where !done && DeadCall.registersAtStart(state: s) { registers += 1; done = true }
+        let why = NothingRecorded.reason(sawLoading: seq.contains("loading_model"), sawRecording: seq.contains("recording"))
+        expect(registers == (why == "silence" ? 1 : 0),
+               "PB-335: \(seq.joined(separator: " > ")) registers \(registers) time(s) at the start (reason \(why))")
+    }
+    expect(!DeadCall.registersAtStart(state: "loading_model") && !DeadCall.registersAtStart(state: "standby") && DeadCall.registersAtStart(state: "recording"),
+           "PB-335: End call during the model load: nothing is registered at the start")
+
+    // the doors are closed in the app: the start register, every register, the after-call register and the server sync
     let app0 = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     func src(_ rel: String) -> String { (try? String(contentsOf: app0.appendingPathComponent(rel), encoding: .utf8)) ?? "" }
     let eng = src("LiveTips/CallEngine.swift"), svc = src("LiveTips/CallSyncService.swift")
+    let start = eng.range(of: "func pollStartSteps(").map { String(eng[$0.lowerBound...].prefix(3200)) } ?? ""
+    let firstBlock = start.range(of: "p.sidecarStarted = true").map { String(start[$0.lowerBound...].prefix(900)) } ?? "missing"
+    expect(!firstBlock.contains("workspaceRegister(") && start.contains("DeadCall.registersAtStart(state: st.state)")
+           && (start.range(of: "DeadCall.registersAtStart(state: st.state)")?.lowerBound ?? start.endIndex) < (start.range(of: "self.workspaceRegister(file: file)")?.lowerBound ?? start.startIndex),
+           "PB-335: pollStartSteps registers the call behind registersAtStart, not on loading_model with the tips engine")
+    let reg = eng.range(of: "func workspaceRegister(file: String)").map { String(eng[$0.lowerBound...].prefix(900)) } ?? ""
+    expect((reg.range(of: "DeadCall.leavesNoTrace(transcript: file)")?.lowerBound ?? reg.endIndex) < (reg.range(of: "WorkspaceService.register(")?.lowerBound ?? reg.startIndex),
+           "PB-335: workspaceRegister asks leavesNoTrace before it registers")
     let after = eng.range(of: "func workspaceAfterCall(file: String)").map { String(eng[$0.lowerBound...].prefix(1400)) } ?? ""
     expect((after.range(of: "DeadCall.leavesNoTrace(transcript: file)")?.lowerBound ?? after.endIndex) < (after.range(of: "WorkspaceService.afterCall(")?.lowerBound ?? after.startIndex),
            "PB-335: the after-call workspace register asks leavesNoTrace before it registers")
