@@ -5,6 +5,7 @@ router; nothing reaches a real workspace."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,27 @@ def test_after_the_call_my_open_items_of_this_call_become_notion_pages_once(data
     assert "secret" not in json.dumps(body)
     assert item(data, "c-1")["notion_page"] == "page-new" and item(data, "c-2")["notion_page"] == ""
     assert F.after_call(data, md(data), "tok", "", http=notion())["notion"] == []     # once
+
+
+def test_a_hidden_call_adds_nothing_to_notion_or_hubspot(data):
+    """NotionAutoAdd.afterCall: never for a hidden call (CallHistory's `hidden`; on Windows the B16 list
+    state/hidden-calls.json that Remove from this list on Home writes, matched by the normalized path)."""
+    crm_link(data)
+    add_item(data, "c-1", "Send the deck to Emily")
+    other = str(md(data)).upper() if os.name == "nt" else str(md(data))
+    (data / "state" / "hidden-calls.json").write_text(json.dumps({"calls": [{"file": other, "project": "atlas", "at": "x"}]}),
+                                                      encoding="utf-8")
+    settings(data, notion={**NS, "autoAdd": True})
+    n = notion()
+    out = F.after_call(data, md(data), "tok", "", http=n)
+    assert out["notion"] == [] and out.get("hidden") is True and n.calls == []
+    settings(data, notion={**NS, "autoAdd": True}, hubspot={"enabled": True, "autoAdd": True, "destination": "hubspot"})
+    h = hubspot()
+    assert F.after_call(data, md(data), "", "key", http=h)["hubspot"] == [] and h.calls == []
+    assert item(data, "c-1")["notion_page"] == "" and item(data, "c-1")["crm_task"] == ""
+    # shown again on Home: the next call's add runs as before
+    (data / "state" / "hidden-calls.json").write_text(json.dumps({"calls": []}), encoding="utf-8")
+    assert F.after_call(data, md(data), "", "key", http=hubspot())["hubspot"] == ["901"]
 
 
 def test_a_twin_in_the_same_project_is_linked_and_an_unmapped_project_says_so(data):

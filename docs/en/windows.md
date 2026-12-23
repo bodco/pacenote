@@ -603,7 +603,7 @@ more properties and their values), what a tick sets, the due date, and the value
 your projects. Add to Tracker on a commitment of yours in On you makes it a page in the tasks database, in its
 project, with the due date and a line naming the call (never the transcript); a project without a value asks you to
 map it first. "Add my commitments to Notion after each call" does the same for a call's own commitments 40 seconds
-after it ends; it is off until you turn it on, as on the Mac, and the note that follows has Undo, which moves the new
+after it ends (never for a call you removed from Home's list); it is off until you turn it on, as on the Mac, and the note that follows has Undo, which moves the new
 pages to the trash.
 
 Local copy of Notion: Turn on the local copy (under Notion in Settings) finds the databases Pacenote's connection can
@@ -678,7 +678,7 @@ choose. Without Notion the Tracker says that everything is kept in Pacenote.
 
 During a call, the tips window's On me shows the same open tasks and your earlier commitments, grouped as on the Mac,
 read every 10 seconds (and refreshed from Notion and HubSpot every 5 minutes); a tick or Remove there writes as On you
-does. Hide here on a commitment in Home's On you hides it on this PC only, without changing the register.
+does. Hide here on a commitment or a task in Home's On you hides it on this PC only, without changing the register.
 
 ## Updates
 

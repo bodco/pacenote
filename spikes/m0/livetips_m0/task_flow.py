@@ -272,8 +272,8 @@ def new_page(s: dict, title: str, pv: List[str], due: str, source: str, title_pr
 
 def n_add(data, item: dict, token: str, lang: str = "en", http=_http) -> dict:
     st, s, _h = _settings(data)
-    if not (TS.n_ready(s) and token and _mine(item) and not item.get("notion_page") and not item.get("crm_task")
-            and item.get("status") == "open"):
+    # NotionTasks.add: mine and unlinked (the Mac asks no status here; its HubSpot add does)
+    if not (TS.n_ready(s) and token and _mine(item) and not item.get("notion_page") and not item.get("crm_task")):
         return {"ok": False, "error": "not_ready"}
     pv = project_values(s, item.get("project") or "", _registry(data))
     if pv is None:
@@ -470,11 +470,31 @@ def _log_tasks(md: Path, made: List[dict], portal: str) -> bool:
         return False
 
 
+HIDDEN_CALLS = ("state", "hidden-calls.json")   # B16's list (evidence.app.hidden_path), read here, never a second list
+
+
+def _norm(p: str) -> str:
+    return os.path.normcase(os.path.normpath(os.path.expanduser(p or ""))).rstrip("\\/")
+
+
+def hidden_call(data, file) -> bool:
+    """CallHistory's `hidden` on the Mac: the call was removed from Home's list (Remove from this list, B16)."""
+    try:
+        o = json.loads(Path(data, *HIDDEN_CALLS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    calls = o.get("calls") if isinstance(o, dict) else None
+    me = _norm(str(file))
+    return any(isinstance(c, dict) and _norm(str(c.get("file") or "")) == me for c in calls or [])
+
+
 def after_call(data, file, token: str, key: str, lang: str = "en", http=_http) -> dict:
     """rules/notion-tasks.yaml and rules/hubspot-tasks.yaml > after_call: with the PM's switch on, every open item
     owned by me of this call goes to the one destination, once. A switch off: nothing is read or written."""
     md = Path(file)
     out = {"ok": True, "notion": [], "hubspot": [], "relink": False, "mapNotice": "", "logged": True}
+    if hidden_call(data, md):                # NotionAutoAdd.afterCall: never for a hidden call, Notion and HubSpot alike
+        return {**out, "hidden": True}
     if not md.is_file():                     # a deleted call makes no tasks by itself (CallWriteGate.auto)
         return out
     _st, s, h = _settings(data)

@@ -10,6 +10,7 @@ import { usePageTimer } from "./pagetimer";
 import { ago, errorLine, late, note, rows, second, writeAllowed, type ActAnswer, type Note, type Row, type Source,
   type TasksView } from "./taskrows";
 import { HubSpotTasksMore, NotionTasksMore } from "./taskflow";
+import { hiddenIds, hideHere } from "./trackerrows";
 
 const UNDO_MS = 8000;
 const SYNC_MS = 5 * 60 * 1000;
@@ -28,8 +29,8 @@ export function useTasks(report: (what: string, e: unknown) => void) {
   return { v, setV, load };
 }
 
-function TaskRow({ t, r, busy, tick, remove, open }: { t: T; r: Row; busy: boolean; tick: (r: Row) => void;
-  remove: (r: Row) => void; open: (url: string) => void }) {
+function TaskRow({ t, r, busy, tick, remove, open, hide }: { t: T; r: Row; busy: boolean; tick: (r: Row) => void;
+  remove: (r: Row) => void; open: (url: string) => void; hide: (r: Row) => void }) {
   const [ask, setAsk] = useState(false);
   const badge = r.source === "notion" ? t("ntask.badgeNotion") : t("htask.badge");
   return (
@@ -53,7 +54,8 @@ function TaskRow({ t, r, busy, tick, remove, open }: { t: T; r: Row; busy: boole
       ) : (
         <button type="button" className="link" title={r.source === "notion" ? t("ntask.removeHelp") : undefined}
           onClick={() => (r.linked ? remove(r) : setAsk(true))}>{t("ntask.remove")}</button>
-      )}
+      )}{" "}
+      <button type="button" className="link" onClick={() => hide(r)}>{t("ntask.hideHere")}</button>
     </li>
   );
 }
@@ -65,10 +67,13 @@ export function TaskRows({ t, report, onShown, onView }: { t: T; report: (what: 
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [gone, setGone] = useState<Set<string>>(new Set());
+  const [hidden, setHidden] = useState<Set<string>>(hiddenIds);   // Hide here: the Mac's onYouHidden holds task ids too
   const timer = useRef<number | null>(null);
   const del = useRef<Map<string, number>>(new Map());
-  const list = rows(v).filter((r) => !gone.has(`${r.source}:${r.id}`));
-  useEffect(() => { onShown?.(new Set(list.filter((r) => r.linked).map((r) => r.linked!.id))); }, [v, gone]);
+  const kept = rows(v).filter((r) => !gone.has(`${r.source}:${r.id}`));
+  const list = kept.filter((r) => !hidden.has(r.id));
+  // a linked commitment stays out while its task is in the list, hidden here or not (OnYouView.onYouRows)
+  useEffect(() => { onShown?.(new Set(kept.filter((r) => r.linked).map((r) => r.linked!.id))); }, [v, gone]);
   useEffect(() => { onView?.(v); }, [v]);
   useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
 
@@ -127,7 +132,7 @@ export function TaskRows({ t, report, onShown, onView }: { t: T; report: (what: 
   return (
     <div data-testid="task-rows">
       {list.length > 0 && <ul className="plain">{list.map((r) => <TaskRow key={`${r.source}:${r.id}`} t={t} r={r} busy={busy === r.id}
-        tick={tick} remove={remove} open={open} />)}</ul>}
+        tick={tick} remove={remove} open={open} hide={(x) => setHidden(hideHere(x.id))} />)}</ul>}
       {errs.filter(Boolean).map((e) => <p key={e!} className="muted">{e}</p>)}
       {v.hubspot.note === "account_changed" && <p className="muted">{t("htask.accountChanged")}</p>}
       {v.hubspot.refused.length > 0 && <p className="muted">{t("htask.replayRefused", { n: v.hubspot.refused.length, reason: v.hubspot.refused[0]!.reason })}</p>}

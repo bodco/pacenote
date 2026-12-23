@@ -23,7 +23,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { TrackerScreen } from "../src/tracker";
-import { DEFAULT_FILTERS, groups, hiddenIds, isMine, list, orgRow, type TRow } from "../src/trackerrows";
+import { DEFAULT_FILTERS, groups, hiddenIds, isMine, list, orgRow, type OrgItem, type TRow } from "../src/trackerrows";
 import { HubSpotTasksMore, NotionTasksMore, TasksAddedToast, canAdd, type HSettings, type NSettings } from "../src/taskflow";
 import { OnYouCard } from "../src/onyou";
 import { translator } from "../src/i18n";
@@ -73,7 +73,7 @@ describe("the Tracker's rows", () => {
     const o = orgRow({ kind: "task", id: "x1", text: "Send the deck", who: "Mike", status: "open", due: "2026-12-24", call_date: "2026-12-22",
       author_name: "Mike", can_edit: true, owner_user_id: "u2" }, "atlas", "Atlas", "u1", from);
     expect([o.owner, o.callTitle, o.dueDay]).toEqual(["Mike", "from Mike's call, 2026-12-22", "2026-12-24"]);
-    expect(orgRow({ ...(o.org!.raw as never), owner_user_id: "u1" }, "atlas", "Atlas", "u1", from).owner).toBe("me");
+    expect(orgRow({ ...(o.org!.raw as OrgItem), owner_user_id: "u1" }, "atlas", "Atlas", "u1", from).owner).toBe("me");
   });
 });
 
@@ -189,6 +189,22 @@ describe("On you's menus", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Hide here" })[0]!);
     await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull());
     expect([...hiddenIds()]).toEqual(["c1"]);
+  });
+
+  it("hides a task row here and keeps its linked commitment out, but never offers Hide here on Promised to you", async () => {
+    const v = tasks(true, false);
+    v.notion.tasks = [{ id: "p1", title: "Send the plan to Emily", url: "", status: "In progress", due: "", project: "", projects: [],
+      tickBefore: "", linked: { id: "c1", call: "", live: "" } }];
+    answers = { pn_tasks: v, pn_register: { ok: true, mine: [
+      { id: "c1", text: "Send the plan to Emily", owner: "me", due: "", call: "", created: "", status: "open", proposal: false, notion_page: "p1" }],
+      theirs: [{ id: "t1", text: "Mike sends the budget", owner: "Mike", due: "", call: "", created: "", status: "open", proposal: false }], done: [] } };
+    render(<OnYouCard t={t} report={vi.fn()} />);
+    const row = await screen.findByTestId("task-notion-p1");
+    expect(within(screen.getByTestId("on-them")).queryByRole("button", { name: "Hide here" })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Hide here" }));
+    await waitFor(() => expect(screen.queryByTestId("task-notion-p1")).toBeNull());
+    expect(screen.queryByText("Send the plan to Emily")).toBeNull();
+    expect([...hiddenIds()]).toEqual(["p1"]);
   });
 
   it("offers no add while Notion and HubSpot tasks are off", () => {

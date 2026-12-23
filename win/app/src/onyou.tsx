@@ -83,7 +83,7 @@ export function OnYouCard({ t, open, report }: { t: T; open?: (call: string) => 
         <>
           <h3>{t("w15.reg.theirs")}</h3>
           <ul className="plain" data-testid="on-them">{v.theirs.filter((it) => !hidden.has(it.id)).map((it) => (
-            <Row key={it.id} t={t} it={it} act={act} open={open} menu={{ ...menu, can: { notion: false, hubspot: false } }} />))}</ul>
+            <Row key={it.id} t={t} it={it} act={act} open={open} />))}</ul>
         </>
       )}
       {v.done.length > 0 && (
