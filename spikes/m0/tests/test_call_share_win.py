@@ -12,7 +12,7 @@ from livetips_m0 import server_step as SS  # noqa: E402
 from livetips_m0 import team_calls as TC  # noqa: E402
 
 NOW = dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.timezone.utc)
-UID = "0b7a1c1e-6d0f-4a55-9d1b-1f6a3f0c2b11"
+UID = "11111111-1111-1111-1111-111111111111"
 ME = {"user": {"id": "u-me", "email": "mike@example.com"}, "organizations": [
     {"id": "org-a", "name": "Northwind", "kind": "team", "leads_teams": ["t1"], "call_sharing": True},
     {"id": "org-b", "name": "Contoso", "kind": "team", "c_level": True},

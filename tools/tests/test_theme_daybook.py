@@ -106,7 +106,9 @@ def test_calls_take_the_list_by_day_in_daybook_only():
 
 def test_console_and_platform_are_rows_of_the_side_menu():
     day = (SRC / "Daybook" / "DayHome.swift").read_text()
-    assert "if acct.me?.showsConsole == true {\n                DayConsoleRows(" in day
+    menu = day.split("if acct.me?.showsConsole == true {", 1)[1][:400]
+    # a low window folds the two rows into one More row
+    assert "if low { DayConsoleMore(" in menu and "else { DayConsoleRows(" in menu
     rows = day.split("struct DayConsoleRows", 1)[1].split("extension HomeView", 1)[0]
     assert rows.index('L("console.tab")') < rows.index("if staff {") < rows.index('L("day.nav.platform")')
     tab = (SRC / "ConsoleTab.swift").read_text()
