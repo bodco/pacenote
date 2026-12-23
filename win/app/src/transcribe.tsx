@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { LANGS } from "./i18n";
 import { optional } from "./optional";
+import { allow } from "./gate";
 
 type Line = { stage: string; done_s?: number; total_s?: number; line?: { t?: string; text?: string }; id?: string; error?: string };
 type State = { phase: "input" } | { phase: "running" } | { phase: "done"; id: string } | { phase: "failed"; error: string };
@@ -42,6 +43,10 @@ export function TranscribeCard({ c, open }: { c: Ctx; open: (id: string) => void
       }
     }, (e) => c.report("problem.transcribe", e));
   const go = () => {
+    if (!file) return;
+    allow("transcribe").then((ok) => ok && goNow(), () => goNow());
+  };
+  const goNow = () => {
     if (!file) return;
     setSt({ phase: "running" });
     setLast(null);

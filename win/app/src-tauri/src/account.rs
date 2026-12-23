@@ -11,7 +11,9 @@ use std::process::{Command, Stdio};
 /// The requests the page may send; anything else is refused before Python starts.
 pub const OPS: &[&str] = &["methods", "login", "two_factor", "register", "verify", "resend", "forgot", "reset", "status", "rights", "logout", "console_handoff",
     // W15 (G2): two-factor sign-in in Settings (pn_account two_factor_*)
-    "two_factor_status", "two_factor_setup", "two_factor_confirm", "two_factor_recovery", "two_factor_off"];
+    "two_factor_status", "two_factor_setup", "two_factor_confirm", "two_factor_recovery", "two_factor_off",
+    // parity G3: compare plans (PlansView.swift, SelfServe.swift)
+    "plans", "choose_plan", "start_team"];
 
 /// W15 (parity G6): what the Console window does with a navigation (PacenoteServer.consoleNavigation): pages of the
 /// line's console stay in it, any other web or mail link opens in the browser, anything else is dropped.

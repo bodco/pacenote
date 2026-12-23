@@ -81,5 +81,11 @@
   "localai.install.starting": "Починаю завантаження...",
   "localai.install.progress": "Завантаження моделі: {pct}%",
   "localai.install.failed": "Модель не встановлено: {why}",
-  "account.err.notSignedIn": "Ви не увійшли в Pacenote."
+  "account.err.notSignedIn": "Ви не увійшли в Pacenote.",
+  "account.plans.local": "Усе з дзвінком: підказки, Meeting Sheet, запис та інше, на цьому ПК або, для проєкту, що зберігається там, на сервері Pacenote, зашифровано.",
+  "account.module.transcribe.what": "Перетворює аудіо- чи відеофайл на транскрипт на цьому ПК.",
+  "account.err.misfit": "План поки не підходить.",
+  "account.err.askOwner": "План змінюють власник або адміністратор.",
+  "account.err.teamName": "Назвіть організацію (до 100 символів).",
+  "account.err.plansOld": "Сервер цього ще не вміє. Спробуйте після оновлення сервера або відкрийте консоль у браузері."
 }

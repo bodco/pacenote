@@ -81,5 +81,11 @@
   "localai.install.starting": "Starting the download...",
   "localai.install.progress": "Downloading the model: {pct}%",
   "localai.install.failed": "The model was not installed: {why}",
-  "account.err.notSignedIn": "Not signed in to Pacenote."
+  "account.err.notSignedIn": "Not signed in to Pacenote.",
+  "account.plans.local": "Everything with the call: tips, Meeting Sheet, recording and the rest, on this PC or, for a project kept there, on the Pacenote server, encrypted.",
+  "account.module.transcribe.what": "Turns an audio or video file into a transcript on this PC.",
+  "account.err.misfit": "The plan does not fit yet.",
+  "account.err.askOwner": "The owner or an admin changes the plan.",
+  "account.err.teamName": "Name the organization (up to 100 characters).",
+  "account.err.plansOld": "The server does not offer this yet. Try again after it updates, or open the console in your browser."
 }

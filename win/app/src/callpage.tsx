@@ -22,6 +22,7 @@ import { SeriesPanel } from "./series";
 import { CallAnalysis } from "./callanalysis";
 import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
 import { markSwitch } from "./stallwatch";
+import { allow } from "./gate";
 
 type Tab = "summary" | "transcript" | "tips" | "followup";
 const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
@@ -80,6 +81,9 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   const [lessons, setLessons] = useState(0);
   const wrote = (d: Followup) => { setDraft(d); setWritten(d); };
   const make = () => {
+    allow("followup").then((ok) => ok && makeNow(), () => makeNow());
+  };
+  const makeNow = () => {
     setBusy(true);
     setErr(null);
     setMsg(null);
