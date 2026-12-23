@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Windows: the Google Meet record names the voices after a call.** Allow Meet record under a Google account in Settings > Google. After a call started from a calendar event with a Meet link, Pacenote reads the meeting's participants and, when transcription was on in Meet, Meet's transcript 1.5 to 20 minutes after the end, saves them in a `.meet.md` file next to the call and names the unnamed voices the way the Mac does (never your own name; the voice library does not learn from them). The call page's Google Meet record reads it on a click. Built and tested on recorded-shape Meet answers, not yet on a real meeting.
 - **A tip that updates an earlier one keeps its place.** The new tip now takes the old card's place instead of appearing as a new card at the bottom, and "The search found otherwise" waits while the answer it disputes is still on screen (PB-316).
 - **A thread's search no longer fails when the local model is not running.** If the preparation way is a model on your computer (Ollama) and it cannot be reached, the search tries the next way switched on in Settings > AI, and the search's record keeps which way it switched to (the tips window does not show it yet). When only the local model is switched on, it never goes to an API.
 - **Windows: the Correct context button in the tips window.** The strip under the header shows it during a call, as on the Mac: it puts `/context` in the question field and Enter sends the correction (PB-312).

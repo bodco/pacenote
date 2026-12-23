@@ -276,7 +276,7 @@ export function App() {
       inCallRef.current = true;
       const name = override ?? (title.trim() || titleIfEmpty || title);
       if (name !== title) setTitle(name);
-      const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link } : {};
+      const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link, eventStartMs: event.startMs ?? undefined, meetLink: event.meetLink ?? undefined } : {};
       setFinishing(false);
       invoke("pn_call_start", { args: { title: name, meLang, uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(modes.opts) } }).catch((e) => {
         setInCall(false);

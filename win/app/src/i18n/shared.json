@@ -538,5 +538,10 @@
   "call.delete.notionSection",
   "call.delete.notionUnconfirmed",
   "callEdit.err.noAccess",
-  "auto.title"
+  "auto.title",
+  "meet.get",
+  "meet.looking",
+  "meet.none",
+  "meet.saved",
+  "meet.savedNoTranscript"
 ]

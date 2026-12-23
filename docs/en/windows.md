@@ -570,7 +570,18 @@ to Docs, Sheets and Slides. Then Prepare reads the Google Docs, Sheets and Slide
 sources and the invitation through that account before it builds the Meeting Sheet, keeps their text in the project's
 `live\google` folder and uses those copies as sources. A link no account can open shows in Readiness as No access;
 an uploaded Word or Excel file behind a Docs link shows as not a Google file. Google Picker (Confirm in Google for a
-Drive file) and the Meet record are not on Windows yet.
+Drive file) is not on Windows yet.
+
+The Google Meet record: under each account, Allow Meet record asks Google once more, for read-only access to the
+account's Meet records. After a call you started from a calendar event with a Google Meet link, Pacenote asks Google
+for the meeting's record 1.5, 4, 10 and 20 minutes after the end (Meet writes it a few minutes late) and stops once
+Meet's transcript is there. It saves the participants and, when someone turned on transcription in Meet, Meet's
+transcript in a `.meet.md` file next to the call. The unnamed voices of your transcript get the Meet names: with
+Meet's transcript, the person who spoke at the same time (3 or more of the voice's lines, 70 percent of them); without
+it, only one unnamed voice and one participant. Your own names are never given, and the voice library does not learn
+from these names. Every other unnamed voice offers the participants as one-click names. A call on Zoom or Teams, or
+without an event, asks nothing. If you close Pacenote before the 20 minutes, the call page's Google Meet record reads
+it on a click and opens the file.
 
 ## Notion
 

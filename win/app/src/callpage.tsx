@@ -7,6 +7,7 @@ import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
 import { CallRecording, CallSales } from "./modesview";
 import { CallDrive } from "./Drive";
+import { CallMeet } from "./GoogleMeet";
 import { CallHubSpot } from "./HubSpot";
 import { optional } from "./optional";
 import { noAi } from "./account";
@@ -182,6 +183,7 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
             <CallRecording t={t} id={id} report={c.report} />
             <CallDrive c={c} id={id} />
+            <CallMeet c={c} id={id} title={row?.title || page?.title} />
             <CallHubSpot c={c} id={id} />
             <CallSales t={t} id={id} report={c.report} />
             {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
