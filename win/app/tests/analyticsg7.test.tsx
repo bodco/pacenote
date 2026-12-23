@@ -8,6 +8,7 @@ import { translator } from "../src/i18n";
 
 const sent: { cmd: string; args?: Record<string, unknown> }[] = [];
 let reply: (req: Record<string, unknown>) => unknown = () => ({ ok: true, signed_in: false });
+let googleReply: () => unknown = () => ({ ok: true, two_factor: { challenge_id: "ch-g", expires: "x" } });
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -15,8 +16,12 @@ vi.mock("@tauri-apps/api/core", () => ({
     sent.push({ cmd, args });
     if (cmd === "pn_analytics") return args?.op === "consent" ? { ok: true, on: false } : { ok: true };
     if (cmd === "pn_ai_way") return { key: false, claudeCode: true, route: "code" };
+    if (cmd === "pn_google_status") return { enabled: true, accounts: [] };
+    if (cmd === "pn_account_google") return googleReply();
     if (cmd !== "pn_account") throw `Command ${cmd} not found`;
-    return reply(args!.req as Record<string, unknown>);
+    const req = args!.req as Record<string, unknown>;
+    if (req.op === "methods") return { ok: true, google: true, email: true };
+    return reply(req);
   },
 }));
 
@@ -51,6 +56,16 @@ describe("sign-in events (G7)", () => {
     expect(JSON.stringify(events())).not.toContain("example.com");
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(events()).toContainEqual(["sign_out", {}]));
+  });
+
+  it("a two-step code after Continue with Google still counts as a Google sign-in", async () => {
+    reply = (req) => req.op === "two_factor" ? { ok: true, signed_in: true, account: me, rights } : { ok: true, signed_in: false };
+    render(<AccountCard t={t} lang="en" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(events()).toContainEqual(["sign_in", { method: "google" }]));
+    expect(events().filter(([e]) => e === "sign_in")).toHaveLength(1);
   });
 
   it("maps a failure to the catalog's closed list, and a check on this PC to nothing", () => {

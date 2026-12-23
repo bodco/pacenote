@@ -23,6 +23,12 @@ Files under LT_SUPPORT_DIR (the Mac's names under its app root):
                                      analytics.snapshotAt, plus what the Mac keeps in memory: the session, the last
                                      screen, the send failures and the next try
   state/analytics.lock               the lock for the queue and the state (livetips_m0.filelock)
+  usage/YYYY-MM.jsonl                the local usage log of schema 1 (UsageLog, rules/usage.yaml), with usageLog on:
+                                     every tracked event the schema 1 list has, with only its schema 1 parameters
+
+The weekly schema 1 batch (TelemetrySender.tick while `sendsSchema1`, G7): op weekly, once every 7 days, the complete
+days since the last batch from that log (Telemetry.batch: days instead of times), POST <api>/v1/telemetry/batch, no
+account; the Mac's Cloudflare Worker fallback goes only when the shell passes --worker.
 
 Sends (Analytics.outcome): signed in, POST <api>/v1/telemetry/events with the account's headers (Bearer, as
 pn_account.Server: Accept, Content-Type application/json, Pacenote-Problems: 2, User-Agent Pacenote-Windows/<v>);
@@ -31,6 +37,8 @@ anonymous, POST <api>/v1/telemetry/batch with Content-Type application/json and 
 after 14 days); anything else (offline, 401, 429, 5xx) stops the send and waits 1, 2, 4 ... minutes up to an hour.
 
   python -m livetips_m0.analytics consent --get | --on | --off   [--policy JSON]
+  python -m livetips_m0.analytics weekly --api <url> [--worker <url>]
+  python -m livetips_m0.analytics tips --file <call>.tips.jsonl
   python -m livetips_m0.analytics snapshot --props '{"google": true, "notion": false, "hubspot": false, "calendars": 2}' [--force]
   python -m livetips_m0.analytics track --event NAME [--props JSON] [--scr S] [--ms N] [--org ID] [--signed-in]
   python -m livetips_m0.analytics call --file <transcript .md> [--ended JSON] [--org ID] [--signed-in]
@@ -97,6 +105,153 @@ ACTION_FOR = {
     "rec_uploaded": "upload_drive", "project_wizard": "add_project", "project_removed": "remove_project",
     "component_removed": "remove_component", "call_reassign": "change_project", "google_export": "export",
     "sign_in": "sign_in", "sign_out": "sign_out", "org_setup_invites": "invite"}
+
+
+# MARK: the local usage log of schema 1 (UsageLog.swift, rules/usage.yaml)
+
+_USAGE: Dict[str, Any] = {"path": None, "events": None}
+USAGE_KEEP_MONTHS = 12
+WEEK_DAYS = 7                     # Telemetry.everyDays
+
+
+def usage_events() -> Dict[str, List[str]]:
+    p = Path(RULES) / "usage.yaml"
+    if _USAGE["path"] != str(p):
+        y = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        _USAGE.update(path=str(p), events={str(k): [str(x) for x in (v or [])] for k, v in (y.get("events") or {}).items()})
+    return _USAGE["events"]
+
+
+def usage_line(e: str, p: Optional[dict], now: float, subset: bool = False) -> Optional[dict]:
+    """UsageLog.line: the event of the schema 1 list and its listed parameters (strings up to 80 characters, numbers,
+    booleans). `subset` (an event tracked with its v2 parameters): parameters outside the list are left out instead
+    of refusing the line."""
+    allowed = usage_events().get(e)
+    if allowed is None:
+        return None
+    out = {}
+    for k, v in (p or {}).items():
+        ok = k in allowed and isinstance(v, (str, int, float, bool)) and not (isinstance(v, str) and len(v) > 80)
+        if not ok:
+            if subset:
+                continue
+            return None
+        out[k] = round(v, 1) if isinstance(v, float) else v
+    return {"t": iso(now), "e": e, "p": out}
+
+
+def usage_dir(data: Path) -> Path:
+    return Path(data) / "usage"
+
+
+def usage_write(data: Path, rec: Optional[dict], now: float) -> bool:
+    """The line into usage/YYYY-MM.jsonl, only with Settings' usageLog on; monthly files past 12 months go."""
+    if not rec or not settings(data)["usageLog"]:
+        return False
+    d = usage_dir(data)
+    month = rec["t"][:7]
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / (month + ".jsonl"), "a", encoding="utf-8", newline="") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+        y, m = int(month[:4]), int(month[5:7])
+        cut = "%04d-%02d" % (((y * 12 + m - 1) - USAGE_KEEP_MONTHS) // 12, ((y * 12 + m - 1) - USAGE_KEEP_MONTHS) % 12 + 1)
+        for f in d.glob("*.jsonl"):
+            if re.match(r"^\d{4}-\d{2}\.jsonl$", f.name) and f.name[:7] < cut:
+                f.unlink()
+    except OSError:
+        return False
+    return True
+
+
+def local_day(ts: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def next_day(day: str) -> str:
+    try:
+        t = time.mktime(time.strptime(day, "%Y-%m-%d"))
+    except ValueError:
+        return day
+    return local_day(t + 86400 + 3600)
+
+
+def week_due(s: dict, now: float) -> Optional[Tuple[str, str]]:
+    """Telemetry.due: from the day after the last batch (never before sharing was on) to yesterday, once a week."""
+    if not s.get("since"):
+        return None
+    to = local_day(now - 86400)
+    frm = s["since"] if not s.get("sent_until") else max(s["since"], next_day(s["sent_until"]))
+    if frm > to:
+        return None
+    last = parse_iso(s.get("sent_at")) if s.get("sent_at") else None
+    if last is not None and now - last < WEEK_DAYS * 86400:
+        return None
+    return frm, to
+
+
+def week_batch(data: Path, frm: str, to: str, install: str, app_version: str, ui_lang: str) -> dict:
+    """Telemetry.batch: the usage log lines of those days, checked again against the list, with days for times."""
+    from . import ai_setup
+    events = []
+    names = sorted(f.name for f in usage_dir(data).glob("*.jsonl") if re.match(r"^\d{4}-\d{2}\.jsonl$", f.name))
+    for n in names:
+        if not (frm[:7] <= n[:7] <= to[:7]):
+            continue
+        for o in rows(usage_dir(data) / n):
+            ts, e = o.get("t"), o.get("e")
+            if not isinstance(ts, str) or not isinstance(e, str):
+                continue
+            d = ts[:10]
+            ln = usage_line(e, o.get("p") if isinstance(o.get("p"), dict) else {}, 0) if frm <= d <= to else None
+            if ln is not None:
+                events.append({"d": d, "e": e, "p": ln["p"]})
+    try:
+        ai = ai_setup.read_settings(data)
+    except Exception:
+        ai = {}
+    routes = {j: str(ai.get(k) or "") for j, k in (("prep", "prep"), ("tips", "tips"), ("after", "after"))}
+    return {"schema": 1, "install": install, "app_version": version_or(app_version, "dev"), "rules_version": rules_version() or "",
+            "ui_lang": (ui_lang or settings(data)["uiLanguage"])[:8], "routes": routes, "from": frm, "to": to, "events": events}
+
+
+def weekly(data: Path, api: str, app_version: str, ui_lang: str = "", worker: str = "", now: Optional[float] = None,
+           post: Optional[Callable[[str, bytes], int]] = None) -> dict:
+    """TelemetrySender.tick (schema 1, while the Mac still sends it): the server first (202), the Worker when the server
+    is down (0 or 5xx) and a Worker is given, 4xx waits for the next check. Help improve Pacenote must be on."""
+    now = time.time() if now is None else now
+    post = post or post_anonymous
+    if not personal_on(data):
+        return {"ok": True, "sent": False, "why": "off"}
+    with filelock.locked(lock_path(data)):
+        s = ensured(telemetry_state(data), now)
+        if not s["since"]:
+            s["since"] = local_day(now)
+        save_telemetry(data, s)
+    w = week_due(s, now)
+    if w is None:
+        return {"ok": True, "sent": False, "why": "not_due"}
+    base = _valid_api(api)
+    if not base:
+        return {"ok": False, "sent": False, "error": "no_server"}
+    b = week_batch(data, w[0], w[1], s["install"], app_version, ui_lang)
+    body = json.dumps(b, sort_keys=True).encode("utf-8")
+    to = "server"
+    st = post(base + "/v1/telemetry/batch", body)
+    if st not in (200, 202):
+        wk = worker if re.match(r"^https://[^/\s]+/", worker or "") else ""
+        if not (st == 0 or 500 <= st <= 599) or not wk:
+            return {"ok": True, "sent": False, "why": "later", "status": st}
+        st = post(wk, body)
+        if st not in (200, 202):
+            return {"ok": True, "sent": False, "why": "later", "status": st}
+        to = "worker"
+    with filelock.locked(lock_path(data)):
+        s2 = telemetry_state(data)
+        s2["sent_until"], s2["sent_at"] = w[1], iso(now)
+        save_telemetry(data, s2)
+    usage_write(data, usage_line("telemetry_sent", {"lines": len(b["events"]), "to": to}, now), now)
+    return {"ok": True, "sent": True, "to": to, "from": w[0], "until": w[1], "lines": len(b["events"])}
 
 
 # MARK: the catalog (rules/analytics.yaml, as tools/gen_analytics_catalog.py embeds it for the Mac)
@@ -743,6 +898,8 @@ def track(data: Path, e: str, p: Optional[dict] = None, scr: Optional[str] = Non
     now = time.time() if now is None else now
     policy = policy or {}
     o = o or None
+    # the local usage log keeps its schema 1 line (UsageLog.log, then the tracker), whatever the switch says
+    usage_write(data, usage_line(e, p or {}, now, subset=True), now)
     e, p = v2(e, p or {}) if e not in DIRECT else (e, dict(p or {}))
     if e not in catalog()["events"]:
         return {"ok": False, "error": "unknown_event", "queued": False}
@@ -883,6 +1040,41 @@ def shown_tips(tips_file: Path) -> int:
     from . import quality
     kinds = set(catalog()["values"].get("tip_shown.kind") or []) - NOT_CARDS
     return len(quality.shown_cards(rows(tips_file), kinds))
+
+
+def tips_shown(data: Path, tips_file: Path, o: Optional[str] = None, signed_in: bool = False,
+               policy: Optional[Dict[str, str]] = None, default_org: Optional[str] = None,
+               now: Optional[float] = None) -> dict:
+    """AnalyticsTracker.tipLine for the Windows tips window: tip_shown {kind, provider} once per card of the tips file
+    (the rule of shown_cards, so the count equals call_ended.tips), never its text. The shell runs it while a call
+    shows new lines and once at its end; the cards already counted are kept per tips file in the state."""
+    from . import ai_setup, quality
+    now = time.time() if now is None else now
+    kinds = set(catalog()["values"].get("tip_shown.kind") or []) - NOT_CARDS
+    cards = quality.shown_cards(rows(tips_file), kinds)
+    try:
+        prov = provider(ai_setup.read_settings(data).get("tips"))
+    except Exception:
+        prov = "none"
+    key = Path(tips_file).name
+    with filelock.locked(lock_path(data)):
+        st = load_state(data)
+        seen_all = st.get("tips_seen") if isinstance(st.get("tips_seen"), dict) else {}
+        seen = set(seen_all.get(key) or [])
+    new = [c for c in cards if str(c["uid"]) not in seen]
+    queued = 0
+    for c in new:
+        r = track(data, "tip_shown", {"kind": snake(str(c["kind"])), "provider": prov}, o=o, signed_in=signed_in,
+                  policy=policy, default_org=default_org, now=now)
+        queued += 1 if r.get("queued") else 0
+    with filelock.locked(lock_path(data)):
+        st = load_state(data)
+        seen_all = st.get("tips_seen") if isinstance(st.get("tips_seen"), dict) else {}
+        seen_all[key] = sorted(set(seen_all.get(key) or []) | {str(c["uid"]) for c in new})
+        # the last 5 calls are enough: a tips file only grows while its call runs
+        st["tips_seen"] = dict(list(seen_all.items())[-5:])
+        save_state(data, st)
+    return {"ok": True, "cards": len(cards), "new": len(new), "queued": queued}
 
 
 def call_ended_params(minutes: int, tips: int, rated: int, asks: int, recorded: bool, lines: Optional[int] = None,
@@ -1211,6 +1403,8 @@ def call_events(data: Path, md: Optional[Path] = None, live: Optional[Path] = No
             out["queued"].append(e)
     if md is not None and ended is not None:
         tips_file = call_layout.sidecar_of(md, ".tips.jsonl")
+        # the cards the window showed that the last run during the call did not count yet (tipLine)
+        out["tips_shown"] = tips_shown(data, tips_file, **kw)["queued"] if tips_file.exists() else 0
         asks = call_asks(tips_file)
         tips = _int(ended.get("tips"))
         # without "recorded" the call's recording metadata says it (the Windows shell does not know it)
@@ -1402,6 +1596,10 @@ def preview(data: Path, h: dict, now: Optional[float] = None) -> dict:
                                 else "/v1/telemetry/batch (anonymous)", "body": b[1]})
     o = {"note": "Pacenote analytics v2: the batches waiting to go, as they will go. Never the words of a call, names, "
                  "titles or files.", "batches": waiting}
+    # TelemetrySender.showWhatIsSent: and the weekly count of schema 1, while it still goes
+    s = telemetry_state(data)
+    w = week_due(s, now + WEEK_DAYS * 86400) or (local_day(now - WEEK_DAYS * 86400), local_day(now - 86400))
+    o["weekly_counts"] = week_batch(data, w[0], w[1], s.get("install") or "", h.get("app_version") or "dev", h.get("ui_lang") or "")
     path = Path(data) / "usage" / "next-batch.json"
     atomic_write(path, (json.dumps(o, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return {"ok": True, "path": str(path), "batches": len(waiting)}
@@ -1419,7 +1617,7 @@ def _obj(s: str) -> Optional[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pacenote product analytics for the Windows client: one JSON answer")
-    ap.add_argument("op", choices=("consent", "track", "call", "flush", "launch", "quit", "preview", "snapshot"))
+    ap.add_argument("op", choices=("consent", "track", "call", "flush", "launch", "quit", "preview", "snapshot", "weekly", "tips"))
     ap.add_argument("--get", action="store_true")
     ap.add_argument("--on", action="store_true")
     ap.add_argument("--off", action="store_true")
@@ -1436,6 +1634,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ended", default="", help="call_ended facts at the call's end (JSON)")
     ap.add_argument("--api", default="")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--worker", default="", help="the line's Worker for the weekly batch when the server is down")
     ap.add_argument("--sign-out", action="store_true")
     ap.add_argument("--app-version", default="dev")
     ap.add_argument("--build", default="")
@@ -1482,6 +1681,11 @@ def main(argv=None) -> int:
         out = launch(data, a.app_version, a.ms_to_ready, a.signed_in, policy, dorg, now)
     elif a.op == "quit":
         out = quit_app(data, hdr(), a.signed_in, policy, dorg, now)
+    elif a.op == "weekly":
+        out = weekly(data, a.api, a.app_version, a.ui_lang, a.worker, now)
+    elif a.op == "tips":
+        out = tips_shown(data, Path(a.file), o=a.org or None, signed_in=a.signed_in, policy=policy, default_org=dorg,
+                         now=now) if a.file else {"ok": False, "error": "bad_request"}
     elif a.op == "snapshot":
         out = snapshot(data, props, a.ui_lang, a.signed_in, policy, dorg, force=a.force, now=now)
     else:
