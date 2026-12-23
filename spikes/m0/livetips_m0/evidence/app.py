@@ -516,6 +516,9 @@ class App:
         reg = registry(self.sup, on)
         if not root and file:
             root = ((by_file(reg, file) or {}).get("root") or "")
+        if not root and file:                        # G8 (M2): a call in the temporary workspace, as project(ofDir:)
+            from .. import workspace_m2
+            root = str((workspace_m2.of_path(self.sup, file) or {}).get("root") or "")
         return {"ok": True, "block": live_block(on, reg, root), "notes_args": notes_args(on, reg, root)}
 
 

@@ -49,6 +49,7 @@ pub mod speakers;
 pub mod stall;
 pub mod judge;
 pub mod winact;
+pub mod m2;
 pub mod m3watch;
 
 use serde::Serialize;
@@ -645,7 +646,16 @@ fn pn_call_start(
     } else {
         // another start ends the offer to continue the last call (ResumableCall.mayRemove(.otherStart))
         let _ = std::fs::remove_file(data.join("state").join("resumable-call.json"));
-        let mut req = call::start_request(&args, &project)?;
+        // G8 (M2): a project kept on the server alone records into its temporary workspace folder; its own folder
+        // stays the project root for the tips, the series and the preparation (project_root)
+        let place = match sheet::current_slug(&data) {
+            Some(s) => m2::place(&core.python, &core.root, &data, &s)?,
+            None => None,
+        };
+        let mut req = call::start_request(&args, place.as_deref().unwrap_or(&project))?;
+        if place.is_some() {
+            req["project_root"] = serde_json::json!(project.display().to_string());
+        }
         // PB-121: Tip frequency off starts the call with the Tips switch off (CallEngine.start)
         if settings::tip_frequency(&settings::read(&data)) == "off" {
             req["tip_frequency"] = serde_json::json!("off");
@@ -798,6 +808,11 @@ fn pn_call_start(
                 // PB-172 (DeadCall.skipsNotes): nothing was recorded, no notes, no Notion page, no quality
                 tips::log_window(&data, "call: no lines, the notes after the call are skipped");
             } else {
+                // G8 (M2): the call's files are pending before anything else runs (the crash scan finds them too)
+                let reg = m2::register(&python, &core_root, &data, std::path::Path::new(&file));
+                if reg["ok"].as_bool() == Some(false) {
+                    tips::log_window(&data, &format!("storage: the call's files were not registered: {}", reg["error"]));
+                }
                 write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
                 let md = PathBuf::from(&file);
                 let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
@@ -809,7 +824,8 @@ fn pn_call_start(
                 drive::after_call(&app, &data, &md);
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
-                let slug = sheet::current_slug(&data);
+                // G8: the call's own project (a call in a workspace folder belongs to its project, not the current one)
+                let slug = m2::slug_of(&python, &core_root, &data, &md).or_else(|| sheet::current_slug(&data));
                 if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
                     tips::log_window(&data, &format!("sync: {e}"));
                 }
@@ -828,6 +844,13 @@ fn pn_call_start(
                             let (app2, slug2) = (app.clone(), s.to_string());
                             let slug3 = slug2.clone();
                             sx3::retry_paused(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2, serde_json::json!({}),
+                                move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
+                        }
+                        // G8 (M2): files still wait (offline, a refusal, not read back yet): a pass every 5 minutes
+                        Ok(ans) if m2::waiting_of(&ans) > 0 => {
+                            let (app2, slug2) = (app.clone(), s.to_string());
+                            let slug3 = slug2.clone();
+                            m2::keep_uploading(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2,
                                 move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
                         }
                         Ok(_) => {}
@@ -1022,7 +1045,8 @@ impl Live {
     /// The chosen preparation's files next to the transcript before the tips engine starts (the core copies them).
     fn adopt_prep(&self, python: &std::path::Path, core: &std::path::Path, file: &str) {
         let Some(base) = self.prep_base.as_deref() else { return };
-        let mut c = prep::adopt_command(python, core, &self.data, base, std::path::Path::new(file));
+        let root = self.req.get("project_root").and_then(|v| v.as_str());
+        let mut c = prep::adopt_command(python, core, &self.data, base, std::path::Path::new(file), root);
         match c.spawn() {
             Ok(mut child) => {
                 let _ = job::adopt(&child);
@@ -1898,8 +1922,8 @@ fn analytics_loop(app: AppHandle) {
     std::thread::sleep(std::time::Duration::from_secs(60));
     loop {
         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
-            for (_, root) in sheet::registry(&data).0 {
-                let live = root.join("live");
+            let roots = sheet::registry(&data).0.into_iter().map(|(_, root)| root.join("live"));
+            for live in roots.chain(m2::live_folders(&data)) {
                 if live.is_dir() {
                     analytics_step(&app, &["call".into(), "--live".into(), live.to_string_lossy().into_owned()]);
                 }
@@ -2812,7 +2836,9 @@ fn judge_leftovers(app: AppHandle) {
         let Ok((core, data)) = core_and_data(&app.state::<Bundled>()) else { return };
         let Ok(root) = project_dir(&app) else { return };
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
-        c.arg("--leftover").arg(root.join("live")).arg("--state-dir").arg(data.join("state"));
+        c.arg("--leftover").arg(root.join("live"));
+        c.args(m2::live_folders(&data)); // G8 (M2): the calls of the temporary workspace too
+        c.arg("--state-dir").arg(data.join("state"));
         let Ok(child) = c.spawn() else { return };
         let _ = job::adopt(&child);
         let Ok(o) = child.wait_with_output() else { return };
@@ -3623,6 +3649,23 @@ pub fn run() {
                             let (files, days) = m3watch::new_restores(a);
                             if let Some(t) = m3watch::restored_text(&files, days, ui_lang() == "uk") {
                                 notices::post(&h, &t, notices::Level::Info, None);
+                            }
+                        });
+                    }
+                    // G8 (M2): the crash scan and the start cleanup of the temporary workspace, then a pass for every
+                    // project kept on the server alone (each asks again every 5 minutes while files wait)
+                    {
+                        let (py, root, dd, v) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(20));
+                            if let Err(e) = sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {
+                                tips::log_window(&dd, &format!("storage: start: {e}"));
+                            }
+                            for slug in m2::waiting_projects(&dd) {
+                                let a = sx3::run(&py, &root, &dd, &line::current(), &v, "after_call", &slug, &serde_json::json!({}), |_| {});
+                                if m2::again(&a) {
+                                    m2::keep_uploading(py.clone(), root.clone(), dd.clone(), v.clone(), slug, |_| {});
+                                }
                             }
                         });
                     }

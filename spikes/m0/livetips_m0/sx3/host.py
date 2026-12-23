@@ -583,7 +583,8 @@ class ProjectHost:
                 or os.path.normcase(os.path.abspath(d.parent)) != os.path.normcase(
                     os.path.abspath(self.session.workspace_root)):
             raise ValueError("workspace must be a folder in the support folder's workspace/")
-        return Workspace(d.parent), d.name
+        # G8: a confirmed file is hashed again with the same keyed hash right before it is removed
+        return Workspace(d.parent, verify=lambda path, e: self.hmac_file(path) == e.get("hmac_plain")), d.name
 
     def pending_here(self) -> Optional[List[str]]:
         """This Mac's pending workspace files of the project. Without a known workspace folder: [] when nothing in the
@@ -708,7 +709,7 @@ class ProjectHost:
             out = tr.check_verification(rel)
             if out.state == CONFIRMED:
                 h = (side.get(rel) or {}).get("hmac_plain")
-                if not (h and ws.confirm(rel, h, out.object_id)):
+                if not (h and ws.confirm(rel, h, out.object_id, verified_at=self._verified(side, rel))):
                     return UploadOutcome(PENDING, "changed_since_upload", out.object_id)
             return out
         c = C.classify(prel, names)
@@ -727,9 +728,13 @@ class ProjectHost:
                           dedup_key=self.session.dedup_key, rel_path=prel, origin=c.origin, replaces=replaces,
                           call_id=call_id)
         out = self._upload(tr, side, spec, h)
+        if out.state == CONFIRMED and self._verified(side, rel) is None:
+            # G8: confirmed but not read back by the server yet: wait for it as for a 202 (the next pass asks)
+            side.update(rel, awaiting_object_id=out.object_id)
+            return UploadOutcome(PENDING, "verification_pending", out.object_id)
         if out.state == CONFIRMED and e.get("last_reason"):
             side.update(rel, last_reason=None)
-        if out.state == CONFIRMED and not ws.confirm(rel, h, out.object_id):
+        if out.state == CONFIRMED and not ws.confirm(rel, h, out.object_id, verified_at=self._verified(side, rel)):
             return UploadOutcome(PENDING, "changed_since_upload", out.object_id)   # the next pass sends it again
         return out
 
@@ -744,6 +749,7 @@ class ProjectHost:
                 hashes[rel] = h
         objs = self.build_archives(wsdir, unit)
         covered: Dict[str, str] = {}
+        vat: Dict[str, Optional[str]] = {}
         for o in objs:
             if halt is not None and halt():
                 return [], None                                # a pause: no member is confirmed, the next pass redoes it
@@ -765,18 +771,28 @@ class ProjectHost:
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(src)
+            if out.state == CONFIRMED and self._verified(side, key) is None:
+                side.update(key, awaiting_object_id=out.object_id)     # G8: not read back yet, as a 202
+                return [], None
             if out.state != CONFIRMED:
                 return [], out.reason if out.reason in STOP_REASONS else None
             for m in o.members:
                 covered[prefix + "/" + m] = out.object_id
+                vat[prefix + "/" + m] = self._verified(side, key)
         kept = self._keep_vectors(objs)
         done = []
         for rel, h in sorted(hashes.items()):
             if rel.lower().endswith(SPLIT_SUFFIX) and rel.rsplit("/", 1)[-1] not in kept:
                 continue                                       # its vectors are not saved: never confirmed, never wiped
-            if rel in covered and ws.confirm(rel, h, covered[rel]):
+            if rel in covered and ws.confirm(rel, h, covered[rel], verified_at=vat.get(rel)):
                 done.append(rel)
         return done, None
+
+    @staticmethod
+    def _verified(side, key: str) -> Optional[str]:
+        """G8: when the server read the object of `key` back (the upload record's `verified_at`), else None."""
+        v = (side.get(key) or {}).get("verified_at")
+        return v if isinstance(v, str) and v else None
 
     def _same_confirmed(self, e: dict, src: Path) -> Optional[UploadOutcome]:
         """PB-122-int-F: a built object whose bytes are what this Mac last confirmed for its path, and which the server

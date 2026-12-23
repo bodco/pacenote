@@ -318,7 +318,7 @@ fn sidecar_base(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> 
         "budget": {"ledger": ledger.display().to_string(), "call_soft_usd": 2.0, "call_hard_usd": 5.0, "monthly_hard_usd": 100.0},
         "call_context": "", "situation": true, "proactive": false, "tip_frequency": "normal",
         "project_dir": req.get("project_dir").cloned().unwrap_or(Value::Null),
-        "project_root": req.get("project_dir").cloned().unwrap_or(json!("")),
+        "project_root": req.get("project_root").or_else(|| req.get("project_dir")).cloned().unwrap_or(json!("")),
         "ai": {"routes": {"prep": "api", "tips": "api", "after": "api"}, "auto": false,
                "state": data.join("state").join("ai-state.json").display().to_string()},
         "agent": {"enabled": false}, "hedge": {"enabled": true}, "deep_lookup": false, "local_ai": false,

@@ -1,0 +1,416 @@
+"""G8 (Windows): the temporary workspace of a project kept on the Pacenote server alone (M2), as the Mac's
+WorkspaceService.swift does it. The manifest and every wipe rule stay in `sx3.workspace`; this module is the part the
+Mac keeps in Swift: where a call records, which files are a call's, which project a workspace path belongs to, the
+registration of a call's files as `pending`, and the list of calls whose local files are gone (`state/m2-calls.json`).
+
+The rule that outranks the rest: a `pending` file is the only copy of the person's data and is never removed. A file
+goes only after the server confirmed it and read it back (`verified_at`), and right before it goes its bytes are hashed
+again (`Workspace(verify=...)`, the worker's keyed hash): an edit after the upload is never lost. Every failure here
+(an unreadable manifest, a path outside the workspace) removes nothing.
+
+Nothing here waits on the network: a call starts and ends with the server down, and everything it writes stays
+`pending` until a later pass (after the call, at app start, every 5 minutes while anything waits) uploads it.
+
+    python -m livetips_m0.workspace_m2      stdin {op, ...}, data folder LT_SUPPORT_DIR, prints one JSON line
+ops: `place {slug}` (the folder a call of the project records into, created for M2), `register {md}` (the call's
+files are pending), `known` (every call in the workspace is registered: the crash scan, before each pass and at app
+start), `of_path {path}` (the project of a call file), `waiting {slug?}` (what waits for the server).
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import call_layout, projects
+from .sx3.workspace import ManifestError, Workspace
+
+WS_DIR = "workspace"
+INDEX = "m2-calls.json"
+SKIP_NAMES = (".DS_Store", "desktop.ini", "Thumbs.db")
+OK_ID = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+
+
+def support() -> Path:
+    return Path(os.environ.get("LT_SUPPORT_DIR") or ".")
+
+
+def project_id(p: dict) -> str:
+    """WorkspaceService.projectID: `evidence_uid`, else the slug; letters, digits, `-` and `_` only, at most 80."""
+    raw = str(p.get("evidence_uid") or p.get("evidenceUid") or "") or str(p.get("slug") or "")
+    pid = "".join(c for c in raw if c in OK_ID)[:80]
+    return "project" if not pid or set(pid) <= {"-", "_"} else pid
+
+
+def ws_root(data) -> Path:
+    return Path(data) / WS_DIR
+
+
+def project_dir(data, p: dict) -> Path:
+    return ws_root(data) / project_id(p)
+
+
+def is_m2(p: Optional[dict]) -> bool:
+    return isinstance(p, dict) and p.get("storage_mode") == "server"
+
+
+def m2_projects(data) -> list:
+    return [p for p in projects.Registry(data).projects if is_m2(p)]
+
+
+def _norm(p) -> str:
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+def of_path(data, path) -> Optional[dict]:
+    """WorkspaceService.project(ofDir:) for any file of a call: the project whose root holds it (the longest root),
+    else the project whose workspace folder (`<data>/workspace/<projectID>`) holds it. String compares only."""
+    f = _norm(path)
+    best, size = None, -1
+    reg = projects.Registry(data)
+    for p in reg.projects:
+        root = str(p.get("root") or "")
+        if root and (f == _norm(root) or f.startswith(_norm(root).rstrip("\\/") + os.sep)) and len(root) > size:
+            best, size = p, len(root)
+    if best is not None:
+        return best
+    ws = _norm(ws_root(data))
+    if not f.startswith(ws + os.sep):
+        return None
+    name = f[len(ws) + 1:].split(os.sep)[0]
+    return next((p for p in reg.projects if os.path.normcase(project_id(p)) == name), None) or \
+        next((p for p in reg.projects if os.path.normcase(project_id({"slug": p.get("slug")})) == name), None)
+
+
+def rel(root, path) -> Optional[str]:
+    """`path` as a workspace path (POSIX, relative to `root`), None outside the workspace."""
+    r, f = _norm(root), _norm(path)
+    if not f.startswith(r + os.sep):
+        return None
+    parts = f[len(r) + 1:].split(os.sep)
+    if not parts or any(x in ("", ".", "..") for x in parts):
+        return None
+    return "/".join(Path(os.path.abspath(str(path))).parts[-len(parts):])
+
+
+def is_transcript(name: str) -> bool:
+    """calls.rs is_transcript: the call's transcript, not its notes, brief or sheet."""
+    return name.endswith(".md") and not name.startswith("prep-") and \
+        not any(name.endswith(s) for s in (".notes.md", ".brief.md", ".sheet.md"))
+
+
+def stem_of(md) -> str:
+    """RecordingFiles.stem: the transcript's name without `.md`, `.app` and `.named`."""
+    n = Path(md).name
+    for s in (".md", ".named", ".app"):
+        if n.endswith(s):
+            n = n[:-len(s)]
+    return n
+
+
+def is_voice_print(path) -> bool:
+    return Path(path).name.lower().endswith(".voices.json")
+
+
+def call_files(md) -> list:
+    """WorkspaceService.callFiles: the call folder (`.work/` included) or, in the flat layout, the files of `live/`
+    that start with the call's stem; and its recordings in `video/`. Never voice prints or service files."""
+    md = Path(md)
+    d = md.parent.parent if md.parent.name == call_layout.WORK_DIR else md.parent
+    out = []
+    if call_layout.is_call_folder(d):
+        for base, _dirs, files in os.walk(d):
+            out += [Path(base) / f for f in files]
+    else:
+        stem = md.name[:-3] if md.name.endswith(".md") else md.name
+        out += [f for f in d.iterdir() if f.is_file() and f.name.startswith(stem + ".")] if d.is_dir() else []
+    video = call_layout.live_folder(md).parent / "video"
+    if video.is_dir():
+        out += [f for f in video.iterdir() if f.is_file() and f.name.startswith(stem_of(md) + ".recording")]
+    keep = [f for f in out if not f.name.endswith(".lock") and f.name not in SKIP_NAMES
+            and not f.name.startswith("._") and not f.name.startswith(".quality-") and not is_voice_print(f)]
+    return sorted(set(keep))
+
+
+def _changed(ws: Workspace, r: str, e: dict) -> bool:
+    try:
+        st = os.stat(ws.root / r)
+    except OSError:
+        return False
+    return (e.get("size") is not None and e["size"] != st.st_size) or \
+        (e.get("mtime_ns") is not None and e["mtime_ns"] != st.st_mtime_ns)
+
+
+def register(data, md, now: Optional[float] = None) -> dict:
+    """Every file of the call is pending (only paths the manifest does not know yet; a confirmed or downloaded file
+    rewritten since is pending again). The call is added to the index. {ok, call, added, reclaimed} or {ok False}."""
+    p = of_path(data, md)
+    if not is_m2(p):
+        return {"ok": True, "skipped": "not_m2"}
+    root = ws_root(data)
+    call = rel(root, md)
+    if call is None:
+        return {"ok": True, "skipped": "not_in_workspace"}
+    ws = Workspace(root)
+    try:
+        have = ws.entries()
+        added, reclaimed = [], []
+        for f in call_files(md):
+            r = rel(root, f)
+            if r is None:
+                continue
+            e = have.get(r)
+            if r not in have:
+                ws.mark_pending(r, call=call, now=now)
+                added.append(r)
+            elif isinstance(e, dict) and e.get("state") in ("confirmed", "downloaded") and _changed(ws, r, e):
+                ws.mark_pending(r, call=call, now=now)
+                reclaimed.append(r)
+    except (ManifestError, ValueError, OSError) as e:
+        return {"ok": False, "error": "manifest", "detail": e.__class__.__name__}
+    remember(data, p, md, call)
+    return {"ok": True, "call": call, "added": added, "reclaimed": reclaimed}
+
+
+def transcripts(d: Path) -> list:
+    """The transcripts under a workspace project folder's `live/`: in call folders and in the flat layout."""
+    live = d / "live"
+    out = []
+    for x in sorted(live.iterdir()) if live.is_dir() else []:
+        if x.is_file() and is_transcript(x.name):
+            out.append(x)
+        elif x.is_dir():
+            out += [f for f in sorted(x.iterdir()) if f.is_file() and is_transcript(f.name)]
+    return out
+
+
+def known(data, active=(), now: Optional[float] = None) -> dict:
+    """The crash scan (PB-122-int-F registerKnownCalls, extended): every transcript in the workspace of every M2
+    project is registered with its files (a call the app quit during, a file the after-call work wrote later), and
+    every confirmed file rewritten since is pending again (`refresh`). A call that still records (`active`) waits."""
+    act = {_norm(a) for a in active}
+    added, reclaimed, errors = [], [], []
+    for p in m2_projects(data):
+        for md in transcripts(project_dir(data, p)):
+            if _norm(md) in act:
+                continue
+            r = register(data, md, now=now)
+            if not r.get("ok"):
+                errors.append(r.get("error"))
+                continue
+            added += r.get("added", [])
+            reclaimed += r.get("reclaimed", [])
+    root = ws_root(data)
+    if (root / "manifest.json").exists():
+        ws = Workspace(root)
+        try:
+            for r, e in sorted(ws.entries().items()):
+                if isinstance(e, dict) and e.get("state") == "confirmed" and _changed(ws, r, e):
+                    ws.mark_pending(r)
+                    reclaimed.append(r)
+        except (ManifestError, ValueError, OSError):
+            errors.append("manifest")
+    return {"ok": not errors, "added": added, "reclaimed": reclaimed, **({"errors": errors} if errors else {})}
+
+
+def confirmed_calls(entries: dict, prefix: str) -> list:
+    """WorkspaceService.confirmedCalls for one project: every file confirmed or downloaded, at least one confirmed."""
+    group: dict = {}
+    for r, e in entries.items():
+        if isinstance(e, dict) and e.get("call") and r.startswith(prefix + "/"):
+            group.setdefault(e["call"], []).append(e)
+    return sorted(c for c, es in group.items() if all(e.get("state") in ("confirmed", "downloaded") for e in es)
+                  and any(e.get("state") == "confirmed" for e in es) and not c.startswith("open/"))
+
+
+def wipe_confirmed(data, p: dict, verify: Callable, active=()) -> dict:
+    """After a pass that was not paused: the calls whose every file the server confirmed and read back are removed,
+    each file hashed again first (`verify`). A call that still records or whose offer to continue is open (`active`,
+    transcript paths) stays. {wiped: [calls], blocked: [calls]}."""
+    root = ws_root(data)
+    if not (root / "manifest.json").exists():
+        return {"wiped": [], "blocked": []}
+    ws = Workspace(root, verify=verify)
+    act = {rel(root, a) for a in active}
+    wiped, blocked = [], []
+    try:
+        for call in confirmed_calls(ws.entries(), project_id(p)):
+            if call in act:
+                continue
+            r = ws.wipe_call(call)
+            (wiped if r["wiped"] and not (r["blocked"] or r["failed"] or r["reclaimed"]) else blocked).append(call)
+    except (ManifestError, ValueError, OSError):
+        sync_index(data)
+        return {"wiped": wiped, "blocked": blocked, "error": "manifest"}
+    sync_index(data)
+    return {"wiped": wiped, "blocked": blocked}
+
+
+def app_start(data, verify: Optional[Callable], active=()) -> dict:
+    """App start (spec 4.2 item 5): the crash scan first, then what no upcoming call needs goes; pending never does.
+    Without the key (`verify` None) nothing is removed: a confirmed file is never removed unhashed on this PC."""
+    k = known(data, active=active)
+    root = ws_root(data)
+    if verify is None or not (root / "manifest.json").exists():
+        return {"ok": k["ok"], "known": k, "wiped": []}
+    ws = Workspace(root, verify=verify)
+    try:
+        ents = ws.entries()
+        limit = time.time() - 7 * 86400.0
+        needed = sorted({e["call"] for e in ents.values() if isinstance(e, dict) and e.get("state") == "downloaded"
+                         and e.get("call") and isinstance(e.get("prepared_at"), (int, float)) and e["prepared_at"] >= limit})
+        # stricter than the engine's per-file rule: a call leaves this PC whole, so a call with a file that waits stays
+        needed += sorted({e["call"] for e in ents.values() if isinstance(e, dict) and e.get("call")
+                          and e.get("state") not in ("confirmed", "downloaded")})
+        act = {rel(root, a) for a in active}
+        r = ws.wipe_app_start(needed_calls=needed + [a for a in act if a])
+    except (ManifestError, ValueError, OSError):
+        return {"ok": False, "known": k, "wiped": [], "error": "manifest"}
+    sync_index(data)
+    return {"ok": k["ok"], "known": k, "wiped": r["wiped"], "missing_pending": r["missing_pending"]}
+
+
+def waiting(data, slug: Optional[str] = None) -> dict:
+    """D6, D7: the files and calls that wait for the server (voice prints never count), oldest first seen."""
+    root = ws_root(data)
+    if not (root / "manifest.json").exists():
+        return {"files": 0, "calls": 0, "oldest": None}
+    p = projects.Registry(data).by_slug(slug) if slug else None
+    pre = (project_id(p) + "/") if p else ""
+    try:
+        ents = Workspace(root).entries()
+    except ManifestError:
+        return {"files": 0, "calls": 0, "oldest": None, "error": "manifest"}
+    pend = [e for r, e in ents.items() if isinstance(e, dict) and e.get("state") == "pending"
+            and r.startswith(pre) and not is_voice_print(r)]
+    times = [t for e in pend for t in [e.get("updated_at") or e.get("prepared_at")] if isinstance(t, (int, float))]
+    return {"files": len(pend), "calls": len({e.get("call") for e in pend if e.get("call")}),
+            "oldest": min(times) if times else None}
+
+
+# ---- the calls whose local files are gone (`state/m2-calls.json`) ----------------------------------------------
+
+def _index_path(data) -> Path:
+    return Path(data) / "state" / INDEX
+
+
+def read_index(data) -> dict:
+    """{"calls": {call_key: {slug, id, title, date, removed}}}; a missing or broken file is an empty index (it is
+    rebuilt from the server's list, so a call never leaves the list for good)."""
+    try:
+        doc = json.loads(_index_path(data).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"calls": {}}
+    calls = doc.get("calls") if isinstance(doc, dict) else None
+    return {"calls": {k: v for k, v in calls.items() if isinstance(v, dict)} if isinstance(calls, dict) else {}}
+
+
+def write_index(data, doc: dict) -> None:
+    p = _index_path(data)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1, sort_keys=True)
+    os.replace(tmp, p)
+
+
+def _title(md: Path) -> str:
+    try:
+        with open(md, encoding="utf-8", errors="replace") as f:
+            line = f.readline().strip()
+    except OSError:
+        return ""
+    for pre in ("# Live transcript:", "# Transcript:"):
+        if line.startswith(pre):
+            return line[len(pre):].strip()
+    return ""
+
+
+def remember(data, p: dict, md, call: str) -> None:
+    doc = read_index(data)
+    row = doc["calls"].get(call) or {}
+    title = _title(Path(md)) or row.get("title") or ""
+    new = {"slug": p.get("slug"), "id": Path(md).name, "title": title,
+           "date": Path(md).name[:10] if Path(md).name[:10].count("-") == 2 else row.get("date", ""),
+           "removed": row.get("removed")}
+    if new != row:
+        doc["calls"][call] = new
+        write_index(data, doc)
+
+
+def sync_index(data) -> dict:
+    """A call whose transcript is no longer in the workspace is marked removed (the worker removes a confirmed call
+    itself after its pass, so the index follows the disk, not one wipe). A transcript back on disk is local again."""
+    doc, changed = read_index(data), False
+    root = ws_root(data)
+    for call, row in doc["calls"].items():
+        here = (root / call).is_file()
+        if not here and not row.get("removed"):
+            row["removed"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            changed = True
+        elif here and row.get("removed"):
+            row["removed"] = None
+            changed = True
+    if changed:
+        write_index(data, doc)
+    return doc
+
+
+def _mint(data) -> None:
+    """The project memory id (`evidence_uid`) of every project, made now when project memory is on (its default), so
+    a workspace folder is never renamed under a call by an id made later."""
+    try:
+        from .evidence import app as EA
+        EA.registry(Path(data), EA.flag_on(EA.load_config(Path(data))))
+    except Exception:
+        pass                                        # no id: the slug names the folder, of_path knows both
+
+
+# ---- one-shot ----------------------------------------------------------------------------------------------------
+
+def handle(data: Path, req: dict) -> dict:
+    op = req.get("op")
+    if op == "place":
+        _mint(data)                                  # the folder is named by the project memory id: it exists first
+        p = projects.Registry(data).by_slug(str(req.get("slug") or ""))
+        if p is None:
+            return {"ok": False, "error": "unknown_project"}
+        if not is_m2(p):
+            return {"ok": True, "mode": p.get("storage_mode") or "local", "dir": None}
+        d = project_dir(data, p)
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return {"ok": False, "error": "no_workspace"}
+        return {"ok": True, "mode": "server", "dir": str(d), "id": project_id(p)}
+    if op == "register":
+        return register(data, str(req.get("md") or ""))
+    if op == "known":
+        return known(data, active=[str(a) for a in req.get("active") or []])
+    if op == "of_path":
+        p = of_path(data, str(req.get("path") or ""))
+        return {"ok": True, "slug": p.get("slug") if p else None, "mode": (p or {}).get("storage_mode") or "local",
+                "in_workspace": rel(ws_root(data), str(req.get("path") or "")) is not None}
+    if op == "waiting":
+        return {"ok": True, **waiting(data, req.get("slug"))}
+    return {"ok": False, "error": "unknown op"}
+
+
+def main() -> int:
+    try:
+        req = json.loads(sys.stdin.readline() or "{}")
+    except ValueError:
+        req = {}
+    try:
+        out = handle(support(), req if isinstance(req, dict) else {})
+    except Exception as e:                                      # never a traceback for the shell to parse
+        out = {"ok": False, "error": e.__class__.__name__}
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

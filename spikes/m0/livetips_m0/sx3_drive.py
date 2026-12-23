@@ -40,9 +40,10 @@ from typing import Any, Callable, Dict, List, Optional
 from . import call_sync as CS
 from . import server_step as SS
 from . import sx3_local as L
+from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
-       "exclusions", "copy", "own_keep", "notice_dismiss")
+       "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
 TRIGGERS = ("watcher", "app_start", "before_preparation")
 MODES = ("local", "server", "server_copy")
@@ -381,6 +382,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     op = req.get("op")
     if op in LOCAL_OPS:
         return local_step(data, slug, op, args)
+    if op == "workspace_start":                                 # G8, M2: the crash scan and the start cleanup, offline
+        return {"ok": True, **W.app_start(data, verify_of(key), active=active_calls(data))}
     if op in ("after_call", "graph", "backfill", "mirror") and mode_of(_reload(data, slug)) == "local":
         return {"ok": True, "skipped": "local"}                # a project on this PC only asks the server nothing
     p, me, org, sid = context(api, data, slug)
@@ -420,8 +423,10 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         ops = []
         if op == "after_call" and cur == "server_copy":
             ops.append(bop("mirror_check", "mirror"))
-        if op == "after_call" and cur == "server" and args.get("workspace"):
-            ops.append(bop("upload_pending", "pending", workspace=args["workspace"]))
+        if op == "after_call" and cur == "server":
+            # G8: the call's files are registered again first (the notes and links the after-call work wrote)
+            known = W.known(data, active=active_calls(data))
+            ops.append(bop("upload_pending", "pending", workspace=str(args.get("workspace") or W.project_dir(data, p))))
         if op != "backfill" and (op == "graph" or cur == "server_copy"):
             ops.append(bop("graph_upload", "graph"))
         if op == "backfill":
@@ -435,6 +440,13 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         why = next((a.get("paused") for a in res if a and a.get("paused")), None)
         if why:
             out["paused"] = why                                 # files stay pending; the app asks again (sx3.rs)
+        if op == "after_call" and cur == "server":
+            up = next((a for a in res if a and "files" in a), None)
+            verify = verify_of(key)
+            if not why and up is not None and up.get("stopped") is None and verify is not None:
+                out["workspace"] = W.wipe_confirmed(data, p, verify, active=active_calls(data))
+            out["known"] = known
+            out["waiting"] = W.waiting(data, slug)               # the app asks again while anything waits
         return out
     if op == "mirror":
         if cur != "server_copy":
@@ -455,6 +467,34 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     if op == "export":
         return export(api, api_url, p, sid, me, str(args.get("dest") or ""))
     return {"ok": False, "error": "unknown op"}
+
+
+def verify_of(key: str) -> Optional[Callable]:
+    """G8: the worker's keyed hash of a file, for `Workspace(verify=...)`; None without a valid key (nothing goes)."""
+    import base64
+    from .sx3 import crypto
+    try:
+        k = base64.b64decode(key or "", validate=True)
+    except ValueError:
+        return None
+    if len(k) != 32:
+        return None
+
+    def same(path, e) -> bool:
+        with open(path, "rb") as f:
+            return crypto.hmac_plain_stream(f, k) == e.get("hmac_plain")
+    return same
+
+
+def active_calls(data: Path) -> list:
+    """G8: the transcripts that must stay on this PC now: the call that may still be continued (60 minutes)."""
+    import datetime as dt
+    from . import resumable_call
+    try:
+        o = resumable_call.offer(Path(data), dt.datetime.now())    # local time, as the call loop writes it
+    except Exception:
+        return []
+    return [o["file"]] if o and o.get("file") else []
 
 
 def local_step(data: Path, slug: str, op: str, args: dict) -> dict:

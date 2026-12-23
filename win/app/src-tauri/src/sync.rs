@@ -38,7 +38,9 @@ pub fn command(python: &Path, core: &Path, data: &Path, op: &str, md: Option<&Pa
 
 /// What the core reads on stdin: the saved session (sync and remove only) and this computer's name.
 pub fn request(op: &str, session: Option<&str>, device_name: &str) -> Value {
-    let mut r = json!({ "device_name": device_name });
+    // G8: a project kept on the server (M2, M3) always syncs its calls, as on the Mac (its `sx3` flag is on by
+    // default): the call's server record is what its files are uploaded under
+    let mut r = json!({ "device_name": device_name, "sx3": true });
     if op == "sync" || op == "remove" {
         if let Some(s) = session.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| v.is_object()) {
             r["session"] = s;
@@ -117,6 +119,14 @@ mod tests {
         assert!(request("skip", Some(s), "").get("session").is_none());
         assert!(request("sync", Some("not json"), "").get("session").is_none());
         assert_eq!(request("sync", None, "MIKE-PC")["device_name"], "MIKE-PC");
+    }
+
+    #[test]
+    fn a_project_kept_on_the_server_always_syncs_its_calls() {
+        // G8: without `sx3` the core never saw M2 or M3, so an M2 call had no server record and its files waited
+        for op in ["sync", "status", "skip", "remove"] {
+            assert_eq!(request(op, None, "MIKE-PC")["sx3"], true);
+        }
     }
 
     #[test]
