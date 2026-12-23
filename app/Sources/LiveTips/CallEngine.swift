@@ -2218,6 +2218,9 @@ extension CallEngine {
         if workspaceAfterCallWork() { workspaceKick(why, after: 30); return }
         u.running = true
         let support = AppPaths.support.path, root = WorkspaceService.root(support: support), bridge = workspaceBridge(c)
+        // PB-332: only the folders of projects kept on the server count as waiting (a local project's or another
+        // account's folder is never asked for, so it would repeat the pass without end)
+        WorkspaceService.serverFolders = Set(ProjectRegistryStore.shared.registry.projects.filter { $0.storageMode.onServer }.map(WorkspaceService.projectID))
         // PB-122-int-F: files a call wrote after its last register (notes, Notion links, .work files) are registered
         // first, off the main thread, so the pass never confirms and wipes a call on a partial list. A failed sweep skips the pass.
         let active = state.active
@@ -2237,6 +2240,7 @@ extension CallEngine {
             workspaceNote("refresh", known)
         }
         var reachable = u.pathUp, stoppedEarly = false, pausedPass = false
+        var fresh: [String: WorkspaceService.Entry]?
         if known.error == nil {
             let projects = ProjectRegistryStore.shared.registry.projects
             for folder in WorkspaceService.pendingFolders(known.entries) {
@@ -2249,7 +2253,15 @@ extension CallEngine {
                     let ev = try await svc.request(.uploadPending(id: svc.newID(), project: sid, workspace: WorkspaceService.projectDir(p, support: support)),
                                                    timeout: WorkspaceUploads.passTimeout)
                     if case let .pending(r) = ev {
-                        AppLog.app("workspace: upload pass (\(why)) confirmed=\(r.confirmed) waiting=\(r.files)" + (r.paused.map { " paused=\($0)" } ?? ""))
+                        // PB-332: the project's server id and, per waiting or not synced file, its kind, call id and reason
+                        // code (from the manifest the pass just wrote); never a file name, a title or content
+                        let now = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
+                        let ok = now.error == nil
+                        let held = ok ? WorkspaceService.notSyncedEntries(now.entries).keys.filter { $0.hasPrefix(folder + "/") }.count : 0
+                        let waits = ok ? WorkspaceService.waitingEntries(now.entries).keys.filter { $0.hasPrefix(folder + "/") }.count : r.files
+                        let items = ok ? WorkspaceService.waitingItems(now.entries, folder: folder, now: Date().timeIntervalSince1970) : ""
+                        AppLog.app("workspace: upload pass (\(why)) project=\(sid) confirmed=\(r.confirmed) waiting=\(waits) not_synced=\(held)"
+                                   + (r.paused.map { " paused=\($0)" } ?? "") + (items.isEmpty ? "" : " items=\(items)"))
                         // PB-279: a pause (call, battery under 20%, metered network): nothing more starts. SX3Service asks for a
                         // new pass when it ends; the 5 minute pass below is the fallback
                         if r.paused != nil { pausedPass = true; break }
@@ -2267,15 +2279,24 @@ extension CallEngine {
                     for call in WorkspaceService.confirmedCalls(after.entries) {
                         workspaceNote("wipe after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.wipeCall(call, root: root, bridge: bridge)) } })
                     }
-                    workspaceNote("after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } })
+                    let last = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
+                    workspaceNote("after upload", last)
+                    if last.error == nil { fresh = last.entries }
                 }
             }
         }
         state.reachable = reachable
         u.running = false
+        // PB-332: the counts of the manifest this pass ended with (the published state follows a moment later)
+        let ended = fresh ?? state.entries, waitingNow = fresh.map { WorkspaceService.waiting($0).files } ?? state.waiting.files
         if u.again { u.again = false; workspaceKick("again", after: 5) }
         else if stoppedEarly { workspaceKick(why, after: 30) }
-        else if state.waiting.files > 0 || known.error != nil { workspaceKick("every 5 minutes", after: WorkspaceService.uploadEvery) }
+        else if waitingNow > 0 || known.error != nil { workspaceKick("every 5 minutes", after: WorkspaceService.uploadEvery) }
+        else if let at = WorkspaceService.nextRetry(ended) {
+            // nothing waits; a file that keeps failing is tried again when its backoff ends (5 minutes up to an hour).
+            // Never sooner than the 5 minute pass: a retry left due by an offline or paused pass does not spin
+            workspaceKick("retry", after: min(3600, max(WorkspaceService.uploadEvery, at - Date().timeIntervalSince1970)))
+        }
     }
 
     /// D6: a pass when the network comes back (NWPathMonitor); the path state also feeds the banner (D7).

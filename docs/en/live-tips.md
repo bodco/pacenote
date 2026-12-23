@@ -4117,7 +4117,10 @@ with a read-only copy in the project folder** for other apps. On the server, cal
 there, encrypted on your Mac before they leave it, except the files you exclude (they never leave your Mac); Pacenote
 never deletes or moves your own files in a project folder. A project kept on the server holds Pacenote's only copy of
 its data: the Mac keeps a temporary workspace (wiped after a call or a preparation), or, with the read-only copy, a copy
-that is overwritten from the server. The server also builds a search index of your transcripts, notes and files: it
+that is overwritten from the server. A file stays in the workspace until the server confirms it, and Home says how many
+wait. A file that never goes to the server (a voice print, a lock, a file that is gone) is not counted; a file that keeps
+failing is tried again after 5 minutes, then less often, at least once an hour, and Home shows it as not synced with the
+reason. The server also builds a search index of your transcripts, notes and files: it
 reads the words, not the sentences. [PRIVACY.md](../../PRIVACY.md) has the full wording.
 
 **The server keeps the mode.** The mode of each project and your account default are saved on the Pacenote server; this Mac only caches them. A second Mac signed in to the same account sees the same mode: a project kept on this Mac only with an empty folder follows a server that says the Pacenote server mode at once; in every other case (files in the folder, the read-only copy, a move back to this Mac) the project's storage page shows the other mode as waiting and nothing moves until you confirm the switch. When your organization forbids the first mode, it stays in the new project window and on the project's storage page as a greyed-out row with the reason and the number of days a project already kept on this Mac only has left to move (a banner on that page shows the days); the first-start screen says that such projects stay as they are if you choose the first mode. For a project kept on the server with a copy on this Mac, the storage page shows how many of your own files you removed from the folder are still on the server; Review files opens the list, where you choose Delete from server or Keep for each file (nothing is deleted on the server until you do).
