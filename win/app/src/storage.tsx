@@ -40,6 +40,20 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
 /** The Mac's words that name the Mac have their own Windows keys (storageWin.*, "this PC"). */
 const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
   "toLocal.m", "toServer.m", "toServerFromCopy.m"]);
+/** PB-279: the Mac's pause texts (storage.migrate.paused.*), used until win/app/src/i18n/shared.json lists the keys. */
+type PausedWords = { call: string; battery: string; metered: string } & Record<string, string>;
+const PAUSED_EN: PausedWords = { call: "Paused during a call", battery: "Paused: battery is under 20%", metered: "Paused on a metered network" };
+const PAUSED: Record<string, PausedWords> = {
+  en: PAUSED_EN,
+  uk: { call: "Призупинено на час дзвінка", battery: "Призупинено: заряд батареї нижче 20%", metered: "Призупинено в мережі з обмеженим трафіком" },
+};
+export function pausedText(t: T, reason: string, lang = "en"): string {
+  const k = `storage.migrate.paused.${reason}`;
+  const got = t(k);
+  const own: PausedWords = PAUSED[lang] ?? PAUSED_EN;
+  return got && got !== k ? got : own[reason] ?? own.call;
+}
+
 export const pcWords = (t: T): T => (k, v) => t(k.startsWith("storage.") && PC.has(k.slice(8)) ? `storageWin.${k.slice(8)}` : k, v);
 
 function sx3<R = Answer>(op: string, slug: string, args: Record<string, unknown> = {}): Promise<R> {
@@ -67,6 +81,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
           const k = st.kind === "to_m1" ? "storage.toLocal.progress" : st.kind === "m2_to_m3" ? "storage.toCopy.progress" : "storage.migrate.progress";
           return { ...st, line: t(k, { done: e.files_done ?? 0, n: e.files_total ?? 0 }) };
         }
+        if (e.event === "state" && e.state === "paused") return { ...st, line: pausedText(t, e.reason ?? "call", lang) };
         if (e.event === "state" && e.reason === "finishing") return { ...st, line: t("storage.migrate.finishing") };
         if (e.event === "graph_progress") return { ...st, graph: t("storage.migrate.graph", { done: e.calls_done ?? 0, n: e.calls_total ?? 0 }) };
         return st;
