@@ -13,8 +13,16 @@ only at `scores` or `evidence` and never for a private call, so a served read is
 C13: `orgs` gives each organization's `analysis_level` (call_analysis_team.level), a list item its `call_analysis`
 summary (numbers only) and `overview` its Average score by person (`averages`) at the level the page passes.
 
-`filter`: {period: days7|days30|days90|quarter|custom, from?, to? (custom, ISO dates), person?, team?, project?, type?,
-recorded_only?, series?}.
+`filter`: {period: days7|days30|days90|quarter|custom|exact, from?, to? (custom, ISO dates; exact, ISO instants: the
+window's day, week or month with its own time zone), people? (several persons; none = everyone), person? (one), team?,
+project?, type?, recorded_only?, series?, scope?: team|shared (calls of others opened to me)}. `calls` with `all: true`
+loads every page of the period, at most MAX_PAGES (`capped` says there is more).
+
+Access and comments (api-contract v1, only where GET /v1/me gives the organization `call_sharing: true`; livetips_m0.call_share):
+sharing {org, id} (is it on for my own call, and its parts), comments {org, id}, comment_add, comment_edit,
+comment_delete, access {org, id}, access_set {org, id, rev, team_level, people}, item_edit {org, id, kind, item, rev,
+changes}, item_add {org, id, kind, client_id, text, assignee?, due_date?}. A server without them answers `off: true`,
+never an error.
 """
 from __future__ import annotations
 
@@ -26,10 +34,13 @@ import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import call_analysis_team as CAT
+from . import call_share as SH
 from . import server_step as SS
 
-PERIODS = ("days7", "days30", "days90", "quarter", "custom")
-OPS = ("orgs", "people", "calls", "overview", "search", "call", "views", "analysis")
+PERIODS = ("days7", "days30", "days90", "quarter", "custom", "exact")
+OPS = ("orgs", "people", "calls", "overview", "search", "call", "views", "analysis") + SH.OPS
+MAX_PEOPLE = 50          # the server's limit of `owners` and `people` in one query
+MAX_PAGES = 10           # 100 calls a page: a day, week or month shows at most 1000 calls and says so
 
 
 def _iso(t: _dt.datetime) -> str:
@@ -54,14 +65,22 @@ def manages_someone(o: dict) -> bool:
 
 
 def orgs(me: Any) -> List[dict]:
-    """The organizations of GET /v1/me whose team the person sees, as {id, name, allow_local_only}."""
+    """The organizations of GET /v1/me whose team the person sees."""
+    return [o for o in tab_orgs(me) if o["lead"]]
+
+
+def tab_orgs(me: Any) -> List[dict]:
+    """The organizations that get the Team tab: whose team the person sees (`lead`), and any other team organization
+    where calls can be opened to people (`sharing`): there the tab shows Shared with me only."""
     out = []
+    my_id = SH.user_id(me)
     for g in (me.get("organizations") or []) if isinstance(me, dict) else []:
-        if isinstance(g, dict) and isinstance(g.get("id"), str) and manages_someone(g):
+        if isinstance(g, dict) and isinstance(g.get("id"), str) and (manages_someone(g) or SH.sharing_on(g)):
             pol = g.get("policy") if isinstance(g.get("policy"), dict) else {}
             out.append({"id": g["id"].lower(), "name": g.get("name") or "",
                         "allow_local_only": pol.get("allow_local_only", True) is not False,
-                        "analysis_level": CAT.level(g, True)})
+                        "analysis_level": CAT.level(g, True) if manages_someone(g) else None,
+                        "lead": manages_someone(g), "sharing": SH.sharing_on(g), "me": my_id})
     return out
 
 
@@ -83,6 +102,9 @@ def period_range(p: str, now: _dt.datetime, custom: Optional[Tuple[_dt.datetime,
         fr = a.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
         to = b.astimezone().replace(hour=0, minute=0, second=0, microsecond=0) + _dt.timedelta(days=1)
         return max(fr, to - _dt.timedelta(days=366)), to
+    if p == "exact" and custom:
+        fr, to = sorted(custom)
+        return max(fr, to - _dt.timedelta(days=366)), to
     return now - _dt.timedelta(days=30), now
 
 
@@ -90,12 +112,14 @@ def filter_of(f: Any, now: _dt.datetime) -> dict:
     f = f if isinstance(f, dict) else {}
     p = f.get("period") if f.get("period") in PERIODS else "days30"
     custom = None
-    if p == "custom":
+    if p in ("custom", "exact"):
         a, b = _date(f.get("from")), _date(f.get("to"))
         custom = (a, b) if a and b else None
     fr, to = period_range(p, now, custom)
     s = lambda k: str(f.get(k) or "")  # noqa: E731
-    return {"from": fr, "to": to, "person": s("person"), "team": s("team"), "project": s("project"), "type": s("type"),
+    ps = [x for x in f.get("people") or [] if isinstance(x, str) and x] if isinstance(f.get("people"), list) else []
+    people_ = list(dict.fromkeys(ps or ([s("person")] if s("person") else [])))
+    return {"from": fr, "to": to, "people": people_, "scope": "shared" if f.get("scope") == "shared" else "team", "team": s("team"), "project": s("project"), "type": s("type"),
             "recorded_only": f.get("recorded_only") is True, "series": s("series")}
 
 
@@ -110,9 +134,24 @@ def _base(org: str, f: dict) -> List[Tuple[str, str]]:
     return [("org_id", org), ("from", _iso(f["from"])), ("to", _iso(f["to"]))]
 
 
+def _people(f: dict, one: str, many: str) -> List[Tuple[str, str]]:
+    """One person goes in the old field, which every server knows; several in the new repeated one. More than the
+    server takes in one query: nothing is sent and the answer is filtered here (`chosen`)."""
+    ps = f.get("people") or []
+    if len(ps) == 1:
+        return [(one, ps[0])]
+    return [(many, x) for x in ps] if len(ps) <= MAX_PEOPLE else []
+
+
+def chosen(f: dict, uid: str) -> bool:
+    """An older server ignores several people: the answer is filtered here too."""
+    ps = f.get("people") or []
+    return not ps or any(SH.same_id(uid, x) for x in ps)
+
+
 def list_path(org: str, f: dict, cursor: Optional[str] = None, limit: int = 100) -> str:
-    q = _base(org, f) + [("scope", "team"), ("limit", str(limit))]
-    for k, name in (("team", "team"), ("person", "owner"), ("project", "project"), ("type", "type")):
+    q = _base(org, f) + [("scope", f.get("scope") or "team"), ("limit", str(limit))] + _people(f, "owner", "owners")
+    for k, name in (("team", "team"), ("project", "project"), ("type", "type")):
         if f.get(k):
             q.append((name, f[k]))
     if f.get("recorded_only"):
@@ -129,11 +168,11 @@ def people_path(org: str) -> str:
 
 
 def overview_path(org: str, f: dict) -> str:
-    return "/v1/team/overview?" + query(_base(org, f) + [("team", f["team"]), ("person", f["person"])])
+    return "/v1/team/overview?" + query(_base(org, f) + [("team", f["team"])] + _people(f, "person", "people"))
 
 
 def search_path(org: str, q: str, f: dict) -> str:
-    return "/v1/team/search?" + query(_base(org, f) + [("q", q.strip()), ("team", f["team"]), ("person", f["person"])])
+    return "/v1/team/search?" + query(_base(org, f) + [("q", q.strip()), ("team", f["team"])] + _people(f, "person", "people"))
 
 
 def searchable(q: str) -> bool:
@@ -164,6 +203,7 @@ def item(o: Any) -> Optional[dict]:
             "has_summary": o.get("has_summary") is True, "has_sheet": o.get("has_sheet") is True,
             "has_recording": o.get("has_recording") is True, "has_transcript": o.get("has_transcript") is True,
             "series_key": o.get("series_key") or "", "sales_share": _num(o.get("sales_plan_share")),
+            "comment_count": _int(o.get("comment_count")), "shared": o.get("shared") is True,
             "call_analysis": CAT.summary(o.get("call_analysis"))}
 
 
@@ -260,14 +300,12 @@ def drive_url(s: Any) -> Optional[str]:
 
 
 def detail(o: Any) -> Optional[dict]:
-    """A colleague's call, read only (D47.8)."""
+    """A colleague's call, read only (D47.8) unless `access` gives more."""
     if not isinstance(o, dict) or not isinstance(o.get("id"), str):
         return None
 
-    def lines(k: str, who: str) -> list:
-        return [{"id": x.get("id") or f"{k}-{i}", "text": x.get("text") or "", "who": x.get(who) or "",
-                 "status": x.get("status") or "", "due": x.get("due_date") or ""}
-                for i, x in enumerate(o.get(k) or []) if isinstance(x, dict)]
+    def lines(k: str) -> list:
+        return [SH.line(x, f"{k}-{i}") for i, x in enumerate(o.get(k) or []) if isinstance(x, dict)]
     assets = [a for a in o.get("assets") or [] if isinstance(a, dict)]
     rec = next((a for a in assets if a.get("kind") in ("video", "audio")), {})
     tr = next((a for a in assets if a.get("kind") == "transcript_md"), {})
@@ -283,12 +321,28 @@ def detail(o: Any) -> Optional[dict]:
     return {"id": o["id"], "title": o.get("title") if isinstance(o.get("title"), str) else None,
             "is_private": o.get("is_private") is True, "start": o.get("started_at") if _date(o.get("started_at")) else None,
             "duration_s": _int(o.get("duration_s")), "call_type": o.get("call_type") or "",
-            "summary": summ.get("body_md") or "", "decisions": lines("decisions", "made_by"),
-            "tasks": lines("tasks", "assignee"), "risks": lines("risks", "said_by"),
+            "summary": summ.get("body_md") or "", "decisions": lines("decisions"),
+            "tasks": lines("tasks"), "risks": lines("risks"),
+            "owner_id": o.get("owner_id") or "", "access": SH.my_access(o.get("access")), "comment_count": _int(o.get("comment_count")),
             "participants": [{"name": p.get("display_name") or "", "seconds": _int(p.get("speaker_seconds")),
                               "internal": p.get("is_internal") is True} for p in o.get("participants") or [] if isinstance(p, dict)],
             "analysis": an, "sheet": sheet if isinstance(sheet, dict) else None,
             "recording": drive_url(rec.get("web_view_link")), "transcript": drive_url(tr.get("web_view_link"))}
+
+
+def all_pages(api, org: str, f: dict) -> Optional[dict]:
+    """Every page of the period, at most MAX_PAGES; `capped` when the server has more. None: not understood."""
+    items: List[dict] = []
+    seen, cur = set(), None
+    for _ in range(MAX_PAGES):
+        pg = page(SS.get_json(api, list_path(org, f, cur)))
+        if pg is None:
+            return None
+        items += [i for i in pg["items"] if not (i["id"] in seen or seen.add(i["id"]))]
+        cur = pg["next"]
+        if not cur:
+            break
+    return {"items": items, "next": None, "capped": bool(cur)}
 
 
 def week(d: _dt.datetime) -> str:
@@ -356,7 +410,7 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
     now = now or _dt.datetime.now(_dt.timezone.utc)
     org = str(req.get("org") or "").lower()
     if op == "orgs":
-        return {"ok": True, "orgs": orgs(SS.get_json(api, "/v1/me"))}
+        return {"ok": True, "orgs": tab_orgs(SS.get_json(api, "/v1/me"))}
     if op == "views":
         v = views(SS.get_json(api, "/v1/me/call-views?days=90"))
         return {"ok": v is not None, "views": v or []}
@@ -368,15 +422,26 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
         return {"ok": p is not None, **(p or {})}
     if op == "calls":
         cur = req.get("cursor") if isinstance(req.get("cursor"), str) else None
-        pg = page(SS.get_json(api, list_path(org, f, cur)))
+        try:
+            pg = all_pages(api, org, f) if req.get("all") is True else page(SS.get_json(api, list_path(org, f, cur)))
+        except SS.StepError as e:
+            if f["scope"] == "shared" and (e.code == 422 or SH.missing(e.code)):   # an older server has no such scope
+                return {"ok": True, "off": True, "items": [], "next": None}
+            raise
         if pg is None:
             return {"ok": False, "error": "the server's answer was not understood"}
+        pg["items"] = [i for i in pg["items"] if chosen(f, i["owner_id"])]
         return {"ok": True, **pg, "sales": sales_trend(pg["items"]), "from": _iso(f["from"]), "to": _iso(f["to"])}
     if op == "overview":
         raw = SS.get_json(api, overview_path(org, f))
         o = overview(raw)
         lvl = req.get("level") if req.get("level") in ("scores", "evidence") else None
-        return {"ok": o is not None, **(o or {}), "averages": CAT.averages(raw, lvl, preset_keys())}
+        avg = CAT.averages(raw, lvl, preset_keys())
+        if o and any(not chosen(f, p["id"]) for p in o["people"]):      # an older server counted everyone
+            o.update(people=[p for p in o["people"] if chosen(f, p["id"])], team=None, weeks=[])
+            if avg:
+                avg = dict(avg, rows=[x for x in avg["rows"] if chosen(f, x["id"])])
+        return {"ok": o is not None, **(o or {}), "averages": avg}
     if op == "analysis":
         cid = str(req.get("id") or "")
         if not cid or "/" in cid or "?" in cid:
@@ -402,6 +467,8 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
         if not searchable(q):
             return {"ok": False, "error": "search", "key": "team.search.rule"}
         s = search(SS.get_json(api, search_path(org, q, f)))
+        if s:
+            s["hits"] = [h for h in s["hits"] if chosen(f, h["call"]["owner_id"])]
         return {"ok": s is not None, **(s or {})}
     if op == "call":
         cid = str(req.get("id") or "")
@@ -409,6 +476,8 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
             return {"ok": False, "error": "no call"}
         d = detail(SS.get_json(api, "/v1/calls/" + urllib.parse.quote(cid, safe="") + "?" + query([("org_id", org)])))
         return {"ok": d is not None, "call": d}
+    if op in SH.OPS:
+        return SH.step(api, req, org, detail)
     return {"ok": False, "error": f"unknown op {op!r}"}
 
 

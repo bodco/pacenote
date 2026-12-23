@@ -109,7 +109,7 @@ describe("the lead's view", () => {
     };
     render(<TeamScreen t={t} lang="en" orgs={[{ id: "org-a", name: "Northwind", allow_local_only: true, analysis_level: "scores" }]} />);
     expect((await screen.findByTestId("team-chip")).textContent).toBe("Support 78%");
-    fireEvent.change(screen.getByRole("combobox", { name: t("team.mode") }), { target: { value: "overview" } });
+    fireEvent.click(screen.getByRole("button", { name: t("team.mode.overview") }));
     expect((await screen.findByTestId("team-averages")).textContent).toContain("74%, 9 calls");
     const ov = invoke.mock.calls.map((c) => c[1] as { op: string; args: Record<string, unknown> }).find((x) => x.op === "overview");
     expect(ov?.args.level).toBe("scores");

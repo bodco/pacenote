@@ -390,7 +390,8 @@ def home(api, now: _dt.datetime) -> dict:
         elif not not_there_yet(c):
             cal_failed = True
     return {"ok": True, "lead": bool(orgs), "calls": calls, "shared": team_shared(rows, my_id, now),
-            "calls_failed": calls_failed, "failed": cal_failed}
+            "calls_failed": calls_failed, "failed": cal_failed, "me": my_id,
+            "sharing": [o["id"] for o in orgs if o["sharing"]]}       # where a call's page has comments and access
 
 
 def settings_view(st: dict, me: str, calendars: Any) -> dict:

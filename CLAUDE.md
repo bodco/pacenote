@@ -50,7 +50,8 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     (`<credentialTarget>/pacenote_session`) and runs the core's `livetips_m0.pn_account` (sign-in, signed entitlements,
     checked with `ed25519_pure.py`; Continue with Google is `account::google` over the core's `livetips_m0.gcal idtoken`, only `openid email profile`, then op google, G1; compare plans is `src/plans.tsx` over ops plans, choose_plan, start_team, and the per-feature gates `src/gate.ts` with `GateHost`, G3); its op `console_handoff` opens the web console in the window `console` (`pn_console_open`), `speakers.rs` pushes `<stem>.speakers.json` to the tips page, `server.rs` runs one step of a core module against the
     Pacenote server with the saved session (`livetips_m0.server_step`; the Team tab `src/team.tsx` over
-    `livetips_m0.team_calls`; the team and phone calendars `src/teamcal.tsx` over `livetips_m0.calendar_share`, their 5-minute sync
+    `livetips_m0.team_calls`, its people, Day, Week and Month `src/teamview.tsx` with `src/teamdays.ts`, comments and Who can open it
+    `src/callshare.tsx` with `src/sharing.ts` over `livetips_m0.call_share`, only where GET /v1/me has `call_sharing`; the team and phone calendars `src/teamcal.tsx` over `livetips_m0.calendar_share`, their 5-minute sync
     `start_calendar_worker`; an organization project's link, shared card and registers `src/orgs.tsx` over
     `livetips_m0.org_projects`; its move, Copy from this PC, the card's line since the last prep and the shared context
     (`livetips_m0.org_context`) in `src/orgctx.tsx`; the Company playbook's copy `livetips_m0.company_sync`, run hourly
