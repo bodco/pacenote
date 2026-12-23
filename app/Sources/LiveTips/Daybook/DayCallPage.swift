@@ -414,9 +414,9 @@ extension CallPageView {
                 case "sales": salesSection(cardRoot(proj, ws))
                 case "analysis":
                     CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in dayOpen(at) }
-                case "discussed": dayDiscussed(o, agenda)
+                case "discussed": dayDiscussed(o, agenda).padding(.horizontal, DayNotesEdge.air)
                 case "details": statusLines(o)
-                default: dayNotes(o)
+                default: dayNotes(o).padding(.horizontal, DayNotesEdge.air)
                 }
             }
             .padding(.bottom, 28).frame(maxWidth: .infinity, alignment: .leading)
@@ -706,7 +706,7 @@ struct DayTopicRow: View {
                 .buttonStyle(.plain).disabled(!more).accessibilityAddTraits(shown ? .isSelected : [])
                 if !at.isEmpty {
                     Button { open(clock) } label: {
-                        Text(at).font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().contentShape(Rectangle())
+                        DayMoment(text: at, plays: player.plays)
                     }
                     .buttonStyle(.plain).help(L(player.plays ? "day.page.jump" : "day.page.jumpText")).accessibilityLabel(L("day.page.jumpText") + ", " + at)
                 }
@@ -768,6 +768,23 @@ struct DayCallHead<Actions: View>: View {
     }
 }
 
+/// The air a plate under the pointer has around a plain row.
+enum DayNotesEdge { static let air: CGFloat = 10 }
+
+/// A moment of the recording. The sign says that it is a place to listen to (or to read), not an hour of the day.
+struct DayMoment: View {
+    let text: String
+    let plays: Bool
+    @Environment(\.pnTheme) private var t
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: plays ? "play.fill" : "text.alignleft").font(.system(size: 8)).accessibilityHidden(true)
+            Text(text).font(t.homeText(13)).monospacedDigit()
+        }
+        .foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().contentShape(Rectangle())
+    }
+}
+
 /// A line of the notes: a click shows its words in the conversation and plays from there.
 struct DayNoteRow<Lead: View>: View {
     let text: String
@@ -786,16 +803,16 @@ struct DayNoteRow<Lead: View>: View {
     var body: some View {
         let at = player.label(clock)
         let on = !at.isEmpty && player.line != nil && player.lineOf(clock) == player.line
-        let ground: Color = on ? PN.C.accent.opacity(0.16) : hover && !at.isEmpty ? PN.C.rule : PN.C.surface2
+        let ground: Color = on ? PN.C.accent.opacity(0.16) : hover && !at.isEmpty ? PN.C.surface2 : .clear
         let go: String = at.isEmpty ? "" : L(player.plays ? "day.page.jump" : "day.page.jumpText")
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             lead()
-            Text(CallNotes.md(text)).font(t.homeText(14)).foregroundStyle(done ? PN.C.text2 : PN.C.text).strikethrough(done)
+            Text(CallNotes.md(text)).font(t.homeText(15)).foregroundStyle(done ? PN.C.text2 : PN.C.text).strikethrough(done)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             if !late.isEmpty { Text(late).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).lineLimit(1).fixedSize() }
             if !at.isEmpty {
                 Button { open(clock) } label: {
-                    Text(at).font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().contentShape(Rectangle())
+                    DayMoment(text: at, plays: player.plays)
                 }
                 .buttonStyle(.plain).accessibilityLabel(L("day.page.jumpText") + ", " + at)
             }
@@ -803,12 +820,12 @@ struct DayNoteRow<Lead: View>: View {
                 // the sign stands over an empty text of the row, so the row is as high as without it
                 Text(" ").font(t.homeText(14)).frame(width: 24).accessibilityHidden(true).overlay {
                     Button(action: comment) { Image(systemName: "text.bubble").font(.system(size: 13)).foregroundStyle(PN.C.text2).frame(width: 24, height: 24).contentShape(Rectangle()) }
-                        .buttonStyle(.plain).help(L("day.team.c.write")).accessibilityLabel(L("day.team.c.write")).opacity(hover ? 1 : 0.35)
+                        .buttonStyle(.plain).help(L("day.team.c.write")).accessibilityLabel(L("day.team.c.write")).opacity(hover ? 1 : 0.6)
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(ground, in: RoundedRectangle(cornerRadius: t.radiusField))
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: t.radiusField).fill(ground).padding(.horizontal, -DayNotesEdge.air))      // plain rows on the edge of their heading
         .contentShape(Rectangle())
         .onTapGesture { if !at.isEmpty { open(clock) } }
         .onHover { hover = $0 }
@@ -875,10 +892,7 @@ extension TranscriptView {
     func dayTalk(_ day: DayCallPlayer) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                TextField("", text: $q, prompt: Text(L("day.page.find"))).labelsHidden().textFieldStyle(.plain)
-                    .font(t.homeText(15)).padding(.horizontal, 13).frame(height: 44)
-                    .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
-                    .accessibilityLabel(L("day.page.find")).help(L("page.transcript.local"))
+                DaySearch(text: $q, hint: L("day.page.find")).help(L("page.transcript.local"))
                 if busy { PNSpinner(size: 16) }
                 let quiet = canEdit && !sp.voices        // the call keeps no voices: said by a dot and in the menu
                 if speakers.count > 1 || quiet {

@@ -63,11 +63,12 @@ extension TeamCallPage {
 
     private func dayTeamHead(_ d: TeamCalls.Detail) -> some View {
         let fill = DayInk.fill(d.isPrivate ? nil : DayTeamStore.shared.colour(share.info.projectName), t)
-        let hours = d.start.map { HomeView.hhmm($0) + " - " + HomeView.hhmm($0.addingTimeInterval(Double(d.durationS))) } ?? ""
-        let when = [share.info.ownerName, d.start.map(PastCallsView.dayName) ?? "", hours].filter { !$0.isEmpty }.joined(separator: " · ")
+        let hours = d.start.map { L("day.page.to", ["from": HomeView.hhmm($0), "till": HomeView.hhmm($0.addingTimeInterval(Double(d.durationS)))]) } ?? ""
+        let mins = L("call.page.minutes", ["n": "\(max(1, d.durationS / 60))"])
+        let when = [share.info.ownerName, d.start.map(PastCallsView.dayName) ?? "", hours, mins].filter { !$0.isEmpty }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L("call.page.minutes", ["n": "\(max(1, d.durationS / 60))"]) + "\n" + L("team.readonly"))
+                Text(when).font(t.homeText(15, .semibold)).lineLimit(1).help(L("team.readonly"))
                 Spacer(minLength: 0)
                 DayPeople(names: d.participants.map(\.name), ground: fill)
             }
@@ -139,7 +140,7 @@ extension TeamCallPage {
                 if lists {
                     VStack(alignment: .leading, spacing: 20) {
                         DaySharedList(share: share, title: L("page.tab.nextSteps"), kind: "task", lines: tasks, threads: threads.at)
-                        DaySharedList(share: share, title: L("team.sec.decisions"), kind: "decision", lines: decisions, threads: threads.at)
+                        DaySharedList(share: share, title: L("day.page.decided"), kind: "decision", lines: decisions, threads: threads.at)
                         DaySharedList(share: share, title: L("team.sec.risks"), kind: "risk", lines: risks, threads: threads.at)
                         DayCallComments(share: share, threads: threads.rest)
                     }

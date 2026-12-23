@@ -224,7 +224,8 @@ extension TeamBoard.Entry {
     @MainActor var hint: String {
         let state = callID == nil ? (end < ShotDemo.now ? L("day.team.notRecorded") : L("day.team.planned"))
             : isPrivate ? L("team.private.help") : hasNotes ? L("day.team.notes") : L("day.team.noNotes")
+        let past = end < ShotDemo.now && callID != nil ? L("day.team.over") : ""      // why the plate is paler
         return [label, ownerName + ", " + HomeView.hhmm(start) + " - " + HomeView.hhmm(end), projectName,
-                comments > 0 ? L("day.team.nComments", ["n": "\(comments)"]) : "", state].filter { !$0.isEmpty }.joined(separator: "\n")
+                comments > 0 ? L("day.team.nComments", ["n": "\(comments)"]) : "", past, state].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

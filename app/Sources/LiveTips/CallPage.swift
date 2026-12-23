@@ -2214,7 +2214,7 @@ struct FollowUpView: View {
                     .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
                     .help(L("followup.note")).accessibilityLabel(L("followup.tabTitle"))
                 HStack(spacing: 8) {
-                    TextField("", text: $instruction, prompt: dayPrompt(L("after.instruct"))).labelsHidden().dayField()
+                    TextField("", text: $instruction, prompt: Text("")).labelsHidden().modifier(DaySetEmptyHint(text: L("after.instruct"), empty: instruction.isEmpty, side: .leading)).dayField()
                         .onSubmit { model.revise(instruction); instruction = "" }.accessibilityLabel(L("after.instruct"))
                         .help(lessons > 0 ? L("followup.uses", ["n": "\(lessons)"]) : "")
                     Button(L("after.rewrite")) { model.revise(instruction); instruction = "" }.buttonStyle(.pnBar)

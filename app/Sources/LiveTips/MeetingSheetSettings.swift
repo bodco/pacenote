@@ -22,8 +22,8 @@ struct MeetingSheetSettingsPane: View {
             Section {
                 Picker(L("sheet.ui.set.default"), selection: $prefs.forced) {
                     Text(L("sheet.ui.set.byRules")).tag("")
-                    Text(L("sheet.ui.set.alwaysQuick")).tag("quick")
-                    Text(L("sheet.ui.set.alwaysExpert")).tag("expert")
+                    Text(dayMode(L("sheet.ui.set.alwaysQuick"))).tag("quick")
+                    Text(dayMode(L("sheet.ui.set.alwaysExpert"))).tag("expert")
                 }
                 if prefs.forced.isEmpty {
                     ForEach($prefs.rules) { $r in
@@ -34,15 +34,15 @@ struct MeetingSheetSettingsPane: View {
                             .toggleStyle(.pnCheckbox)
                             Spacer()
                             PNSegmented(selection: $r.mode, options: [
-                                ("quick", L("sheet.ui.quick")),
-                                ("expert", L("sheet.ui.expert"))
+                                ("quick", dayMode(L("sheet.ui.quick"))),
+                                ("expert", dayMode(L("sheet.ui.expert")))
                             ]).labelsHidden().fixedSize().disabled(r.off == true)
                         }
                     }
                     DaySetFoot(L("sheet.ui.set.rulesNote"))
                     Button(L("sheet.ui.set.resetRules")) { prefs.rules = SheetModeRule.defaults }.buttonStyle(.pnTertiary)
                 }
-            } header: { DaySetHead(L("sheet.ui.set.modeTitle"), note: L("sheet.ui.set.rulesNote")).settingsAnchor("sh.mode") }
+            } header: { DaySetHead(dayMode(L("sheet.ui.set.modeTitle")), note: dayMode(L("sheet.ui.set.rulesNote"))).settingsAnchor("sh.mode") }
             // 0.25 (R5, owner 18.11): Quick or Expert on top; My focus, old facts, reminders and presets under Advanced
             SettingsAdvancedHeader("sheet", summary: L("adv.sum.sheet"))
             if adv == "1" {

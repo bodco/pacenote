@@ -326,7 +326,8 @@ struct DayCommentBox: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("", text: Binding(get: { d.text }, set: { var n = share.draft(place, anchor); n.text = $0; share.drafts[place] = n }),
-                          prompt: dayPrompt(L(reply ? "day.team.c.reply" : "day.team.c.write")), axis: .vertical)
+                          prompt: Text(""), axis: .vertical)
+                    .modifier(DaySetEmptyHint(text: L(reply ? "day.team.c.reply" : "day.team.c.write"), empty: d.text.isEmpty, side: .leading))
                     .lineLimit(1...6).focused($typing).dayField().disabled(busy).accessibilityLabel(L(reply ? "day.team.c.reply" : "day.team.c.write"))
                 Button { Task { await share.send(place) } } label: { Text(L(share.trouble[place] == nil ? "day.team.c.send" : "day.team.again")) }
                     .buttonStyle(PNSolidButtonStyle(height: 40)).disabled(!d.ready || busy).keyboardShortcut(typing ? KeyboardShortcut(.return, modifiers: .command) : nil)
@@ -477,7 +478,7 @@ struct DayItemThreads: View {
     var body: some View {
         DayThreads(share: share, threads: threads)
         if writing || share.drafts[id] != nil {
-            DayCommentBox(share: share, place: id, anchor: .item(kind, id), focus: writing) { writing = false; share.drafts[id] = nil }.padding(.leading, 14).padding(.vertical, 4)
+            DayCommentBox(share: share, place: id, anchor: .item(kind, id), focus: writing) { writing = false; share.drafts[id] = nil }.padding(.vertical, 4)
                 .onChange(of: threads) { a, b in if b.count > a.count { writing = false } }
         }
     }
@@ -503,7 +504,7 @@ struct DaySharedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let e = editing { editor(e) } else { row }
-            if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.recText).padding(.horizontal, 14).fixedSize(horizontal: false, vertical: true) }
+            if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.recText).fixedSize(horizontal: false, vertical: true) }
             DayItemThreads(share: share, kind: kind, id: line.id, threads: threads, writing: $writing)
         }
     }
@@ -517,7 +518,7 @@ struct DaySharedRow: View {
                     .toggleStyle(.pnCheckbox).labelsHidden().disabled(share.busy.contains(line.id)).accessibilityLabel(L("reg.markDoneA11y", ["text": line.text]))
             }
             Text(kind == "task" && !line.who.isEmpty ? L("day.step", ["who": line.who, "what": line.text]) : line.text)
-                .font(t.homeText(14)).foregroundStyle(done ? PN.C.text2 : PN.C.text).strikethrough(done && kind == "task")
+                .font(t.homeText(15)).foregroundStyle(done ? PN.C.text2 : PN.C.text).strikethrough(done && kind == "task")
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             if !line.due.isEmpty { Text(Register.dueText(line.due)).font(t.homeText(13)).foregroundStyle(late ? PN.C.recText : PN.C.text2).lineLimit(1).fixedSize() }
             if comments || edits {
@@ -525,11 +526,11 @@ struct DaySharedRow: View {
                     if edits { icon("pencil", L("day.team.i.edit")) { base = line; editing = line; note = "" } }
                     if comments { icon("text.bubble", L("day.team.c.write")) { writing = true } }
                 }
-                .opacity(hover ? 1 : 0.35)
+                .opacity(hover ? 1 : 0.6)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: t.radiusField).fill(hover && edits ? PN.C.surface2 : .clear).padding(.horizontal, -DayNotesEdge.air))
         .onHover { hover = $0 }
         .help(kind == "task" ? "" : line.who)
     }
@@ -546,7 +547,7 @@ struct DaySharedRow: View {
             TextField("", text: bind(\.text), axis: .vertical).lineLimit(1...6).dayField(onPlate: true).accessibilityLabel(L("day.team.i.text"))
             if kind == "task" {
                 HStack(spacing: 8) {
-                    TextField("", text: bind(\.who), prompt: dayPrompt(L("day.team.i.who"))).dayField(onPlate: true).accessibilityLabel(L("day.team.i.who"))
+                    TextField("", text: bind(\.who), prompt: Text("")).modifier(DaySetEmptyHint(text: L("day.team.i.who"), empty: e.who.isEmpty, side: .leading)).dayField(onPlate: true).accessibilityLabel(L("day.team.i.who"))
                     if let d = Self.date(e.due) {
                         DatePicker("", selection: Binding(get: { d }, set: { editing?.due = Self.day($0) }), displayedComponents: .date).datePickerStyle(.field).labelsHidden()
                             .controlSize(.large).frame(height: 40).accessibilityLabel(L("day.team.i.due"))
@@ -600,7 +601,7 @@ struct DayAddItem: View {
         if open {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    TextField("", text: $text, prompt: dayPrompt(L("day.team.i.new"))).focused($typing).dayField().onSubmit(add).accessibilityLabel(L("day.team.i.new"))
+                    TextField("", text: $text, prompt: Text("")).modifier(DaySetEmptyHint(text: L("day.team.i.new"), empty: text.isEmpty, side: .leading)).focused($typing).dayField().onSubmit(add).accessibilityLabel(L("day.team.i.new"))
                     Button(L("sheet.ui.add"), action: add).buttonStyle(PNSolidButtonStyle(height: 40)).disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     HomeIconButton(symbol: "xmark", label: L("common.cancel")) { open = false; text = ""; note = "" }
                 }

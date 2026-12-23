@@ -163,10 +163,11 @@ struct IntegrationsPane<NotionPage: View>: View {
 struct IntegrationStatus: View {
     let text: String
     let ok: Bool?
+    @Environment(\.pnTheme) private var t
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(ok == true ? PN.C.turn : (ok == false ? PN.C.onMe : PN.C.text3.opacity(0.5))).frame(width: 8, height: 8)
-            Text(text).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(1)
+            Text(text).font(t.style == .daybook ? t.homeText(14) : PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(1)
         }
     }
 }

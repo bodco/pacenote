@@ -1628,8 +1628,9 @@ struct SettingsView: View {
                     .settingsAnchor("gen.theme")
             } footer: {
                 HStack {
-                    Text(L("set.settingsSaveAutomaticallyAnd", ["folder": AppPaths.folderName]))
+                    if t.style != .daybook { Text(L("set.settingsSaveAutomaticallyAnd", ["folder": AppPaths.folderName])) }
                     Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([AppPaths.config]) }.buttonStyle(.pnTertiary)
+                    DaySetHint(L("set.settingsSaveAutomaticallyAnd", ["folder": AppPaths.folderName]))      // Daybook only
                 }
                 .font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }

@@ -238,9 +238,12 @@ struct PageTimeLink: View {
         let shown = day.map { $0.clock(time) } ?? String(time.prefix(5))
         if !shown.isEmpty {
             Button(action: run) {
-                Text(shown).font(day == nil ? t.homeMono(12, .semibold) : t.homeText(13)).monospacedDigit()
-                    .foregroundStyle(day == nil ? PN.C.accent : PN.C.text2)
-                    .contentShape(Rectangle())
+                if day != nil { DayMoment(text: shown, plays: true) }
+                else {
+                    Text(shown).font(t.homeMono(12, .semibold)).monospacedDigit()
+                        .foregroundStyle(PN.C.accent)
+                        .contentShape(Rectangle())
+                }
             }
             .buttonStyle(.plain)
             .help(L("page.mn.jump")).accessibilityLabel(L("page.mn.jumpTo", ["time": shown]))
@@ -336,7 +339,7 @@ struct PageAddField: View {
     @Environment(\.pageDay) private var day
     var body: some View {
         if day != nil {
-            TextField("", text: $text, prompt: dayPrompt(placeholder)).labelsHidden().dayField().accessibilityLabel(placeholder).onSubmit(onSubmit)
+            TextField("", text: $text, prompt: Text("")).labelsHidden().modifier(DaySetEmptyHint(text: placeholder, empty: text.isEmpty, side: .leading)).dayField().accessibilityLabel(placeholder).onSubmit(onSubmit)
         } else { framed }
     }
 

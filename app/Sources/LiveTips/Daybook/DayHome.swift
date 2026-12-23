@@ -130,7 +130,7 @@ extension HomeView {
             dayRailColumn(low: false)
             dayRailColumn(low: true).environment(\.dayRailHeight, 46)
         }
-        .frame(width: 88)
+        .frame(width: 96)
         .background(PN.C.surface2)
         .accessibilityElement(children: .contain)
     }
@@ -155,7 +155,7 @@ extension HomeView {
                 .contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .help(L("day.new.help")).accessibilityLabel(L("day.new"))
+            .help(L("day.new.help")).accessibilityLabel(L("day.new.name"))
             .background { if day && !live { dayShortcut("n") { newCallNow() } } }
             .padding(.bottom, low ? 4 : 10)
 
@@ -180,8 +180,8 @@ extension HomeView {
             }
             DayRailItem(symbol: "slider.horizontal.3", title: L("day.nav.settings"), help: L("home.settings")) { SettingsWindow.show() }
         }
-        .padding(.horizontal, 5).padding(.top, low ? 6 : 12).padding(.bottom, low ? 8 : 14)      // 78 points: "Налаштування" at its full size
-        .frame(width: 88)
+        .padding(.horizontal, 7).padding(.top, low ? 6 : 12).padding(.bottom, low ? 8 : 14)      // 82 points: "Налаштування" at its full size, with air on both sides
+        .frame(width: 96)
     }
 
     /// A menu cannot carry its first item's shortcut while it is closed: an unseen button does.
@@ -333,7 +333,7 @@ struct DayBoard: View {
         if r.live { mark = .live; state = L("home.live") }
         else if done {
             if r.record != nil { look = .over; mark = .tick; state = L("home.state.recorded") }
-            else { look = .notMine; state = L("day.notRecorded") }
+            else { look = .notMine; state = L("day.notRecorded.hint") }
         } else {
             if case .left = standing(r, rows) { look = .notMine; state = L("day.left") }
             else {
@@ -482,7 +482,7 @@ struct DayBoard: View {
         let sum = home.outcomes.summary(rec.file) ?? ""
         let tasks = steps(o)
         if !sum.isEmpty || !tasks.isEmpty || !(o?.openQuestions ?? []).isEmpty {
-            DayList(title: L("day.lastTime"), lines: sum.isEmpty ? [] : [sum])
+            DayList(title: L("day.lastTime"), lines: sum.isEmpty ? [] : [sum], bullets: false)
             DayList(title: L("day.leftOpen"), lines: tasks + (o?.openQuestions ?? []))
             HomeLink(L("day.lastCall")) { home.nav.open(.call(rec.file)) }
         }
@@ -515,7 +515,7 @@ struct DayBoard: View {
     private func ask(_ rows: [DayRow], among all: [DayRow]) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(L(rows.count == 2 ? "day.which.two" : "day.which.many")).font(t.homeDisplay(24, .bold)).foregroundStyle(PN.C.text)
-                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader).padding(.horizontal, 18).padding(.top, 12)
             HStack(alignment: .top, spacing: 12) {
                 ForEach(rows) { r in
                     VStack(alignment: .leading, spacing: 0) {
@@ -534,7 +534,6 @@ struct DayBoard: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
     }
 
     // MARK: live, recorded, missed, nothing
@@ -570,9 +569,9 @@ struct DayBoard: View {
             })
             content {
                 DayList(title: L("day.nextSteps"), lines: steps(o))
-                DayList(title: L("call.page.decisions"), lines: o?.decisions ?? [])
-                DayList(title: L("call.page.open"), lines: o?.openQuestions ?? [])
-                DayList(title: L("call.page.risks"), lines: o?.risks ?? [])
+                DayList(title: L("day.page.decided"), lines: o?.decisions ?? [])
+                DayList(title: L("day.page.open"), lines: o?.openQuestions ?? [])
+                DayList(title: L("page.tab.risks"), lines: o?.risks ?? [])
             }
         }
     }
@@ -597,11 +596,11 @@ struct DayBoard: View {
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 10) {
                 Button(L("home.startCallNow")) { home.newCallNow() }.buttonStyle(PNSolidButtonStyle(height: 44)).help("⌘N")
-                Button(L("home.planCall")) { home.planCall() }.buttonStyle(PNOutlineButtonStyle(height: 44))
+                Button(L("home.planCall")) { home.planCall() }.buttonStyle(DayQuietButtonStyle())
             }
             if rows.isEmpty && today { home.emptyWhy }
         }
-        .padding(20)
+        .padding(.horizontal, 24).padding(.vertical, 20)      // the edge of the text of a call's card
     }
 
     private func content<V: View>(@ViewBuilder _ v: () -> V) -> some View {

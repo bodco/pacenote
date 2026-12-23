@@ -100,7 +100,7 @@ struct SheetPeopleView: View {
                     .overlay(RoundedRectangle(cornerRadius: th.radiusField).strokeBorder(PN.C.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
             }
             HStack(spacing: 6) {
-                TextField("", text: ours ? $newOurs : $newTheirs, prompt: dayPrompt(L("sheet.ui.s1.personPh"))).dayField(onPlate: true)
+                TextField("", text: ours ? $newOurs : $newTheirs, prompt: Text("")).modifier(DaySetEmptyHint(text: L("sheet.ui.s1.personPh"), empty: (ours ? newOurs : newTheirs).isEmpty, side: .leading)).dayField(onPlate: true)
                     .accessibilityLabel(L(ours ? "sheet.people.addOurs" : "sheet.people.addTheirs"))
                     .onSubmit { add(ours: ours) }
                 dayIcon("plus", L(ours ? "sheet.people.addOurs" : "sheet.people.addTheirs")) { add(ours: ours) }

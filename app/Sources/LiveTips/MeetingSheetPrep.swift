@@ -2474,8 +2474,9 @@ struct WhatMattersField: View {
                 model.context = th.style == .daybook ? DayContext.stored($0, over: model.context) : $0
                 draft.goal = SheetDraft.goalLine(model.cleanContext)
                 draft.objectWillChange.send()
-            }), prompt: th.style == .daybook ? dayPrompt(L("call.whatMatters.placeholder")) : nil, axis: .vertical)
+            }), prompt: th.style == .daybook ? Text("") : nil, axis: .vertical)
             .textFieldStyle(.plain).font(th.homeText(15)).lineLimit(3...6)
+            .modifier(DaySetEmptyHint(text: L("call.whatMatters.placeholder"), empty: DayContext.shown(model.context).isEmpty, side: .topLeading))
             .padding(.vertical, th.style == .daybook ? 0 : 8).modifier(WhatMattersFrame(day: th.style == .daybook))
             .accessibilityLabel(L("call.whatMatters"))
         }

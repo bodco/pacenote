@@ -8,6 +8,7 @@ import SwiftUI
 /// preparation, under a fixed daily allowance Pacenote sets. The texts are LiveTipsCore EvidenceText. Deleting asks
 /// inline under the row (PB-158 design review: no alert-style dialog, no red action text).
 struct ProjectMemorySection: View {
+    @Environment(\.pnTheme) private var t
     @ObservedObject var model: SettingsModel
     @ObservedObject private var service = EvidenceService.shared
     @State private var deleting: Project? = ProjectMemorySection.shotDeleting
@@ -56,8 +57,8 @@ struct ProjectMemorySection: View {
                                                         if !v { EvidenceService.flagTurnedOff() }
                                                         else { EvidenceService.shared.startWorker() }   // 0.28.0: starts without a relaunch
                                                     }))
-            Text(summary).font(PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
-            Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            Text(summary).font(t.style == .daybook ? t.homeText(14) : PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
+            DaySetFoot(L("mem.help"))
             if on, let missing = service.engineMissing {     // PB-165: one line while the engine program is missing
                 Text(L("mem.engineMissing", ["path": (missing as NSString).abbreviatingWithTildeInPath]))
                     .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
@@ -78,7 +79,7 @@ struct ProjectMemorySection: View {
                 }
                 DisclosureGroup(L("mem.advanced"), isExpanded: $advancedOpen) { advanced }
             }
-        } header: { DaySetHead(L("mem.title")).settingsAnchor("ai.memory") }
+        } header: { DaySetHead(L("mem.title"), note: L("mem.help")).settingsAnchor("ai.memory") }
         .onAppear {
             guard !SheetShots.active else { return }        // the shot harness sets the state itself and runs nothing
             service.ensureUIDs()

@@ -147,7 +147,7 @@ struct DayTimeline: View {
 
     private func hourLine(_ h: Int, last: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            Text(String(format: "%d:00", h)).font(t.homeText(12)).monospacedDigit().foregroundStyle(PN.C.text3)
+            Text(String(format: "%02d:00", h)).font(t.homeText(12)).monospacedDigit().foregroundStyle(PN.C.text3)
                 .frame(width: Self.gutter, alignment: .leading).offset(y: -8)
             Rectangle().fill(PN.C.rule).frame(height: 1)
         }

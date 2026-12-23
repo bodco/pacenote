@@ -95,12 +95,13 @@ struct PermissionsStep: View {
                         Text(L("onboarding.permissions.screenNote")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: theme.style == .daybook ? .infinity : nil, alignment: .leading)
                     .padding(.horizontal, 12)
                 }
                 // PB-206 (A5): said on the step itself, before the person presses the button
                 if k == .screen, state(k) != .granted {
                     Text(L("onboarding.permissions.screenRelaunch", ["app": L("app.name")])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: theme.style == .daybook ? .infinity : nil, alignment: .leading).padding(.horizontal, 12)
                 }
                 if k == .screen, ScreenGrantFlow.reopened {
                     Label(L("onboarding.permissions.reopened", ["app": L("app.name")]), systemImage: "arrow.clockwise").font(PN.Font.caption).foregroundStyle(PN.C.turn)
@@ -108,8 +109,10 @@ struct PermissionsStep: View {
                 }
             }
             // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
-            Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+            if theme.style != .daybook {      // Daybook: behind the "?" of the calendars' row
+                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
+            }
         }
         .onAppear { m.refreshPermissions(); if !ShotDemo.active { cal.updateAccess() } }
         // the switch is flipped in System Settings: the status follows as soon as the app is in front again
@@ -142,7 +145,9 @@ struct PermissionsStep: View {
     @ViewBuilder private func about(_ k: PermissionKind, _ s: PermissionState, _ n: String) -> some View {
         Image(systemName: icon(k)).frame(width: 22).foregroundStyle(PN.C.accent).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-            Text(title(k)).foregroundStyle(PN.C.text)
+            if k == .calendars, theme.style == .daybook {
+                HStack(spacing: 6) { Text(title(k)).foregroundStyle(PN.C.text); DaySetHint(L("onboarding.teamcal")) }
+            } else { Text(title(k)).foregroundStyle(PN.C.text) }
             if !n.isEmpty { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
             if s != .granted {
                 Text(L("perm.pane", ["pane": L("perm.pane.\(k.rawValue)")])).font(PN.Font.caption).foregroundStyle(PN.C.text3)

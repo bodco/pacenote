@@ -173,7 +173,7 @@ struct PacenoteReadyCard: View {
                         .foregroundStyle(it.ok == true ? PN.C.turn : (it.ok == false ? PN.C.onMe : PN.C.text3))
                         .frame(width: 16)
                     Text(it.title).frame(width: 130, alignment: .leading)
-                    Text(it.detail).font(PN.Font.caption).foregroundStyle(it.ok == false ? PN.C.text : PN.C.text3)
+                    Text(it.detail).font(t.style == .daybook ? t.homeText(14) : PN.Font.caption).foregroundStyle(it.ok == false ? PN.C.text : PN.C.text3)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     if let f = it.fix, it.ok == false {

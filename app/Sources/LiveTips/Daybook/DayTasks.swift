@@ -86,6 +86,26 @@ struct DaySegments: View {
     }
 }
 
+/// A search field: the glass in front, a quiet hint, a cross when there is something to clear. As in Settings.
+struct DaySearch: View {
+    @Binding var text: String
+    let hint: String
+    @Environment(\.pnTheme) private var t
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium)).foregroundStyle(PN.C.text2).accessibilityHidden(true)
+            TextField("", text: $text, prompt: Text("")).labelsHidden().textFieldStyle(.plain)
+                .modifier(DaySetEmptyHint(text: hint, empty: text.isEmpty, side: .leading)).accessibilityLabel(hint)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(PN.C.text2).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help(L("past.clear")).accessibilityLabel(L("past.clear"))
+            }
+        }
+        .font(t.homeText(15)).foregroundStyle(PN.C.text).padding(.horizontal, 13).frame(maxWidth: .infinity).frame(height: DayBar.height)
+        .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+    }
+}
+
 /// The way back on a screen that was opened from another one.
 struct DayBack: View {
     @ObservedObject private var nav = HomeNav.shared
@@ -224,8 +244,7 @@ private struct DayTasks: View {
     }
 
     private var search: some View {
-        TextField("", text: screen.$find, prompt: dayPrompt(L("tracker.find"))).labelsHidden().dayField(height: DayBar.height)
-            .frame(maxWidth: .infinity).accessibilityLabel(L("tracker.find"))
+        DaySearch(text: screen.$find, hint: L("tracker.find"))
     }
 
     private var filter: some View {
@@ -246,14 +265,14 @@ private struct DayTasks: View {
             Button(L("common.cancel")) { screen.newItem() }.buttonStyle(DayQuietButtonStyle()).keyboardShortcut(.cancelAction)
         } else if canAdd {
             Button(L(screen.tab == "tasks" ? "tracker.newTask" : screen.tab == "decisions" ? "tracker.newDecision" : "tracker.newRisk")) { screen.newItem() }
-                .buttonStyle(PNSolidButtonStyle(height: DayBar.height)).fixedSize()
+                .buttonStyle(DayQuietButtonStyle())      // one accent on the screen: the plus of the side menu
         }
     }
 
     private var newRow: some View {
         let c = screen.newTaskChoices
         return HStack(spacing: 10) {
-            TextField("", text: screen.$newText, prompt: dayPrompt(L("page.tasks.addPh"))).labelsHidden().dayField(height: DayBar.height).onSubmit { screen.addTask() }
+            TextField("", text: screen.$newText, prompt: Text("")).labelsHidden().modifier(DaySetEmptyHint(text: L("page.tasks.addPh"), empty: screen.newText.isEmpty, side: .leading)).dayField(height: DayBar.height).onSubmit { screen.addTask() }
             DayBarMenu(text: c.chosen, label: L("call.project")) { ForEach(c.projects, id: \.slug) { p in Button(p.name) { screen.newProject = p.slug } } }
             Button(L("page.tasks.add")) { screen.addTask() }.buttonStyle(PNSolidButtonStyle(height: DayBar.height)).fixedSize()
                 .disabled(screen.newText.trimmingCharacters(in: .whitespaces).isEmpty || screen.newProject.isEmpty)

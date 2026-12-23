@@ -114,6 +114,8 @@ struct DayList: View {
     let title: String
     let lines: [String]
     var limit = 5
+    /// A list has a point before each line; one text of its own does not.
+    var bullets = true
     @State private var all = false
     @Environment(\.pnTheme) private var t
 
@@ -122,13 +124,58 @@ struct DayList: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(t.homeText(15, .semibold)).foregroundStyle(PN.C.text).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
                 ForEach(Array((all ? lines : Array(lines.prefix(limit))).enumerated()), id: \.offset) { _, l in
-                    Text(l).font(t.homeText(14)).foregroundStyle(PN.C.text).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
+                    // plain rows: a plate around a line reads as a field to type in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        if bullets { Circle().fill(PN.C.text3).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }.accessibilityHidden(true) }
+                        Text(l).font(t.homeText(15)).lineSpacing(2).foregroundStyle(PN.C.text).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 4)
                 }
                 if !all && lines.count > limit { HomeLink(L("day.more", ["n": "\(lines.count - limit)"]), size: 14) { all = true }.padding(.top, 2) }
             }
+        }
+    }
+}
+
+/// Buttons that go on to the next row, where the last one ("...") never stands alone: it takes the button before it along.
+struct DayWrap: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 8
+
+    private func rows(_ sizes: [CGSize], _ width: CGFloat) -> [[Int]] {
+        func wide(_ r: [Int]) -> CGFloat { r.reduce(0) { $0 + sizes[$1].width } + spacing * CGFloat(max(0, r.count - 1)) }
+        var out: [[Int]] = []
+        for i in sizes.indices {
+            if let r = out.last, wide(r + [i]) <= width { out[out.count - 1].append(i) } else { out.append([i]) }
+        }
+        if out.count > 1, let last = out.last, last.count == 1, out[out.count - 2].count > 1, let mate = out[out.count - 2].last, wide([mate] + last) <= width {
+            out[out.count - 2].removeLast(); out[out.count - 1] = [mate] + last
+        }
+        return out
+    }
+
+    private func sizes(_ subviews: Subviews, _ width: CGFloat) -> [CGSize] {
+        subviews.map { v in
+            let s = v.sizeThatFits(.unspecified)
+            return s.width > width ? v.sizeThatFits(ProposedViewSize(width: width, height: nil)) : s
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity, s = sizes(subviews, width), r = rows(s, width)
+        let high = r.reduce(0) { $0 + ($1.map { s[$0].height }.max() ?? 0) } + lineSpacing * CGFloat(max(0, r.count - 1))
+        let widest = r.map { row in row.reduce(0) { $0 + s[$1].width } + spacing * CGFloat(max(0, row.count - 1)) }.max() ?? 0
+        return CGSize(width: proposal.width ?? widest, height: high)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let s = sizes(subviews, bounds.width)
+        var y = bounds.minY
+        for row in rows(s, bounds.width) {
+            var x = bounds.minX
+            for i in row { subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s[i])); x += s[i].width + spacing }
+            y += (row.map { s[$0].height }.max() ?? 0) + lineSpacing
         }
     }
 }
@@ -140,7 +187,7 @@ struct DayButtons<V: View>: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10, content: content)
             HStack(spacing: 6, content: content).environment(\.dayTight, true)
-            FlowLayout(spacing: 6, lineSpacing: 8) { content() }.environment(\.dayTight, true)
+            DayWrap(spacing: 6, lineSpacing: 8) { content() }.environment(\.dayTight, true)
         }
     }
 }

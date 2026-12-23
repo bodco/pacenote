@@ -58,8 +58,15 @@ struct DaySeries: View {
 
     // MARK: the head
 
+    /// Today and tomorrow by their names, another day by its date.
+    private func daySoon(_ d: Date) -> String {
+        if ShotDemo.isToday(d) { return L("home.today").lowercased() }
+        if let n = Calendar.current.date(byAdding: .day, value: 1, to: ShotDemo.now), Calendar.current.isDate(d, inSameDayAs: n) { return L("day.tomorrow") }
+        return DayStrip.format(d, "EEEEdMMMM")
+    }
+
     private func lead(_ next: CalendarService.CalEvent?, _ calls: [CallHistory.Record]) -> some View {
-        let when = next.map { L("series.next", ["date": DayStrip.format($0.start, "EEEEdMMMM") + ", " + HomeView.hhmm($0.start)]) }
+        let when = next.map { L("series.next", ["date": daySoon($0.start) + ", " + HomeView.hhmm($0.start)]) }
             ?? L("series.sub", ["n": "\(calls.count)", "project": record.project])
         return Text(when).monospacedDigit().help(L("series.meta", ["n": "\(calls.count)", "project": record.project,
                                                                   "date": calls.last.map { DayStrip.format($0.start, "dMMM") } ?? ""]))

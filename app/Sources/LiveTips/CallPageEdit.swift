@@ -338,11 +338,11 @@ struct EditableRow<Leading: View, Trailing: View>: View {
             }
         }
         .padding(.vertical, day != nil ? 10 : flat ? 9 : 3).padding(.horizontal, day != nil ? 14 : flat ? 8 : 6)
-        .background(day == nil ? nil : RoundedRectangle(cornerRadius: t.radiusField).fill(rowFocus && !editing ? PN.C.accent.opacity(0.16) : hover ? PN.C.rule : PN.C.surface2))
+        .background(day == nil ? nil : RoundedRectangle(cornerRadius: t.radiusField).fill(rowFocus && !editing ? PN.C.accent.opacity(0.16) : hover ? PN.C.surface2 : .clear))      // a plain row: only the field under the list is a plate
         .background(day != nil ? nil : PNRoundRect(radius: t.corner(PN.Radius.s, .field))
             .fill(rowFocus && !editing ? PN.C.accent.opacity(0.10) : (hover ? PN.C.surface2.opacity(flat ? 1 : 0.6) : Color.clear)))
         .overlay(alignment: .top) { if flat && day == nil { Rectangle().fill(PN.C.rule).frame(height: 1) } }
-        .padding(.horizontal, flat && day == nil ? -8 : 0).padding(.bottom, day == nil ? 0 : 6)
+        .padding(.horizontal, flat && day == nil ? -8 : 0).padding(.bottom, day == nil ? 0 : 2)
         .focusable(!editing)
         .focused($rowFocus)
         .focusEffectDisabled()

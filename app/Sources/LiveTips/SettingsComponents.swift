@@ -6,6 +6,7 @@ import SwiftUI
 /// removed. Optional parts: Remove… (with what follows) or Install. Required parts: locked, Check again, Repair….
 /// Nothing is installed or removed during a call.
 struct SettingsComponentsPane: View {
+    @Environment(\.pnTheme) private var t
     @ObservedObject var oc = OptionalComponents.shared
     @ObservedObject var llm = LocalLLM.shared
     @ObservedObject var setup = SetupWindow.model
@@ -123,7 +124,7 @@ struct SettingsComponentsPane: View {
             }
             Spacer()
             Text(installed ? (oc.sizes[c.id].map(ComponentCatalog.format) ?? "…") : L("cmp.notInstalled"))
-                .font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().frame(minWidth: 90, alignment: .trailing)
+                .font(t.style == .daybook ? t.homeText(14) : PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(1).fixedSize().frame(minWidth: 90, alignment: .trailing)
             Group {
                 if case .removing = oc.state(c.id) { PNSpinner(size: 16) }
                 else if installed {
@@ -132,7 +133,7 @@ struct SettingsComponentsPane: View {
                         .accessibilityLabel(L("cmp.remove.a11y", ["name": c.title]))
                 } else { ComponentAction(id: c.id) }
             }
-            .frame(width: 110, alignment: .trailing)
+            .frame(width: t.style == .daybook ? 130 : 110, alignment: .trailing)
         }
     }
 

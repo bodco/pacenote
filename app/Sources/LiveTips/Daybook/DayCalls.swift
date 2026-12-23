@@ -30,14 +30,20 @@ extension PastCallsView {
         let missed = filterOrg.isEmpty && filterProject.isEmpty && find.isEmpty ? upnext.missed : []
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     DayCallsSwitch()
-                    TextField("", text: $find, prompt: Text(L("past.find"))).labelsHidden().textFieldStyle(.plain)
-                        .font(t.homeText(15)).padding(.horizontal, 14).frame(height: 44)
-                        .background(PN.C.surface2, in: RoundedRectangle(cornerRadius: t.radiusField))
-                        .accessibilityLabel(L("past.find"))
-                    CallFilters(org: $filterOrg, project: $filterProject, records: history.visible, showsOrg: false)
-                    HomeIconButton(symbol: "chart.bar", label: L("home.week.detailsTitle")) { HomeNav.shared.open(.stats) }
+                    DaySearch(text: $find, hint: L("past.find"))
+                    let projects = CallFilter.projects(in: history.visible)
+                    if projects.count > 1 {
+                        DayBarMenu(text: projects.first { $0.root == filterProject }.map(CallFilter.label) ?? L("proj.filter.all"), label: L("proj.filter.help")) {
+                            Picker("", selection: $filterProject) {
+                                Text(L("proj.filter.all")).tag("")
+                                ForEach(projects, id: \.root) { p in Text(CallFilter.label(p)).tag(p.root) }
+                            }
+                            .pickerStyle(.inline).labelsHidden()
+                        }
+                    }
+                    Button(L("day.stats.open")) { HomeNav.shared.open(.stats) }.buttonStyle(DayQuietButtonStyle()).help(L("home.week.detailsTitle"))
                 }
                 .padding(.bottom, 8)
                 if !filterProject.isEmpty {
@@ -101,6 +107,8 @@ struct DayCallRow: View {
     let colour: Int?
     var note = ""
     let hint: String
+    /// Wider where the day of the week stands before the hour, so the names start on one line.
+    var timeWidth: CGFloat = 44
     let run: () -> Void
     @State private var hover = false
     @Environment(\.pnTheme) private var t
@@ -109,7 +117,7 @@ struct DayCallRow: View {
         Button(action: run) {
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 3).fill(DayInk.line(colour, t)).frame(width: 10, height: 10)
-                Text(time).font(t.homeText(14)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).frame(minWidth: 44, alignment: .leading)
+                Text(time).font(t.homeText(14)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).frame(minWidth: timeWidth, alignment: .leading)
                 Text(title).font(t.homeText(15)).foregroundStyle(PN.C.text).lineLimit(1)
                 Spacer(minLength: 8)
                 if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).lineLimit(1) }

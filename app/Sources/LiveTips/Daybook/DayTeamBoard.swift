@@ -172,7 +172,7 @@ private struct DayTeamHours: View {
             ForEach(Array(hours), id: \.self) { h in
                 let at = CGFloat(h - hours.lowerBound) * DayTimeline.hour
                 if now.map({ abs($0 - at) > 14 }) ?? true {
-                    Text(String(format: "%d:00", h)).font(t.homeText(12)).monospacedDigit().foregroundStyle(PN.C.text3).offset(y: at - 8)
+                    Text(String(format: "%02d:00", h)).font(t.homeText(12)).monospacedDigit().foregroundStyle(PN.C.text3).offset(y: at - 8)
                 }
             }
             if let n = now, n >= 0, n <= CGFloat(hours.count - 1) * DayTimeline.hour {

@@ -633,8 +633,8 @@ struct OnboardingCallsStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ServiceCard(padding: 0) {      // PB-9 (R6): a flat block (a white card in Volya)
-                row(L("onb.calls.sheet"), sheetMode.wrappedValue == "quick" ? L("onb.calls.sheet.quick") : L("onb.calls.sheet.expert")) {
-                    PNSegmented(selection: sheetMode, options: [("quick", L("sheet.ui.quick")), ("expert", L("sheet.ui.expert"))])
+                row(L("onb.calls.sheet"), dayMode(sheetMode.wrappedValue == "quick" ? L("onb.calls.sheet.quick") : L("onb.calls.sheet.expert"))) {
+                    PNSegmented(selection: sheetMode, options: [("quick", dayMode(L("sheet.ui.quick"))), ("expert", dayMode(L("sheet.ui.expert")))])
                 }
                 Divider()
                 row(L("onb.calls.tips"), proactive ? L("onb.calls.tips.useful.sub") : L("onb.calls.tips.ask.sub", ["help": HotKeys.shared.combo(.help).display])) {

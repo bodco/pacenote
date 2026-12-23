@@ -100,7 +100,7 @@ def test_calls_take_the_list_by_day_in_daybook_only():
     assert "if t.style == .daybook { dayBody } else {" in past
     calls = (SRC / "Daybook" / "DayCalls.swift").read_text()
     # everything the old list offered is still reachable
-    for part in ("PastCallRow.menuItems", "CallFilters(", "open(.stats)", "upnext.remove", 'L("past.find")'):
+    for part in ("PastCallRow.menuItems", "$filterProject", "CallFilter.projects(", "open(.stats)", "upnext.remove", 'L("past.find")'):
         assert part in calls, part
 
 

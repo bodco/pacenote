@@ -108,9 +108,9 @@ extension StatsScreen {
         return VStack(alignment: .leading, spacing: 0) {
             DayGroupHead(text: L("stats.byDay"), help: L("stats.clickDay"))
             HStack(alignment: .bottom, spacing: many ? 3 : 10) {
-                ForEach(Array(m.bars.enumerated()), id: \.element.id) { i, b in dayColumn(b, dayBarName(b.date, i, many), most, m) }
+                ForEach(Array(m.bars.enumerated()), id: \.element.id) { i, b in dayColumn(b, dayBarName(b.date, i, many), most, m, says: !many) }
             }
-            .frame(height: Self.dayPlot + 34).padding(.horizontal, 14).padding(.top, 6)
+            .frame(height: Self.dayPlot + 34 + (many ? 0 : 24)).padding(.horizontal, 14).padding(.top, 6)
             HStack(spacing: 16) { ForEach(m.legend, id: \.key) { l in dayLegend(l.key, l.name) } }
                 .padding(.horizontal, 14).padding(.top, 10)
         }
@@ -125,12 +125,13 @@ extension StatsScreen {
         }
     }
 
-    private func dayColumn(_ b: DayBar, _ name: String, _ most: Double, _ m: Model) -> some View {
+    private func dayColumn(_ b: DayBar, _ name: String, _ most: Double, _ m: Model, says: Bool) -> some View {
         let sel: Bool = day.map { cal.isDate($0, inSameDayAs: b.date) } ?? false
         let hint = dayBarHint(b, m)
         return Button { day = sel ? nil : b.date; allCalls = false } label: {
             VStack(spacing: 8) {
                 Spacer(minLength: 0)
+                if says && b.total > 0 { Text("\(Int(b.total.rounded()))").font(t.homeText(13)).monospacedDigit().foregroundStyle(PN.C.text2).lineLimit(1).fixedSize() }
                 VStack(spacing: 2) {
                     ForEach(Array(b.parts.reversed().enumerated()), id: \.offset) { _, p in
                         RoundedRectangle(cornerRadius: 4).fill(dayInk(p.key)).frame(height: dayTall(p.minutes, most))
@@ -172,7 +173,7 @@ extension StatsScreen {
             ForEach(shown) { r in
                 let hour = HomeView.hhmm(r.start)
                 DayCallRow(time: one ? hour : DayStrip.format(r.start, "EEE") + " " + hour, title: r.title, colour: DayModel.shared.colours.slot(DayModel.projectKey(r)),
-                           hint: [r.project, HomeView.hm(r.minutes ?? 0)].filter { !$0.isEmpty }.joined(separator: "\n")) { HomeNav.shared.open(.call(r.file)) }
+                           hint: [r.project, HomeView.hm(r.minutes ?? 0)].filter { !$0.isEmpty }.joined(separator: "\n"), timeWidth: one ? 44 : 76) { HomeNav.shared.open(.call(r.file)) }
             }
             if rows.count > shown.count { HomeLink(L("ntask.showAll", ["n": "\(rows.count)"])) { allCalls = true }.padding(14) }
         }
@@ -184,8 +185,8 @@ extension StatsScreen {
         VStack(alignment: .leading, spacing: 2) {
             DayGroupHead(text: L("day.tasks.stats.details"), help: q.perCall.replacingOccurrences(of: "**", with: ""))
             if !m.this.isEmpty {
-                ForEach(q.items, id: \.1) { n, label, sub in dayFact(label, n, help: sub) }
-                ForEach(kpiList(m).dropFirst(3)) { k in if k.label != L("stats.average") { dayFact(k.label, k.n + k.unit, help: k.sub) } }
+                ForEach(q.items.filter { $0.0 != "-" }, id: \.1) { n, label, sub in dayFact(label, n, help: sub) }
+                ForEach(kpiList(m).dropFirst(3)) { k in if k.label != L("stats.average") && k.n != "-" { dayFact(k.label, k.n + k.unit, help: k.sub) } }
             }
             ForEach(f.facts, id: \.0) { x in dayFact(x.0, x.1, help: x.1) }
             dayFact(L("stats.apiSpend"), ai.spend, help: [L("stats.aiMonth"), ai.accounts].filter { !$0.isEmpty }.joined(separator: "\n"))

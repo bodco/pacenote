@@ -150,6 +150,12 @@ struct DayChipMenu<Items: View>: View {
     }
 }
 
+/// Quick and Expert in words in Daybook: the Ukrainian texts keep the English names for the other styles.
+@MainActor func dayMode(_ s: String) -> String {
+    guard PNThemeModel.shared.style == .daybook, L10n.lang == "uk" else { return s }
+    return s.replacingOccurrences(of: "Quick", with: "Швидко").replacingOccurrences(of: "Expert", with: "Детально")
+}
+
 /// Quick | Expert.
 struct DayPrepSwitch: View {
     @ObservedObject var draft: SheetDraft
@@ -158,8 +164,8 @@ struct DayPrepSwitch: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            part(.quick, L("sheet.ui.quick"))
-            part(.expert, L("sheet.ui.expert")).help(L("sheet.ui.expertAll.help"))
+            part(.quick, dayMode(L("sheet.ui.quick")))
+            part(.expert, dayMode(L("sheet.ui.expert"))).help(dayMode(L("sheet.ui.expertAll.help")))
         }
         .padding(3).background(PN.C.text.opacity(0.08), in: RoundedRectangle(cornerRadius: t.radiusField + 3))
         .fixedSize(horizontal: !wide, vertical: true)
@@ -411,7 +417,7 @@ struct DayQuick: View {
                 }
                 chip("name", L("day.prep.nameTime"), help: model.effectiveTitle) {
                     VStack(alignment: .leading, spacing: 12) {
-                        TextField("", text: $model.title, prompt: dayPrompt(model.effectiveTitle)).dayField().accessibilityLabel(L("sheet.ui.s1.name"))
+                        TextField("", text: $model.title, prompt: Text("")).modifier(DaySetEmptyHint(text: model.effectiveTitle, empty: model.title.isEmpty, side: .leading)).dayField().accessibilityLabel(L("sheet.ui.s1.name"))
                         DatePicker("", selection: $model.callDate).datePickerStyle(.field).labelsHidden().controlSize(.large).frame(height: 40).accessibilityLabel(L("sheet.ui.s1.when"))
                     }
                     .frame(width: 360)
@@ -450,7 +456,7 @@ struct DayQuick: View {
         .popover(isPresented: isOpen("+"), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    TextField("", text: $link, prompt: dayPrompt(L("ea.s3.pastePh"))).dayField().onSubmit(add)
+                    TextField("", text: $link, prompt: Text("")).modifier(DaySetEmptyHint(text: L("ea.s3.pastePh"), empty: link.isEmpty, side: .leading)).dayField().onSubmit(add)
                     Button(L("sheet.ui.add"), action: add).buttonStyle(PNSolidButtonStyle(height: 40)).disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Button(L("sheet.ui.s3.choose")) { opened = nil; draft.chooseFiles() }.buttonStyle(.pnSecondary)
@@ -650,7 +656,7 @@ struct DayMeetingPane: View {
             SheetPeopleView(draft: draft, head: false)
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 14) {
-                    field(L("sheet.ui.s1.name")) { TextField("", text: $model.title, prompt: dayPrompt(model.effectiveTitle)).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
+                    field(L("sheet.ui.s1.name")) { TextField("", text: $model.title, prompt: Text("")).modifier(DaySetEmptyHint(text: model.effectiveTitle, empty: model.title.isEmpty, side: .leading)).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
                     field(L("sheet.ui.s1.when")) {
                         DayWhen(date: $model.callDate)
                     }
@@ -742,13 +748,13 @@ struct DaySourcesPane: View {
         VStack(alignment: .leading, spacing: 26) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    TextField("", text: $paste, prompt: dayPrompt(L("day.prep.paste"))).dayField(height: 44).onSubmit(add).accessibilityLabel(L("day.prep.paste"))
+                    TextField("", text: $paste, prompt: Text("")).modifier(DaySetEmptyHint(text: L("day.prep.paste"), empty: paste.isEmpty, side: .leading)).dayField(height: 44).onSubmit(add).accessibilityLabel(L("day.prep.paste"))
                         .overlay(RoundedRectangle(cornerRadius: t.radiusField).strokeBorder(dropping ? PN.C.accent : .clear, lineWidth: 2))
                         .help(["files", "folders", "google", "notion", "web", "linkedin", "text"].map { L("sheet.ui.s3.can." + $0) }.joined(separator: "\n"))
                     if !paste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button(L("sheet.ui.add"), action: add).buttonStyle(PNSolidButtonStyle(height: 44))
                     }
-                    Button(L("sheet.ui.s3.choose")) { draft.chooseFiles() }.buttonStyle(PNOutlineButtonStyle(height: 44))
+                    Button(L("sheet.ui.s3.choose")) { draft.chooseFiles() }.buttonStyle(DayQuietButtonStyle())
                 }
                 ForEach(draft.linksInText, id: \.self) { l in SheetLinkSuggestion(draft: draft, link: l) }
                 VStack(alignment: .leading, spacing: 6) {

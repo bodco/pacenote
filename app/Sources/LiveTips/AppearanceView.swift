@@ -10,6 +10,7 @@ import LiveTipsCore
 struct AppearanceBlock: View {
     @Binding var style: String
     @Binding var mode: String
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -17,19 +18,26 @@ struct AppearanceBlock: View {
                 Text(L("set.appearance.style")).daySection().foregroundStyle(PN.C.text)
                 DaySetHint(L("set.appearance.hint"))
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: t.style == .daybook ? Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 2)      // two and two, not three and one
+                      : [GridItem(.adaptive(minimum: 170), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                 ForEach(PNStyle.pickable) { s in
                     StyleCard(style: s, selected: PNStyle(config: style) == s) { style = s.rawValue }
                 }
             }
-            PNSegmented(L("set.appearance.mode"), selection: $mode, options: [
-                ("system", L("set.theme.system")),
-                ("light", L("set.theme.light")),
-                ("dark", L("set.theme.dark"))
-            ])
+            if t.style == .daybook {      // the word on the line of its switch
+                HStack(spacing: 12) { Text(L("set.appearance.mode")).accessibilityHidden(true); Spacer(minLength: 12); modes("").frame(width: 330).accessibilityLabel(L("set.appearance.mode")) }.padding(.top, 4)
+            } else { modes(L("set.appearance.mode")) }
             DaySetFoot(L("set.appearance.hint"), fixed: false)
         }
         .padding(.vertical, 4)
+    }
+
+    private func modes(_ label: String) -> some View {
+        PNSegmented(label, selection: $mode, options: [
+            ("system", L("set.theme.system")),
+            ("light", L("set.theme.light")),
+            ("dark", L("set.theme.dark"))
+        ])
     }
 }
 
