@@ -118,6 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // PB-346: the stall log names a screen only while it is on show; the tips window and Home are asked at that moment
             AnalyticsTracker.visibilityProbes["tips_window"] = { [weak self] in MainActor.assumeIsolated { self?.tips?.window?.isVisible == true } }
             AnalyticsTracker.visibilityProbes["home"] = { MainActor.assumeIsolated { HomeWindow.window?.isVisible == true } }
+            // the floating controls are hidden with orderOut (no onDisappear), so they are asked too
+            AnalyticsTracker.visibilityProbes["floating_controls"] = { [weak self] in MainActor.assumeIsolated { self?.floatingControls?.window.isVisible == true } }
             NoticeCenter.unmuteMic = { [weak self] in self?.unmuteMic() }
             NoticeCenter.changed = { [weak self] in
                 self?.tips?.pushNotice()
@@ -588,15 +590,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // are not worked out every 2 s. The floating controls read `warning` while it is closed, so that one stays current;
         // the panel is filled from this status when it opens (`fillOnShow`).
         lastPanelFill = (st, live, month, cfg)
+        let failing = noAudioWarned != nil && noAudioWarned == st.file && st.lines == 0 && ["recording", "standby"].contains(st.state)
         guard opening || panel?.isOpen == true else {
-            let failing = noAudioWarned != nil && noAudioWarned == st.file && st.lines == 0 && ["recording", "standby"].contains(st.state)
             if m.warning != failing { m.warning = failing }
             return
         }
         m.isRecording = st.state == "recording"
         m.isLive = live
         m.elapsed = Self.elapsed(st)
-        let failing = noAudioWarned != nil && noAudioWarned == st.file && st.lines == 0 && ["recording", "standby"].contains(st.state)
         m.warning = failing
         m.statusLine = st.state == "standby" ? L("menubar.status.waiting") : ""
         m.liveTitle = ce.renamed ?? (ce.callRequest["title"] as? String) ?? st.project ?? L("app.name")
@@ -634,7 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.micMissing = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         m.helpKey = HotKeys.shared.combo(.help).display
         m.pauseKey = HotKeys.shared.combo(.pause).display
-        panel?.place()
+        if !opening { panel?.place() }      // PB-346: on opening, show() places the panel once, right after this
     }
 
     @objc func startCall() { MainActor.assumeIsolated { if gatedToSignIn() { return }; StartCallWindow.startNow(delegate: self) } }      // A1: Meeting Sheet Quick

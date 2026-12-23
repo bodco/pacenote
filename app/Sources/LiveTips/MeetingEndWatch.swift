@@ -91,6 +91,8 @@ final class MeetingEndWatch {
     /// One check's result, on the main thread: the same decision the tick took before PB-333.
     func apply(status st: EngineStatus, live: Bool, holders: [String]?, wasRunning: Bool = false) {
         checkInFlight = false
+        // PB-346: the timer was stopped (the call ended) while this check ran; its result must not show the question again
+        guard timer != nil else { return }
         let span = ActionTrail.span("meeting_end.apply"); defer { span.end() }
         // The call ended (End call by hand) while this check ran: its result is stale and must not stop anything
         if wasRunning && !CallEngine.shared.isRunning { return }

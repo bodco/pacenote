@@ -58,10 +58,18 @@ func mainThreadTailsPB346() {
 
     // 5. The stall log's screen is a visible one or "none"
     let an = src("AnalyticsTracker.swift")
-    expect(an.contains("var lastScreen: String { shownScreens.last { Self.visibilityProbes[$0]?() ?? true } ?? \"none\" }"), "PB-346: lastScreen is a visible screen or none")
+    expect(an.contains("var lastScreen: String { shownScreens.last { Self.visibilityProbes[$0.scr]?() ?? true }?.scr ?? \"none\" }"), "PB-346: lastScreen is a visible screen or none")
     expect(!an.contains("lastScreen = scr"), "PB-346: a direct screen() call no longer makes a screen the visible one")
     expect(menu.contains("visibilityProbes[\"tips_window\"]"), "PB-346: the tips window is asked whether it is visible when the log names the screen")
-    expect(an.contains(".onDisappear { if on { AnalyticsTracker.shared.screenClosed(scr) } }"), "PB-346: a screen that disappears leaves the visible list")
+    expect(menu.contains("visibilityProbes[\"floating_controls\"]"), "PB-346: the floating controls (hidden with orderOut) are asked whether they are visible")
+    let track = body(an, from: "struct ScreenTrack: ViewModifier")
+    expect(track.contains("WindowSeen {") && track.contains("markShown(scr, id: token)") && track.contains("screenClosed(scr, id: token)"),
+           "PB-346: every tracked screen follows its own window (hidden, minimized, closed or covered leaves the visible list)")
+    expect(!track.contains(".onAppear { if on { AnalyticsTracker.shared.screen(scr, sub: sub, o: o); AnalyticsTracker.shared.markShown"),
+           "PB-346: appearing in a hidden window does not make a screen the visible one")
+    expect(track.contains(".onDisappear { AnalyticsTracker.shared.screenClosed(scr, id: token) }"), "PB-346: a screen that disappears leaves the visible list (only its own row)")
+    expect(body(meet, from: "func apply(status").contains("guard timer != nil else { return }"),
+           "PB-346: a check that was in flight when the meeting-end timer stopped does not ask again")
     expect(src("MenuBarPanel.swift").contains("screenClosed(\"menu_bar_panel\")"), "PB-346: closing the menu bar panel leaves the visible list")
     expect(an.contains("[\"from\": openedScreen]"), "PB-346: analytics keep the last opened screen for `from`")
 }

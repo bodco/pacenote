@@ -22,17 +22,23 @@ final class AnalyticsTracker {
     private var sending = false
     private var lastSend = Date.distantPast
     /// The last screen opened: what `from` and the page events' organization use (it stays after the screen closes).
-    private var openedScreen = "launch"
+    private(set) var openedScreen = "launch"
     /// PB-346: the screens on show now, in the order they appeared. The stall log names `lastScreen`, so it must be a
     /// screen that is visible, or "none" (it named the last one opened, also when that window had long been closed).
-    private var shownScreens: [String] = []
+    /// `id` tells two views of one screen apart (two call pages): one closing does not take the other off the list.
+    private var shownScreens: [(scr: String, id: String)] = []
     /// A screen with a probe (an AppKit window the app can ask) is on show only while its probe says yes, read at the
-    /// moment the log asks. A screen without one counts only if a view or the owner of its window marked it (`markShown`)
-    /// and told when it closed (`screenClosed`); a direct `screen()` call alone never makes it the visible one.
+    /// moment the log asks. Every `trackScreen` view follows its own window (`WindowSeen` in ScreenTrack: hidden with
+    /// orderOut, minimized, closed or covered counts as not shown), and the owner of a window marks it (`markShown`,
+    /// `screenClosed`); a direct `screen()` call alone never makes a screen the visible one.
     nonisolated(unsafe) static var visibilityProbes: [String: () -> Bool] = [:]
-    var lastScreen: String { shownScreens.last { Self.visibilityProbes[$0]?() ?? true } ?? "none" }
-    func screenClosed(_ scr: String) { shownScreens.removeAll { $0 == scr } }
-    func markShown(_ scr: String) { guard !scr.isEmpty else { return }; shownScreens.removeAll { $0 == scr }; shownScreens.append(scr) }
+    var lastScreen: String { shownScreens.last { Self.visibilityProbes[$0.scr]?() ?? true }?.scr ?? "none" }
+    func screenClosed(_ scr: String, id: String? = nil) { let k = id ?? scr; shownScreens.removeAll { $0.id == k } }
+    func markShown(_ scr: String, id: String? = nil) {
+        guard !scr.isEmpty else { return }
+        let k = id ?? scr
+        shownScreens.removeAll { $0.id == k }; shownScreens.append((scr, k))
+    }
 
     static var queueDir: URL { FeatureRegistry.usageDir.appendingPathComponent("queue", isDirectory: true) }
     var queue: Analytics.Queue { Analytics.Queue(dir: Self.queueDir) }
@@ -603,11 +609,17 @@ struct ScreenTrack: ViewModifier {
     let sub: String?
     let o: String?
     var on = true
+    @State private var token = UUID().uuidString      // PB-346: this view's own row in the visible list
     func body(content: Content) -> some View {
         content
-            .onAppear { if on { AnalyticsTracker.shared.screen(scr, sub: sub, o: o); AnalyticsTracker.shared.markShown(scr) } }
+            // PB-346: the stall log's screen follows this view's window (a panel hidden with orderOut gets no onDisappear)
+            .background(WindowSeen { v in
+                guard on else { return }
+                if v { AnalyticsTracker.shared.markShown(scr, id: token) } else { AnalyticsTracker.shared.screenClosed(scr, id: token) }
+            }.frame(width: 0, height: 0).accessibilityHidden(true))
+            .onAppear { if on { AnalyticsTracker.shared.screen(scr, sub: sub, o: o) } }
             .onChange(of: sub) { _, new in if on { AnalyticsTracker.shared.screen(scr, sub: new, o: o) } }
-            .onDisappear { if on { AnalyticsTracker.shared.screenClosed(scr) } }      // PB-346
+            .onDisappear { AnalyticsTracker.shared.screenClosed(scr, id: token) }      // PB-346
     }
 }
 
