@@ -93,3 +93,12 @@ def test_home_takes_the_day_screen_in_daybook_only():
     home = (SRC / "HomeWindow.swift").read_text()
     assert "else if t.style == .daybook { dayHomeBody }" in home
     assert "if t.style == .daybook { dayRail }" in home
+
+
+def test_calls_take_the_list_by_day_in_daybook_only():
+    past = (SRC / "HomeWindow.swift").read_text().split("struct PastCallsView", 1)[1]
+    assert "if t.style == .daybook { dayBody } else {" in past
+    calls = (SRC / "Daybook" / "DayCalls.swift").read_text()
+    # everything the old list offered is still reachable
+    for part in ("PastCallRow.menuItems", "CallFilters(", "open(.stats)", "upnext.remove", 'L("past.find")'):
+        assert part in calls, part

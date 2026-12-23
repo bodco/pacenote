@@ -1598,7 +1598,7 @@ struct PastCallsView: View {
     @AppStorage("callFilterProject") var filterProject = ""
     @ObservedObject private var acct = PacenoteAccount.shared
     @State var find = ""
-    @Environment(\.pnTheme) private var t
+    @Environment(\.pnTheme) var t
 
     var shown: [CallHistory.Record] {
         let q = find.lowercased()
@@ -1624,6 +1624,7 @@ struct PastCallsView: View {
     var body: some View {
         Group {
         if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaPastCalls.swift
+        if t.style == .daybook { dayBody } else {      // Daybook/DayCalls.swift
         VStack(spacing: 0) {
             PageBackBar(crumb: L("past.crumb"))
             ScrollView {
@@ -1637,7 +1638,6 @@ struct PastCallsView: View {
                                 .tracking(t.dTrack * 40).foregroundStyle(PN.C.text)
                         }
                         Spacer(minLength: 8)
-                        if t.style == .daybook { HomeLink(L("home.week.detailsTitle")) { HomeNav.shared.open(.stats) } }     // the Day screen has no This week block
                         CallFilters(org: $filterOrg, project: $filterProject, records: all)
                         TextField("", text: $find, prompt: Text(L("past.find"))).labelsHidden().pageField(30).frame(width: 200)
                     }
@@ -1671,6 +1671,7 @@ struct PastCallsView: View {
             }
         }
         .background(PN.C.bg)
+        }
         }
     }
         .trackScreen("past_calls")

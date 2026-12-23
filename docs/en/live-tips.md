@@ -2202,8 +2202,11 @@ the pointer rests on a call. The arrows open other weeks, and a click on a call 
 - **Recorded:** the summary, next steps, decisions, open questions and risks, with Open call and the follow-up email.
 - **On a call:** Show tips, the Meeting Sheet and End the call.
 
-Statistics are on the Calls screen. The other screens, the tips window and the menu bar take Daybook's colours and shapes and
-keep their layout. No other style changes, and no update moves you to Daybook.
+**Calls** lists the recorded calls by day, with the search and the filters on top and Statistics behind the chart button. A row is
+the time, the project's colour and the name; the length, what came out of the call and the state of its notes are in the hint,
+and a right-click has the transcript, the follow-up email, the series, hide and delete.
+
+The other screens, the tips window and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
 using them yet, so nothing you see changes: title with up to two accent words, panel (a deep blue panel on Light, a glass

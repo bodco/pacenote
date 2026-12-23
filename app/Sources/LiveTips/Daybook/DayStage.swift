@@ -3,21 +3,28 @@
 import SwiftUI
 import LiveTipsCore
 
+private struct DayTightKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The buttons of the head with less air, so that a long language keeps them in one row.
+    var dayTight: Bool { get { self[DayTightKey.self] } set { self[DayTightKey.self] = newValue } }
+}
+
 /// A button on the coloured head: white for the main one, a light veil for the rest. All of one height.
 struct DayHeroButtonStyle: ButtonStyle {
     var main = false
     /// A running preparation: how much of it is done.
     var progress: Double? = nil
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.dayTight) private var tight
     @Environment(\.pnTheme) private var t
     static let height: CGFloat = 44
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: t.radiusButton)
         configuration.label
-            .font(t.homeText(15, .semibold)).lineLimit(1)
+            .font(t.homeText(tight ? 14 : 15, .semibold)).lineLimit(1)
             .foregroundStyle(main ? Color(pnHex: PNTheme.daybookLight.ink) : Color.white)
-            .padding(.horizontal, 20).frame(height: Self.height)
+            .padding(.horizontal, tight ? 11 : 20).frame(height: Self.height)
             .background(alignment: .leading) {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
@@ -39,7 +46,7 @@ struct DayPeople: View {
 
     var body: some View {
         if !names.isEmpty {
-            HStack(spacing: -7) {
+            HStack(spacing: -4) {
                 ForEach(Array(names.prefix(4).enumerated()), id: \.offset) { _, n in circle(Self.initials(n)) }
                 if names.count > 4 { circle("+\(names.count - 4)") }
             }
@@ -126,12 +133,13 @@ struct DayList: View {
     }
 }
 
-/// The buttons of the head in a row; one under another where the row does not fit, never cut.
+/// The buttons of the head in a row; with less air where the row is tight, one under another only where even that does not fit.
 struct DayButtons<V: View>: View {
     @ViewBuilder let content: () -> V
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10, content: content)
+            HStack(spacing: 6, content: content).environment(\.dayTight, true)
             VStack(alignment: .leading, spacing: 8, content: content)
         }
     }

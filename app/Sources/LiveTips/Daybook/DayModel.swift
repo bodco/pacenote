@@ -156,6 +156,14 @@ final class DayModel: ObservableObject {
         return out.sorted { ($0.slot.start, $0.slot.end, $0.id) < ($1.slot.start, $1.slot.end, $1.id) }
     }
 
+    /// The project a recording was filed under, as the key its colour belongs to; nil = no project.
+    static func projectKey(_ r: CallHistory.Record) -> String? {
+        let n = r.project, reg = ProjectRegistryStore.shared.registry
+        if n.isEmpty { return nil }
+        if let p = reg.projects.first(where: { $0.name == n }) { return "project:" + p.slug }
+        return (reg.workspaces.contains { $0.name == n } ? "workspace:" : "name:") + n
+    }
+
     /// The project of a call: what was recorded, what the PM set, the last call of the series, a project named in the
     /// title, the project last used with this calendar. The same order as a new call's setup (StartCallModel.applyEvent).
     private static func project(of r: DayRow, _ reg: ProjectRegistry) -> (String?, String) {
@@ -165,11 +173,7 @@ final class DayModel: ObservableObject {
             if let w = reg.workspaces.first(where: { "workspace:" + $0.name == t }) { return (t, w.name) }
             return nil
         }
-        if let n = r.record?.project, !n.isEmpty {
-            if let p = reg.projects.first(where: { $0.name == n }) { return ("project:" + p.slug, n) }
-            if reg.workspaces.contains(where: { $0.name == n }) { return ("workspace:" + n, n) }
-            return ("name:" + n, n)
-        }
+        if let rec = r.record, let k = projectKey(rec) { return (k, rec.project) }
         if let k = known(r.model?.target) { return k }
         guard let e = r.event else { return (nil, "") }
         if let k = known(SeriesMemory.shared.lookup(seriesKey: e.seriesKey, title: e.title)?.target) { return k }

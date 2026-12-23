@@ -75,6 +75,11 @@ struct DayStrip: View {
         return f.string(from: d)
     }
     static func name(_ d: Date) -> String { format(d, "EEE") }
+    /// "November 2026"; Ukrainian writes months in lower case, a heading starts with a capital.
+    static func month(_ d: Date) -> String {
+        let s = format(d, "MMMMyyyy")
+        return s.prefix(1).uppercased() + s.dropFirst()
+    }
     static func full(_ d: Date) -> String { format(d, "EEEEdMMMM") }
 }
 
@@ -174,20 +179,21 @@ struct DayBlockView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: min(t.radiusChip, size.height / 3))
         let ink: Color = b.selected ? .white : b.look == .ahead ? PN.C.text : b.look == .over ? PN.C.text2 : PN.C.text3
+        let short = size.height < 40        // one line, in the middle of the block
         Button(action: run) {
-            HStack(alignment: .top, spacing: 6) {
-                Text(b.row.title).font(t.homeText(13, .semibold)).lineLimit(size.height < 40 ? 1 : 2).multilineTextAlignment(.leading)
+            HStack(alignment: short ? .center : .top, spacing: 6) {
+                Text(b.row.title).font(t.homeText(13, .semibold)).lineLimit(short ? 1 : 2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 switch b.mark {
                 case .none: EmptyView()
-                case .tick: Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).padding(.top, 3)
-                case .busy: PNSpinner(size: 12, line: ink, track: ink.opacity(0.3)).padding(.top, 2)
-                case .live: Circle().fill(b.selected ? Color.white : PN.C.rec).frame(width: 8, height: 8).padding(.top, 4)
+                case .tick: Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).padding(.top, short ? 0 : 3)
+                case .busy: PNSpinner(size: 12, line: ink, track: ink.opacity(0.3)).padding(.top, short ? 0 : 2)
+                case .live: Circle().fill(b.selected ? Color.white : PN.C.rec).frame(width: 8, height: 8).padding(.top, short ? 0 : 4)
                 }
             }
             .foregroundStyle(ink)
-            .padding(.horizontal, 10).padding(.top, size.height < 30 ? 2 : 6)
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .padding(.horizontal, 10).padding(.top, short ? 0 : 6)
+            .frame(width: size.width, height: size.height, alignment: short ? .leading : .topLeading)
             .background(fill, in: shape)
             .overlay { if b.look == .notMine && !b.selected { shape.strokeBorder(DayInk.line(b.colour, t).opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) } }
             .clipShape(shape).contentShape(shape)

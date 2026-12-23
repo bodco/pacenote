@@ -5593,6 +5593,7 @@
  "day.ask": "Ask",
  "day.dontPromise": "Don't promise",
  "day.lastTime": "Last time",
+ "day.lastCall": "Open last call",
  "day.leftOpen": "Left open",
  "day.nextSteps": "Next steps",
  "day.step": "{who}: {what}",

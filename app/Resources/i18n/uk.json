@@ -5593,6 +5593,7 @@
  "day.ask": "Запитати",
  "day.dontPromise": "Не обіцяти",
  "day.lastTime": "Минулого разу",
+ "day.lastCall": "Відкрити минулий дзвінок",
  "day.leftOpen": "Лишилось відкритим",
  "day.nextSteps": "Наступні кроки",
  "day.step": "{who}: {what}",

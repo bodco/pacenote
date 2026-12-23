@@ -25,7 +25,7 @@ struct DayRailItem: View {
                 Text(title).font(t.homeText(12, on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(on || hover ? PN.C.text : PN.C.text2)
-            .padding(.horizontal, 2).frame(maxWidth: .infinity).frame(height: 56)
+            .frame(maxWidth: .infinity).frame(height: 56)
             .background(on ? PN.C.bg : hover ? PN.C.text.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: t.radiusButton))
             .contentShape(Rectangle())
         }
@@ -78,7 +78,7 @@ extension HomeView {
             if !VariantBadgeText.text.isEmpty { VariantBadge(text: VariantBadgeText.text) }
             DayRailItem(symbol: "slider.horizontal.3", title: L("day.nav.settings"), help: L("home.settings")) { SettingsWindow.show() }
         }
-        .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 14)
+        .padding(.horizontal, 5).padding(.top, 12).padding(.bottom, 14)      // 78 points: "Налаштування" at its full size
         .frame(width: 88)
         .background(PN.C.surface2)
         .accessibilityElement(children: .contain)
@@ -185,7 +185,7 @@ struct DayBoard: View {
     private func column(_ week: [DayRow], _ rows: [DayRow], _ open: DayRow?) -> some View {
         VStack(spacing: 8) {
             HStack(spacing: 2) {
-                Text(DayStrip.format(m.day, "MMMMyyyy")).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text).lineLimit(1).padding(.leading, 8)
+                Text(DayStrip.month(m.day)).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text).lineLimit(1).padding(.leading, 8)
                 Spacer(minLength: 4)
                 if !ShotDemo.isToday(m.day) { HomeLink(L("home.today"), size: 13) { m.today() }.padding(.trailing, 4) }
                 HomeIconButton(symbol: "chevron.left", label: L("day.prevWeek")) { m.move(weeks: -1) }
@@ -223,8 +223,12 @@ struct DayBoard: View {
                 state = st == .live ? L("home.hero.inProgress") : home.tag(r.ahead, st).1
             }
         }
+        // while the PM is asked which call to join, all of them are marked: none is chosen yet
+        var asked = false
+        if let o = open, !done, !r.live, !over(o), !o.live, case .ask(let ids) = standing(o, rows) { asked = ids.contains(r.id) }
+        let missed = done && r.record == nil        // grey like its card
         let hint = [times(r), r.projectName, HomeView.peopleLine(r.people), state].filter { !$0.isEmpty }.joined(separator: "\n")
-        return DayBlock(row: r, colour: m.colours.slot(r.project), look: look, mark: mark, selected: r.id == open?.id, hint: hint)
+        return DayBlock(row: r, colour: missed ? nil : m.colours.slot(r.project), look: look, mark: mark, selected: r.id == open?.id || asked, hint: hint)
     }
 
     private func times(_ r: DayRow) -> String { HomeView.hhmm(r.slot.start) + "-" + HomeView.hhmm(r.slot.end) }
@@ -359,7 +363,7 @@ struct DayBoard: View {
         if !sum.isEmpty || !tasks.isEmpty || !(o?.openQuestions ?? []).isEmpty {
             DayList(title: L("day.lastTime"), lines: sum.isEmpty ? [] : [sum])
             DayList(title: L("day.leftOpen"), lines: tasks + (o?.openQuestions ?? []))
-            HomeLink(L("home.hero.openCall")) { home.nav.open(.call(rec.file)) }
+            HomeLink(L("day.lastCall")) { home.nav.open(.call(rec.file)) }
         }
     }
 
