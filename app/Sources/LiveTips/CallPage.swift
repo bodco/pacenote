@@ -167,10 +167,10 @@ struct CallPageView: View {
     @ObservedObject var register = Register.shared
     @ObservedObject var history = CallHistory.shared
     @ObservedObject var sync: CallPageSync
-    @ObservedObject private var serverSync = CallSyncService.shared
-    @ObservedObject private var analysis = CallAnalysisService.shared     // PB-15 A8: running, the last outcome
+    @ObservedObject var serverSync = CallSyncService.shared
+    @ObservedObject var analysis = CallAnalysisService.shared     // PB-15 A8: running, the last outcome
     @ObservedObject private var regStore = ProjectRegistryStore.shared
-    @State private var note = ""
+    @State var note = ""
     @State private var added: [String: String] = [:]     // risk text -> its Notion page URL ("" when none came back)
     @State private var tick = 0
     @State private var cardDraft: AnswerCard? = nil     // 0.8.7 (H5): Save as answer card
@@ -178,24 +178,24 @@ struct CallPageView: View {
     @ObservedObject private var links = NotionLinksVersion.shared   // 0.8.8: "In register" after an automatic add
     @State private var supersede: [String: [String: String]] = [:]  // 0.8.8: decision -> the active one it may replace
     @State private var adding = Set<String>()
-    @State private var tab = "summary"          // 0.9.0: Summary, Decisions, Tasks, Risks, Transcript (+ Sales)
-    @State private var meetNote = ""          // 0.9.1: the Google Meet record, one line
-    @State private var exportOpen = false
-    @State private var transcriptAt: String? = nil     // 0.9.5.2: a time in the Meeting notes opens the transcript there
-    @State private var making = false
-    @State private var makeNote = ""
-    @State private var copied = false
-    @State private var reassigning = false       // 0.10.1 (A3): the project picker in the header
-    @State private var seriesPicking = false     // PB-109: the series picker in the header
+    @State var tab = "summary"          // 0.9.0: Summary, Decisions, Tasks, Risks, Transcript (+ Sales)
+    @State var meetNote = ""          // 0.9.1: the Google Meet record, one line
+    @State var exportOpen = false
+    @State var transcriptAt: String? = nil     // 0.9.5.2: a time in the Meeting notes opens the transcript there
+    @State var making = false
+    @State var makeNote = ""
+    @State var copied = false
+    @State var reassigning = false       // 0.10.1 (A3): the project picker in the header
+    @State var seriesPicking = false     // PB-109: the series picker in the header
     @State private var confirmServerDelete = false  // 0.12.1 (B8): "Delete from server"
     @State private var serverDeleteError = ""
-    @ObservedObject private var nav = HomeNav.shared       // 0.25 (R2): Follow-up is a tab of the page
+    @ObservedObject var nav = HomeNav.shared       // 0.25 (R2): Follow-up is a tab of the page
     @State private var riskAsk: RiskAsk?                    // 0.25 (R2 tail): the risk waiting for "Add to Tracker"
     @State private var remoteSession = RemoteOpen.newSession()   // PB-122 app-T16: an old M2 or M3 call reopened from the server
-    @State private var remoteDown = false
-    @State private var remoteBusy = false         // PB-122-int-G (BUG H): the call is being opened from the server
-    @State private var remoteLanded = 0           // PB-122-int-G (BUG H): bumped each time files came back from the server
-    @Environment(\.pnTheme) private var t
+    @State var remoteDown = false
+    @State var remoteBusy = false         // PB-122-int-G (BUG H): the call is being opened from the server
+    @State var remoteLanded = 0           // PB-122-int-G (BUG H): bumped each time files came back from the server
+    @Environment(\.pnTheme) var t
 
     /// Shot mode only: the tab the page opens on.
     static var shotTab: String? = nil
@@ -220,16 +220,16 @@ struct CallPageView: View {
             ?? ((file as NSString).lastPathComponent as NSString).deletingPathExtension
     }
 
-    private var record: CallHistory.Record? { history.records.first { $0.file == file } }
-    private var folder: String { CallLayout.liveFolder(of: file) }
-    private var folderRoot: String { (folder as NSString).deletingLastPathComponent }      // <root>/live -> <root>
+    var record: CallHistory.Record? { history.records.first { $0.file == file } }
+    var folder: String { CallLayout.liveFolder(of: file) }
+    var folderRoot: String { (folder as NSString).deletingLastPathComponent }      // <root>/live -> <root>
     /// This call's register items in every status (dropped too: a deleted task must not come back from the notes).
     private var callItems: [Commitment] {
         register.items(in: folder).filter { CommitmentRegister.callKey($0.call) == CommitmentRegister.callKey(file) }
     }
-    private var items: [Commitment] { callItems.filter { $0.status != "dropped" } }
+    var items: [Commitment] { callItems.filter { $0.status != "dropped" } }
     /// 0.13.3 (L5): the picture tasks still shown as they are (none once the call has its own register items).
-    private func legacyTasks(_ o: CallOutcome) -> [CallLists.Task] {
+    func legacyTasks(_ o: CallOutcome) -> [CallLists.Task] {
         CommitmentRegister.legacy(o.tasks, items: callItems, call: file, them: L("callEdit.them"))
     }
 
@@ -286,6 +286,8 @@ struct CallPageView: View {
     }
 
     @State private var width: CGFloat = 1000      // 2026-11-05 (redesign): two columns on a wide window
+    @State var dayTalk = false                    // Daybook, a narrow window: the conversation is on screen, not the notes
+    @StateObject var player = DayCallPlayer()     // Daybook: the recording under the page and the place in the call
     @State private var allQuotes = false
     @State private var openQuotes = Set<Int>()
 
@@ -298,6 +300,8 @@ struct CallPageView: View {
         let pw = PyTool.project(of: file)
         let proj = pw.project, ws = pw.workspace
         // 0.25 (R2, boards CP, CT, SL): the bar stays, the page scrolls under it; everything is flat sections
+        Group {
+        if t.style == .daybook { dayPage(o, agenda, proj, ws) } else {      // Daybook/DayCallPage.swift
         VStack(spacing: 0) {
             PageBackBar(crumb: crumb) { barActions(proj, o) }
             ScrollView {
@@ -363,6 +367,8 @@ struct CallPageView: View {
                 })
             }
         }
+        }
+        }
         .onReceive(NotificationCenter.default.publisher(for: CallReassignService.changed)) { _ in tick += 1; page.reload() }   // 0.10.1 (A3)
         .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
@@ -407,7 +413,7 @@ struct CallPageView: View {
 
     /// 0.25 (R2, board CT row 5): the follow-up email as a tab: the draft on the left, who it goes to and what it is
     /// written from on the right.
-    @ViewBuilder private func followUpTab(_ o: CallOutcome) -> some View {
+    @ViewBuilder func followUpTab(_ o: CallOutcome) -> some View {
         let people = attendees
         let lang = page.followUpLanguage
         let langName = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US").localizedString(forLanguageCode: lang)?.capitalized ?? lang
@@ -472,7 +478,7 @@ struct CallPageView: View {
     }
 
     /// The people of the call from its calendar event: "Emily Carter, Mike Reed and you".
-    private var peopleText: String {
+    var peopleText: String {
         guard let r = record else { return "" }
         let key = EditLog.seriesKey(r.title)
         guard let e = CalendarService.shared.events.first(where: { abs($0.start.timeIntervalSince(r.start)) < 1800 && EditLog.seriesKey($0.title) == key }),
@@ -481,7 +487,7 @@ struct CallPageView: View {
     }
 
     /// The state of the call after the title (board TAG): ended and how it was recorded, transcript only, or not synced.
-    private func callTag(_ o: CallOutcome) -> (HomeTag, String) {
+    func callTag(_ o: CallOutcome) -> (HomeTag, String) {
         let notes = page.meeting.map { !$0.isEmpty } ?? false
         if !notes && o.isEmpty { return (.notReady, L("page.tag.transcriptOnly")) }
         if case .failed = sync.state { return (.notReady, L("page.tag.notSynced")) }
@@ -520,7 +526,7 @@ struct CallPageView: View {
 
     /// The status lines under the title (board SL): Notion, consent, recording, server, organization; then the offer
     /// to update the organization's shared state.
-    @ViewBuilder private func statusLines(_ o: CallOutcome) -> some View {
+    @ViewBuilder func statusLines(_ o: CallOutcome) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CallPageSyncLine(sync: sync)       // 0.8.7 (E5)
             CRMNoTargetLine(file: file)        // PB-175: no HubSpot contact or company for this call: why, and a picker
@@ -539,7 +545,7 @@ struct CallPageView: View {
     }
 
     /// 0.8.7 (H5): where a card from this call goes: the project's folder, else the workspace's.
-    private func cardRoot(_ proj: Project?, _ ws: Workspace?) -> String { proj?.root.isEmpty == false ? proj!.root : (ws?.root ?? "") }
+    func cardRoot(_ proj: Project?, _ ws: Workspace?) -> String { proj?.root.isEmpty == false ? proj!.root : (ws?.root ?? "") }
 
     private func saveCard(_ c: AnswerCard, _ proj: Project?, _ ws: Workspace?) -> String? {
         if let e = AnswerCards.add(c, root: cardRoot(proj, ws)) { return e }
@@ -556,7 +562,7 @@ struct CallPageView: View {
     /// 0.8.7 (H6, H6.1): the Sales section and the scorecard (<stem>.sales.json), facts of the call only. Edited like
     /// the other sections: the criterion's state is a chip (a click moves it on), what is known and the next step are
     /// edited in place; an objection's menu has Save as answer card. Changes go to the Notion page's Sales heading.
-    @ViewBuilder private func salesSection(_ root: String) -> some View {
+    @ViewBuilder func salesSection(_ root: String) -> some View {
         if let d = page.salesData {
             let crit = (d["criteria"] as? [[String: Any]]) ?? []
             let objections = ((d["objections"] as? [Any]) ?? []).map { o -> [String: Any] in (o as? [String: Any]) ?? ["what": (o as? String) ?? ""] }
@@ -741,7 +747,7 @@ struct CallPageView: View {
 
     // MARK: 0.9.0 tabs
 
-    private var hasSales: Bool { page.hasSales }
+    var hasSales: Bool { page.hasSales }
 
     /// Decisions of the call: the call picture's, else the "## Decisions" of the notes (the follow-up email reads those too).
     /// 0.12.1: a line that only says there are none ("Жодних рішень не приймалося.") is not a decision, so the tab no
@@ -750,7 +756,7 @@ struct CallPageView: View {
         o.decisions   // 0.12.2 (L2): CallOutcome.read already applies the one rule (CallLists)
     }
 
-    private func pageTabs(_ o: CallOutcome) -> [(String, String)] {
+    func pageTabs(_ o: CallOutcome) -> [(String, String)] {
         [("summary", L("page.tab.summary")), ("discussed", L("page.sum.discussed")), ("decisions", L("page.tab.decisions")), ("tasks", L("page.tab.nextSteps")),
          ("risks", L("page.tab.risks")), ("followup", L("page.tab.followup")), ("transcript", L("call.page.transcript"))]
             + (hasSales ? [("sales", L("sales.section"))] : [])
@@ -760,7 +766,7 @@ struct CallPageView: View {
     }
 
     /// PB-15 A8: the analysis job's state line for this call (running, or how the last run of this session ended).
-    private var analysisStatus: CallAnalysisSection.Text? {
+    var analysisStatus: CallAnalysisSection.Text? {
         CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file], rerun: analysis.lastRerun.contains(file))
     }
 
@@ -768,7 +774,7 @@ struct CallPageView: View {
     private var salesBadge: String { page.salesBadge }
 
     /// 2026-11-05 (redesign): the counts are badges on the tabs, not part of the name.
-    private func tabCounts(_ o: CallOutcome) -> [String: Int] {
+    func tabCounts(_ o: CallOutcome) -> [String: Int] {
         ["decisions": decisions(o).count, "tasks": items.count + legacyTasks(o).count, "risks": o.risks.count]
     }
 
@@ -798,7 +804,7 @@ struct CallPageView: View {
         }
     }
 
-    @ViewBuilder private func summaryLeft(_ m: MeetingNotes.Notes) -> some View {
+    @ViewBuilder func summaryLeft(_ m: MeetingNotes.Notes) -> some View {
         if !m.tldr.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 PageSectionHead(title: L("page.sum.inShort")) {
@@ -947,7 +953,7 @@ struct CallPageView: View {
     }
 
     /// The people of the call from its calendar event (the follow-up goes to them).
-    private var attendees: [String] {
+    var attendees: [String] {
         guard let r = record else { return [] }
         let key = EditLog.seriesKey(r.title)
         return CalendarService.shared.events.first { abs($0.start.timeIntervalSince(r.start)) < 1800 && EditLog.seriesKey($0.title) == key }?.attendees ?? []
@@ -1060,7 +1066,7 @@ struct CallPageView: View {
         }
     }
 
-    private func makeMeeting() {
+    func makeMeeting() {
         making = true; makeNote = ""
         CallEngine.shared.makeMeetingNotes(file: file) { err in
             // 0.26.3: a missing module heals the engine Python and tries once more
@@ -1081,7 +1087,7 @@ struct CallPageView: View {
 
     /// Copy: Markdown as text and the same as rich text (HTML), so a paste into Notion, Google Docs, Word, Mail or
     /// Slack keeps the headings, lists and bold.
-    private func copyMeeting() {
+    func copyMeeting() {
         guard let md = CallNotes.meetingMarkdown(file, title: Self.title(file)) else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -1103,7 +1109,7 @@ struct CallPageView: View {
 
     // MARK: What was discussed (the Summary before 0.9.5.2; 2026-11-05 redesign: the story on the left, what is next on the right)
 
-    @ViewBuilder private func summaryTab(_ o: CallOutcome, _ agenda: [(text: String, state: String)]) -> some View {
+    @ViewBuilder func summaryTab(_ o: CallOutcome, _ agenda: [(text: String, state: String)]) -> some View {
         // 0.25 (R2, board CT row 1): the story on the left, a 360 pt column of what is next on the right
         PageColumns(side: 360) { summaryMain(o, agenda) } right: { summarySide(o, agenda) }
     }
@@ -1225,7 +1231,7 @@ struct CallPageView: View {
 
     // MARK: Tasks (2026-11-05 redesign: On you and On them side by side, theirs grouped by person)
 
-    @ViewBuilder private func tasksTab(_ o: CallOutcome, _ proj: Project?, _ ws: Workspace?) -> some View {
+    @ViewBuilder func tasksTab(_ o: CallOutcome, _ proj: Project?, _ ws: Workspace?) -> some View {
         // 0.12.2 (L4): a call without register items shows its one-rule tasks (notes, live picture, older notes)
         // 0.13.3 (L5): a picture task the PM touches is adopted into the register (by page), so a delete sticks
         let old = legacyTasks(o)
@@ -1252,40 +1258,45 @@ struct CallPageView: View {
                 .buttonStyle(.pnBar)
             Button(L("page.export")) { exportOpen.toggle() }.buttonStyle(.pnPrimary)
             Menu {
-                // 0.9.1 (rules/google.yaml > meet): participants and, when Meet transcribed it, the Meet transcript
-                if GoogleService.shared.accounts.contains(where: { $0.has(GoogleScopes.meet) }), let r = record {
-                    Button(L("meet.get")) { getMeet(r) }
-                    Divider()
-                }
-                if let u = record?.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
-                // 0.26.0: why there is no Notion page: too short to write one (info, not a failure)
-                else if let r = record, r.source == nil, r.end != nil, NotionGate.tooShort(lines: r.lines) { Text(L("notion.tooShort")) }
-                // PB-117 (SX8): pacenote://call/<id>, to paste in Notion, Slack or a task and come back to this page
-                Button(L("callLink.copy")) { copyCallLink() }
-                Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
-                Button(L("reassign.menu")) { reassigning = true }       // 0.10.1 (A3)
-                // 0.12.0 (B8b): one call kept off the server in a project that syncs
-                if serverSync.project(for: file) != nil, serverSync.offersSkip(file) {     // PB-122 app-T6: M1 only
-                    let skipped = serverSync.isSkipped(file)
-                    Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
-                }
-                // 0.12.1 (B8): remove the server's copy of this call; the files on this Mac stay
-                if serverSync.canDelete(file) {
-                    Button(L("sync.call.delete")) { confirmServerDelete = true }
-                }
-                Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
-                if let r = record, Self.series(of: r).count > 1 { Button(L("call.page.series", ["n": "\(Self.series(of: r).count)"])) { SeriesWindow.show(record: r) } }
-                // PB-6 T10a: the call everywhere (Pacenote, files, Notion, HubSpot, server), from one sheet
-                if record != nil { Button(L("call.delete.menu")) { DeleteCallPanel.show(file: file) } }
-                Divider()
-                // 0.8.7 (I5, L2): Update <CRM> is always listed; without a connection it leads to Settings
-                if CRMService.shared.connected {
-                    Button(L("crm.update.title", ["crm": "HubSpot"])) { CRMUpdateWindow.show(file: file) }
-                } else {
-                    Button(L("crm.update.connect")) { SettingsWindow.show(tab: "hubspot") }
-                }
+                barMenu
             } label: { Image(systemName: "ellipsis").foregroundStyle(PN.C.text2) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 32, height: 32).accessibilityLabel(L("home.more"))
+        }
+    }
+
+    /// The rest of the actions: the "..." menu of the bar (and of the Daybook page).
+    @ViewBuilder var barMenu: some View {
+        // 0.9.1 (rules/google.yaml > meet): participants and, when Meet transcribed it, the Meet transcript
+        if GoogleService.shared.accounts.contains(where: { $0.has(GoogleScopes.meet) }), let r = record {
+            Button(L("meet.get")) { getMeet(r) }
+            Divider()
+        }
+        if let u = record?.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        // 0.26.0: why there is no Notion page: too short to write one (info, not a failure)
+        else if let r = record, r.source == nil, r.end != nil, NotionGate.tooShort(lines: r.lines) { Text(L("notion.tooShort")) }
+        // PB-117 (SX8): pacenote://call/<id>, to paste in Notion, Slack or a task and come back to this page
+        Button(L("callLink.copy")) { copyCallLink() }
+        Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
+        Button(L("reassign.menu")) { reassigning = true }       // 0.10.1 (A3)
+        // 0.12.0 (B8b): one call kept off the server in a project that syncs
+        if serverSync.project(for: file) != nil, serverSync.offersSkip(file) {     // PB-122 app-T6: M1 only
+            let skipped = serverSync.isSkipped(file)
+            Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
+        }
+        // 0.12.1 (B8): remove the server's copy of this call; the files on this Mac stay
+        if serverSync.canDelete(file) {
+            Button(L("sync.call.delete")) { confirmServerDelete = true }
+        }
+        Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
+        if let r = record, Self.series(of: r).count > 1 { Button(L("call.page.series", ["n": "\(Self.series(of: r).count)"])) { SeriesWindow.show(record: r) } }
+        // PB-6 T10a: the call everywhere (Pacenote, files, Notion, HubSpot, server), from one sheet
+        if record != nil { Button(L("call.delete.menu")) { DeleteCallPanel.show(file: file) } }
+        Divider()
+        // 0.8.7 (I5, L2): Update <CRM> is always listed; without a connection it leads to Settings
+        if CRMService.shared.connected {
+            Button(L("crm.update.title", ["crm": "HubSpot"])) { CRMUpdateWindow.show(file: file) }
+        } else {
+            Button(L("crm.update.connect")) { SettingsWindow.show(tab: "hubspot") }
         }
     }
 
@@ -1460,7 +1471,7 @@ struct CallPageView: View {
 
     /// 0.13.3 (L5): the PM touched a picture task of an old call: it goes into the register (op add, by page), then
     /// the PM's op is applied to it. From then on it shows from the register; dropped, it never comes back.
-    private func adoptLegacy(_ t: CallLists.Task, _ section: String, _ proj: Project?, _ ws: Workspace?, _ op: (String) -> Void) {
+    func adoptLegacy(_ t: CallLists.Task, _ section: String, _ proj: Project?, _ ws: Workspace?, _ op: (String) -> Void) {
         let slug = proj?.slug ?? ws?.name ?? record?.project ?? ""
         guard let id = CommitmentRegister.adopt(t, folder: folder, project: slug, title: Self.title(file), call: file, them: L("callEdit.them")) else { return }
         op(id)
@@ -1529,7 +1540,7 @@ struct CallPageView: View {
 
     /// Risks (rules/risks.yaml > after_call): "Add to risk register" is a hover action and a menu item; it writes one
     /// Notion page after the PM confirms. Without a Risks database or Notion it is greyed out with the reason.
-    @ViewBuilder private func risks(_ o: CallOutcome, _ proj: Project?) -> some View {
+    @ViewBuilder func risks(_ o: CallOutcome, _ proj: Project?) -> some View {
         let hasDB = SettingsWindow.model.notionConnected && !NotionTargets.risksDB(SettingsWindow.model.config, proj).isEmpty && proj != nil
         PageCard(spacing: 2) {
             PageSectionHead(title: L("call.page.risks"), count: o.risks.isEmpty ? "" : "\(o.risks.count)")
@@ -1564,7 +1575,7 @@ struct CallPageView: View {
 
     /// 0.8.8 (rules/decisions.yaml > after_call): "Add to decision register" on a row and "Add all N" above the section.
     /// Greyed out with the reason (and Settings) without Notion, a project or a Decisions database.
-    @ViewBuilder private func decisionsSection(_ o: CallOutcome, _ proj: Project?, _ ws: Workspace?) -> some View {
+    @ViewBuilder func decisionsSection(_ o: CallOutcome, _ proj: Project?, _ ws: Workspace?) -> some View {
         let c = SettingsWindow.model.config
         let token = SettingsWindow.model.notionConnected
         let hasDB = token && proj != nil && !NotionTargets.decisionsDB(c, proj).isEmpty
@@ -1773,11 +1784,13 @@ struct TranscriptView: View {
     let at: String?
     /// PB-122-int-G (BUG H): bumped by the call page when the server copy of the call landed; the transcript reads again.
     var reloadToken = 0
-    @State private var loadedOnce = false        // PB-122-int-G: nothing is built before the first read answers
-    @State private var q = ""
-    @State private var who: String? = nil       // 2026-11-05 (redesign): one speaker only (a line key, see key(_:))
-    @State private var sp = CallSpeakers()       // 0.26.2 (speakers on the call page): lines with their speakers
-    @State private var busy = false
+    /// Daybook's page of a past call: the conversation next to the notes, with the player it moves together with.
+    var day: DayCallPlayer? = nil
+    @State var loadedOnce = false        // PB-122-int-G: nothing is built before the first read answers
+    @State var q = ""
+    @State var who: String? = nil       // 2026-11-05 (redesign): one speaker only (a line key, see key(_:))
+    @State var sp = CallSpeakers()       // 0.26.2 (speakers on the call page): lines with their speakers
+    @State var busy = false
     @State private var failed: String? = nil
     @State private var renaming: String? = nil   // the speaker being named by hand
     @State private var saidBy: String? = nil     // the line (hh:mm:ss) being given to someone typed by hand
@@ -1785,9 +1798,9 @@ struct TranscriptView: View {
     @State private var notesWritten: Date? = nil
     @State private var nothingReason: String? = nil
     @State private var tailFinishing = false          // PB-262: Finishing transcript
-    @Environment(\.pnTheme) private var t
+    @Environment(\.pnTheme) var t
 
-    private var lines: [CallSpeakers.Line] { sp.lines }
+    var lines: [CallSpeakers.Line] { sp.lines }
 
     private var target: Int? {
         guard let at = at else { return nil }
@@ -1796,7 +1809,7 @@ struct TranscriptView: View {
 
     /// 0.26.2: speakers are fixed only after the call (while it records, the recorder owns speakers.json).
     private var live: Bool { CallEngine.shared.isRunning && CallEngine.shared.lastFile == file }
-    private var canEdit: Bool { sp.editable && !live }
+    var canEdit: Bool { sp.editable && !live }
 
     /// The people of the project the call belongs to (the Rename and "Said by" lists).
     private var team: [String] {
@@ -1804,21 +1817,21 @@ struct TranscriptView: View {
     }
 
     /// A speaker of the call ("sid:S2") or an untagged label ("label:Me").
-    private func key(_ l: CallSpeakers.Line) -> String { sp.owner(l).map { "sid:" + $0 } ?? "label:" + l.label }
-    private func name(_ key: String) -> String {
+    func key(_ l: CallSpeakers.Line) -> String { sp.owner(l).map { "sid:" + $0 } ?? "label:" + l.label }
+    func name(_ key: String) -> String {
         if key.hasPrefix("sid:") { let s = String(key.dropFirst(4)); return sp.speaker(s)?.display ?? "Speaker " + String(s.dropFirst()) }
         return String(key.dropFirst(6))
     }
 
     /// The speakers with the most lines first (at most 6 chips).
-    private var speakers: [String] {
+    var speakers: [String] {
         var n: [String: Int] = [:]
         for l in lines { n[key(l), default: 0] += 1 }
         return n.sorted { $0.value != $1.value ? $0.value > $1.value : name($0.key) < name($1.key) }.prefix(6).map(\.key)
     }
 
     /// Lines in a row from the same speaker are one turn: the name and the time once.
-    private var turns: [[CallSpeakers.Line]] {
+    var turns: [[CallSpeakers.Line]] {
         let shown = lines.filter { l in
             (who == nil || key(l) == who) && (q.isEmpty || l.text.localizedCaseInsensitiveContains(q) || sp.display(l).localizedCaseInsensitiveContains(q))
         }
@@ -1831,6 +1844,8 @@ struct TranscriptView: View {
 
     var body: some View {
         Group {
+        Group {
+        if let day { dayTalk(day) } else {       // Daybook/DayCallPage.swift
         VStack(spacing: 0) {
             // 0.25 (R2, board CT row 6): find, the speaker chips in the field look, Show in Finder; a rule under it
             HStack(spacing: 10) {
@@ -1896,6 +1911,8 @@ struct TranscriptView: View {
             }
             }
         }
+        }
+        }
         .onAppear { load() }
         .onChange(of: reloadToken) { load() }
         .background(PN.C.bg)
@@ -1919,7 +1936,7 @@ struct TranscriptView: View {
     // MARK: speakers (0.26.2)
 
     /// The speaker's name over a turn: a menu when the speakers can be fixed.
-    @ViewBuilder private func turnName(_ l: CallSpeakers.Line, me: Bool) -> some View {
+    @ViewBuilder func turnName(_ l: CallSpeakers.Line, me: Bool) -> some View {
         let label = sp.display(l)
         let text = Text(t.caps ? label.uppercased() : label).font(t.homeMono(12, .semibold)).foregroundStyle(me ? PN.C.text : PN.C.text2)
         if canEdit, let s = sp.owner(l) {
@@ -1932,7 +1949,7 @@ struct TranscriptView: View {
     }
 
     /// Rename (voice suggestions, the project's people, a typed name), Same person as, Remember this voice, Team / Client.
-    @ViewBuilder private func speakerMenu(_ sid: String) -> some View {
+    @ViewBuilder func speakerMenu(_ sid: String) -> some View {
         if let s = sp.speaker(sid) {
             let taken = Set(sp.speakers.compactMap { $0.name?.lowercased() })
             Section(L("transcript.spk.rename")) {
@@ -1966,7 +1983,7 @@ struct TranscriptView: View {
     }
 
     /// A line: "Said by..." (another speaker of the call, the project's people, a typed name) and Copy.
-    @ViewBuilder private func lineMenu(_ l: CallSpeakers.Line) -> some View {
+    @ViewBuilder func lineMenu(_ l: CallSpeakers.Line) -> some View {
         if canEdit {
             let cur = sp.owner(l)
             Menu(L("transcript.spk.saidBy")) {
@@ -1985,34 +2002,34 @@ struct TranscriptView: View {
     }
 
     /// Under the header: why the speakers cannot be fixed now, what this call cannot remember, notes out of date.
-    @ViewBuilder private var notes: some View {
+    @ViewBuilder var notes: some View {
         let items: [String] = {
             var out: [String] = []
             if tailFinishing { out.append(L("cp.tailFinishing")) }      // PB-262
             if let f = failed { out.append(L("transcript.spk.failed", ["error": f])) }
             if live && sp.editable { out.append(L("transcript.spk.live")) }
             if canEdit {
-                if !sp.voices { out.append(L("transcript.spk.noVoices")) }
+                if !sp.voices && day == nil { out.append(L("transcript.spk.noVoices")) }
             }
             return out
         }()
         let stale = canEdit && CallSpeakers.notesStale(editedAt: sp.editedAt, notesWritten: notesWritten)
-        if !items.isEmpty || stale {
+        if !items.isEmpty || (stale && day == nil) {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(items, id: \.self) { s in
                     Text(s).font(t.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                 }
-                if stale { NotesStaleBar(file: file) }      // 0.26.2 (B3): Rewrite notes
+                if stale && day == nil { NotesStaleBar(file: file) }      // 0.26.2 (B3): Rewrite notes
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, PageMetrics.side).padding(.vertical, 10)
+            .padding(.horizontal, day == nil ? PageMetrics.side : 13).padding(.vertical, 10)
             .background(PN.C.surface2)
             .overlay(alignment: .bottom) { Rectangle().fill(PN.C.rule).frame(height: 1) }
         }
     }
 
     /// 0.24.1 (F6): a call with no line says "Nothing was recorded" and why.
-    @ViewBuilder private var emptyState: some View {
+    @ViewBuilder var emptyState: some View {
         if let why = nothingReason {
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("transcript.nothing.title")).font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)

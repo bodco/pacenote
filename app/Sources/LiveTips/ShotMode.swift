@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import WebKit
 import LiveTipsCore
@@ -596,6 +597,37 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         steps.append { [unowned self] in
             if let m = DayPrep.shared.draft?.model { DayPrep.shared.close(m) }
             SheetShots.active = false
+            self.next()
+        }
+        // a past call: the notes, the conversation and the recording
+        var kept: (file: String, talk: Data?, notes: Data?)?
+        steps.append { [unowned self] in
+            guard let f = self.demoCall?.file else { self.next(); return }
+            let fm = FileManager.default
+            kept = (f, fm.contents(atPath: f), fm.contents(atPath: CallNotes.path(f)))
+            Self.writeDemoNotes(f); Self.r2Demo(f); Self.writeDemoRecording(f)
+            HomeNav.shared.path = []
+            self.next(after: 0.4)
+        }
+        func page(_ tab: String) {
+            CallPageView.shotTab = tab
+            HomeNav.shared.path = []
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if let f = kept?.file { HomeNav.shared.path = [.call(f)] } }
+        }
+        shot("page", 1280, 860) { page("summary") }
+        shot("page-narrow", 820, 860) { page("summary") }
+        shot("page-narrow-talk", 820, 860) { page("transcript") }
+        shot("page-followup", 1280, 860) { page("followup") }
+        shot("page-details", 1280, 860) { page("details") }
+        shot("page-discussed", 1280, 860) { page("discussed") }
+        steps.append { [unowned self] in
+            if let k = kept {
+                try? FileManager.default.removeItem(atPath: RecordingFiles.metaPath(transcript: k.file))
+                try? k.talk?.write(to: URL(fileURLWithPath: k.file))
+                if let n = k.notes { try? n.write(to: URL(fileURLWithPath: CallNotes.path(k.file))) } else { try? FileManager.default.removeItem(atPath: CallNotes.path(k.file)) }
+            }
+            CallPageView.shotTab = nil
+            HomeNav.shared.path = []
             self.next()
         }
         steps.append { [unowned self] in
@@ -1645,6 +1677,26 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                     ("10:18:02", "Emily Clark", "They asked for a CSV download. They do not want to open the report in the browser.")]
         let body = "# Live Transcript: Orbit weekly with the client\n\n- Project: demo\n\n" + talk.map { "[\($0.0)] \($0.1) (en): \($0.2)" }.joined(separator: "\n") + "\n"
         try? body.write(toFile: transcript, atomically: true, encoding: .utf8)
+    }
+
+    /// A silent recording of the demo call (25 minutes), so the page of the call has its player.
+    static func writeDemoRecording(_ transcript: String) {
+        let folder = RecordingFiles.folder(transcript: transcript), name = RecordingFiles.stem(transcript: transcript) + ".m4a"
+        guard let day = CallHistory.shared.records.first(where: { $0.file == transcript })?.start,
+              let start = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: day),
+              let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1),
+              let second = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16000) else { return }
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        second.frameLength = 16000
+        let path = (folder as NSString).appendingPathComponent(name)
+        if let f = try? AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1]) {
+            for _ in 0..<1500 { try? f.write(from: second) }
+        }
+        var part = RecordingMeta.Part(file: name, kind: "audio", started: start)
+        part.seconds = 1500; part.bytes = 6_000_000
+        var m = RecordingMeta()
+        m.title = "Orbit weekly with the client"; m.parts = [part]
+        m.save(RecordingFiles.metaPath(transcript: transcript))
     }
 
     func homePage(_ name: String, open: () -> Void) {
