@@ -217,9 +217,48 @@ pub fn month_spend(data: &Path, month: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// B16: the ids (file names) of the calls hidden on Home, from `<data>\state\hidden-calls.json` (written by the
+/// core's `evidence.app hide`); a missing or broken file hides nothing.
+pub fn hidden_ids(data: &Path) -> std::collections::HashSet<String> {
+    let v: serde_json::Value = fs::read_to_string(data.join("state").join("hidden-calls.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    v["calls"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| c["file"].as_str())
+                .filter_map(|f| f.replace('\\', "/").rsplit('/').next().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Home's rows without the hidden calls.
+pub fn visible(rows: Vec<CallRow>, hidden: &std::collections::HashSet<String>) -> Vec<CallRow> {
+    rows.into_iter().filter(|r| !hidden.contains(&r.id)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_calls_leave_home() {
+        let d = std::env::temp_dir().join(format!("pn-hidden-{}", std::process::id()));
+        fs::create_dir_all(d.join("state")).unwrap();
+        assert!(hidden_ids(&d).is_empty());
+        fs::write(d.join("state").join("hidden-calls.json"),
+                  r#"{"calls": [{"file": "C:\\p\\live\\2026-12-01-1000-weekly.md"}, {"file": "/p/live/2026-12-02-1000-intro.md"}]}"#).unwrap();
+        let h = hidden_ids(&d);
+        assert!(h.contains("2026-12-01-1000-weekly.md") && h.contains("2026-12-02-1000-intro.md"));
+        let row = |id: &str| CallRow { id: id.into(), title: String::new(), date: String::new(), time: None, minutes: None, tips: None, has_notes: false };
+        let v = visible(vec![row("2026-12-01-1000-weekly.md"), row("2026-12-03-1000-demo.md")], &h);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].id, "2026-12-03-1000-demo.md");
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_tray_says_the_call_and_the_months_spend() {

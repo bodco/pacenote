@@ -151,7 +151,7 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
               <button type="button" className="link" aria-expanded={org === x.slug} onClick={() => setOrg(org === x.slug ? null : x.slug)}>
                 {t("proj.org.head")}
               </button>
-              {org === x.slug && <ProjectOrgSection t={t} slug={x.slug} projectName={x.name} />}
+              {org === x.slug && <ProjectOrgSection t={t} slug={x.slug} projectName={x.name} lang={c.lang} />}
               <button type="button" className="link" aria-expanded={kept === x.slug} onClick={() => setKept(kept === x.slug ? null : x.slug)}>
                 {t("storage.title")}
               </button>

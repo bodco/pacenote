@@ -6,9 +6,12 @@ to the window and is gone when it closes.
     python -m livetips_m0.team_calls --api <server> --app-version <v>     stdin {op, session, ...}, stdout one JSON
 
 ops: orgs (GET /v1/me: the organizations whose team the person sees), people {org} (GET /v1/team/people),
-calls {org, filter, cursor?} (GET /v1/calls scope=team, a page), overview {org, filter} (GET /v1/team/overview),
+calls {org, filter, cursor?} (GET /v1/calls scope=team, a page), overview {org, filter, level?} (GET /v1/team/overview),
 search {org, q, filter} (GET /v1/team/search), call {org, id} (GET /v1/calls/{id}, read only), views (GET
-/v1/me/call-views?days=90: who opened my calls).
+/v1/me/call-views?days=90: who opened my calls), analysis {org, id, level, private} (C13: GET /v1/calls/{id}/analysis,
+only at `scores` or `evidence` and never for a private call, so a served read is one "Who viewed" line).
+C13: `orgs` gives each organization's `analysis_level` (call_analysis_team.level), a list item its `call_analysis`
+summary (numbers only) and `overview` its Average score by person (`averages`) at the level the page passes.
 
 `filter`: {period: days7|days30|days90|quarter|custom, from?, to? (custom, ISO dates), person?, team?, project?, type?,
 recorded_only?, series?}.
@@ -22,10 +25,11 @@ import sys
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import call_analysis_team as CAT
 from . import server_step as SS
 
 PERIODS = ("days7", "days30", "days90", "quarter", "custom")
-OPS = ("orgs", "people", "calls", "overview", "search", "call", "views")
+OPS = ("orgs", "people", "calls", "overview", "search", "call", "views", "analysis")
 
 
 def _iso(t: _dt.datetime) -> str:
@@ -56,7 +60,8 @@ def orgs(me: Any) -> List[dict]:
         if isinstance(g, dict) and isinstance(g.get("id"), str) and manages_someone(g):
             pol = g.get("policy") if isinstance(g.get("policy"), dict) else {}
             out.append({"id": g["id"].lower(), "name": g.get("name") or "",
-                        "allow_local_only": pol.get("allow_local_only", True) is not False})
+                        "allow_local_only": pol.get("allow_local_only", True) is not False,
+                        "analysis_level": CAT.level(g, True)})
     return out
 
 
@@ -158,7 +163,8 @@ def item(o: Any) -> Optional[dict]:
             "call_type": o.get("call_type") or "", "is_private": o.get("is_private") is True,
             "has_summary": o.get("has_summary") is True, "has_sheet": o.get("has_sheet") is True,
             "has_recording": o.get("has_recording") is True, "has_transcript": o.get("has_transcript") is True,
-            "series_key": o.get("series_key") or "", "sales_share": _num(o.get("sales_plan_share"))}
+            "series_key": o.get("series_key") or "", "sales_share": _num(o.get("sales_plan_share")),
+            "call_analysis": CAT.summary(o.get("call_analysis"))}
 
 
 def page(o: Any) -> Optional[dict]:
@@ -311,6 +317,38 @@ def sales_trend(items: List[dict]) -> List[dict]:
     return sorted(out, key=lambda r: (r["name"].lower(), r["owner_id"]))
 
 
+# ---------------------------------------------------------------- the analysis standards (C13)
+
+def _rules() -> dict:
+    from . import call_analysis_run as J
+    try:
+        return J.presets()
+    except Exception:  # noqa: BLE001  (no rules read: the columns keep the server's keys)
+        return {}
+
+
+def preset_keys() -> List[str]:
+    return [p["key"] for p in _rules().get("presets") or [] if isinstance(p, dict) and p.get("key")]
+
+
+def criterion_names(preset: str, lang: str) -> Dict[str, str]:
+    """The criteria's names of a standard in the interface language, a Sales method's too (CallAnalysisSection.name)."""
+    from . import call_analysis as CA
+    from . import call_analysis_run as J
+    p = next((x for x in _rules().get("presets") or [] if isinstance(x, dict) and x.get("key") == preset), None) or {}
+    names = {c["key"]: CA._text(c, "name", lang) for c in p.get("criteria") or [] if isinstance(c, dict) and c.get("key")}
+    if p.get("method_criteria"):
+        for m in J._methods(lang):
+            for c in m.get("criteria") or []:
+                names[CA.METHOD_PREFIX + m["key"] + "." + c["key"]] = c.get("name", "")
+    return names
+
+
+def flag_keys() -> List[str]:
+    """Every hard-flag criterion of the rules file: never shown to a lead (section 8)."""
+    return [c["key"] for p in _rules().get("presets") or [] for c in p.get("criteria") or [] if c.get("kind") == "flag"]
+
+
 # ---------------------------------------------------------------- the steps
 
 def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
@@ -335,8 +373,30 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
             return {"ok": False, "error": "the server's answer was not understood"}
         return {"ok": True, **pg, "sales": sales_trend(pg["items"]), "from": _iso(f["from"]), "to": _iso(f["to"])}
     if op == "overview":
-        o = overview(SS.get_json(api, overview_path(org, f)))
-        return {"ok": o is not None, **(o or {})}
+        raw = SS.get_json(api, overview_path(org, f))
+        o = overview(raw)
+        lvl = req.get("level") if req.get("level") in ("scores", "evidence") else None
+        return {"ok": o is not None, **(o or {}), "averages": CAT.averages(raw, lvl, preset_keys())}
+    if op == "analysis":
+        cid = str(req.get("id") or "")
+        if not cid or "/" in cid or "?" in cid:
+            return {"ok": False, "error": "no call"}
+        lvl = req.get("level") if req.get("level") in ("scores", "evidence") else None
+        private = req.get("private") is True
+        if not CAT.fetches(lvl, private):
+            return {"ok": True, "analysis": None}
+        try:
+            raw = SS.get_json(api, "/v1/calls/" + urllib.parse.quote(cid, safe="") + "/analysis?" + query([("org_id", org)]))
+        except SS.StepError as e:
+            if CAT.quiet_miss(e.code):
+                return {"ok": True, "analysis": None}
+            raise
+        shown = CAT.shown(raw, lvl, private, flag_keys())
+        if shown:
+            names = criterion_names(shown["preset"], "uk" if req.get("lang") == "uk" else "en")
+            for r in shown["criteria"]:
+                r["name"] = names.get(r["criterion"], r["criterion"])
+        return {"ok": True, "analysis": shown}
     if op == "search":
         q = str(req.get("q") or "")
         if not searchable(q):

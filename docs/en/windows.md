@@ -243,7 +243,10 @@ Every call in the recent list opens its call page:
   success, Recruiting, Support) on your own AI: a score, what went well, what to say differently next time and each criterion
   with the words from the call. It is one request on your key or Claude Code (on a key at most $2 a month), the runs
   stay with the call (the last five), and only you see them. A call under 3 minutes, or with under 10 of your own
-  lines, is too short to judge.
+  lines, is too short to judge. Sales scores the call by its sales method (the one chosen for the call, else Essentials)
+  plus the Sales criteria. Analyze each call after it ends runs the analysis once by itself after the notes: it starts
+  on when your organization has set a standard and off in a personal space, until you change it. Delete analysis
+  removes every run of the call from this PC (not while a run is under way); the call itself stays.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
@@ -317,8 +320,8 @@ Compare plans (in the card, and from a closed feature) shows every plan you can 
 the beta struck through, free now), trial, what it includes and its limits, as on the Mac. An owner or admin switches
 an organization to another plan there after a confirm step that says what is added and what turns off; a downgrade
 that does not fit names what to make room for. From the personal space a plan with teams starts a team organization.
-A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, a call series,
-the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
+A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, Ask, a call series,
+ticking a Notion task, the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
 plan, compare plans, or use your own API key when tip time ran out), and nothing starts. Recording or Sales that the
 plan closes leave the call to start without them. Without a checked plan (signed out, or this build has no account)
 nothing is closed.
@@ -341,7 +344,12 @@ server, as on the Mac) is named under the switch: for work in that organization 
 for anything else the switch decides. Once a day, at the first start of the day, a settings snapshot says how the app
 is set up as types and counts only (which AI for which job, theme, language, how many projects and calendars, whether
 Google, Notion or HubSpot is connected), never a name, an address or a key. Signing in and out, and a failed sign-in
-by the server's reason, are counted the same way, never with your email.
+by the server's reason, are counted the same way, never with your email. The snapshot is also taken again a few
+seconds after you change which AI does a job, add an AI key, or install the speech engine, Local AI or the call
+agent. Each tip card the tips window shows is counted once by its type (tip, risk, answer and so on), never its text.
+As on the Mac, the app also keeps the local usage log (`usage\YYYY-MM.jsonl` in the app's folder, while Settings keeps
+the usage log on): event names and small numbers only. With Help improve Pacenote on, the complete days of that log go
+once a week as well; Show what is sent shows that weekly count too.
 
 Rate tips on some calls (under it, on by default as on the Mac) lets your AI (the Claude key or Claude Code) score up
 to 20 tips of a prepared call of 10 minutes or more against its transcript, a few times a week. It runs a minute after
@@ -360,6 +368,26 @@ keeps it), and sets its calls private by default where the organization allows p
 shared Organization project card (everyone on the project edits it; if someone saved meanwhile, your changes are kept
 on top of theirs and the fields you both changed are named) and your colleagues' decisions, tasks and risks of that
 project, with status, owner and due date where the server lets you change them, and Delete for everyone.
+
+Move... next to where new calls go moves the project with its calls to another organization of yours, after a question
+that says what moves: its earlier calls on the Pacenote server go too and follow that organization's rules on who sees
+calls, private calls stay private, and the files on this PC do not change. Your calls are sent again at once; a
+colleague's call stays where it is. A refused move, or one without network, changes nothing on this PC, and running it
+again after an interruption finishes it. An empty shared card offers Copy from this PC (your project's description,
+client, goal, glossary and languages; nothing is saved before Save). When someone else changed the card after your last
+prep of the project, the card and the Meeting Sheet say "Project card changed by Emily since your last prep". A linked
+project also has its shared context: Current state (Markdown up to 8 KB, the same for everyone, edited with a review
+before Send), Sources (Drive folders and files, Notion pages and links; Pacenote keeps the link, not the file), File
+index (the files people indexed, found by words here; building the index from Drive files is on the Mac for now) and
+History with Restore for the card, the state and the sources. After a call with decisions or risks in a linked project,
+the call page offers "Update the state of Northwind?" with the changes shown; nothing goes before Send. Like the Mac,
+the preparation does not read the shared card or context yet.
+
+Settings > Company playbook: for each team organization, how many files of its playbook are on this PC and when they
+were updated; owners and admins open it in the console. Pacenote keeps a text copy in the data folder (`company`),
+updates it every hour in the background and never during a call, and removes every copy when you sign out. During a
+call, HELP NOW, typed questions and tips search the copy of the call's organization and say plainly when it holds
+nothing; nothing is read from the internet then.
 
 Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
 this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
@@ -403,6 +431,18 @@ The background update sends nothing to an AI; before a preparation the AI reads 
 meeting, and the Meeting Sheet then lists the related items from the memory. Live tips and the call's notes use the
 same memory.
 
+Before you prepare, the Prepare card shows "Related evidence (project memory)": how ready the memory is and how many
+related items the sheet would add. Untick the row to leave the memory out of this sheet, or open Show items and untick
+single items; the next sheet with the same title starts from your choices. Remove from this list next to a call on
+Home hides the call, and project memory leaves it out too; Settings > Project memory lists those calls with Show again.
+A Google or Notion document a sheet can no longer open, and a Notion page the local copy lost, are left out of the
+memory as well, and a call you delete with its files is forgotten (its text leaves the memory file). A change the
+memory could not take at once (it was busy) goes again by itself.
+
+Settings > Project memory also shows the project index for Ask: it is updated after each call's notes, never during a
+call, and Ask about your calls finds passages in it first. When an update fails it tries again after 30 seconds, 1
+minute and 5 minutes, then waits for Reindex now.
+
 ## Team
 
 A team lead or C-level in a team organization gets a Team tab, as on the Mac: the calls of the people they see in the
@@ -411,6 +451,13 @@ tasks and risks, and an overview of numbers per person. A colleague's call opens
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
 that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
+
+Call analysis for a lead: when your organization's lead view is on (Scores and criteria, or with evidence), a call row
+shows its standard and score ("Support 78%") and a colleague's call has Analysis, read only when you open it (which
+counts as a view). The explanation, quotes and better phrase show only at the evidence level and only for a call that
+carries them; a private call never shows its analysis. The overview adds Average score by person, one column per
+standard and people in name order; you can order by one standard's score, and nothing marks a top or bottom person. A
+call made on Windows does not send its own analysis to your lead yet.
 
 Team calendar: in Settings > Google Calendar > Team you choose, calendar by calendar, what your team lead sees. A
 ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only
@@ -631,8 +678,26 @@ After a call, once its notes are written, Pacenote puts the call's page into the
 decisions, action items and the transcript as a sub-page, or adds them to the page your calendar already made for the
 meeting. Home then shows Open in Notion, or why the page was not written. Untick "Write the call's page to Notion after
 the call" to stop it. Only text goes to Notion. Disconnect forgets Notion on this PC; to end Pacenote's access in
-Notion too, open Settings > Connections in Notion. The decisions and risks registers and the Tasks database are not on
-Windows yet.
+Notion too, open Settings > Connections in Notion. The decisions and risks registers are not on Windows yet.
+
+Your Notion tasks in On you: under Notion in Settings, tick "Show my Notion tasks in On you" and Choose the tasks
+database (share it with Pacenote's connection in Notion first). Pacenote takes what the Mac would pick by default from
+the database: tasks whose status is outside its Complete group are shown, a tick sets the first Complete value (such
+as Done), the first date property is the due date, and the project property is matched to your projects by name.
+Settings lists what it took, how many tasks match now and when they were last read, with Refresh. Home's On you then
+shows the open tasks of every project next to your commitments, with an N badge, the project, the status and the due
+date, late ones first. A tick writes to Notion at once, and Undo for 8 seconds writes the value before back. Remove
+moves the page to the Notion trash (Notion keeps it 30 days) with Undo; a task Pacenote did not make asks first. A
+commitment linked to a Notion task shows once, as the task, and follows Notion both ways: closed there, it is done
+here; reopened there, it is open again; a removed page leaves the item open without the link. A tick made offline is
+sent when Notion answers. The list is read when Home opens and every 5 minutes while it is open. Below the list you
+can change each choice as on the Mac: who On me means (the person property and the person), Show only when (one or
+more properties and their values), what a tick sets, the due date, and the value of the project property for each of
+your projects. Add to Tracker on a commitment of yours in On you makes it a page in the tasks database, in its
+project, with the due date and a line naming the call (never the transcript); a project without a value asks you to
+map it first. "Add my commitments to Notion after each call" does the same for a call's own commitments 40 seconds
+after it ends (never for a call you removed from Home's list); it is off until you turn it on, as on the Mac, and the note that follows has Undo, which moves the new
+pages to the trash.
 
 Local copy of Notion: Turn on the local copy (under Notion in Settings) finds the databases Pacenote's connection can
 see and makes a read-only Markdown copy of them and of the pages shared with Pacenote in your work folder's `_notion`
@@ -679,6 +744,35 @@ written to another portal than the one the call was linked in. Undo the last upd
 the note and the task are deleted, the deal's next step and an updated Call get their old values back. Each write is
 a line in the call's `.crm-log.json`; the link is `.crm.json` and the brief's page `.crm.md`, next to the call.
 
+Your HubSpot tasks in On you: under HubSpot in Settings, tick "Show my HubSpot tasks in On you". Whose tasks is Mine
+(the HubSpot user with the email of one of your Google accounts, found once and kept) or Anyone's. On you then shows
+the open tasks with an HS badge, the status and the due date, and Open in HubSpot opens the task. A tick sets
+Completed at once, and Undo for 8 seconds writes the status before back. Remove takes the task out of the list and
+deletes it in HubSpot (its recycling bin) after the 8 seconds, so Undo writes nothing; a task Pacenote did not make asks
+first. A commitment linked to a HubSpot task shows once, as the task, and follows HubSpot: completed there, it is done
+here; deleted there, the item stays without the link. A tick or Remove made offline waits and is sent in order when
+HubSpot answers; one HubSpot refuses comes back with the reason. When the key opens another HubSpot account, the list
+and the waiting changes of the old one are dropped and nothing is written there. Below it, choose the queue (Any queue
+or one of yours), and the type, priority and due date of new tasks (today, tomorrow, in 3 days or in a week, at 9:00,
+unless the commitment has its own day). Add to HubSpot tasks on a commitment of yours makes a task with you as owner,
+linked to the call's deal, company or contact (a task already there with the same words is linked instead); a call
+linked in another HubSpot account asks you to Relink it first. "Add my commitments to HubSpot tasks after each call"
+is off until you turn it on, as on the Mac; with Notion tasks on too, "New tasks go to" chooses Notion or HubSpot, and
+only one of them gets the call's commitments. Undo in the note after the call deletes the new tasks.
+
+The Tracker (in the window's top bar) lists your tasks, decisions and risks of every project, as the Mac's Tracker:
+the open tasks of your projects' registers, your HubSpot tasks, the Notion local copy's rows when Notion is connected,
+and your colleagues' items of projects linked to an organization. Filter by workspace, project, call, owner (Me,
+Anyone, Others; your names under Settings > Your names count as you), status and words. Tasks are grouped Overdue,
+This week and Later, decisions Waiting and Confirmed, risks Open and Closed. A tick closes a register item (and its
+HubSpot task where it is linked; a linked Notion page is ticked in On you or in the call window), a HubSpot task in HubSpot, a colleague's item in the organization
+when you may edit it; a row of the Notion copy opens in Notion. New task adds a task of yours to the project you
+choose. Without Notion the Tracker says that everything is kept in Pacenote.
+
+During a call, the tips window's On me shows the same open tasks and your earlier commitments, grouped as on the Mac,
+read every 10 seconds (and refreshed from Notion and HubSpot every 5 minutes); a tick or Remove there writes as On you
+does. Hide here on a commitment or a task in Home's On you hides it on this PC only, without changing the register.
+
 ## Updates
 
 Prod and Dev each have their own signed feed, next to the line's Mac download: Prod at
@@ -689,7 +783,7 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's registers (decisions, risks, tasks), HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
+Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, confirming Google for the console's Platform zone, the company playbook and moving a project to another organization,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 

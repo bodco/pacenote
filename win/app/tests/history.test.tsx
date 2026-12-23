@@ -201,6 +201,18 @@ describe("Home", () => {
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });
 
+  it("a plan without search closes Ask too, as on the Mac (G3)", async () => {
+    answers.pn_account = { ok: true, rights: { basis: "live", stale_days: 0, org: "o1", plan: "Solo", trial_days_left: null, locked: [],
+      quotas_exhausted: [], all_plans_free: true, plan_id: "solo", can_request_plan: true, levels: { live_tips: "on", search: "off" },
+      ranks: { live_tips: ["off", "on"], search: ["off", "on"] }, required_plan: {}, quotas: {}, quota_module: {} } };
+    answers.pn_calls_ask = { ok: true, found: false };
+    render(<App />);
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "who sends the invoice?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_analytics" && JSON.stringify(x.args).includes("module_locked"))).toBe(true));
+    expect(calls.some((x) => x.cmd === "pn_calls_ask")).toBe(false);
+  });
+
   it("asks the calls in plain words and opens the call of the answer (C6)", async () => {
     answers.pn_calls_ask = { ok: true, found: true, answer: "Emily sends the invoice on Friday.", quote: "I will send the invoice on Friday",
       id: OLD.id, t: "10:06:29", title: "Old call with Emily", date: "2026-01-02" };
@@ -343,7 +355,7 @@ describe("the call page", () => {
       : { ok: true, runs: [], presets, default: "regular", too_short: false, unreadable: false };
     await open();
     const box = await screen.findByTestId("analysis");
-    expect(within(box).queryByRole("option", { name: "Sales" })).toBeNull();
+    expect(within(box).getByRole("option", { name: "Sales" })).toBeTruthy(); // C13: Sales takes the call's method now
     fireEvent.click(within(box).getByRole("button", { name: "Analyse with..." }));
     const r = await within(box).findByTestId("analysis-run");
     expect(calls.find((c) => c.cmd === "pn_call_analysis" && (c.args as { op: string }).op === "run")?.args).toEqual({ id: ROW.id, op: "run", preset: null });
