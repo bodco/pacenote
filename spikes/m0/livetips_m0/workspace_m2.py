@@ -335,10 +335,22 @@ def remember(data, p: dict, md, call: str) -> None:
     title = _title(Path(md)) or row.get("title") or ""
     new = {"slug": p.get("slug"), "id": Path(md).name, "title": title,
            "date": Path(md).name[:10] if Path(md).name[:10].count("-") == 2 else row.get("date", ""),
-           "removed": row.get("removed")}
+           "removed": row.get("removed"), "call": _server_call(Path(md)) or row.get("call")}
     if new != row:
         doc["calls"][call] = new
         write_index(data, doc)
+
+
+def _server_call(md: Path) -> Optional[str]:
+    """The call's id on the server from its sync record (`<stem>.sync.json`, callID): `m2_calls.open` needs it once
+    the call's files are gone. None before the first sync."""
+    try:
+        from . import call_sync as CS
+        st = CS.load_state(CS.state_path(str(md)))
+    except Exception:  # noqa: BLE001 (a broken record is no id)
+        return None
+    cid = (st or {}).get("callID")
+    return cid if isinstance(cid, str) and cid else None
 
 
 def sync_index(data) -> dict:

@@ -559,5 +559,6 @@
   "storage.firstRun.suggested",
   "storage.allSame",
   "storage.default",
-  "storage.pane.title"
+  "storage.pane.title",
+  "transcript.fromServer"
 ]

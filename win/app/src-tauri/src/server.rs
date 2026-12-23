@@ -18,6 +18,8 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete"]),
     // G8 and A20a: a colleague's call opened from the Pacenote server into `<data>\workspace\.open`
     ("livetips_m0.remote_open", &["list", "open", "close", "sweep"]),
+    // G8 (M2): an own call kept on the server alone: the list rebuilt from the server, its text brought back
+    ("livetips_m0.m2_calls", &["rebuild", "open"]),
     // G8: the first-run choice, the account default and the server's mode per project
     ("livetips_m0.storage_prefs", &["status", "confirm", "set_default", "reconcile", "dismiss"]),
 ];

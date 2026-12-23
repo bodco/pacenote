@@ -27,6 +27,9 @@ pub struct CallRow {
     /// From <stem>.quality.json (`local.tips_shown`): the cards shown in the call (statistics on Home).
     pub tips: Option<u64>,
     pub has_notes: bool,
+    /// G8 (M2): the call's files left this PC after a verified upload; its page brings the text back first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub on_server: bool,
 }
 
 fn is_date(s: &str) -> bool {
@@ -119,17 +122,53 @@ fn row(md: &Path) -> Option<CallRow> {
         minutes,
         tips,
         has_notes: crate::tips::find_notes(&md).is_some(),
+        on_server: false,
     })
+}
+
+/// G8 (M2): the row of an own call kept on the server alone, from the index (no file to read). None for a name that
+/// is not a call's transcript.
+pub fn server_row(id: &str, title: &str) -> Option<CallRow> {
+    if !plain_id(id) || !is_transcript(id) {
+        return None;
+    }
+    let (date, time, slug) = parse_name(id)?;
+    let title = title.trim();
+    Some(CallRow { id: id.to_string(), title: if title.is_empty() { slug.replace('-', " ") } else { title.to_string() }, date, time,
+                   minutes: None, tips: None, has_notes: true, on_server: true })
+}
+
+/// The data folder, for the calls of the temporary workspace (G8, M2): set at start, after a data folder move.
+static DATA: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+pub fn set_data(data: &Path) {
+    if let Ok(mut d) = DATA.write() {
+        *d = Some(data.to_path_buf());
+    }
+}
+
+fn data() -> Option<PathBuf> {
+    DATA.read().ok().and_then(|d| d.clone())
 }
 
 /// The recent calls of a project folder, newest first. A missing folder is an empty list, not an error.
 pub fn list(project: &Path) -> Vec<CallRow> {
-    let Ok(rd) = fs::read_dir(project.join("live")) else { return vec![] };
-    let mut rows: Vec<CallRow> = rd
-        .filter_map(|e| e.ok())
-        .flat_map(|e| transcripts_in(&e.path()))
-        .filter_map(|md| row(&md))
-        .collect();
+    merged(rows_in(&project.join("live")), vec![])
+}
+
+/// The call rows of one `live` folder, unsorted.
+pub fn rows_in(live: &Path) -> Vec<CallRow> {
+    let Ok(rd) = fs::read_dir(live) else { return vec![] };
+    rd.filter_map(|e| e.ok()).flat_map(|e| transcripts_in(&e.path())).filter_map(|md| row(&md)).collect()
+}
+
+/// The rows on this PC first, then those kept on the server alone that are not here, newest first, at most MAX_CALLS.
+pub fn merged(mut rows: Vec<CallRow>, server: Vec<CallRow>) -> Vec<CallRow> {
+    for r in server {
+        if !rows.iter().any(|x| x.id == r.id) {
+            rows.push(r);
+        }
+    }
     rows.sort_by(|a, b| (&b.date, &b.time, &b.id).cmp(&(&a.date, &a.time, &a.id)));
     rows.truncate(MAX_CALLS);
     rows
@@ -145,7 +184,25 @@ pub fn transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
     if !plain_id(id) || !is_transcript(id) {
         return Err("Unknown call".into());
     }
-    find_transcript(&project.join("live"), id).ok_or_else(|| "Unknown call".into())
+    find_transcript(&project.join("live"), id)
+        .or_else(|| data().and_then(|d| crate::m2::lookup_folders(&d).iter().find_map(|l| find_transcript(l, id))))
+        .ok_or_else(|| "Unknown call".into())
+}
+
+/// G8 (M2): what may change a call's files (Delete, Change project): only a call in the project's own folder. A call
+/// waiting in the temporary workspace or opened from the server is refused with a sentence, so its only copy, or the
+/// server's, is never touched by a step written for the project folder.
+pub const KEPT_ON_SERVER: &str = "This call is kept on the Pacenote server: deleting or moving it is not on Windows yet";
+
+pub fn local_transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
+    if !plain_id(id) || !is_transcript(id) {
+        return Err("Unknown call".into());
+    }
+    match find_transcript(&project.join("live"), id) {
+        Some(p) => Ok(p),
+        None if transcript(project, id).is_ok() => Err(KEPT_ON_SERVER.into()),
+        None => Err("Unknown call".into()),
+    }
 }
 
 /// The notes text of the call `id` (from `list`). Errors are sentences the window can show.
@@ -220,6 +277,38 @@ pub fn month_spend(data: &Path, month: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_kept_on_the_server_alone_lists_once_and_its_transcript_is_found_in_the_workspace() {
+        let d = std::env::temp_dir().join(format!("pn-calls-m2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (proj, data) = (d.join("proj"), d.join("data"));
+        let waiting = data.join("workspace").join("u1").join("live").join("2026-12-23-weekly");
+        let opened = data.join("workspace").join(".open").join("call-7");
+        fs::create_dir_all(proj.join("live")).unwrap();
+        fs::create_dir_all(&waiting).unwrap();
+        fs::create_dir_all(&opened).unwrap();
+        fs::write(waiting.join("2026-12-23-1000-weekly.app.md"), "# Live transcript: Weekly\n").unwrap();
+        fs::write(opened.join("2026-12-20-0900-demo.app.md"), "# Live transcript: Demo\n").unwrap();
+        let here = rows_in(&waiting.parent().unwrap());
+        let server = vec![server_row("2026-12-20-0900-demo.app.md", "Demo").unwrap(), server_row("2026-12-23-1000-weekly.app.md", "").unwrap()];
+        let rows = merged(here, server);
+        assert_eq!(rows.iter().map(|r| (r.id.as_str(), r.on_server)).collect::<Vec<_>>(),
+                   [("2026-12-23-1000-weekly.app.md", false), ("2026-12-20-0900-demo.app.md", true)]);
+        assert!(server_row("../x.md", "").is_none() && server_row("a.notes.md", "").is_none());
+        assert!(serde_json::to_value(&rows[0]).unwrap().get("onServer").is_none());
+        assert_eq!(serde_json::to_value(&rows[1]).unwrap()["onServer"], true);
+        set_data(&data);
+        assert_eq!(transcript(&proj, "2026-12-23-1000-weekly.app.md").unwrap(), waiting.join("2026-12-23-1000-weekly.app.md"));
+        assert_eq!(transcript(&proj, "2026-12-20-0900-demo.app.md").unwrap(), opened.join("2026-12-20-0900-demo.app.md"));
+        assert!(transcript(&proj, "2026-12-01-0900-none.app.md").is_err());
+        assert_eq!(local_transcript(&proj, "2026-12-23-1000-weekly.app.md").unwrap_err(), KEPT_ON_SERVER);
+        assert_eq!(local_transcript(&proj, "2026-12-20-0900-demo.app.md").unwrap_err(), KEPT_ON_SERVER);
+        fs::write(proj.join("live").join("2026-12-19-0900-here.app.md"), "# Live transcript: Here\n").unwrap();
+        assert!(local_transcript(&proj, "2026-12-19-0900-here.app.md").is_ok());
+        assert_eq!(local_transcript(&proj, "2026-12-01-0900-none.app.md").unwrap_err(), "Unknown call");
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_tray_says_the_call_and_the_months_spend() {

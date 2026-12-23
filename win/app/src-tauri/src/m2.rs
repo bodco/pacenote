@@ -114,6 +114,53 @@ pub fn live_folders(data: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// WorkspaceService.projectID, as `workspace_m2.project_id`: `evidence_uid`, else the slug; letters, digits, `-` and
+/// `_` only, at most 80; "project" when nothing is left.
+pub fn project_id(p: &Value) -> String {
+    let raw = p["evidence_uid"].as_str().or(p["evidenceUid"].as_str()).filter(|s| !s.is_empty()).or(p["slug"].as_str()).unwrap_or("");
+    let id: String = raw.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(80).collect();
+    if id.chars().all(|c| c == '-' || c == '_') { "project".into() } else { id }
+}
+
+fn project(data: &Path, slug: &str) -> Option<Value> {
+    let reg: Value = std::fs::read(data.join("projects.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+    reg["projects"].as_array()?.iter().find(|p| p["slug"] == slug).cloned()
+}
+
+/// The project's folder in the temporary workspace (`<data>\workspace\<projectID>`), when it has one: the calls of a
+/// project kept on the server alone wait there for the upload. A project that left M2 keeps reading it until it is empty.
+pub fn folder_of(data: &Path, slug: &str) -> Option<PathBuf> {
+    let d = data.join("workspace").join(project_id(&project(data, slug)?));
+    d.is_dir().then_some(d)
+}
+
+/// The project's own calls whose files left this PC after a verified upload (`state/m2-calls.json`, rows with
+/// `removed`): the list shows them as kept on the server; their page brings the text back first (`m2_calls open`).
+pub fn removed_rows(data: &Path, slug: &str) -> Vec<crate::calls::CallRow> {
+    let doc: Value = std::fs::read(data.join("state").join("m2-calls.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let Some(calls) = doc["calls"].as_object() else { return vec![] };
+    calls
+        .values()
+        .filter(|r| r["slug"] == slug && r["removed"].as_str().is_some_and(|s| !s.is_empty()))
+        .filter_map(|r| crate::calls::server_row(r["id"].as_str()?, r["title"].as_str().unwrap_or("")))
+        .collect()
+}
+
+/// The folders where a call's transcript may be besides the project's own `live`: the workspace's calls and the
+/// copies opened from the server (`.open/<call>/<name>`, flat).
+pub fn lookup_folders(data: &Path) -> Vec<PathBuf> {
+    let mut out = live_folders(data);
+    let open = data.join("workspace").join(".open");
+    if open.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&open) {
+            let mut o: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            o.sort();
+            out.extend(o);
+        }
+    }
+    out
+}
+
 /// The projects kept on the server alone that have files waiting (for the passes at app start).
 pub fn waiting_projects(data: &Path) -> Vec<String> {
     let reg: Value = std::fs::read(data.join("projects.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -159,6 +206,38 @@ mod tests {
             std::fs::create_dir_all(d.join(f)).unwrap();
         }
         assert_eq!(live_folders(&d), vec![d.join("workspace").join("orbit").join("live")]);
+        assert_eq!(lookup_folders(&d), vec![d.join("workspace").join("orbit").join("live"), d.join("workspace").join(".open").join("x")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_folder_rule_is_the_cores() {
+        assert_eq!(project_id(&json!({ "slug": "orbit", "evidence_uid": "u-1_x" })), "u-1_x");
+        assert_eq!(project_id(&json!({ "slug": "Big Plan!", "evidence_uid": "" })), "BigPlan");
+        assert_eq!(project_id(&json!({ "slug": "--" })), "project");
+        assert_eq!(project_id(&json!({})), "project");
+        assert_eq!(project_id(&json!({ "slug": "x".repeat(90) })).len(), 80);
+    }
+
+    #[test]
+    fn a_call_removed_after_the_upload_stays_in_the_list_as_kept_on_the_server() {
+        let d = std::env::temp_dir().join(format!("pn-m2-rows-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        std::fs::write(d.join("projects.json"), r#"{"projects":[{"slug":"orbit","evidence_uid":"u1","storage_mode":"server"}]}"#).unwrap();
+        std::fs::write(d.join("state").join("m2-calls.json"), r#"{"calls":{
+            "u1/live/2026-12-23-weekly/2026-12-23-1000-weekly.app.md":{"slug":"orbit","id":"2026-12-23-1000-weekly.app.md","title":"Weekly","removed":"2026-12-23T11:00:00Z"},
+            "u1/live/2026-12-22-demo/2026-12-22-0900-demo.app.md":{"slug":"orbit","id":"2026-12-22-0900-demo.app.md","title":"Demo","removed":null},
+            "u2/live/2026-12-21-x/2026-12-21-0900-x.app.md":{"slug":"other","id":"2026-12-21-0900-x.app.md","title":"X","removed":"2026-12-21T11:00:00Z"},
+            "u1/live/bad/../x.md":{"slug":"orbit","id":"../x.md","removed":"2026-12-21T11:00:00Z"}}}"#).unwrap();
+        let rows = removed_rows(&d, "orbit");
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].id.as_str(), rows[0].title.as_str(), rows[0].date.as_str(), rows[0].on_server), ("2026-12-23-1000-weekly.app.md", "Weekly", "2026-12-23", true));
+        assert_eq!(rows[0].time.as_deref(), Some("10:00"));
+        assert!(folder_of(&d, "orbit").is_none());
+        std::fs::create_dir_all(d.join("workspace").join("u1")).unwrap();
+        assert_eq!(folder_of(&d, "orbit"), Some(d.join("workspace").join("u1")));
+        std::fs::write(d.join("state").join("m2-calls.json"), "{broken").unwrap();
+        assert!(removed_rows(&d, "orbit").is_empty());              // a broken index: the start's rebuild brings them back
         let _ = std::fs::remove_dir_all(&d);
     }
 }

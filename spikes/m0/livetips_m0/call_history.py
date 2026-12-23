@@ -74,10 +74,12 @@ def lists_of(md: Path) -> dict:
             "decisions_from": r["decisions_from"], "risks_from": r["risks_from"]}
 
 
-def search(root: Path, q: str, k: int = 20) -> dict:
+def search(root: Path, q: str, k: int = 20, also=()) -> dict:
+    """Word search over the project's calls; `also` adds folders that hold more calls of it (G8: the temporary
+    workspace of a project kept on the Pacenote server alone, where its calls wait for the upload)."""
     k = max(1, min(int(k), MAX_HITS))
     hits = []
-    for p in memory.word_passages(Path(root), q, k=k):
+    for p in memory.word_passages(Path(root), q, k=k, also=[Path(x) for x in also] or None):
         md = p["file"]
         hits.append({"id": md.name, "title": callinfo.header(md)["title"], "date": md.name[:10], "t": p["t"],
                      "text": p["text"][:600]})
@@ -93,9 +95,10 @@ def main(argv=None) -> int:
     se.add_argument("--root", required=True, type=Path)
     se.add_argument("--q", required=True)
     se.add_argument("--k", type=int, default=20)
+    se.add_argument("--also", action="append", type=Path, default=[])
     a = ap.parse_args(argv)
     try:
-        emit(page(a.md) if a.cmd == "page" else search(a.root, a.q, a.k))
+        emit(page(a.md) if a.cmd == "page" else search(a.root, a.q, a.k, a.also))
     except Exception as e:  # noqa: BLE001
         emit({"ok": False, "error": str(e)[:300]})
         return 1

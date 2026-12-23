@@ -138,7 +138,44 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
-export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void }) {
+type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void };
+
+/** G8 (M2): a call kept on the Pacenote server alone (its files left this PC after a verified upload) brings its text
+ * back from the server first (`pn_m2_open`, the Mac's RemoteOpen.openOwn); offline the page says the server cannot be
+ * reached and opens nothing. Every other call opens at once. */
+export function CallPage(props: PageProps) {
+  const { c, id, back } = props;
+  const { t } = c;
+  const row = c.recent.find((r) => r.id === id);
+  const far = row?.onServer === true;
+  const [state, setState] = useState<"wait" | "ok" | "down" | "error">(far ? "wait" : "ok");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!far) {
+      setState("ok");
+      return;
+    }
+    let live = true;
+    setState("wait");
+    invoke<{ ok: boolean; down: boolean; error?: string | null }>("pn_m2_open", { id }).then(
+      (r) => { if (live) { if (r.ok) setState("ok"); else if (r.down) setState("down"); else { setErr(String(r.error ?? "")); setState("error"); } } },
+      (e) => { if (live) { setErr(e == null ? "" : String(e)); setState("error"); } },
+    );
+    return () => { live = false; };
+  }, [id, far]);
+  if (state === "ok") return <CallPageBody {...props} />;
+  return (
+    <main className="screen" aria-labelledby="h">
+      <h1 tabIndex={-1} id="h">{row?.title || t("notes.title")}</h1>
+      {state === "wait" && <p className="muted" aria-live="polite" data-testid="m2-opening">{t("transcript.fromServer")}</p>}
+      {state === "down" && <p className="muted" role="status" data-testid="m2-down">{t("storage.serverDown")}</p>}
+      {state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
+      <div className="row actions"><button onClick={back}>{t("notes.back")}</button></div>
+    </main>
+  );
+}
+
+function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
   const { t } = c;
   const row = c.recent.find((r) => r.id === id);
   const [tab, setTab] = useState<Tab>(first ?? "summary");

@@ -369,6 +369,31 @@ describe("the call page", () => {
     await waitFor(() => expect(calls.find((c) => c.cmd === "pn_open_call")?.args).toEqual({ what: "folder", id: ROW.id }));
   });
 
+  it("G8 (M2): a call kept on the server alone brings its text back first, then opens; offline it opens nothing", async () => {
+    answers.pn_calls_list = [{ ...ROW, onServer: true }, OLD];
+    let ok = true;
+    answers.pn_m2_open = () => (ok ? { ok: true, down: false } : { ok: false, down: true });
+    await open();
+    expect((await screen.findByTestId("notes-body")).textContent).toContain("Mike sends the plan");
+    const order = calls.map((c) => c.cmd).filter((c) => c === "pn_m2_open" || c === "pn_call_page");
+    expect(order[0]).toBe("pn_m2_open");
+    expect(calls.find((c) => c.cmd === "pn_m2_open")?.args).toEqual({ id: ROW.id });
+    cleanup();
+    calls.length = 0;
+    ok = false;
+    await open();
+    expect((await screen.findByTestId("m2-down")).textContent).toBe("Pacenote server unreachable");
+    expect(calls.some((c) => c.cmd === "pn_call_page" || c.cmd === "pn_call_notes")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByLabelText("Open the call Weekly sync with Mike");
+  });
+
+  it("a call on this PC opens without the server", async () => {
+    await open();
+    await screen.findByTestId("notes-body");
+    expect(calls.some((c) => c.cmd === "pn_m2_open")).toBe(false);
+  });
+
   it("a call page the core cannot read gets a plain lead", async () => {
     answers.pn_call_page = new Error("transcript_missing");
     await open();
