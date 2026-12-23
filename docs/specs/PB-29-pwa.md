@@ -627,3 +627,36 @@ Each has options and a recommendation. Nothing in the spec is built until these 
 18. **Manual device check.** Options: (a) the owner tests each phase on one real iPhone and one real Android phone before
     the release; (b) only simulators and the headless shell. Recommendation: (a), because install and push cannot be proven
     by the automated tests (section 7).
+
+## 12. W2: the Mac takes notes added on the phone (PB-323; spec research/pacenote-pwa-phone-writes-spec-2026-12-22.md, 2.4, 2.5)
+
+The owner reversed decision 17a on 22.12.2026 ("Так, усі три"). This section is the wire contract the Mac side of W2
+uses; the server card PB-29-W2-SRV implements it. The Mac reads the call's phone notes in the same pull as other changes (the
+phone's write sets the call's `updated_at`, so the call is in the next `/v1/sync` page):
+
+- `GET /v1/calls/{id}/phone-notes?org_id=..&device=D` answers `{"notes": [{"id", "text", "created_at"}]}`: notes not yet
+  confirmed that no other device has claimed (device D's own claims are listed again, so a crash is repaired). 404, 410 and
+  503 `pwa_write_not_enabled` mean none.
+- `POST /v1/calls/{id}/phone-notes/claim` `{"ids", "device"}` answers `{"claimed": [ids]}`; the first device wins, so two Macs
+  never both take a note.
+- `POST /v1/calls/{id}/phone-notes/confirm` `{"ids", "device"}` answers 2xx; M1: the row is deleted; M2 and M3: it is no
+  longer listed (the Mac's next upload of the notes carries it).
+- Mac order: claim, append to `<stem>.notes.md` (a `## From your phone, <time>` section with the marker
+  `<!-- pn-phone-note:ID -->`), record the id and text in `<stem>.phone-notes.json`, confirm. Each step repeats safely.
+  The notes file is never created from a phone note (it waits for the AI notes), a call that is not on this Mac stays on the
+  server and is read once it is there (`server-sync-phone-pending.json`), and a rewrite of the notes puts the taken
+  notes back from the ledger. The ledger holds the same text as the notes file and no voice data, so its server
+  storage class is `upload` in `sx3/classify.py`, the same class as `.notes.md`.
+
+PRIVACY sentence, DRAFT, not published (publishing needs the owner's word), for the time a phone note is on the server:
+EN: "A note you add on the phone after a call stays on the Pacenote server, encrypted, only until your Mac has taken it
+into the call's notes; then that copy is deleted from the server. The note is then part of the call's notes, which go to
+the server only where your project's settings send them."
+UK: "Нотатка, яку ви додаєте на телефоні після дзвінка, лишається на сервері Pacenote в зашифрованому вигляді лише доти,
+доки ваш Mac не додасть її до нотаток дзвінка; потім ця копія видаляється із сервера. Далі нотатка є частиною нотаток
+дзвінка, які йдуть на сервер лише там, де це дозволяють налаштування вашого проєкту."
+
+Known limits of the Mac side (PB-323): a call kept on the server (M2, M3) whose files this Mac has already wiped is no
+longer in the pull, so its phone note stays on the server until the call's files are on this Mac again; a call with no AI
+notes ever has its note waiting on the server (read again every pull); the server should expire a claim (for example
+after 10 minutes) so a Mac that died after claiming does not strand a note.
