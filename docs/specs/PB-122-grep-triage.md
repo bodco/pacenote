@@ -204,6 +204,11 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `storage.toServerFromCopy.m` | stays true | same |
 | `storage.flagged.sub` | stays true | same |
 | `storage.quota.hit` | stays true | same |
+| `storage.notSynced.now` | stays true | PB-332: a true count of files the server has not confirmed (UK "Не синхронізовано") |
+| `storage.notSynced.reason.call_not_synced` | stays true | PB-332: a held file stays `pending` in the workspace manifest and the wipe takes only `downloaded` and `confirmed` entries (`Workspace._wipe`), so it is on this Mac until the server confirms it |
+| `storage.notSynced.reason.flagged` | stays true | PB-332: same (a flagged file stays `pending` and is never wiped) |
+| `storage.notSynced.reason.voices_not_saved` | stays true | PB-332: the speakers file waits for its voice prints, which are saved on this Mac and never leave it |
+| `storage.notSynced.reason.other` | stays true | PB-332: same as `call_not_synced` |
 | `excl.sub` | stays true | same (exclusions never leave the Mac) |
 | `excl.removeUploaded.m` | stays true | same |
 | `workspace.firstLaunch.sub` | stays true | same |

@@ -641,6 +641,10 @@ class ProjectHost:
             tries = int(prev.get("tries") or 0) + 1 if backoff else 0
             if reason is not None and not (isinstance(reason, str) and re.match(r"^[a-z0-9_]{1,40}$", reason)):
                 reason = "not_confirmed"
+            if not backoff and prev and prev.get("reason") == reason and prev.get("retry_at") is None \
+                    and not prev.get("tries") and (kind is None or prev.get("kind") == kind) \
+                    and (call_id is None or prev.get("call_id") == call_id):
+                return                                         # the same note: no manifest transaction each pass
             with contextlib.suppress(ValueError, ManifestError):
                 ws.note_upload(rel, kind=kind or prev.get("kind"), call_id=call_id or prev.get("call_id"), reason=reason,
                                retry_at=now + retry_delay(tries) if backoff else None, tries=tries)
