@@ -73,3 +73,9 @@ def test_own_lines_survive_renames_merges_unrecognized_voices_and_the_other_labe
     assert J.facts(J.parse(md))["own_lines"] == 5, "lines moved to another speaker are not the person's"
     side.write_text("not json", encoding="utf-8")
     assert J.facts(J.parse(md))["own_lines"] == 7, "an unreadable speakers file changes nothing"
+
+
+def test_the_automatic_run_still_stops_on_few_own_lines(tmp_path):
+    a = shape(tmp_path, 69, 522, 10)             # 7 own lines: a click runs, the run after the call does not
+    r = J.run(a, ask=lambda s, u: (_ for _ in ()).throw(AssertionError("asked")), route="code", trigger="auto")
+    assert r["code"] == "too_short" and r["limits"]["reason"] == "own_lines" and not J.runs_path(a).exists()

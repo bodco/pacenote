@@ -94,7 +94,7 @@ def facts(lines: List[dict]) -> dict:
     b = seconds(lines[-1]["t"]) if lines else None
     d = (b - a if b >= a else b + 86400 - a) if a is not None and b is not None else 0
     own = sum(1 for ln in lines if ln["me"])
-    # a click is stopped by the duration only; the own-lines limit stops the automatic run, which this client has none of
+    # a click is stopped by the duration only; the own-lines limit stops the automatic run only (_run)
     reason = "duration" if d < CA.MIN_DURATION_S else "own_lines" if own < CA.MIN_OWN_LINES else None
     return {"duration_s": d, "own_lines": own, "lang": CA.transcript_lang(lines), "too_short": reason == "duration",
             "limits": {"reason": reason, "minutes": round(d / 60, 1), "own_lines": own,
@@ -405,7 +405,7 @@ def _run(md: Path, preset, state, ask, now, method_key, method, route, trigger, 
         return {"ok": False, "code": "has_run"}
     lines = parse(md)
     f = facts(lines)
-    if f["too_short"]:
+    if f["too_short"] or (trigger == "auto" and f["limits"]["reason"]):     # few own lines stop the automatic run only
         return {"ok": False, "code": "too_short", "limits": f["limits"]}
     if p.get("method_criteria") and not method:
         method_key, method = method_for(md, p, f["lang"] if f["lang"] in ("en", "uk") else "en")
