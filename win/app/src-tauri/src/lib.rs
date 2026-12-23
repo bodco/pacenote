@@ -934,7 +934,7 @@ fn pn_call_start(
                                 move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
                         }
                         // G8 (M2): files still wait (offline, a refusal, not read back yet): a pass every 5 minutes
-                        Ok(ans) if m2::waiting_of(&ans) > 0 => {
+                        Ok(ans) if m2::waiting_of(&ans) > 0 || m2::held_of(&ans) > 0 => {
                             let (app2, slug2) = (app.clone(), s.to_string());
                             let slug3 = slug2.clone();
                             m2::keep_uploading(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2,
@@ -2457,6 +2457,9 @@ async fn pn_m2_open(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> 
     let version = app.package_info().version.to_string();
     off_main(move || {
         let a = server::run(&core.python, &core.root, &data, &line::current(), &version, "livetips_m0.m2_calls", "open", &serde_json::json!({ "slug": slug, "id": id, "session": "own" }))?;
+        if let Some(c) = m2::refusal(&a) {
+            tips::log_window(&data, &format!("storage: open {}: {c}", if a["down"] == true || a["offline"] == true { "(down)" } else { "" }));
+        }
         Ok(serde_json::json!({ "ok": a["ok"] == true, "down": a["down"] == true || a["offline"] == true, "error": a["error"] }))
     })
     .await
@@ -3986,19 +3989,33 @@ pub fn run() {
                     // G8 (M2): the crash scan and the start cleanup of the temporary workspace, then a pass for every
                     // project kept on the server alone (each asks again every 5 minutes while files wait)
                     {
+                        let h = app.handle().clone();
+                        m2::on_changed(move || { let _ = h.emit("pn://m2-calls", ()); });
                         let (py, root, dd, v) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
                         std::thread::spawn(move || {
                             std::thread::sleep(std::time::Duration::from_secs(20));
-                            if let Err(e) = sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {
-                                tips::log_window(&dd, &format!("storage: start: {e}"));
+                            match sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {
+                                Err(e) => tips::log_window(&dd, &format!("storage: start: {e}")),
+                                Ok(a) => {
+                                    if let Some(c) = m2::refusal(&a) {
+                                        tips::log_window(&dd, &format!("storage: start: {c}"));
+                                    }
+                                }
                             }
+                            m2::changed();
                             for slug in m2::waiting_projects(&dd) {
                                 // the list of calls kept on the server alone is a cache: rebuilt from the server's
                                 let r = server::run(&py, &root, &dd, &line::current(), &v, "livetips_m0.m2_calls", "rebuild", &serde_json::json!({ "slug": slug }));
-                                if let Err(e) = &r {
-                                    tips::log_window(&dd, &format!("storage: calls of {slug}: {e}"));
+                                match &r {
+                                    Err(e) => tips::log_window(&dd, &format!("storage: calls of {slug}: {e}")),
+                                    Ok(a) => {
+                                        if let Some(c) = m2::refusal(a) {
+                                            tips::log_window(&dd, &format!("storage: calls of {slug}: {c}"));
+                                        }
+                                    }
                                 }
                                 let a = sx3::run(&py, &root, &dd, &line::current(), &v, "after_call", &slug, &serde_json::json!({}), |_| {});
+                                m2::changed();
                                 if m2::again(&a) {
                                     m2::keep_uploading(py.clone(), root.clone(), dd.clone(), v.clone(), slug, |_| {});
                                 }

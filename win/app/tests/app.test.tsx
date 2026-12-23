@@ -394,6 +394,16 @@ describe("problems speak the window's language, raw text only under Details", ()
     await waitFor(() => expect(screen.queryByTestId("tail-finishing")).toBeNull());
   });
 
+  it("G8 (M2): Home reads its calls again when a pass removed a call from this PC (QA of 7736983c)", async () => {
+    localStorage.setItem("pn.firstrun.done", "1");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    await waitFor(() => expect(handlers["pn://m2-calls"]).toBeTruthy());
+    const before = calls.filter((c) => c.cmd === "pn_calls_list").length;
+    emit("pn://m2-calls", null);
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_calls_list").length).toBe(before + 1));
+  });
+
   it("notes that cannot be written get a plain lead", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Start a call" });

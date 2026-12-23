@@ -5,6 +5,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed on Windows: Home shows a call kept on the Pacenote server alone as one after its files left (G8, M2).** When
+  a pass removed a call from this PC, Home kept the old row, and its page tried to open the files that were gone. Home
+  now reads its calls again after every pass.
 - **Fixed on Windows: the notes of a call kept on the Pacenote server alone are uploaded at once (G8, M2).** While the
   call could still be continued (60 minutes), the notes and the other files written after the call stayed on this PC
   only, and nothing uploaded them before the next call or start. Now they are uploaded right after the call, and the

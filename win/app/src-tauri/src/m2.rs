@@ -66,6 +66,35 @@ pub fn waiting_of(answer: &Value) -> u64 {
     answer["waiting"]["files"].as_u64().unwrap_or(0)
 }
 
+/// Home's list of calls may have changed (a pass removed a call, the index was rebuilt): the window reads it again
+/// (`pn://m2-calls`, App.tsx). Set once at start with the app's handle.
+static CHANGED: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn on_changed(f: impl Fn() + Send + Sync + 'static) {
+    let _ = CHANGED.set(Box::new(f));
+}
+
+pub fn changed() {
+    if let Some(f) = CHANGED.get() {
+        f();
+    }
+}
+
+/// For the window log: the code of an answer that is not ok (QA of 7736983c: an `ok: false` was never logged). Only
+/// the core's own short code (letters, digits, `_`, `-`, space, at most 60), never a server text or a path.
+pub fn refusal(a: &Value) -> Option<String> {
+    if a["ok"].as_bool() == Some(true) && a["down"] != true {
+        return None;
+    }
+    if a["down"] == true || a["offline"] == true {
+        return Some("down".into());
+    }
+    let e = a["error"].as_str().unwrap_or("");
+    let code = a["code"].as_i64().map(|c| format!(" {c}")).unwrap_or_default();
+    let plain = !e.is_empty() && e.len() <= 60 && e.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c));
+    Some(format!("{}{code}", if plain { e } else { "error" }))
+}
+
 /// The calls whose every file the server confirmed that stay on this PC only for their Continue offer (60 minutes).
 pub fn held_of(answer: &Value) -> u64 {
     answer["waiting"]["held"].as_u64().unwrap_or(0)
@@ -98,6 +127,7 @@ pub fn keep_uploading(python: PathBuf, core: PathBuf, data: PathBuf, version: St
         for _ in 0..UPLOAD_MAX {
             std::thread::sleep(UPLOAD_EVERY);
             let a = crate::sx3::run(&python, &core, &data, &crate::line::current(), &version, "after_call", &slug, &json!({}), &mut on_event);
+            changed();
             if !again(&a) {
                 break;
             }
@@ -204,6 +234,16 @@ mod tests {
         // QA of 7736983c: a confirmed call kept only by its Continue offer is asked again, so it leaves after the offer
         assert!(again(&Ok(json!({ "ok": true, "waiting": { "files": 0, "held": 1 } }))));
         assert!(!again(&Ok(json!({ "ok": true, "waiting": { "files": 0, "held": 0 } }))));
+    }
+
+    #[test]
+    fn a_refusal_is_logged_by_its_code_only() {
+        assert_eq!(refusal(&json!({ "ok": true, "down": false })), None);
+        assert_eq!(refusal(&json!({ "ok": true, "down": true })).as_deref(), Some("down"));
+        assert_eq!(refusal(&json!({ "ok": false, "error": "not_on_server" })).as_deref(), Some("not_on_server"));
+        assert_eq!(refusal(&json!({ "ok": false, "error": "http_403", "code": 403 })).as_deref(), Some("http_403 403"));
+        // a server's own words or a path never reach the log
+        assert_eq!(refusal(&json!({ "ok": false, "error": "C:\\Users\\mike\\x.md: denied" })).as_deref(), Some("error"));
         assert!(!again(&Ok(json!({ "ok": false, "error": "not signed in", "signed_in": false }))));
         assert!(!again(&Ok(json!({ "ok": false, "error": "locked" }))));
         assert!(!again(&Ok(json!({ "ok": true, "skipped": "local" }))));

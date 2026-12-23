@@ -186,6 +186,8 @@ export function App() {
       }),
       // W15 (A22): the tail of the last call is written; its notes come next
       listen("pn://call-finished", () => setFinishing(false)),
+      // G8 (M2): a pass removed a call from this PC or the list of calls kept on the server was rebuilt
+      listen("pn://m2-calls", () => loadRecent()),
       listen<NotesState>("pn://call-notes", (e) => {
         if (inCallRef.current) return; // A22: an earlier call's notes, finished while this call runs
         setNotes(e.payload);
