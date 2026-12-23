@@ -14,7 +14,8 @@ const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3
 type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; blockers?: string[]; code?: string; remove_files?: number; remove_bytes?: number };
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
   plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string } | null;
-  state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean };
+  state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
+  unsynced_calls?: number; calls_left?: { call: string; why: string }[] };
 type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
 
 export function size(b: number | undefined, lang = "en"): string {
@@ -55,15 +56,22 @@ export function pausedText(t: T, reason: string, lang = "en"): string {
   return got && got !== k ? got : own[reason] ?? own.call;
 }
 
+/** G8: a call the move could not send, by its name without the extension and the reason in words. */
+const LEFT = new Set(["hidden", "skipped", "other_account", "active", "removed", "deleted_elsewhere", "not_signed_in"]);
+export function callLeftText(t: T, c: { call: string; why: string }): string {
+  const name = c.call.replace(/(\.app)?\.md$/, "");
+  return `${name}: ${LEFT.has(c.why) ? t(`storageWin.callLeft.${c.why}`) : c.why}`;
+}
+
 export const pcWords = (t: T): T => (k, v) => t(k.startsWith("storage.") && PC.has(k.slice(8)) ? `storageWin.${k.slice(8)}` : k, v);
 
 function sx3<R = Answer>(op: string, slug: string, args: Record<string, unknown> = {}): Promise<R> {
   return invoke<R>("pn_sx3", { op, slug, args });
 }
 
-type Stage = { at: "idle" } | { at: "checking"; to: Mode } | { at: "confirm"; to: Mode; kind: string; plan: Plan }
+type Stage = { at: "idle" } | { at: "checking"; to: Mode } | { at: "confirm"; to: Mode; kind: string; plan: Plan; unsynced: number }
   | { at: "refused"; text: string } | { at: "running"; to: Mode; kind: string; line: string; graph: string }
-  | { at: "result"; text: string; error: boolean };
+  | { at: "result"; text: string; error: boolean; left?: string[] };
 
 /** The storage part of one project in Settings > Projects. `mode` is projects.json's `storage_mode`. */
 export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false, onChanged }:
@@ -97,7 +105,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.refused === "org_no_local") { setStage({ at: "refused", text: t("storage.orgNoLocal") }); return; }
       if (!a.ok || !a.plan || !a.kind) { setStage({ at: "refused", text: a.plan?.code ? t("storage.switch.refused") : problem(a) || t("storage.switch.refused") }); return; }
       if ((a.plan.blockers ?? []).length > 0) { setStage({ at: "refused", text: t("storage.switch.refused") }); return; }
-      setStage({ at: "confirm", to, kind: a.kind, plan: a.plan });
+      setStage({ at: "confirm", to, kind: a.kind, plan: a.plan, unsynced: a.unsynced_calls ?? 0 });
     }, (e) => setStage({ at: "refused", text: String(e) }));
   };
   const go = (s: Extract<Stage, { at: "confirm" }>) => {
@@ -109,7 +117,10 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         setStage({ at: "result", error: false, text: s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`) });
       } else {
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
-        setStage({ at: "result", error: true, text: why === "checksum" ? t("storage.switch.checksumFailed") : move ? t("storage.migrate.failed", { reason: why }) : t("storage.switch.interrupted") });
+        const left = move && a.calls_left?.length ? a.calls_left.map((c) => callLeftText(t, c)) : undefined;
+        setStage({ at: "result", error: true, left, text: why === "checksum" ? t("storage.switch.checksumFailed")
+          : left ? t("storage.migrate.failed", { reason: t("storageWin.migrate.callsLeft", { n: left.length }) })
+          : move ? t("storage.migrate.failed", { reason: why }) : t("storage.switch.interrupted") });
       }
     }, (e) => setStage({ at: "result", error: true, text: String(e) }));
   };
@@ -137,6 +148,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         <div className="note" role="status">
           {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && <h3>{t("storage.migrate.dryRun.title")}</h3>}
           <p>{planText(t, stage.kind, stage.plan, lang)}</p>
+          {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && stage.unsynced > 0 && <p>{t("storageWin.migrate.calls", { n: stage.unsynced })}</p>}
           <p>
             <button className="primary" onClick={() => go(stage)}>{t(stage.kind.startsWith("m1_") ? "storage.migrate.start" : "storage.switch.confirm")}</button>{" "}
             <button onClick={() => setStage({ at: "idle" })}>{t("common.cancel")}</button>
@@ -145,6 +157,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       )}
       {stage.at === "running" && <p role="status">{stage.line}{stage.graph ? <><br />{stage.graph}</> : null}</p>}
       {stage.at === "result" && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
+      {stage.at === "result" && stage.left && <ul>{stage.left.map((l) => <li key={l}>{l}</li>)}</ul>}
       {mode === "server_copy" && <CopyFiles t={mac} slug={slug} />}
       <Exclusions t={mac} slug={slug} />
       {mode !== "local" && (

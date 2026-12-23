@@ -46,6 +46,28 @@ describe("where a project is kept", () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it("says the project's calls are sent with the move, and names a call the move left", async () => {
+    answer = (a) => (a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", unsynced_calls: 2, plan: { event: "dry_run", files: 3, bytes: 900 } }
+      : { ok: false, mode: "local", answer: { state: "incomplete" },
+        calls_left: [{ call: "2026-12-21-1015-orbit-kickoff.app.md", why: "skipped" }, { call: "2026-12-22-0930-orbit-review.app.md", why: "offline" }] });
+    render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    fireEvent.click(screen.getAllByRole("radio")[2]!);
+    expect(await screen.findByText(/2 calls of this project are not on the Pacenote server yet/)).toBeTruthy();
+    expect(screen.getByText(/Sync to Pacenote server stays off/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Move this project"));
+    expect(await screen.findByText(/2026-12-21-1015-orbit-kickoff: marked not to sync/)).toBeTruthy();
+    expect(screen.getByText(/2026-12-22-0930-orbit-review: offline/)).toBeTruthy();
+    expect(screen.getAllByRole("status").map((e) => e.textContent).join(" ")).toContain("Nothing was removed from this PC");
+  });
+
+  it("says nothing about calls when every call is on the server already", async () => {
+    answer = () => ({ ok: true, mode: "local", kind: "m1_to_m3", unsynced_calls: 0, plan: { event: "dry_run", files: 3, bytes: 900 } });
+    render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    fireEvent.click(screen.getAllByRole("radio")[2]!);
+    expect(await screen.findByText("Check before moving")).toBeTruthy();
+    expect(screen.queryByText(/not on the Pacenote server yet/)).toBeNull();
+  });
+
   it("refuses This PC only where the organization keeps projects on the server, and offers Export", async () => {
     answer = (a) => (a.op === "plan" ? { ok: true, mode: "server_copy", kind: "to_m1", refused: "org_no_local" } : { ok: true, state: "complete", missing: 2 });
     render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);

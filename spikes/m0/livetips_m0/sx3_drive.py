@@ -405,17 +405,23 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             return {"ok": False, "error": "bad_switch", "mode": cur}
         if to == "local" and org_policy(me, org).get("allow_local_only") is False:
             return {"ok": True, "mode": cur, "kind": k, "refused": "org_no_local"}
+        extra = {}
         if k in ("m1_to_m2", "m1_to_m3"):
             a = run([bop("start", "plan", target=WIRE[to], dry_run=True)], None)[0]
+            extra["unsynced_calls"] = unsynced_calls(data, p)    # G8: the confirm says these calls are sent too
         else:
             a = run([bop("switch_plan", "plan", **{"from": WIRE[cur], "to": WIRE[to]})], None)[0]
-        return {"ok": a is not None and a.get("event") != "error", "mode": cur, "kind": k, "plan": a}
+        return {"ok": a is not None and a.get("event") != "error", "mode": cur, "kind": k, "plan": a, **extra}
     if op == "start":
         to = args.get("to")
         if cur != "local" or to not in ("server", "server_copy"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
+        left = presync(api, api_url, data, p, active=active_calls(data))   # G8: only now, the move was confirmed
         a = run([bop("start", "move", target=WIRE[to], dry_run=False)])[0]
-        return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
+        out = {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
+        if left and not out["ok"]:
+            out["calls_left"] = [{"call": n, "why": w} for n, w in sorted(left.items())]
+        return out
     if op == "switch":
         to = args.get("to")
         if kind_of(cur, to) in (None, "m1_to_m2", "m1_to_m3"):
@@ -502,6 +508,65 @@ def active_calls(data: Path) -> list:
     except Exception:
         return []
     return [o["file"]] if o and o.get("file") else []
+
+
+CALL_RESTS = (".md", ".app.md")
+
+
+def project_calls(root) -> List[Path]:
+    """The transcripts of a project's calls, both layouts (call_layout.files), preparations left out."""
+    from . import call_layout as CL
+    out = []
+    for f in CL.files(Path(root) / "live"):
+        m = CL.parse(f.name)
+        if m and not m["prep"] and m["rest"] in CALL_RESTS and f.is_file():
+            out.append(f)
+    return out
+
+
+def _no_record(root: Path, t: Path) -> bool:
+    from .sx3 import host as H
+    return H.server_call_id(root, t.relative_to(root).as_posix()) is None
+
+
+def unsynced_calls(data: Path, p: dict) -> int:
+    """How many of the project's calls a move would send first (no server record, not hidden)."""
+    from . import task_flow
+    root = Path(p.get("root") or p.get("path") or "")
+    return sum(1 for t in project_calls(root) if _no_record(root, t) and not task_flow.hidden_call(data, t))
+
+
+def presync(api, api_url: str, data: Path, p: dict, active=(), sync=None, http=None) -> Dict[str, str]:
+    """G8: before a confirmed move (M1 > M2 or M3) the project's calls with no server record get one, as the move
+    uploads a call's files only under its record (host.server_call_id). The project's "Sync to Pacenote server" is
+    never turned on: the call sync gets the switch on in memory only. A hidden call, a call marked not to sync, another
+    account's call and a call that may still continue are left as they are. Returns {transcript name: why} for every
+    call still without a record; nothing is removed here."""
+    from . import task_flow
+    sync = sync or CS.sync_call
+    root = Path(p.get("root") or p.get("path") or "")
+    act = {os.path.normcase(os.path.abspath(str(a))) for a in active or ()}
+    left: Dict[str, str] = {}
+    for t in project_calls(root):
+        if not _no_record(root, t):
+            continue
+        if task_flow.hidden_call(data, t):
+            left[t.name] = "hidden"
+            continue
+        if os.path.normcase(os.path.abspath(str(t))) in act:
+            left[t.name] = "active"
+            continue
+        kw: Dict[str, Any] = {"data": data, "sx3": True}
+        if http is not None:
+            kw["http"] = http
+        try:
+            r = sync(str(t), dict(p, serverSync=True), getattr(api, "session", None), api_url, **kw)
+        except Exception as e:                                  # one call never stops the others
+            r = {"outcome": "error", "error": type(e).__name__}
+        if _no_record(root, t):
+            out = r.get("outcome")
+            left[t.name] = str(out if out not in (None, "done") else r.get("error") or "not_synced")
+    return left
 
 
 def local_step(data: Path, slug: str, op: str, args: dict) -> dict:

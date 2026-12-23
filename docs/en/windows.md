@@ -385,7 +385,11 @@ nothing; nothing is read from the internet then.
 
 Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
 this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
-first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,
+first counts what would move and says it; nothing is uploaded or removed until you confirm. A call of the project that
+is not on the Pacenote server yet is sent too when you confirm (its record with the summary, decisions, tasks, risks and
+Meeting Sheet), and the check says how many; Sync to Pacenote server stays off. A call removed from your list, marked
+not to sync, recorded with another account or that you may still continue is not sent: the move then names each such
+call and why, and its files stay on this PC. The move shows its progress,
 and then project memory reads your own calls of the last 90 days in the background, within your daily limit. The move
 waits during a call, while the battery is under 20% (20% and an unknown level go on) and on a metered network, says
 so in the window and goes on by itself when the pause ends. After each
