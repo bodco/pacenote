@@ -23,6 +23,7 @@ const emit = (name: string, payload: unknown) => act(() => handlers[name]?.({ pa
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
+import { forgetRights } from "../src/gate";
 
 const overview = {
   line: { line: "dev", productName: "Pacenote Dev", identifier: "x", api: "" },
@@ -177,6 +178,24 @@ describe("Home and Settings", () => {
     expect(start?.args).toEqual({ args: { title: "Weekly sync with Mike", meLang: "uk", uiLang: "uk", standby: true } });
     expect(document.documentElement.lang).toBe("uk");
     expect(calls.some((c) => c.cmd === "pn_set_lang")).toBe(true);
+  });
+
+  it("a plan without live tips shows why and starts no call (G3, ModuleGate)", async () => {
+    forgetRights();
+    localStorage.setItem("pn.firstrun.done", "1");
+    answers.pn_account = { ok: true, rights: { basis: "live", stale_days: 0, org: "o1", plan: "Free", trial_days_left: null,
+      levels: { live_tips: "off" }, ranks: { live_tips: ["off", "on"] }, locked: ["live_tips"], quotas_exhausted: [],
+      all_plans_free: true, required_plan: { live_tips: "solo" }, can_request_plan: false, quotas: {}, quota_module: {} } };
+    answers.pn_analytics = { ok: true };
+    render(<App />);
+    const input = await screen.findByLabelText("Call title");
+    fireEvent.change(input, { target: { value: "Weekly sync with Emily" } });
+    answers.pn_call_start = null;
+    fireEvent.click(screen.getByText("Start call", { selector: "button" }));
+    const panel = await screen.findByTestId("module-locked");
+    expect(panel.textContent).toContain("Included in the Solo plan");
+    expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(false);
+    forgetRights();
   });
 
   it("lists recent calls and shows the notes as safe text, never as HTML", async () => {
