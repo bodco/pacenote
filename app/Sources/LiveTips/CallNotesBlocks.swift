@@ -155,6 +155,11 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
     var parts: Set<String> = ["decisions", "tasks", "risks", "open", "threads"]
     /// The text when nothing of `parts` is there
     var emptyText: String? = nil
+    /// PB-330: the lead's tasks (and Add task) at the end of the tasks block; with them the block shows even when the
+    /// call has no task of its own
+    var leadTasks: AnyView? = nil
+    /// PB-330: under each task of `lists.tasks` (by its index): the lead's comments on it
+    var taskFooter: ((Int) -> AnyView)? = nil
     @ViewBuilder var ownTasks: () -> OwnTasks
     @Environment(\.pnTheme) private var t
 
@@ -162,6 +167,7 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
         let open = parts.contains("open") ? (m?.open ?? []) : [], threads = parts.contains("threads") ? (m?.threads ?? []) : []
         let decisions = parts.contains("decisions") ? lists.decisionItems : [], risks = parts.contains("risks") ? lists.riskItems : []
         let tasks = parts.contains("tasks") ? lists.tasks : [], own = parts.contains("tasks") && hasOwnTasks
+        let lead = parts.contains("tasks") ? leadTasks : nil
         if !decisions.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 PageSectionHead(title: L("page.tab.decisions"), count: "\(decisions.count)")
@@ -174,9 +180,10 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
         }
         if own {
             ownTasks()
-        } else if !tasks.isEmpty {
+            if let lead { lead }
+        } else if !tasks.isEmpty || lead != nil {
             VStack(alignment: .leading, spacing: 0) {
-                PageSectionHead(title: L("page.tab.nextSteps"), count: "\(tasks.count)")
+                PageSectionHead(title: L("page.tab.nextSteps"), count: tasks.isEmpty ? "" : "\(tasks.count)")
                 ForEach(Array(tasks.enumerated()), id: \.offset) { i, tk in
                     let done = i < taskDone.count && taskDone[i]
                     CallNotesOwnerLine(main: Text(tk.text).font(t.homeText(16)).strikethrough(done),
@@ -184,7 +191,9 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
                         Text(done ? L("page.tasks.doneWord") : tk.due.isEmpty ? L("page.tasks.noDate") : tk.due)
                             .font(t.homeMono(12)).foregroundStyle(PN.C.text3).lineLimit(1).fixedSize()
                     }
+                    if let taskFooter { taskFooter(i) }
                 }
+                if let lead { lead }
             }
         }
         if !risks.isEmpty {
@@ -209,7 +218,7 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
                 ForEach(Array(threads.enumerated()), id: \.offset) { _, it in CallNotesTimedRow(it: it, onTime: onTime) }
             }
         }
-        if decisions.isEmpty && tasks.isEmpty && !own && risks.isEmpty && open.isEmpty && threads.isEmpty {
+        if decisions.isEmpty && tasks.isEmpty && !own && lead == nil && risks.isEmpty && open.isEmpty && threads.isEmpty {
             Text(emptyText ?? L("page.sum.nothingDecided")).font(t.homeText(15)).foregroundStyle(PN.C.text3)
         }
     }
@@ -217,8 +226,10 @@ struct CallNotesListBlocks<OwnTasks: View>: View {
 
 extension CallNotesListBlocks where OwnTasks == EmptyView {
     init(m: MeetingNotes.Notes?, lists: CallLists.Lists, taskDone: [Bool] = [], onTime: ((String) -> Void)? = nil,
-         parts: Set<String> = ["decisions", "tasks", "risks", "open", "threads"], emptyText: String? = nil) {
-        self.init(m: m, lists: lists, hasOwnTasks: false, taskDone: taskDone, onTime: onTime, parts: parts, emptyText: emptyText, ownTasks: { EmptyView() })
+         parts: Set<String> = ["decisions", "tasks", "risks", "open", "threads"], emptyText: String? = nil,
+         leadTasks: AnyView? = nil, taskFooter: ((Int) -> AnyView)? = nil) {
+        self.init(m: m, lists: lists, hasOwnTasks: false, taskDone: taskDone, onTime: onTime, parts: parts, emptyText: emptyText,
+                  leadTasks: leadTasks, taskFooter: taskFooter, ownTasks: { EmptyView() })
     }
 }
 
