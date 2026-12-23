@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from . import filelock
-from .cost import ROUTE_PROVIDER, price_for
+from .cost import ROUTE_PROVIDER, month_sums, price_for
 from .gemini_provider import THINKING_ROOM
 
 LOCK_WAIT_S = 10.0
@@ -92,26 +92,13 @@ class SpendBook:
     def _spent(self) -> Tuple[dict, float]:
         """This month's ledger: spend per provider (every job) and this token's spend on asks."""
         month, per, mine = _month(), {}, 0.0
-        try:
-            with open(self.ledger_path, encoding="utf-8") as f:
-                for raw in f:
-                    try:
-                        o = json.loads(raw)
-                    except ValueError:
-                        continue
-                    if not isinstance(o, dict) or str(o.get("at", ""))[:7] != month:
-                        continue
-                    try:
-                        usd = float(o.get("usd") or 0.0)
-                    except (TypeError, ValueError):
-                        continue
-                    p = ROUTE_PROVIDER.get(o.get("route"))
-                    if p:
-                        per[p] = per.get(p, 0.0) + usd
-                        if o.get("job") == "ask" and o.get("token") == self.token_id:
-                            mine += usd
-        except OSError:
-            pass
+        # PB-341: the current file from the last offset plus the archives of the month (cost.month_sums), by `at` month
+        for (route, job, token), usd in month_sums(self.ledger_path, month).items():
+            p = ROUTE_PROVIDER.get(route)
+            if p:
+                per[p] = per.get(p, 0.0) + usd
+                if job == "ask" and token == self.token_id:
+                    mine += usd
         return per, mine
 
     def _open(self) -> list:

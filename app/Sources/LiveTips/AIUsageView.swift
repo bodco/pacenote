@@ -157,6 +157,6 @@ struct AIUsageView: View {
 
     private func reload() async {
         let path = Self.ledgerPath
-        rows = await Task.detached(priority: .utility) { AIUsage.load(path: path) }.value
+        rows = await Task.detached(priority: .utility) { AIUsageLedger.loadAll(path: path) }.value       // PB-341: past months sit in the archives
     }
 }
