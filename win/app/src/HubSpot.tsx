@@ -1,6 +1,7 @@
 // Settings > HubSpot (parity F4) and the call page's Update HubSpot. The logic is the core's livetips_m0.hubspot; the
 // Service key stays in Credential Manager. Nothing is written to HubSpot without a click on Update and a look at the
 // rows; Undo takes the last update back within 24 hours.
+import { HubSpotTasksRow } from "./tasksources";
 import { useEffect, useState } from "react";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
@@ -88,6 +89,7 @@ export function HubSpotCard({ c }: { c: Ctx }) {
         </>
       )}
       {msg && <p className="note" aria-live="polite">{msg}</p>}
+      <HubSpotTasksRow c={c} connected={st.connected} />
     </section>
   );
 }

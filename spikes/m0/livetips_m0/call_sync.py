@@ -979,6 +979,7 @@ class Api:
         self.session = dict(session) if isinstance(session, dict) else None
         self.access: Optional[str] = None
         self.ended = False
+        self.last_headers: Dict[str, str] = {}
         self.now = now if now is not None else time.time()
 
     def headers(self, token: Optional[str], body: bool) -> Dict[str, str]:
@@ -994,7 +995,8 @@ class Api:
             extra: Optional[Dict[str, str]] = None) -> Tuple[int, bytes]:
         h = self.headers(token, body is not None)
         h.update(extra or {})
-        code, d, _ = self.http(method, self.base + path, body, h)
+        code, d, hdr = self.http(method, self.base + path, body, h)
+        self.last_headers = {str(k).lower(): v for k, v in (hdr or {}).items()}     # the playbook's ETag (G4)
         if code == 426:
             d = json_bytes({"status": 426, "title": UPDATE_REQUIRED_TEXT, "detail": UPDATE_REQUIRED_TEXT})
         return code, d

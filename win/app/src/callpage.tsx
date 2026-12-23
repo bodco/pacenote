@@ -21,6 +21,7 @@ import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
 import { CallAnalysis } from "./callanalysis";
+import { dayLabel, OrgStateUpdateLine } from "./orgctx";
 import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
 import { markSwitch } from "./stallwatch";
 import { allow } from "./gate";
@@ -191,6 +192,8 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
             <CallHubSpot c={c} id={id} />
             <CallSales t={t} id={id} report={c.report} />
             {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
+            {page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
+              decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
             <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
             <CallAnalysis t={t} id={id} report={c.report} />
             <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report} />

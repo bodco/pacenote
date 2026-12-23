@@ -319,6 +319,8 @@ def main(argv=None) -> int:
         launch(a.data, ["--full"], env)
     else:
         launch(a.data, ["--full"] if a.full else [], env)
+    from .evidence import app as EVA                  # B16: pages the mirror lost join the projects' revoked lists
+    EVA.after("mirror_finished")
     say({"ran": True, **view(a.data)})
     return 0
 
