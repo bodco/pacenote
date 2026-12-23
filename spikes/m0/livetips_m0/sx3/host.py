@@ -606,7 +606,8 @@ class ProjectHost:
         """D6: one pass over the project's pending workspace files. Each is stamped, uploaded and confirmed in the
         workspace manifest only when the server confirmed exactly the stamped bytes. `.work` files go only inside
         the call's archive, voice prints never. A call whose every file is confirmed is wiped (`wipe_call`).
-        Returns `files`, `calls`, `confirmed`, `oldest`, `stopped` (a STOP_REASONS code or None).
+        Returns `files`, `calls`, `confirmed`, `oldest`, `stopped` (a STOP_REASONS code or None) and `wiped_calls`
+        (PB-328: how many calls this pass wiped, a count only).
         PB-279: `conditions` (as for the migration) is read before each new file and each call archive; on a pause
         (call, battery under 20%, metered network) nothing new starts, what is confirmed stays, the rest stays pending, the
         call wipe is skipped and the answer carries `paused` (the reason). A pause is not a stop."""
@@ -663,11 +664,13 @@ class ProjectHost:
                     break
         calls = {mine[r].get("call") for r in confirmed_now if mine[r].get("call")}
         after = ws.entries()
+        wiped_calls = 0                 # PB-328: how many calls this pass wiped, so the app can log it (a count, no names)
         for call in sorted(calls) if not paused else ():
             group = [e for r, e in after.items() if isinstance(e, dict) and e.get("call") == call]
             if group and all(e.get("state") in WIPEABLE for e in group):
-                ws.wipe_call(call)
-        out = dict(self.pending_summary(ws, prefix), confirmed=len(confirmed_now), stopped=stopped)
+                if ws.wipe_call(call).get("wiped"):
+                    wiped_calls += 1
+        out = dict(self.pending_summary(ws, prefix), confirmed=len(confirmed_now), stopped=stopped, wiped_calls=wiped_calls)
         if paused:
             out["paused"] = paused[0]
         return out

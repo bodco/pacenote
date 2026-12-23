@@ -243,8 +243,10 @@ struct CallPageView: View {
     /// the workspace (purpose own) when the page opens, and wiped again when it closes. A call still on disk is read as is.
     private func remoteOpenOwn() {
         remoteDown = false
+        // PB-328: a call at a workspace path was recorded for the server: it opens from there whatever mode this Mac's
+        // registry reads now (the project on the server first, CallHistoryPlaces.workspaceProject)
         guard let env = RemoteOpen.appEnv(), let rel = WorkspaceService.relative(file, root: env.root), let folder = rel.split(separator: "/").first.map(String.init),
-              let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.storageMode.onServer && WorkspaceService.projectID($0) == folder })
+              let p = CallHistoryPlaces.workspaceProject(file, projects: ProjectRegistryStore.shared.registry.projects, workspaceRoot: env.root, flagOn: true)
         else { return }
         let prefixes = RemoteOpen.ownPrefixes(transcript: file, projectDir: (env.root as NSString).appendingPathComponent(folder))
         remoteSession = RemoteOpen.newSession()
