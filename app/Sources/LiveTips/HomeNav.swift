@@ -83,12 +83,14 @@ final class HomeNav: ObservableObject {
 struct HomeRouteView: View {
     let route: HomeNav.Route
     @ObservedObject var nav = HomeNav.shared
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
         let i = nav.path.firstIndex(of: route) ?? 0
         VStack(spacing: 0) {
             // 0.25 (R2): the call pages draw their own bar (‹ Home, what the page is, the actions; boards CP, UP)
-            if !ownBar {
+            // Daybook: a screen of the side menu needs no way back, the menu is always there
+            if !ownBar, !(t.style == .daybook && i == 0 && (route == .console || route == .team)) {
             HStack(spacing: 6) {
                 Button { nav.back() } label: {
                     HStack(spacing: 4) {
@@ -111,6 +113,7 @@ struct HomeRouteView: View {
     }
 
     private var ownBar: Bool {
+        if t.style == .daybook, case .teamCall = route { return true }      // Daybook/DayTeamCall.swift
         switch route { case .call, .upcoming, .tracker, .pastCalls, .series, .stats: return true; default: return false }      // 0.25 (R4): Tracker, All past calls
     }
 

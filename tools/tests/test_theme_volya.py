@@ -60,7 +60,7 @@ SPEC = {
 def test_volya_is_offered_after_broadsheet_and_the_default_stays():
     src = THEME.read_text()
     assert re.search(r"case classic, roadbook, broadsheet, volya\b", src)
-    assert "static let pickable: [PNStyle] = [.roadbook, .broadsheet, .volya]" in src
+    assert "static let pickable: [PNStyle] = [.roadbook, .broadsheet, .volya, .daybook]" in src
     # PB-152: the package's buildDefault stays Roadbook (the shot modes reset to it); the app's default comes from the build
     assert "static let buildDefault: PNStyle = .roadbook" in src
     core = (APP / "Sources" / "LiveTipsCore" / "Settings.swift").read_text()
@@ -89,7 +89,7 @@ def test_style_card_text_en_and_uk():
 
 def test_tips_window_takes_volya_at_start_and_on_change():
     js = TIPS_JS.read_text()
-    assert "const STYLES = ['classic', 'roadbook', 'broadsheet', 'volya'];" in js
+    assert "const STYLES = ['classic', 'roadbook', 'broadsheet', 'volya', 'daybook'];" in js
     assert "style: STYLES.includes(PREFS.ui_style)" in js
     assert "setStyle(st) { if (STYLES.includes(st))" in js
 
@@ -235,7 +235,7 @@ def test_statuses_are_round():
         assert float(field(swift_theme(name), "radiusChip")) == 0, "Roadbook and Broadsheet status pills stay square"
     layout, home = (SRC / "HomeLayout.swift").read_text(), (SRC / "HomeWindow.swift").read_text()
     assert "cornerRadius: t.style == .classic ? 14 : t.radiusChip" in layout, "the problems pill on Home uses radiusChip"
-    assert "in: RoundedRectangle(cornerRadius: t.style == .volya ? t.radiusChip : 0)" in layout, "Home's tag plate is round in Volya"
+    assert "in: RoundedRectangle(cornerRadius: t.radiusChip)" in layout, "Home's tag plate is round in Volya"
     assert "cornerRadius: classic ? 99 : t.radiusChip" in home, "StatePill uses radiusChip"
 
 
@@ -246,15 +246,15 @@ def test_no_big_highlighted_numbers():
     m = re.search(r"case \.volya: return Countdown\(pre: (\d+), num: (\d+), unit: (\d+)", (SRC / "HomeLayout.swift").read_text())
     assert m and int(m.group(2)) <= 36, "Home's countdown is a title-sized line in Volya"
     home = (SRC / "HomeWindow.swift").read_text()
-    assert "numSize: CGFloat = t.style == .volya ? t.countdown.num : 56" in home, "the short hero's 56 pt number is not used in Volya"
+    assert "let quiet = t.style == .volya || t.style == .daybook" in home and "numSize: CGFloat = quiet ? t.countdown.num : 56" in home, "the short hero's 56 pt number is not used in Volya"
     prep = (SRC / "MeetingSheetPrep.swift").read_text()
-    assert "let big: CGFloat = th.style == .volya ? th.countdown.num : 56" in prep, "the Meeting Sheet size count is title-sized in Volya"
+    assert "let big: CGFloat = th.numSize(56) == 56 ? 56 : th.countdown.num" in prep, "the Meeting Sheet size count is title-sized in Volya"
     assert "homeDisplay(56, th.heroWeight)" not in prep
     stats = (SRC / "StatsScreen.swift").read_text()
     assert "let size = t.numSize(40)" in stats, "Statistics numbers are title-sized in Volya"
     assert "homeDisplay(40, numWeight)" not in stats
     lay = (SRC / "HomeLayout.swift").read_text()
-    assert "func numSize(_ size: CGFloat) -> CGFloat { style == .volya ? min(size, bigNum) : size }" in lay
+    assert "func numSize(_ size: CGFloat) -> CGFloat { style == .volya || style == .daybook ? min(size, bigNum) : size }" in lay
 
 
 # Titles (not numbers) set larger than 36 pt by a literal; keyed by their text, not by line.
@@ -375,7 +375,7 @@ def test_ukrainian_screenshot_pass_stays_classic_and_roadbook():
     m = re.search(r"for st in PNStyle\.allCases where (.*?) \{", src[src.index("func redesignShots("):])
     assert m, "redesignShots no longer loops over PNStyle.allCases"
     cond = m.group(1)
-    assert "uk" in cond and ".broadsheet" in cond and ".volya" in cond, cond
+    assert "uk" in cond and ".broadsheet" in cond and ".volya" in cond and ".daybook" in cond, cond
 
 
 # --- the generator: every theme source is in the repo (PB-144: design/themes), so --check always runs ---

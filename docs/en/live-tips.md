@@ -571,13 +571,16 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   `🎙` mic mute and `⚙` (one menu for everything else). A small "Tips paused" pill shows while tips are
   paused.
 - **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
-  a second click closes the panel). The language chip next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) opens a
-  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase; the
+  a second click closes the panel). The language button next to mic, pause and the bulb (`UA`, `EN`, `UA+EN`) is there
+  for the whole call. Its menu has every language the speech model knows, with a search (by name or code): tick up to
+  five, say which is the main one with **Make main**, then **Done** or a click outside; Esc changes nothing, **Only
+  this** switches to one language in one click. For the first 16 seconds of a call a line under the header says "This
+  call is in English" with **Change** and a close button (the compact card shows it too). A pick changes only what is transcribed, from the next phrase; the
   call's output language still follows the language mostly spoken. The picked languages become the default for the
   next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
   English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
-  "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
-  says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
+  "Tips in" (UK or EN, when the call has both); switching to one language also moves the tips to it, once the recorder confirms (the message
+  says "Call and tips language"). Below 760 px the strip has two rows.
 - **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
   (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
   (keeps the call's languages and adds it), **Switch to Ukrainian** (that language only) and **Not now**. Add and
@@ -2130,7 +2133,9 @@ first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0
 Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
 minutes behind is worse than a slightly less accurate one (PB-342); after the speed check the line "Speech model
 for calls" in `setup.log` names that model and why (when battery and power pick different models, a line "Speech
-model on battery" or "on power" names the other one), and you can choose another model in Settings > Components. In the
+model on battery" or "on power" names the other one), and you can choose another model in Settings > Components. When
+a call or an app update moves this Mac to that model or back, the speed check runs once more (after the call, or after
+the update), so `setup.log` names the new choice. In the
 other cases Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
 none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
@@ -2193,6 +2198,69 @@ The Pacenote mark keeps its shape in Volya colours (deep blue line in Light, whi
 dot); the menu bar icon is the same in every style. Roadbook stays the default. This is the first of four steps:
 Volya's own screen layouts, panels and components come in the next ones, until then the screens keep today's layouts
 in Volya colours.
+
+**Daybook, the Day screen (preview).** Settings > General > Appearance offers Daybook, a style that changes how Home works,
+not only its colours. The menu stands on the left: New (start a call now, plan a call, transcribe a recording), Day, Calls,
+Tasks, Team when you have it and Search, and below a line at the bottom Console, Platform for Pacenote staff, and Settings; it
+stays there on every screen. With more than one organization its square on top chooses whose calls Calls shows; the day always
+shows every call. A low window puts Console and Platform behind More. Next to it is the week
+(Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
+its project's colour, given once and kept; a call without a project is grey. A tick means the brief is ready or the call is
+recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when
+the pointer rests on a call. The arrows open other weeks, and a click on a call opens it on the right:
+
+- **Ahead:** the main button, then what to check first, what to ask and what not to promise from the brief; without a brief,
+  what was said and left open on the last call of the series.
+- **Call language:** the button next to Start call names the languages the call will be heard in, here and in the preparation;
+  the menu bar shows them under the next call. A click opens the whole list with a search: tick up to five, the first is the
+  main one, and Make main changes that. With one language everything is written in it; with several everyone is written in
+  the language they speak. The hint says where the choice came from: this call, the last call of the series, a pick during a
+  call of the project, or Settings. When nothing was ever chosen, a call starts in Ukrainian and English.
+- **Two at the same time:** both calls side by side and the question which one you join. Pacenote never picks for you. The
+  choice is kept on this Mac, and Swap changes it.
+- **Recorded:** the summary, next steps, decisions, open questions and risks, with Open call and the follow-up email.
+- **On a call:** Show tips, the Meeting Sheet and End the call.
+
+**Calls** lists the recorded calls by day, with the search and the filters on top and Statistics behind the chart button. A row is
+the time, the project's colour and the name; the length, what came out of the call and the state of its notes are in the hint,
+and a right-click has the transcript, the follow-up email, the series, hide and delete.
+
+A team lead also has **Mine | Team** there. Team shows the calls of the people you see as a day (a column for each person), a
+week or a month; a click on a person shows only them, several can be chosen, Everyone takes the choice back. A tick means the
+notes are ready, a lock a private call, a dashed frame a call from the shared calendar that was not recorded. A click on a call
+opens it to read, a click on a day of the month opens that day. When your organization's server has call sharing, you can comment
+on a colleague's call or on one of its items. The line under the field says who will see the comment before you send it, and
+Only I see it keeps it to you. Who can open it gives a person or the rest of the team the right to open, comment or edit.
+Your own call on the server has the same on its page: what your lead wrote stands under the item it is about or below the lists,
+you can answer there, and Who can open it is on the head. Team follows the organization chosen at the top of the side menu;
+All organizations shows the people of all your teams together.
+
+**Preparing a call** happens in the same window. **Quick** stands on the call's page next to the day: what matters today, what
+Pacenote reads (a click on a source opens its settings, a source without access says so, the plus adds one), and the project,
+the kind of call, the people, the name and the time as short buttons. **Expert** takes the whole window for one call, without the calendar:
+Meeting, Sources and Sections on the left with how much there is to read under them, the open part on the right, a Next
+button at its end and Prepare after the last one. People stand in two columns: type a name to add one, use the cross to
+remove, and the arrow or a drag to move a person to the other side. A click on a section sets it up, a drag changes the
+order. Day (or Esc in Expert) leads back, and the preparation stays as you left it. A preparation started during a call still opens in its own window next to the tips.
+
+**The tips window** in Daybook shows one thing at a time. The coloured head has the time, the microphone, pause, proactive tips,
+the call language, the recording, the "..." menu (Home and the AI status are there) and End call; in a very narrow window it
+takes two rows. Under it are the tabs: **Tips** (one big tip, the earlier ones folded under it; Shorter, Pin, Edit and Hide
+appear when the pointer is on the tip), **Speech** (your prepared speech, the texts to read word for word and the agenda), **Brief**
+(with Prepare now, Correct context and the call's project), **Transcript** (with the speakers) and **Tasks**. Questions
+appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
+tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
+
+**The page of a past call** has the notes on the left and the conversation on the right, with the player at the bottom. A click on
+a time or a line plays it from there. A heading with an arrow opens that part in place: next steps, what was decided, what was
+discussed, the risks. The player stops when a call starts and works again after it.
+
+**Tasks** stand under Overdue, Today, This week, Later and No date, with one menu of filters. **Statistics** starts with three
+numbers and the minutes by day. **A series** has the next call on top and what is left open under it. In **Settings**, the new
+project window and the first launch an explanation is behind the "?" next to a name; texts about money, privacy and consent stay
+on the page.
+
+The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
 using them yet, so nothing you see changes: title with up to two accent words, panel (a deep blue panel on Light, a glass
@@ -2944,7 +3012,7 @@ Remove, which also revokes Pacenote's access at Google.
 | Calendars | The main calendar of each account is on; tick the others. Events from 3 hours ago to 36 hours ahead, refreshed every 5 minutes, or at once with the round arrow on Home. The same event that macOS also shows (Internet Accounts) appears once. Outlook and other calendars still come through macOS |
 | Links for the brief | A Google Docs, Sheets or Slides link in What matters or the call context, and a document attached to the invitation, is read through the first account that can open it, also when it is private. A Markdown copy goes to `<project>/live/google/`; the brief reads the copy. Other Drive files (PDF, Word) are not read, except one you confirm with Confirm in Google in the Meeting Sheet's Sources (Google Picker, 0.10.0) |
 | Export | Export on a past call has Google Docs: a new doc in the chosen account, opened in the browser |
-| Google Meet | On a past call, "..." > Google Meet record saves the participants and, if transcription was on in Meet, the Meet transcript as `<call>.meet.md` next to the call. Your own transcript does not change |
+| Google Meet | On a past call, "..." > Google Meet record saves the participants and, if transcription was on in Meet, the Meet transcript as `<call>.meet.md` next to the call. Your own transcript does not change. When it is not clear which meeting it was, the page shows the meetings with their time and participants and asks; nothing is saved before you choose |
 
 Only reading, except the export you click. Rules: `rules/google.yaml`.
 
@@ -3305,7 +3373,8 @@ from the sheet. A brief made before 0.10.0 stays readable on its call's page, ma
 
 **Language.** The sheet and the brief are written in the call language: the first language chosen in Start call, not
 the interface language. There is no language field for a one-language call. For a call with two or three languages,
-step 1 shows **Output language** with those languages; the choice applies to this call only.
+step 1 shows **Brief language** with those languages; the choice applies to this call only. **Call language** stands
+next to it for every call and changes the languages of the call itself.
 
 The upcoming call's page has the tabs **Setup**, **Meeting Sheet**, **Readiness**, **Sources**, **Versions**,
 **Tasks** and **Earlier**. The header shows the readiness pill and the buttons for the state: Get ready and Start
@@ -5498,8 +5567,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    for this call title (the file name or the title in the brief heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name
    can be picked by hand.
-18. **Ukrainian only by default.** Languages in Start call: Ukrainian (default), Ukrainian + English,
-   English, English + Spanish. A project whose client language is English starts with English.
+18. **Ukrainian and English by default.** Any languages Whisper knows can be picked for a call, five at most; the first
+   one is the main one. A project whose client language is English starts with English first.
 19. **Search the project folder.** The folder button in the ask field (or "find:" at the start):
    Claude turns the question into a few searches, reads the best passages from the project's files
    (by meaning with Local AI on, by words otherwise) and answers with the file names in 10-30 s.

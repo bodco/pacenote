@@ -6210,9 +6210,20 @@ func teamCalendarSX1() {
            "sx1 r7: a second Mac that never shared anything never empties the set another Mac shared")
 }
 
+/// L() runs off the main thread too: the language is read and written under a lock and no table changes once read
+/// (a lazily filled dictionary crashed the app when two threads met in it).
+func l10nThreads() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let src = (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/L10n.swift"), encoding: .utf8)) ?? ""
+    let vars = src.components(separatedBy: "\n").filter { $0.contains("static var ") && !$0.contains("lock.withLock") }
+    expect(vars.count == 1 && vars[0].contains("private static var now"), "L10n: the only stored variable is the language behind the lock (\(vars))")
+    expect(src.contains("lock.withLock { now = l }"), "L10n: the language changes under the lock")
+}
+
 // 0.20.0 (B9, server 0.12.0, D47): the team's calls. Series key, who gets the tab, periods, paths, answers.
 func teamCallsB9() {
     typealias T = TeamCalls
+    expect(T.kind("auto").isEmpty && T.kind("Sales") == "Sales", "team: a call nobody gave a kind has none on the row")
     let salt = Data(repeating: 7, count: 32)
     let k1 = T.seriesKey(salt: salt, userID: "U-1", project: "orbit", title: "PM Stand-Up")
     let k2 = T.seriesKey(salt: salt, userID: "u-1", project: "orbit", title: "pm standup!")
@@ -7902,6 +7913,8 @@ meetingRecap0261()
 meetingThreadsB4()
 callFolders()
 callFoldersB4()
+meetRecordStem()
+meetPick()
 callSpeakersB2()
 
 /// 0.26.2 (speakers on the call page, B3): Rewrite notes.
@@ -9588,6 +9601,8 @@ notionMirrorBuiltinPB167()
 startLinkPB161()
 transcribeLanguagesPB173()
 callLanguageDefaultsPB266()
+callLanguagePickChecks()
+daybookClickChecks()
 callModeDefaultsPB250()
 variantPB23()
 carryOverPB278()
@@ -9609,6 +9624,10 @@ pb328Checks()          // PB-328: a member's own wiped call of an organization p
 await callDeleteExtrasRunPB6()
 callDeleteSheetPB6()
 calendarEmptyPB209()
+dayPlanChecks()
+callAxisChecks()
+teamBoardChecks()
+callSharingChecks()
 callDeleteStringsDocsPB6()
 setupRelaunchPB187()
 systemCheckPB205()
@@ -9633,5 +9652,6 @@ heardSuggestionsPB255()
 batteryModePB274()
 telemetryQueuePB338()
 notionConnectFlowPB297()
+l10nThreads()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

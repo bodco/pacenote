@@ -2,29 +2,40 @@
 // overview of numbers, a search and a colleague's call, read only. Everything comes from the core
 // (livetips_m0.team_calls through pn_server); nothing of the team's calls is kept on the PC. The words are the Mac's
 // `team.*` and `views.*` keys (shared.json). C13: the analysis chip, the colleague's Analysis and Average score by
-// person (teamanalysis.tsx), at the organization's lead-view level.
-import { useEffect, useState } from "react";
+// person (teamanalysis.tsx), at the organization's lead-view level. Team calls (2026-12-23): one or several people as
+// buttons, Day, Week and Month (teamview.tsx, teamdays.ts), comments and Who can open it (callshare.tsx) where the
+// organization has call_sharing, and Shared with me for a person who leads nobody.
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Markdown } from "./markdown";
+import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { screenView } from "./screenview";
 import type { T } from "./i18n";
 import { AveragesCard, ColleagueAnalysis, chipText, type Averages, type Level, type RowAnalysis, type Shown } from "./teamanalysis";
+import { DayView, MonthView, PeopleBar, Seg, WeekView } from "./teamview";
+import { VIEWS, move, periodLabel, range, type View } from "./teamdays";
+import { AccessPanel, Comments, ItemList, useComments } from "./callshare";
+import { sameId, type Anchor, type Kind, type MyAccess } from "./sharing";
+import "./teamcalls.css";
 
 const MOD = "livetips_m0.team_calls";
-export type Org = { id: string; name: string; allow_local_only: boolean; analysis_level?: Level | null };
+export type Org = { id: string; name: string; allow_local_only: boolean; analysis_level?: Level | null; lead?: boolean; sharing?: boolean; me?: string };
 export type TeamCall = {
   id: string; owner_id: string; owner_name: string; project_name: string; title: string | null; start: string | null;
   duration_s: number; is_private: boolean; has_summary: boolean; has_sheet: boolean; has_recording: boolean; series_key: string;
+  comment_count?: number; shared?: boolean;
   call_analysis?: RowAnalysis | null;
 };
 type Person = { id: string; name: string; email: string };
 type Numbers = { calls: number; private_calls: number; hours: number; sheet_share: number | null; tips_shown: number;
   useful_share: number | null; ask_now: number; talk_median: number | null; topics_hit: number; topics_total: number;
   decisions: number; tasks_open: number; tasks_closed: number; risks: number; recorded: number };
-type Overview = { people: { id: string; name: string; n: Numbers }[]; team: Numbers; weeks: { week: string; n: Numbers }[] };
-type Line = { id: string; text: string; who: string; status: string; due: string };
+type Overview = { people: { id: string; name: string; n: Numbers }[]; team: Numbers | null; weeks: { week: string; n: Numbers }[] };
+export type Line = { id: string; text: string; who: string; status: string; due: string; rev?: number };
 export type Detail = { id: string; title: string | null; is_private: boolean; start: string | null; duration_s: number; summary: string;
-  decisions: Line[]; tasks: Line[]; risks: Line[]; recording: string | null; transcript: string | null };
+  decisions: Line[]; tasks: Line[]; risks: Line[]; recording: string | null; transcript: string | null;
+  owner_id?: string; access?: MyAccess | null; comment_count?: number };
 type Hit = { call: TeamCall; field: string; section: string; snippet: string };
 export type Answer = { ok: boolean; error?: string; code?: number; offline?: boolean; signed_in?: boolean; key?: string };
 export type Period = "days7" | "days30" | "days90" | "quarter";
@@ -72,11 +83,19 @@ function day(iso: string | null, lang: string): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(lang === "uk" ? "uk-UA" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+type Mode = "calls" | "overview" | "shared";
+
 export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] }) {
   const [org, setOrg] = useState(orgs[0]?.id ?? "");
-  const [mode, setMode] = useState<"calls" | "overview">("calls");
+  const cur = orgs.find((o) => o.id === org);
+  const lead = cur?.lead !== false;        // false: this organization has only calls opened to me
+  const [picked, setMode] = useState<Mode>("calls");
+  const mode: Mode = !lead ? "shared" : picked === "shared" && !cur?.sharing ? "calls" : picked;
+  const [view, setView] = useState<View>("list");
+  const [at, setAt] = useState(() => new Date());
   const [period, setPeriod] = useState<Period>("days30");
-  const [person, setPerson] = useState("");
+  const [who, setWho] = useState<string[]>([]);
+  const [capped, setCapped] = useState(false);
   const [people, setPeople] = useState<Person[]>([]);
   const [calls, setCalls] = useState<TeamCall[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -87,8 +106,14 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   const [open, setOpen] = useState<Detail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const filter = { period, person };
-  const level = orgs.find((o) => o.id === org)?.analysis_level ?? null;
+  const cal = mode === "calls" && view !== "list";
+  const [from, to] = range(view, at);
+  const filter = cal ? { period: "exact", from: from.toISOString(), to: to.toISOString(), people: who }
+    : mode === "shared" ? { period, scope: "shared" } : { period, people: who };
+  const key = JSON.stringify([org, mode, filter]);
+  const asked = useRef("");                 // an answer for a period or person left behind is dropped
+  const back = useRef<string | null>(null);  // the call that was open: its button gets the focus again
+  const level = cur?.analysis_level ?? null;
   const guard = async <R,>(p: Promise<R & Answer>): Promise<(R & Answer) | null> => {
     setBusy(true);
     setErr(null);
@@ -104,92 +129,108 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
     }
   };
   useEffect(() => {
-    if (!org) return;
+    setPeople([]);
+    setWho([]);
+    if (!org || !lead) return;
     guard(step<{ people: Person[] }>("people", { org })).then((a) => setPeople(a?.people ?? []));
   }, [org]);
+  type Page = { items: TeamCall[]; next: string | null; capped?: boolean };
   useEffect(() => {
     if (!org) return;
+    asked.current = key;
+    const mine = <R,>(f: (a: R | null) => void) => (a: R | null) => { if (asked.current === key) f(a); };
     setHits(null);
-    if (mode === "calls") {
-      guard(step<{ items: TeamCall[]; next: string | null }>("calls", { org, filter })).then((a) => { setCalls(a?.items ?? []); setNext(a?.next ?? null); });
+    if (mode !== "overview") {
+      guard(step<Page>("calls", { org, filter, ...(cal ? { all: true } : {}) }))
+        .then(mine((a) => { setCalls(a?.items ?? []); setNext(a?.next ?? null); setCapped(!!a?.capped); }));
     } else {
-      guard(step<Overview & { averages?: Averages | null }>("overview", { org, filter, ...(level ? { level } : {}) })).then((a) => {
+      guard(step<Overview & { averages?: Averages | null }>("overview", { org, filter, ...(level ? { level } : {}) })).then(mine((a) => {
         setOv(a ? { people: a.people, team: a.team, weeks: a.weeks } : null);
         setAvg(a?.averages ?? null);
-      });
+      }));
     }
-  }, [org, mode, period, person]);
-  const more = () => guard(step<{ items: TeamCall[]; next: string | null }>("calls", { org, filter, cursor: next }))
-    .then((a) => { if (a) { setCalls((c) => [...c, ...a.items]); setNext(a.next); } });
+  }, [key]);
+  const more = () => guard(step<Page>("calls", { org, filter, cursor: next }))
+    .then((a) => { if (a && asked.current === key) { setCalls((c) => [...c, ...a.items]); setNext(a.next); } });
   const search = () => {
     if (q.trim().length < 2) return;
     guard(step<{ hits: Hit[] }>("search", { org, q, filter })).then((a) => setHits(a?.hits ?? []));
   };
-  const openCall = (id: string) => guard(step<{ call: Detail }>("call", { org, id })).then((a) => a && setOpen(a.call));
+  const openCall = (id: string) => (back.current = id, guard(step<{ call: Detail }>("call", { org, id })).then((a) => a && setOpen(a.call)));
+  useEffect(() => {
+    if (open || !back.current) return;
+    document.querySelector<HTMLElement>(`button[data-call="${CSS.escape(back.current)}"]`)?.focus();
+    back.current = null;
+  }, [open]);
 
   const analysis = (d: Detail) => (): Promise<Shown | null> =>
     step<{ analysis: Shown | null }>("analysis", { org, id: d.id, level, private: d.is_private, lang }).then((a) => (a.ok ? a.analysis : null));
   // G7: the Team tab's parts as the Mac names them (team_calls, team_overview, team_search, team_call_page)
-  const part = open ? "teamcall" : mode === "overview" ? "teamoverview" : hits ? "teamsearch" : "teamcalls";
+  const part = open ? "teamcall" : mode === "overview" ? "teamoverview" : hits && !cal ? "teamsearch" : "teamcalls";
   useEffect(() => { screenView(part); }, [part]);
-  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} analysis={level && !open.is_private ? analysis(open) : undefined} />;
-  const lead = orgs.find((o) => o.id === org);
+  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} analysis={level && !open.is_private ? analysis(open) : undefined}
+    share={cur?.sharing ? { org, me: cur.me ?? "" } : undefined} author={[...calls, ...(hits ?? []).map((h) => h.call)].find((c) => c.id === open.id)?.owner_name} />;
+  const modes: { id: Mode; text: string; title?: string }[] = [
+    { id: "calls", text: t("team.mode.calls") }, { id: "overview", text: t("team.mode.overview") },
+    ...(cur?.sharing ? [{ id: "shared" as const, text: t("share.withMe"), title: t("share.withMe.help") }] : [])];
+  const openDay = (d: Date) => { setAt(d); setView("day"); };
   return (
-    <section className="card" aria-labelledby="h-team">
-      <h2 id="h-team">{t("team.tab")}</h2>
-      <div className="row">
+    <section className="card teamtab" aria-labelledby="h-team">
+      <h2 id="h-team">{lead ? t("team.tab") : t("share.withMe")}</h2>
+      <div className="row toolrow">
         {orgs.length > 1 && (
-          <label>{t("team.org")}{" "}
-            <select value={org} onChange={(e) => setOrg(e.target.value)}>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
-          </label>
+          <select aria-label={t("team.org")} title={t("team.org")} value={org} onChange={(e) => setOrg(e.target.value)}>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
         )}
-        <label>{t("team.mode")}{" "}
-          <select value={mode} onChange={(e) => setMode(e.target.value as "calls" | "overview")}>
-            <option value="calls">{t("team.mode.calls")}</option>
-            <option value="overview">{t("team.mode.overview")}</option>
-          </select>
-        </label>
-        <label>{t("team.f.period")}{" "}
-          <select value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+        {lead && <Seg label={t("team.mode")} value={mode} items={modes} set={setMode} />}
+        {mode === "calls" && <Seg label={t("share.view")} value={view} items={VIEWS.map((v) => ({ id: v, text: t(`share.view.${v}`) }))} set={setView} />}
+        {!cal && (
+          <select aria-label={t("team.f.period")} title={t("team.f.period")} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
             <option value="days7">{t("team.p.7")}</option>
             <option value="days30">{t("team.p.30")}</option>
             <option value="days90">{t("team.p.90")}</option>
             <option value="quarter">{t("team.p.quarter")}</option>
           </select>
-        </label>
-        <label>{t("team.f.person")}{" "}
-          <select value={person} onChange={(e) => setPerson(e.target.value)}>
-            <option value="">{t("team.f.everyone")}</option>
-            {people.map((p) => <option key={p.id} value={p.id}>{p.name || p.email}</option>)}
-          </select>
-        </label>
+        )}
       </div>
-      {lead && <p className="muted">{t("team.note.lead")}</p>}
+      {mode !== "shared" && <PeopleBar t={t} people={people.map((p) => ({ id: p.id, name: p.name || p.email }))} picked={who} set={setWho} />}
+      {cal && (
+        <div className="row toolrow">
+          <button type="button" aria-label={t("share.prev")} title={t("share.prev")} onClick={() => setAt(move(view, at, -1))}>‹</button>
+          <button type="button" onClick={() => setAt(new Date())}>{t("share.today")}</button>
+          <button type="button" aria-label={t("share.next")} title={t("share.next")} onClick={() => setAt(move(view, at, 1))}>›</button>
+          <b className="period" aria-live="polite">{periodLabel(view, at, lang)}</b>
+          {busy && <span className="muted">{t("share.loading")}</span>}
+        </div>
+      )}
       {err && <p className="error" role="alert">{err}</p>}
-      {mode === "calls" && (
+      {cal && capped && <p className="note" data-testid="team-capped">{t("share.capped", { n: calls.length })}</p>}
+      {cal && view === "day" && <DayView t={t} lang={lang} calls={calls} open={openCall} at={at} people={people.map((p) => ({ id: p.id, name: p.name || p.email }))} picked={who} />}
+      {cal && view === "week" && <WeekView t={t} lang={lang} calls={calls} open={openCall} at={at} openDay={openDay} />}
+      {cal && view === "month" && <MonthView t={t} lang={lang} calls={calls} at={at} openDay={openDay} />}
+      {(mode === "shared" || (mode === "calls" && !cal)) && (
         <>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); search(); }}>
+          {mode === "calls" && <form className="row toolrow" onSubmit={(e) => { e.preventDefault(); search(); }}>
             <input aria-label={t("team.search")} placeholder={t("team.search.prompt")} value={q} onChange={(e) => setQ(e.target.value)} />
-            <button type="submit" disabled={busy}>{t("team.search")}</button>
-          </form>
+            <button type="submit" disabled={busy}>{t("share.find")}</button>
+          </form>}
           {hits ? (
             hits.length === 0 ? <p className="muted">{t("team.search.none")}</p> : (
               <ul className="plain" data-testid="team-hits">
                 {hits.map((h) => (
                   <li key={h.call.id}>
-                    <button className="link" onClick={() => openCall(h.call.id)}>{rowTitle(t, h.call)}</button>{" "}
+                    <button className="link" data-call={h.call.id} onClick={() => openCall(h.call.id)}>{rowTitle(t, h.call)}</button>{" "}
                     <span className="muted">{t(`team.field.${h.field}`)} {h.snippet}</span>
                   </li>
                 ))}
               </ul>
             )
-          ) : calls.length === 0 && !busy ? <p className="muted">{t("team.empty")}</p> : (
+          ) : calls.length === 0 && !busy && !next ? <p className="muted">{t(mode === "shared" ? "share.withMe.none" : "team.empty")}</p> : (
             <ul className="plain" data-testid="team-calls">
               {calls.map((c) => (
                 <li key={c.id} className="row">
                   {c.is_private ? <span title={t("team.private.help")}>{rowTitle(t, c)}</span>
-                    : <button className="link" onClick={() => openCall(c.id)}>{rowTitle(t, c)}</button>}
-                  <span className="muted">{c.owner_name || t("team.someone")} · {day(c.start, lang)} · {length(c.duration_s)}</span>
+                    : <button className="link" data-call={c.id} onClick={() => openCall(c.id)}>{rowTitle(t, c)}</button>}
+                  <span className="muted">{c.owner_name || t("team.someone")} · {day(c.start, lang)} · {length(c.duration_s)}{c.comment_count ? ` · ${t("share.count", { n: c.comment_count })}` : ""}</span>
                   {chipText(t, c.call_analysis, level, c.is_private) && <span className="chip" data-testid="team-chip">{chipText(t, c.call_analysis, level, c.is_private)}</span>}
                 </li>
               ))}
@@ -200,8 +241,8 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
       )}
       {mode === "overview" && ov && (
         <>
-          <p>{t("team.overview.line", { calls: ov.team.calls, private: ov.team.private_calls, hours: ov.team.hours, sheet: percent(ov.team.sheet_share),
-            useful: percent(ov.team.useful_share), decisions: ov.team.decisions, open: ov.team.tasks_open, risks: ov.team.risks })}</p>
+          {ov.team && <p>{t("team.overview.line", { calls: ov.team.calls, private: ov.team.private_calls, hours: ov.team.hours, sheet: percent(ov.team.sheet_share),
+            useful: percent(ov.team.useful_share), decisions: ov.team.decisions, open: ov.team.tasks_open, risks: ov.team.risks })}</p>}
           <table data-testid="team-overview">
             <thead><tr><th>{t("team.col.person")}</th><th>{t("team.col.calls")}</th><th>{t("team.col.hours")}</th><th>{t("team.col.sheet")}</th>
               <th>{t("team.col.tips")}</th><th>{t("team.col.talk")}</th><th>{t("team.col.tasks")}</th></tr></thead>
@@ -221,26 +262,61 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   );
 }
 
-export function ColleagueCall({ t, lang, d, back, analysis }: { t: T; lang: string; d: Detail; back: () => void; analysis?: () => Promise<Shown | null> }) {
-  const list = (key: string, rows: Line[]) => (
-    <>
-      <h3>{t(key)}</h3>
-      {rows.length === 0 ? <p className="muted">{t("team.none")}</p>
-        : <ul>{rows.map((l) => <li key={l.id}>{l.text}{l.who ? ` (${l.who})` : ""}{l.due ? `, ${l.due}` : ""}</li>)}</ul>}
-    </>
+/** A colleague's notes as text to read (TeamCalls.readable): without the file's own head, the
+ *  code's own data ("### Evidence") and the coverage line; the time after the line. */
+export function readable(notes: string): string {
+  const blank = (s: string) => !s.trim();
+  let l = notes.replace(/\r\n/g, "\n").split("\n");
+  const trim = () => { while (l.length && blank(l[0] ?? "")) l = l.slice(1); };
+  trim();
+  if (l[0]?.startsWith("# ")) {
+    const next = l.findIndex((s, i) => i > 0 && /^###? /.test(s));
+    l = l.slice(next > 0 ? next : 1);
+    if (l[0]?.startsWith("## ") && l.slice(1).find((s) => !blank(s))?.startsWith("### ")) l = l.slice(1);
+  }
+  let code = false;
+  l = l.filter((s) => {
+    if (/^#{1,6}\s/.test(s)) code = /^###\s+evidence/i.test(s);
+    return !code && !s.startsWith("Coverage: ");
+  });
+  while (l.length && blank(l[l.length - 1] ?? "")) l.pop();
+  trim();
+  return l.map((s) => s.replace(/^(\s*[-*] )\[(\d{1,2}:\d{2})(?::\d{2})?\]\s*(.*\S)\s*$/, "$1$3 ($2)")).join("\n");
+}
+
+/** A colleague's call. `share`: the organization has call_sharing, so its comments and access show by what I may do. */
+export function ColleagueCall({ t, lang, d: first, back, analysis, share, author = "" }: { t: T; lang: string; d: Detail; back: () => void; analysis?: () => Promise<Shown | null>;
+  share?: { org: string; me: string }; author?: string }) {
+  const [d, setD] = useState(first);
+  const [anchor, setAnchor] = useState<Anchor>({ kind: "call" });
+  const [who, setWho] = useState(false);
+  const may = share && !d.is_private ? d.access ?? null : null;
+  const c = useComments(share?.org, d.id, !!may?.can_comment);
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { head.current?.focus(); c.load(t); }, []);
+  const counts = new Map<string, number>();
+  for (const x of c.items ?? []) if (!x.parent_id && "ref" in x.anchor) counts.set(x.anchor.ref, (counts.get(x.anchor.ref) ?? 0) + 1);
+  const list = (kind: Kind, part: "decisions" | "tasks" | "risks") => (
+    <ItemList t={t} org={share?.org} d={d} kind={kind} canEdit={!!may?.can_edit} counts={counts}
+      onComment={c.items ? (ref) => setAnchor({ kind, ref }) : undefined} changed={(rows) => setD((x) => ({ ...x, [part]: rows }))} reload={setD} />
   );
   return (
-    <section className="card" aria-labelledby="h-colleague">
-      <button onClick={back}>{t("common.close")}</button>
-      <h2 id="h-colleague">{d.title || t("team.untitled")}</h2>
-      <p className="muted">{t("team.readonly")} · {day(d.start, lang)} · {length(d.duration_s)}</p>
+    <section className="card teamcall" aria-labelledby="h-colleague">
+      <div className="row toolrow">
+        <button onClick={back}>{t("common.close")}</button>
+        {share && may?.can_set && <button type="button" aria-expanded={who} title={t("share.who.help")} onClick={() => setWho(!who)}>{t("share.who")}</button>}
+      </div>
+      {share && who && <AccessPanel t={t} org={share.org} id={d.id} me={share.me} />}
+      <h2 id="h-colleague" ref={head} tabIndex={-1}>{d.title || t("team.untitled")}</h2>
+      <p className="muted">{[author, may?.can_edit ? "" : t("team.readonly"), day(d.start, lang), length(d.duration_s)].filter(Boolean).join(" · ")}</p>
       {d.is_private ? <p>{t("team.private.page")}</p> : (
         <>
           <h3>{t("team.sec.summary")}</h3>
-          <p style={{ whiteSpace: "pre-wrap" }}>{d.summary || t("team.none")}</p>
-          {list("team.sec.decisions", d.decisions)}
-          {list("team.sec.tasks", d.tasks)}
-          {list("team.sec.risks", d.risks)}
+          {readable(d.summary) ? <div style={{ maxWidth: 760 }}><Markdown text={readable(d.summary)} /></div> : <p className="muted">{t("team.none")}</p>}
+          {list("decision", "decisions")}
+          {list("task", "tasks")}
+          {list("risk", "risks")}
+          {share && may?.can_comment && <Comments t={t} lang={lang} org={share.org} d={d} holder={sameId(d.owner_id ?? "", share.me)} author={author} c={c} anchor={anchor} setAnchor={setAnchor} />}
           {analysis && <ColleagueAnalysis t={t} load={analysis} />}
           {(d.recording || d.transcript) && (
             <p>
@@ -260,6 +336,8 @@ export function ViewsCard({ t, lang }: { t: T; lang: string }) {
   const [rows, setRows] = useState<{ call_id: string; title: string; viewer: string; at: string | null; reason_key: string | null }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
+  const account = useAccountChanges();
+  useEffect(() => { setRows(null); setErr(null); setSignedOut(false); }, [account]);
   const show = () => step<{ views: typeof rows }>("views").then(
     (a) => (a.ok ? setRows(a.views ?? []) : a.signed_in === false ? setSignedOut(true) : setErr(errorText(t, a))),
     (e) => setErr(String(e)));

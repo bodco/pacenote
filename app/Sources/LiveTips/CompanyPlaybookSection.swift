@@ -73,8 +73,8 @@ struct CompanyPlaybookSection: View {
     private var teams: [PacenoteServer.Org] { (account.me?.orgs ?? []).filter { !$0.isPersonal } }
 
     var body: some View {
-        Section(L("pb.title")) {
-            Text(L("pb.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        Section {
+            DaySetFoot(L("pb.help"))
             if teams.isEmpty {
                 Text(L("pb.noTeam")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
@@ -88,7 +88,7 @@ struct CompanyPlaybookSection: View {
                     Text(L("pb.duringCall")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
             }
-        }
+        } header: { DaySetHead(L("pb.title"), note: L("pb.help")) }
     }
 
     @ViewBuilder private func row(_ o: PacenoteServer.Org) -> some View {

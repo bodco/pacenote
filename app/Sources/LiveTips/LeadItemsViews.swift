@@ -402,10 +402,14 @@ struct LeadTaskRow: View {
 
     var body: some View {
         let r = LeadItems.rights(item, me: store.me)
+        let day = item.isDone ? L("page.tasks.doneWord") : item.dueDate.isEmpty ? L("page.tasks.noDate") : Register.dueText(item.dueDate)
         VStack(alignment: .leading, spacing: 0) {
-            CallNotesOwnerLine(main: main(r), owner: item.assignee) {
-                Text(item.isDone ? L("page.tasks.doneWord") : item.dueDate.isEmpty ? L("page.tasks.noDate") : Register.dueText(item.dueDate))
-                    .font(t.homeMono(12)).foregroundStyle(PN.C.text3).lineLimit(1).fixedSize()
+            if t.style == .daybook {      // a narrow column: the owner and the day stand in the quiet line under the text
+                main(r).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+            } else {
+                CallNotesOwnerLine(main: main(r), owner: item.assignee) {
+                    Text(day).font(t.homeMono(12)).foregroundStyle(PN.C.text3).lineLimit(1).fixedSize()
+                }
             }
             if editing { editPart } else { actions(r) }
             LeadCommentsView(call: call, org: org, taskID: item.id)
@@ -420,9 +424,10 @@ struct LeadTaskRow: View {
                     .toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(L("reg.markDoneA11y", ["text": item.text]))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.text).font(t.homeText(16)).foregroundStyle(item.isDone || item.isDeclined ? PN.C.text3 : PN.C.text)
+                Text(item.text).font(t.homeText(t.style == .daybook ? 15 : 16)).foregroundStyle(item.isDone || item.isDeclined ? PN.C.text3 : PN.C.text)
                     .strikethrough(item.isDone || item.isDeclined).fixedSize(horizontal: false, vertical: true)
-                Text(L("lead.addedBy", ["name": item.author.name.isEmpty ? L("team.someone") : item.author.name]))
+                Text(([L("lead.addedBy", ["name": item.author.name.isEmpty ? L("team.someone") : item.author.name])]
+                    + (t.style == .daybook ? [item.assignee, item.dueDate.isEmpty ? "" : Register.dueText(item.dueDate)].filter { !$0.isEmpty } : [])).joined(separator: " · "))
                     .font(t.homeText(12)).foregroundStyle(PN.C.text3)
             }
         }
@@ -440,7 +445,7 @@ struct LeadTaskRow: View {
                     }
                 }
             }
-            .padding(.leading, 2).padding(.bottom, 4)
+            .padding(.leading, t.style != .daybook ? 2 : r.tick ? 30 : 0).padding(.bottom, 4)       // Daybook: under the text, not under the box
         }
     }
 

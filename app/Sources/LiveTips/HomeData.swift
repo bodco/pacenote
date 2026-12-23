@@ -487,6 +487,8 @@ final class CallHistory: ObservableObject {
         var resumed: Int?
         /// 0.34.2: the Pacenote account the call belongs to; nil when it is not known (an older history.json, signed out)
         var owner: String?
+        /// The Google Meet code of the call's calendar event, for the Meet record days later; nil when there was none
+        var meetCode: String?
     }
 
     @Published private(set) var records: [Record] = []
@@ -553,7 +555,7 @@ final class CallHistory: ObservableObject {
 
     /// A call that has just ended.
     func recordEnd(file: String, title: String, project: String, lines: Int, cost: Double?,
-                   recordedSeconds: Double? = nil, resumed: Int? = nil) {
+                   recordedSeconds: Double? = nil, resumed: Int? = nil, meetCode: String? = nil) {
         guard !file.isEmpty else { return }
         existingPaths.insert(file)
         let start = Self.startFromName(file) ?? Date()
@@ -564,10 +566,11 @@ final class CallHistory: ObservableObject {
                 $0.title = title; $0.project = project; $0.lines = lines; $0.end = Date(); $0.costUSD = cost
                 if let r = recordedSeconds { $0.recordedSeconds = r; $0.resumed = resumed }     // PB-130: a continued call
                 if $0.owner == nil { $0.owner = owner }
+                if let c = meetCode { $0.meetCode = c }
             }
         } else {
             records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost,
-                                  recordedSeconds: recordedSeconds, resumed: resumed, owner: owner))
+                                  recordedSeconds: recordedSeconds, resumed: resumed, owner: owner, meetCode: meetCode))
             persist()
             rebuildVisible()
         }

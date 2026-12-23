@@ -19,6 +19,18 @@ public enum RecordingPlayback {
         paths.first { exists($0) }
     }
 
+    /// The player of a past call keeps quiet while a call is recorded: the people on the call would hear it and the
+    /// microphone would write it into the transcript. `starting` comes before the recorder runs, `settle` when a start or
+    /// an end is over.
+    public struct Hold: Equatable, Sendable {
+        public private(set) var on: Bool
+        public init(callRunning: Bool = false) { on = callRunning }
+        public mutating func starting() { on = true }
+        public mutating func settle(callRunning: Bool) { on = callRunning }
+        /// Sound may start only when no call runs, also when the end or the start of one was not heard about.
+        public func allows(callRunning: Bool) -> Bool { !on && !callRunning }
+    }
+
     /// The recording is never opened by the default app: always in Pacenote's own player.
     public static let usesDefaultApp = false
 

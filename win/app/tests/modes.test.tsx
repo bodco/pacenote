@@ -107,7 +107,7 @@ describe("Start call", () => {
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
     expect((calls.find((c) => c.cmd === "pn_call_start")!.args as { args: unknown }).args).toEqual({
-      title: "Weekly sync with Emily", meLang: "en", uiLang: "en", standby: true, recording: "video", recSource: "window:11", recLabel: "Notepad - plan.txt",
+      title: "Weekly sync with Emily", meLang: "uk", otherLangs: ["en"], uiLang: "en", standby: true, recording: "video", recSource: "window:11", recLabel: "Notepad - plan.txt",
     });
   });
 

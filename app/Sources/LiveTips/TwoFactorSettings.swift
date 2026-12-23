@@ -22,7 +22,7 @@ struct TwoFactorSection: View {
             Section {
                 if let st { twoFactorRows(st) }
                 lockRow
-            } header: { Text(L("account.2fa.head")).settingsAnchor("acc.2fa") }
+            } header: { DaySetHead(L("account.2fa.head")).settingsAnchor("acc.2fa") }
             .sheet(item: $sheet) { k in TwoFactorSheet(kind: k, email: acct.session?.email ?? "", close: { sheet = nil }) }
             .onAppear { openAsked() }
             .onChange(of: acct.twoFactorAsk) { _, _ in openAsked() }

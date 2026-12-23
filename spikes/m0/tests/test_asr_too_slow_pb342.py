@@ -111,8 +111,13 @@ def test_target_downloads_the_fallback_and_the_benchmark_asks_for_it():
     # Small already on this Mac: still measured once, so setup.log names the choice and why
     st = AC.mark_bench(st, "measured")
     assert AC.bench_due(st, lambda x: True) == "the speed of the Small speech model for this slow Mac was never measured"
-    assert AC.bench_due(AC.record_measure(st, SMALL, 1 / 0.3, False, "bench"), lambda x: True) is None
-    assert AC.bench_due(AC.mark_bench(st, "no speech synthesis"), lambda x: True) is None     # never a loop
+    measured = AC.record_measure(st, SMALL, 1 / 0.3, False, "bench")
+    assert AC.bench_due(measured, lambda x: True) == "the speech model for this slow Mac changed since setup.log named it"
+    told = AC.told_now(measured, lambda x: True)
+    assert told == {"power": SMALL, "battery": SMALL}
+    assert AC.bench_due(AC.mark_bench(measured, "measured", told=told), lambda x: True) is None
+    nosay = AC.mark_bench(st, "no speech synthesis", told=AC.told_now(st, lambda x: True))
+    assert AC.bench_due(nosay, lambda x: True) is None                                       # never a loop
     assert AC.bench_due(dict(st, choice=TURBO), lambda x: True) is None                      # the person's choice
 
 
@@ -216,6 +221,84 @@ def test_bench_names_no_other_power_state_when_both_pick_the_same(fake_mac):
     lines = []
     AC.bench(fake_mac.root, fake_mac.root / "hub", out=lines.append)
     assert not any(x.startswith("Speech model on ") for x in lines)
+
+
+def _pb271_slow_mac() -> dict:
+    """Review r4: a Mac updated from 0.33.0 (PB-263 measured and downloaded Small, PB-271 benched only Turbo), whose
+    call then measured Turbo at battery RTF 1.23. Nothing is missing nor unmeasured."""
+    st = AC.record_measure({}, SMALL, 1 / 0.3, True, "bench")
+    st = AC.record_measure(st, TURBO, 1 / 1.23, True, "call")
+    st["bench"] = {"at": "2026-12-14T10:00:00+02:00", "result": "measured", "models": [TURBO]}
+    return st
+
+
+def test_an_updated_slow_mac_that_has_small_is_due_once_and_setup_log_names_it(fake_mac):
+    st = _pb271_slow_mac()
+    assert AC.pick(st["measured"], True) == SMALL and AC.target(st) == SMALL
+    assert AC.bench_due(st, lambda x: True) == "the speech model for this slow Mac changed since setup.log named it"
+    fake_mac.have.add(SMALL)
+    fake_mac.speeds.update({TURBO: 1 / 1.1, SMALL: 1 / 0.3})
+    AC.save_state(fake_mac.root / AC.STATE_NAME, st)
+    lines = []
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", out=lines.append) == 0
+    assert fake_mac.downloads == []
+    assert lines[-1].startswith(f"Speech model for calls: {SMALL} (measured): Large v3 Turbo is slower than speech")
+    after = AC.load_state(fake_mac.root / AC.STATE_NAME)
+    assert after["bench"]["told"]["battery"] == SMALL
+    assert AC.bench_due(after, lambda x: True) is None                     # once, not at every check
+
+
+def test_a_call_that_moves_the_mac_to_or_from_small_makes_the_benchmark_due():
+    have = lambda x: True  # noqa: E731
+    fast = AC.record_measure(AC.record_measure({}, TURBO, 1 / 0.3, True, "bench"), SMALL, 1 / 0.2, True, "bench")
+    fast = AC.mark_bench(fast, "measured", told=AC.told_now(fast, have))
+    assert AC.bench_due(fast, have) is None
+    slow = AC.record_measure(fast, TURBO, 1 / 1.23, True, "call")          # a call on battery: slower than speech
+    assert AC.resolve(None, slow, True, have)["model"] == SMALL
+    assert AC.bench_due(slow, have) == "the speech model for this slow Mac changed since setup.log named it"
+    slow = AC.mark_bench(slow, "measured", told=AC.told_now(slow, have))
+    assert AC.bench_due(slow, have) is None
+    back = AC.record_measure(slow, TURBO, 1 / 0.3, True, "call")           # the way back to Turbo is named too
+    assert AC.resolve(None, back, True, have)["model"] == TURBO
+    assert AC.bench_due(back, have) == "the speech model for this slow Mac changed since setup.log named it"
+
+
+def test_back_to_automatic_after_choosing_small_is_named_once():
+    have = lambda x: True  # noqa: E731
+    st = dict(_pb271_slow_mac(), choice=SMALL)                             # the person chose Small, the bench ran
+    told = AC.told_now(st, have)
+    assert told == {"power": None, "battery": None}
+    st = AC.mark_bench(st, "measured", told=told)
+    assert AC.bench_due(st, have) is None
+    st["choice"] = "auto"                                                  # Automatic takes Small for its own reason
+    assert AC.bench_due(st, have) == "the speech model for this slow Mac changed since setup.log named it"
+
+
+def test_no_extra_benchmark_without_a_fallback():
+    have = lambda x: True  # noqa: E731
+    old = AC.record_measure({}, TURBO, 1 / 0.25, True, "bench")
+    old["bench"] = {"at": "2026-12-14T10:00:00+02:00", "result": "measured", "models": [TURBO]}   # no told: PB-271
+    assert AC.bench_due(old, have) is None                                 # a Mac that keeps up is not measured again
+    over = AC.record_measure({}, TURBO, 1 / 0.5, True, "call")             # over the bar, faster than speech
+    over["bench"] = dict(old["bench"])
+    assert AC.bench_due(over, have) is None
+    st = dict(_pb271_slow_mac(), choice=TURBO)                             # the person's choice
+    assert AC.bench_due(st, have) is None
+    win = {"measured": {"Systran/faster-whisper-small": {"battery": 1 / 1.23}},
+           "bench": {"at": "2026-12-14T10:00:00+02:00", "result": "measured",
+                     "models": AC.bench_models(AC.RULES_WIN)}}
+    assert AC.bench_due(win, have, AC.RULES_WIN) is None                   # Windows never switches its model
+
+
+def test_bench_without_speech_synthesis_still_names_a_call_s_fallback(fake_mac, monkeypatch):
+    monkeypatch.setattr(AC, "_say_clip", lambda text, path: None)
+    fake_mac.have.add(SMALL)
+    AC.save_state(fake_mac.root / AC.STATE_NAME, _pb271_slow_mac())
+    lines = []
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", out=lines.append) == 0
+    assert lines[0] == "Speech model speed: not measured (no speech synthesis on this Mac)"
+    assert lines[-1].startswith(f"Speech model for calls: {SMALL} (measured): Large v3 Turbo is slower than speech")
+    assert AC.bench_due(AC.load_state(fake_mac.root / AC.STATE_NAME), lambda x: True) is None
 
 
 def test_bench_over_the_bar_but_faster_than_speech_keeps_the_default(fake_mac):

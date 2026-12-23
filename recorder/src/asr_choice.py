@@ -392,7 +392,49 @@ def bench_due(state: dict, is_installed=None, rules: dict | None = None) -> str 
     if fallback_unmeasured(st, r) and not (isinstance(b, dict) and b.get("result") == "no speech synthesis"):
         # PB-342: a slow Mac that already has the fallback model still measures it once, and setup.log says why
         return f"the speed of the {label_of(t, r)} speech model for this slow Mac was never measured"
+    if untold(st, have, r):
+        # PB-342 (AC 3): a call (or an update) moved this Mac to or from the slow-Mac fallback since setup.log last
+        # named the model: the benchmark runs once more and writes the line, so the switch is never silent
+        return "the speech model for this slow Mac changed since setup.log named it"
     return None
+
+
+def _calls_use(state: dict, on_battery: bool, have, r: dict) -> dict:
+    return resolve(None, state, on_battery, have, r)
+
+
+def told_now(state: dict, is_installed=None, rules: dict | None = None) -> dict:
+    """PB-342: the model Automatic gives a call of each power state, as setup.log names it after the benchmark
+    (bench["told"]). None for a person's or pinned model: setup.log gave no reason for it, so a later switch back to
+    Automatic still asks for the line."""
+    r = rules or RULES
+    have = is_installed or installed
+    out = {}
+    for k in ("power", "battery"):
+        use = _calls_use(state or {}, k == "battery", have, r)
+        out[k] = use["model"] if use["source"] in ("measured", "default") and not use.get("wanted") else None
+    return out
+
+
+def untold(state: dict, is_installed=None, rules: dict | None = None) -> bool:
+    """PB-342 (AC 3): setup.log has not named the model a call uses now, and that model, or the one setup.log named,
+    is the slow-Mac fallback (Automatic took it without the accuracy check). Other picks never ask again, so a Mac that
+    keeps up and an older asr_model.json without `told` are not measured again."""
+    r = rules or RULES
+    have = is_installed or installed
+    st = state or {}
+    if st.get("choice") not in (None, "auto") or r["first_run"].get("mode") != "pick":
+        return False                                   # the person's model: Automatic switches nothing
+    b = st.get("bench")
+    told = (b.get("told") if isinstance(b, dict) else None) or {}
+    for k in ("power", "battery"):
+        use = _calls_use(st, k == "battery", have, r)
+        now = use["model"] if use["source"] == "measured" else None
+        was = told.get(k)
+        fallback = (now is not None and not offerable(now, r)) or (was is not None and not offerable(was, r))
+        if fallback and was != use["model"]:
+            return True
+    return False
 
 
 def fallback_unmeasured(state: dict, rules: dict | None = None) -> bool:
@@ -553,11 +595,14 @@ def measure(transcribe, clips: list, runs: int) -> float | None:
     return total_audio / max(statistics.median(times), 1e-6)
 
 
-def mark_bench(state: dict, result: str, rules: dict | None = None) -> dict:
-    """The benchmark ran on this Mac (bench_due() stops asking for it); no text, a time and a word."""
+def mark_bench(state: dict, result: str, rules: dict | None = None, told: dict | None = None) -> dict:
+    """The benchmark ran on this Mac (bench_due() stops asking for it); no text, a time and a word. `told`: the model
+    of each power state that setup.log named (PB-342, told_now())."""
     st = dict(state or {})
     st["bench"] = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "result": result,
                    "models": bench_models(rules)}      # PB-271: bench_due() asks again when this list changes
+    if told:
+        st["bench"]["told"] = dict(told)
     # PB-271: the pick and its reason follow these rules also when no measure was written now (a call's measure won,
     # or a file from PB-263 still says Small), so Settings and the logs show what a call will use
     measured = st.get("measured") or {}
@@ -578,7 +623,9 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         clips = [c for c in (_say_clip(t, Path(td) / f"c{i}.wav") for i, t in enumerate(BENCH_TEXT)) if c is not None]
     if not clips:
         out("Speech model speed: not measured (no speech synthesis on this Mac)")
-        save_state(path, mark_bench(load_state(path), "no speech synthesis"))   # tried: not again at every update
+        state = mark_bench(load_state(path), "no speech synthesis", r)   # tried: not again at every update
+        # PB-342: a call's measure may still have moved this Mac to the fallback: setup.log names it all the same
+        save_state(path, mark_bench(state, "no speech synthesis", r, announce(state, batt, hub, r, out)))
         return 0
     clips = fill_clips(clips, float(r["first_run"]["bench_audio_s"]))   # PB-271: about 30 s of speech per pass
     import mlx_whisper  # type: ignore
@@ -630,17 +677,24 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
         from huggingface_hub import snapshot_download  # type: ignore
         snapshot_download(t, cache_dir=str(hub))
     state = mark_bench(load_state(path), "measured", r)
-    save_state(path, state)
-    p = resolve(None, state, batt, lambda x: installed(x, hub), r)
+    save_state(path, mark_bench(state, "measured", r, announce(state, batt, hub, r, out)))
+    return 0
+
+
+def announce(state: dict, batt: bool, hub: Path, r: dict, out=print) -> dict:
+    """setup.log's "Speech model for calls" line (and the other power state's when it differs); -> told_now(), what
+    mark_bench keeps so bench_due() asks again only when a call later uses a fallback setup.log never named."""
+    have = lambda x: installed(x, hub)  # noqa: E731
+    p = resolve(None, state, batt, have, r)
     auto = p["source"] in ("measured", "default") and not p.get("wanted")
     # PB-342: the other power state picks another model (a call measured this Mac on battery, the benchmark ran on
     # power): setup.log names it too, before the main line, so a slow battery's Small is never a silent switch
-    o = resolve(None, state, not batt, lambda x: installed(x, hub), r)
+    o = resolve(None, state, not batt, have, r)
     if auto and o["model"] != p["model"] and o["source"] in ("measured", "default") and not o.get("wanted"):
         out(f"Speech model on {'power' if batt else 'battery'}: {o['model']} ({o['source']})"
             + why_line(state, not batt, r))
     out(f"Speech model for calls: {p['model']} ({p['source']})" + (why_line(state, batt, r) if auto else ""))
-    return 0
+    return told_now(state, have, r)
 
 
 def why_line(state: dict, on_battery: bool, rules: dict | None = None) -> str:

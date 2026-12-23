@@ -91,6 +91,12 @@
   "comp.install",
   "tr.title",
   "tr.language",
+  "lang.findALanguage",
+  "lang.main",
+  "lang.more",
+  "lang.one",
+  "lang.several",
+  "wiz.card.same",
   "tr.peopleSpeaking",
   "tr.findOut",
   "tr.transcribe",
@@ -879,5 +885,7 @@
   "htask.added",
   "ntask.addToNotion",
   "htask.add",
-  "ntask.hideHere"
+  "ntask.hideHere",
+  "meet.which",
+  "meet.noneOfThese"
 ]

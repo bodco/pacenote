@@ -13,9 +13,9 @@ MARK = "PB-76 (Volya theme 3/4)"
 
 
 def volya_block():
-    """The PB-76 block: from its marker to the end of tips.css."""
+    """The PB-76 block: from its marker to the Daybook block (23.12), which ends tips.css."""
     i = TIPS_CSS.rindex("/*", 0, TIPS_CSS.index(MARK))
-    return TIPS_CSS[i:]
+    return TIPS_CSS[i:TIPS_CSS.index("/* ================= Daybook")]
 
 
 def rules(css):
@@ -46,7 +46,7 @@ def test_the_block_is_the_end_of_the_file_so_earlier_rules_are_untouched():
 
 
 def test_tips_js_has_no_new_branch_for_the_other_styles():
-    assert "STYLES = ['classic', 'roadbook', 'broadsheet', 'volya']" in TIPS_JS
+    assert "STYLES = ['classic', 'roadbook', 'broadsheet', 'volya', 'daybook']" in TIPS_JS
 
 
 # --- acceptance: no blur ---
@@ -150,7 +150,9 @@ def test_recording_picker_is_rounded_with_a_2pt_accent_row_in_volya():
 def test_volya_radius_helper_keeps_the_other_styles():
     t = (PKG / "PacenoteTheme.swift").read_text(encoding="utf-8")
     assert "static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }" in t
-    assert "static func r(_ v: CGFloat) -> CGFloat { classicLook ? v : 0 }" in t     # unchanged
+    assert "static func r(_ v: CGFloat) -> CGFloat { roundLook ? v : 0 }" in t
+    # Classic and Daybook draw the radius as written; Roadbook and Broadsheet stay square
+    assert "var roundLook: Bool { classicLook || PNThemeModel.shared.style == .daybook }" in t
 
 
 # --- contrast of the tip card in Dark (spec 3.2: text at least 4.5) ---

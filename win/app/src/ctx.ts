@@ -36,8 +36,9 @@ export type Ctx = {
   recent: CallRow[];
   title: string;
   setTitle: (s: string) => void;
-  meLang: string;
-  setMeLang: (s: string) => void;
+  /** The languages of the next call, the main one first (calllang.ts); a pick is remembered for the project. */
+  langs: string[];
+  setLangs: (codes: string[]) => void;
   /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
    * `override` replaces the typed title (a call started from Up next, D8). */
   startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => void;

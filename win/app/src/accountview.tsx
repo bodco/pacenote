@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { forgetRights, rememberRights, type GateRights } from "./gate";
 import { openPlans } from "./plans";
-import { account, googleInBuild, googleSignIn, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
+import { account, accountChanged, googleInBuild, googleSignIn, formatCode, lockedShown, signedIn, tipsLocked, type AiWay, type Answer, type AccountError, type Rights } from "./account";
 import { optional } from "./optional";
 import { action, track } from "./screenview";
 import type { T } from "./i18n";
@@ -126,6 +126,14 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
 
   const load = () => account({ op: "status" }).then((a) => { if (a?.rights) rememberRights(a.rights as GateRights); setState(a); }, (e) => { setState({ ok: false }); setErr({ key: "account.err.server", args: { code: 0, msg: String(e) }, type: "", status: 0 }); });
   useEffect(() => { load(); }, []);
+  // The first answer is what the other cards already read for themselves; every later change is news to them.
+  const who = state ? (state.signed_in && state.account ? state.account.email : "") : null;
+  const known = useRef<string | null>(null);
+  useEffect(() => {
+    if (who === null || who === known.current) return;
+    if (known.current !== null) accountChanged();
+    known.current = who;
+  }, [who]);
 
   if (state === undefined) return <section className="card"><h2>{t("account.title")}</h2><p className="muted">{t("account.loading")}</p></section>;
   if (state === null) return null; // a build without pn_account

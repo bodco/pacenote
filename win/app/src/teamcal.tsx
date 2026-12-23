@@ -5,6 +5,7 @@
 // sends (livetips_m0.calendar_share through pn_server); the 5-minute sync runs in the shell.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { usePageTimer } from "./pagetimer";
 import type { T } from "./i18n";
@@ -31,11 +32,12 @@ export function TeamCalendarSettings({ t, accounts }: { t: T; accounts: CalAccou
   const [s, setS] = useState<Settings | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const cals = calendarsOf(accounts);
+  const account = useAccountChanges();
   const take = (a: Settings) => (a.ok ? setS(a) : a.signed_in === false ? setS(null) : setErr(errorText(t, a)));
   useEffect(() => {
     optional<Settings>("pn_server", { module: MOD, op: "settings", args: { calendars: cals } })
       .then((r) => r.available && take(r.value), () => {});
-  }, [JSON.stringify(cals)]);
+  }, [JSON.stringify(cals), account]);
   if (!s) return null;
   const set = (args: Record<string, unknown>) => step<Settings>("set", { ...args, calendars: cals }).then(take, (e) => setErr(String(e)));
   const tick = (key: string, on: boolean) => set({ ticked: on ? [...s.team.ticked, key] : s.team.ticked.filter((k) => k !== key) });
@@ -100,7 +102,7 @@ export function TeamCalendarLine({ t, goSettings }: { t: T; goSettings: () => vo
   );
 }
 
-type Home = { lead: boolean; calls: (TeamCall & { org_id: string })[]; shared: Shared[]; failed: boolean; calls_failed: boolean };
+type Home = { lead: boolean; calls: (TeamCall & { org_id: string })[]; shared: Shared[]; failed: boolean; calls_failed: boolean; sharing?: string[]; me?: string };
 
 export function storedFilter(): Filter {
   const v = typeof localStorage === "undefined" ? null : localStorage.getItem(FILTER_KEY);
@@ -165,14 +167,15 @@ function when(iso: string | null, lang: string, today = false): string {
 
 /** The team's recent calls (Team tag) and the Team calendar on a lead's Home. */
 export function HomeTeam({ t, lang, team }: { t: T; lang: string; team: ReturnType<typeof useTeamHome> }) {
-  const [open, setOpen] = useState<Detail | null>(null);
+  const [open, setOpen] = useState<{ d: Detail; org: string; author: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   if (!team.lead || !team.showsTeam || !team.home) return null;
   const h = team.home;
-  const openCall = (org: string, id: string) =>
+  const openCall = (org: string, id: string, author: string) =>
     invoke<{ call: Detail } & Answer>("pn_server", { module: "livetips_m0.team_calls", op: "call", args: { org, id } })
-      .then((a) => (a.ok ? setOpen(a.call) : setErr(errorText(t, a))), (e) => setErr(String(e)));
-  if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} />;
+      .then((a) => (a.ok ? setOpen({ d: a.call, org, author }) : setErr(errorText(t, a))), (e) => setErr(String(e)));
+  if (open) return <ColleagueCall t={t} lang={lang} d={open.d} author={open.author} back={() => setOpen(null)}
+    share={h.sharing?.includes(open.org) ? { org: open.org, me: h.me ?? "" } : undefined} />;
   const note = emptyNote(h.shared.length, team.loaded, h.failed);
   return (
     <>
@@ -180,7 +183,7 @@ export function HomeTeam({ t, lang, team }: { t: T; lang: string; team: ReturnTy
         <ul className="calls" data-testid="team-recent">
           {h.calls.map((c) => (
             <li key={c.org_id + "|" + c.id}>
-              <button className="callrow" title={t("teamcal.row.help")} disabled={c.is_private} onClick={() => openCall(c.org_id, c.id)}>
+              <button className="callrow" title={t("teamcal.row.help")} disabled={c.is_private} onClick={() => openCall(c.org_id, c.id, c.owner_name)}>
                 <span className="ctitle">{rowTitle(t, c)}</span>
                 <span className="muted">{[c.owner_name || t("team.someone"), c.project_name, c.duration_s > 0 ? length(c.duration_s) : ""].filter(Boolean).join(" · ")}</span>
                 <span className="tag">{t("teamcal.tag.team")}</span>

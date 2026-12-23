@@ -258,6 +258,16 @@ final class CalendarService: ObservableObject {
             .first { $0.title.lowercased().contains(want.lowercased()) && $0.start > now }
     }
 
+    /// The Day screen: the events of any window in the ticked Mac calendars. `events` (Up next, reminders, the team's
+    /// calendar) keeps its own window and is not touched.
+    func window(from: Date, to: Date) -> [CalEvent] {
+        if let d = demo { return d.filter { $0.start < to && $0.end > from } }
+        guard access == .granted else { return [] }
+        let use = calendars.filter { !excluded.contains($0.calendarIdentifier) }
+        return use.isEmpty ? [] : fetch(from: from, to: to, calendars: use)
+    }
+    var isDemo: Bool { demo != nil }
+
     private func fetch(from: Date, to: Date, calendars use: [EKCalendar]) -> [CalEvent] {
         let pred = store.predicateForEvents(withStart: from, end: to, calendars: use)
         var out: [CalEvent] = []
@@ -296,6 +306,15 @@ final class CalendarService: ObservableObject {
         let pat = "https://[A-Za-z0-9.-]*(meet\\.google\\.com|zoom\\.us|teams\\.microsoft\\.com|teams\\.live\\.com)/[^\\s<>\"]+"
         guard let r = text.range(of: pat, options: .regularExpression) else { return nil }
         return String(text[r])
+    }
+
+    /// The Meet code of a past call from the calendars of its day (`events` holds only the last 3 h).
+    func meetCode(title: String, start: Date, end: Date) async -> String? {
+        let from = start.addingTimeInterval(-1800), to = start.addingTimeInterval(1800)
+        let use = calendars.filter { !excluded.contains($0.calendarIdentifier) }
+        let ek = access == .granted && !use.isEmpty ? fetch(from: from, to: to, calendars: use) : []
+        let all = Self.dedup(Self.merge(ek: ek, google: await GoogleService.shared.fetch(from: from, to: to)))
+        return MeetPick.code(all.map { MeetPick.Event(title: $0.title, start: $0.start, end: $0.end, code: $0.meetCode) }, title: title, start: start, end: end)
     }
 
     func event(_ id: String) -> CalEvent? { events.first { $0.id == id } ?? events.first { $0.copies.contains(id) } }
@@ -368,10 +387,7 @@ struct CalendarsPane: View {
                     Button(L("cal.openInternetAccounts")) { CalendarService.openInternetAccounts() }
                 }
                 } label: { Text(Set(cal.calendars.map { $0.source.title }).sorted().joined(separator: ", ")).foregroundStyle(PN.C.text3).lineLimit(1) }
-            } header: { Text(L("cal.1YourAccounts")) } footer: {
-                Text(L("settings.calendars.note") + " " + L("settings.calendars.blocked"))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
+            } header: { DaySetHead(L("cal.1YourAccounts"), note: L("settings.calendars.note") + " " + L("settings.calendars.blocked")) } footer: { DaySetFoot(L("settings.calendars.note") + " " + L("settings.calendars.blocked"), fixed: false) }
             Section {
                 HStack {
                     Image(systemName: cal.access == .granted ? "checkmark.circle.fill" : "circle").foregroundStyle(cal.access == .granted ? PN.C.turn : PN.C.text3)
@@ -380,7 +396,7 @@ struct CalendarsPane: View {
                     if cal.access != .granted { Button(cal.access == .denied ? L("cal.openPrivacy") : L("cal.connect")) { cal.connect() } }
                     else { Button(L("cal.refresh")) { cal.refresh() } }
                 }
-            } header: { Text(L("cal.2Access")) }
+            } header: { DaySetHead(L("cal.2Access")) }
             // PB-115 (SX1, owner 25.11): the master switch is on by default; each calendar is off until ticked. Outside
             // the macOS access block: a Google account in Pacenote is enough.
             // review r9: the switch belongs to the signed-in account, so another account's "on" never undoes this one's "off"
@@ -391,7 +407,7 @@ struct CalendarsPane: View {
                                                          set: { TeamCalendarSync.enabled = $0; teamShareRev += 1 }))
                     .disabled(signedOut)
                 TeamCalendarList().disabled(!teamShare || signedOut)     // ticks are kept per account
-            } header: { Text(L("teamcal.section")) } footer: {
+            } header: { DaySetHead(L("teamcal.section")) } footer: {
                 Text(L("teamcal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
             // PB-29 (P1, owner 15.12): the person's own upcoming events for the phone web app; off until turned on
@@ -401,7 +417,7 @@ struct CalendarsPane: View {
                                                           set: { PhoneCalendarSync.enabled = $0; teamShareRev += 1 }))
                     .disabled(signedOut)
                 PhoneCalendarList().disabled(!phoneShare || signedOut)
-            } header: { Text(L("phonecal.section")) } footer: {
+            } header: { DaySetHead(L("phonecal.section")) } footer: {
                 Text(L("phonecal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
             if cal.access == .granted {
@@ -410,10 +426,7 @@ struct CalendarsPane: View {
                         Text(L("cal.noCalendarsYetAdd")).foregroundStyle(PN.C.text3)
                     }
                     CalendarList()
-                } header: { Text(L("cal.3CalendarsWithYour")) } footer: {
-                    Text(L("cal.onlyTheTickedCalendars"))
-                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
+                } header: { DaySetHead(L("cal.3CalendarsWithYour"), note: L("cal.onlyTheTickedCalendars")) } footer: { DaySetFoot(L("cal.onlyTheTickedCalendars"), fixed: false) }
                 Section {
                     // Pacenote 0.8 (idea 08): a quiet offer to start tips when a meeting app is on at a calendar call.
                     Toggle(L("auto.setting"), isOn: $autoSuggest).help(L("auto.settingHelp"))
@@ -437,10 +450,7 @@ struct CalendarsPane: View {
                         Spacer()
                         Button(L("cal.forgetAll")) { SeriesMemory.shared.forgetAll(); remembered = 0 }.disabled(remembered == 0)
                     }
-                } header: { Text(L("set.behaviour")) } footer: {
-                    Text(L("cal.theReminderIsOff"))
-                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
+                } header: { DaySetHead(L("set.behaviour"), note: L("cal.theReminderIsOff")) } footer: { DaySetFoot(L("cal.theReminderIsOff"), fixed: false) }
             }
         }
         .formStyle(.grouped).toggleStyle(.pnSwitch)

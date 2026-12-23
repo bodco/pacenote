@@ -236,7 +236,7 @@ describe("during the call", () => {
     expect((await screen.findByTestId("live-prep-failed")).textContent).toBe(
       "Prepare again failed, the call keeps the previous Meeting Sheet: No connection to the AI. Check the internet.");
     const args = (calls.find((c) => c.cmd === "pn_prepare")?.args as { args: Record<string, unknown> }).args;
-    expect(args).toEqual({ title: "Acme sync", languages: ["en"], context: "", live: true, mode: "quick", correction: "The date moved to June" });
+    expect(args).toEqual({ title: "Acme sync", languages: ["uk", "en"], context: "", live: true, mode: "quick", correction: "The date moved to June" });
     answers.pn_prepare = { prepared: true, title: "Acme sync", base: BASE, briefText: "# B", sheet: SHEET };
     fireEvent.click(screen.getByText("Prepare now"));
     await waitFor(() => expect(screen.getByText("Prepare again")).toBeTruthy());
