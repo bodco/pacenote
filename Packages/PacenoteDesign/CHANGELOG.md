@@ -4,6 +4,11 @@ The version is in `VERSION` (semantic versioning). A change of the theme source 
 with a new version here: `scripts/gen-theme.py` refuses to write a changed source under the old version
 (`themes.lock` records the version, the hash of the source and the hash of the generated JSON).
 
+## 1.2.1
+
+- Daybook: calmer colours. The accent and the blue, orange, plum and sky project colours are now about as saturated as
+  the green one, in Light and Dark. No other style changes; the theme JSON changes only in its `version` and `sourceSha256`.
+
 ## 1.2.0
 
 - New style Daybook (`design/themes/themes.daybook.js`, covered by `themes.lock`): `PNStyle.daybook`,

@@ -159,13 +159,13 @@ extension PNTheme {
         bg: 0xFFFFFF, surface: 0xFFFFFF, surface2: 0xF1F2F7, frame: 0xDCDFE9,
         ink: 0x15161C, ink2: 0x5A5E6C, ink3: 0x666A79,
         rule: 0xDCDFE9, ruleStrong: 0xC3C7D4, field: 0x858998, focus: 0xF1F2F7,
-        accent: 0x3F37E6, onAccent: 0xFFFFFF, actEdge: 0x3F37E6, link: 0x3F37E6,
+        accent: 0x4465AD, onAccent: 0xFFFFFF, actEdge: 0x4465AD, link: 0x4465AD,
         hlBg: nil, hlFg: 0x15161C,
-        markBg: nil, markFg: 0x15161C, markDot: 0x3F37E6, spDot: 0x3F37E6,
+        markBg: nil, markFg: 0x15161C, markDot: 0x4465AD, spDot: 0x4465AD,
         ready: 0x12A150, readyText: 0x0A7A4A,
         notready: 0xE8690B, notreadyText: 0x9A4300, nrBg: nil,
         rec: 0xD0213A, recText: 0xB81A31,
-        answer: 0x3F37E6, docs: 0x6B3FD1, edge: 0xFFFFFF,
+        answer: 0x4465AD, docs: 0x6B3FD1, edge: 0xFFFFFF,
         turn: 0x0A7A4A, onMe: 0x9A4300, danger: 0xB81A31, pending: 0x9A4300, pendingFill: 0xE8690B,
         caps: false, radiusButton: 10, radiusCard: 16, ruleHeavy: 1, statusSquare: false,
         display: .interTight, text: .interTight, mono: .interTight,
@@ -174,7 +174,7 @@ extension PNTheme {
         ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,
         panelBg: 0xF1F2F7, panelInk: 0x15161C, panelInk2: 0x5A5E6C, panelRule: PNRGBA(0xDCDFE9, 1), panelDecor: 0xDCDFE9,
         glassBorder: PNRGBA(0xDCDFE9, 1), glassTop: PNRGBA(0xFFFFFF, 1), glassBottom: PNRGBA(0xFFFFFF, 1),
-        tileBg: PNRGBA(0xF1F2F7, 1), tileInk: 0x3F37E6, darkFieldBg: 0xF1F2F7, placeholder: 0x666A79,
+        tileBg: PNRGBA(0xF1F2F7, 1), tileInk: 0x4465AD, darkFieldBg: 0xF1F2F7, placeholder: 0x666A79,
         chipShadow: nil, popShadow: PNShadow(y: 18, blur: 40, color: PNRGBA(0x141628, 0.16)),
         radiusGlass: 16, radiusChip: 8, radiusSegment: 8, radiusField: 10, radiusTile: 9, radiusCheckbox: 5, radiusWindow: 18,
         border: 1, hairline: 1)
@@ -184,13 +184,13 @@ extension PNTheme {
         bg: 0x212329, surface: 0x292C33, surface2: 0x17181D, frame: 0x343741,
         ink: 0xF3F3F6, ink2: 0xC4C7D2, ink3: 0xA8ACB9,
         rule: 0x343741, ruleStrong: 0x4A4E5B, field: 0x8B8FA0, focus: 0x292C33,
-        accent: 0x5750F0, onAccent: 0xFFFFFF, actEdge: 0x5750F0, link: 0xA5A1FF,
+        accent: 0x526DBA, onAccent: 0xFFFFFF, actEdge: 0x526DBA, link: 0xA8BCF5,
         hlBg: nil, hlFg: 0xF3F3F6,
-        markBg: nil, markFg: 0xF3F3F6, markDot: 0x8F8AFF, spDot: 0x8F8AFF,
+        markBg: nil, markFg: 0xF3F3F6, markDot: 0x8FA5E7, spDot: 0x8FA5E7,
         ready: 0x22C55E, readyText: 0x4ADE80,
         notready: 0xFF8A3D, notreadyText: 0xFFAE6B, nrBg: nil,
         rec: 0xD9334B, recText: 0xFF8B9C,
-        answer: 0xA5A1FF, docs: 0xC2A3FF, edge: 0x212329,
+        answer: 0xA8BCF5, docs: 0xC2A3FF, edge: 0x212329,
         turn: 0x4ADE80, onMe: 0xFFAE6B, danger: 0xFF8B9C, pending: 0xFFAE6B, pendingFill: 0xFF8A3D,
         caps: false, radiusButton: 10, radiusCard: 16, ruleHeavy: 1, statusSquare: false,
         display: .interTight, text: .interTight, mono: .interTight,
@@ -199,7 +199,7 @@ extension PNTheme {
         ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,
         panelBg: 0x17181D, panelInk: 0xF3F3F6, panelInk2: 0xC4C7D2, panelRule: PNRGBA(0x343741, 1), panelDecor: 0x343741,
         glassBorder: PNRGBA(0x343741, 1), glassTop: PNRGBA(0x292C33, 1), glassBottom: PNRGBA(0x292C33, 1),
-        tileBg: PNRGBA(0x17181D, 1), tileInk: 0xA5A1FF, darkFieldBg: 0x17181D, placeholder: 0xA8ACB9,
+        tileBg: PNRGBA(0x17181D, 1), tileInk: 0xA8BCF5, darkFieldBg: 0x17181D, placeholder: 0xA8ACB9,
         chipShadow: nil, popShadow: PNShadow(y: 18, blur: 40, color: PNRGBA(0x000000, 0.5)),
         radiusGlass: 16, radiusChip: 8, radiusSegment: 8, radiusField: 10, radiusTile: 9, radiusCheckbox: 5, radiusWindow: 18,
         border: 1, hairline: 1)
@@ -275,8 +275,8 @@ extension PNTheme {
 /// The colours of projects on the Day screen; the index is the slot of ProjectColours.
 public enum PNProjectPalette {
     /// A selected block; white text on it.
-    public static let fill: [UInt32] = [0x3F37E6, 0x0A7A62, 0xC2410C, 0x94297F, 0x0B69A8, 0x7A5C00, 0x4B6B1A, 0x7A4A2E]
+    public static let fill: [UInt32] = [0x4465AD, 0x0A7A62, 0xA85334, 0x844273, 0x237293, 0x7A5C00, 0x4B6B1A, 0x7A4A2E]
     /// The tint and the edge of a block, Light and Dark.
-    public static let light: [UInt32] = [0x3F37E6, 0x0A7A62, 0xD9541C, 0xA83291, 0x0F79C0, 0x9A7500, 0x5D8420, 0x8F5A3A]
-    public static let dark: [UInt32] = [0x8F8AFF, 0x3CC7A5, 0xFF8D5C, 0xE27FD0, 0x5CB6F2, 0xE0B93A, 0xA4CC5C, 0xD3A182]
+    public static let light: [UInt32] = [0x4465AD, 0x0A7A62, 0xBD6440, 0x9C5589, 0x3284A8, 0x9A7500, 0x5D8420, 0x8F5A3A]
+    public static let dark: [UInt32] = [0x8FA5E7, 0x3CC7A5, 0xEE9972, 0xDA93C8, 0x71BCDF, 0xE0B93A, 0xA4CC5C, 0xD3A182]
 }
