@@ -9,13 +9,16 @@ Pacenote. Earlier versions are described in the commit messages and in
   mode this PC agreed with the server and the moves waiting for you are kept per account, and a mode the organization
   sets holds for every member: a project's card says so and offers only that mode, and Pacenote never moves a project
   against it. Settings > Storage lists the moves under Waiting for you with one button, Review the move. Files on this PC
-  still move only after your choice. Setting the organization's mode for everyone is on the Mac for now.
+  still move only after your choice, and nothing moves while the server cannot say which mode the organization set.
+  Setting the organization's mode for everyone is on the Mac for now.
 - **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
   tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
   projects are kept got none of what the window sent, so they always failed ("Could not open the call").
 - **Windows: Pacenote server alone stays unavailable for a move (G8, M2).** Neither Settings nor any other path moves a
   project there yet. A project another computer already keeps on the Pacenote server alone stays so on this PC: its
-  calls record into the temporary folder and leave only after a verified upload.
+  calls record into the temporary folder and leave only after a verified upload. An empty project the server keeps
+  there waits under Waiting for you instead of switching by itself, and a call whose transcript a quit or a crash left
+  unfinished stays on this PC until Pacenote has finished it and uploaded the rest.
 - **Fixed on Windows: Home shows a call kept on the Pacenote server alone as one after its files left (G8, M2).** When
   a pass removed a call from this PC, Home kept the old row, and its page tried to open the files that were gone. Home
   now reads its calls again after every pass.

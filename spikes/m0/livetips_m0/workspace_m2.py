@@ -298,13 +298,12 @@ def judge_pending(md: Path, now: Optional[float] = None) -> bool:
 
 
 def held_calls(data, slug: Optional[str], active=()) -> int:
-    """How many calls of the project wait on this PC only for their Continue offer (`active`): every file confirmed,
-    so `waiting` counts none, yet the wipe is held. The app asks again for them, and the pass after the offer ends
-    removes them (QA of 7736983c: nothing else would ask before the next call or app start)."""
+    """How many calls of the project wait on this PC only for their Continue offer (`active`) or for the rest of their
+    transcript (a tail record, `finishing_names`): every file confirmed, so `waiting` counts none, yet the wipe is held.
+    The app asks again for them, and the pass after the offer ends or the transcript is finished uploads what changed
+    and removes them (QA of 7736983c: nothing else would ask before the next call or app start)."""
     root = ws_root(data)
-    act = {rel(root, a) for a in active}
-    act.discard(None)
-    if not act or not (root / "manifest.json").exists():
+    if not (root / "manifest.json").exists():
         return 0
     p = projects.Registry(data).by_slug(slug) if slug else None
     pre = (project_id(p) + "/") if p else ""
@@ -312,19 +311,43 @@ def held_calls(data, slug: Optional[str], active=()) -> int:
         ents = Workspace(root).entries()
     except ManifestError:
         return 0
-    return len({e["call"] for r, e in ents.items() if isinstance(e, dict) and e.get("call") in act and r.startswith(pre)})
+    act = {rel(root, a) for a in active}
+    tails = finishing_names(data)
+    return len({e["call"] for r, e in ents.items() if isinstance(e, dict) and isinstance(e.get("call"), str)
+                and r.startswith(pre) and (e["call"] in act or tails is None or e["call"].rsplit("/", 1)[-1] in tails)})
+
+
+def finishing_names(data) -> Optional[set]:
+    """The transcript names whose last part a quit or a crash left to transcribe (call_tail: a running or a leftover
+    tail record, finished by `transcriber.py --finish-tails`). None when a record cannot be read: then every call holds.
+    The name, not the path, as call_tail.record matches it (the call folder may have moved since)."""
+    from . import call_tail
+    d = call_tail.tails_dir(data)
+    try:
+        names = [n for n in os.listdir(d) if n.endswith(".json")]
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return None
+    for n in names:
+        o = call_tail._read(d / n)
+        if not isinstance(o, dict) or not isinstance(o.get("file"), str):
+            return None
+    return {Path(r["file"]).name for r in call_tail.records(data) if r["running"] or r["leftover"]}
 
 
 def hold_of(data, active=()) -> Callable[[str], bool]:
     """Which workspace calls stay although the server confirmed every file: the call Continue call may still pick up
-    (`active`, transcript paths) and a call whose judge has not written its verdict. The call key is its transcript's
-    path in the workspace."""
+    (`active`, transcript paths), a call whose transcript is still being finished (review of 53f7eb92: the finisher
+    drops the spool of a transcript that is gone, so the call's last part would be lost) and a call whose judge has
+    not written its verdict. The call key is its transcript's path in the workspace."""
     root = ws_root(data)
     act = {rel(root, a) for a in active}
     act.discard(None)
+    tails = finishing_names(data)
 
     def hold(call: str) -> bool:
-        if call in act:
+        if call in act or tails is None or call.rsplit("/", 1)[-1] in tails:
             return True
         try:
             return judge_pending(root / call)

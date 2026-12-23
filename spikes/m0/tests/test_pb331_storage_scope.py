@@ -75,6 +75,7 @@ def test_status_and_dismiss_read_this_accounts_requests_only(tmp_path):
 # ---------------------------------------------------------------- the move never goes against the organization's mode
 
 import json  # noqa: E402
+import sys  # noqa: E402
 
 import test_sx3_drive_win as W  # noqa: E402
 from livetips_m0 import server_step as SS  # noqa: E402
@@ -135,3 +136,30 @@ def test_the_card_reads_the_organizations_mode(tmp_path):
     drive(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}}, {"mode": "m1"})   # now it is known
     out, h = drive(tmp_path, {"op": "org_mode", "slug": slug, "args": {}}, {"mode": "m1", "org_mode": "m3"})
     assert out["ok"] and out["org_mode"] == "server_copy" and out["may_set"] is False and out["org_name"] == "Northwind"
+
+
+class DownStorage(OrgHttp):
+    """The server cannot answer the project's storage (review of 53f7eb92: a 503 counted as no organization mode)."""
+    def __call__(self, method, url, body, headers):
+        path = "/" + url.split("://", 1)[1].split("/", 1)[1]
+        if path.endswith("/storage") and path.startswith("/v1/projects/"):
+            self.seen.append((method, path))
+            return 503, b"{}", {}
+        return super().__call__(method, url, body, headers)
+
+
+def test_an_organization_project_never_moves_while_its_mode_is_unknown(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "OrgHttp", DownStorage)
+    slug = W.setup(tmp_path, orgProjectID="op-1", orgProjectOrg=W.U2, orgID=W.U2)
+    out, _ = drive(tmp_path, {"op": "start", "slug": slug, "args": {"to": "server_copy"}}, {})
+    assert (out["ok"], out["error"]) == (False, "org_mode_unknown") and W.FakeWorker.seen == []
+    out, _ = drive(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}}, {})
+    assert out["refused"] == "org_mode_unknown" and W.FakeWorker.seen == []
+    assert projects.Registry(tmp_path).by_slug(slug).get("storage_mode") is None
+
+
+def test_a_personal_project_moves_when_the_storage_answer_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "OrgHttp", DownStorage)
+    slug = W.setup(tmp_path, evidence_uid="ev-1")
+    out, _ = drive(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}}, {})
+    assert out["ok"] and "refused" not in out

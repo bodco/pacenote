@@ -713,7 +713,8 @@ fn pn_call_start(
         // G8 (M2): a project kept on the server alone records into its temporary workspace folder; its own folder
         // stays the project root for the tips, the series and the preparation (project_root)
         let place = match sheet::current_slug(&data) {
-            Some(s) => m2::place(&core.python, &core.root, &data, &s)?,
+            Some(s) if m2::needs_place(&data, &s) => m2::place(&core.python, &core.root, &data, &s)?,
+            Some(_) => None,
             None => None,
         };
         let mut req = call::start_request(&args, place.as_deref().unwrap_or(&project))?;
@@ -2820,13 +2821,13 @@ async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String,
     .await
 }
 
-/// W15 (C10): the call page's server line and its steps (status, sync, skip, allow, remove) through the core's
-/// `livetips_m0.call_sync` (`sync.rs`); the call's project is the current one, by its slug.
 /// G8 (M2): the project of a call's file: a call in a workspace folder belongs to its own project, not the current one.
 fn call_slug(core: &sidecar::Core, data: &std::path::Path, md: &std::path::Path) -> Option<String> {
     m2::slug_of(&core.python, &core.root, data, md).or_else(|| sheet::current_slug(data))
 }
 
+/// W15 (C10): the call page's server line and its steps (status, sync, skip, allow, remove) through the core's
+/// `livetips_m0.call_sync` (`sync.rs`); the call's project is its own (`call_slug`).
 #[tauri::command]
 async fn pn_call_sync(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
     if !sync::OPS.contains(&op.as_str()) {

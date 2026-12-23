@@ -138,12 +138,14 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     }).then((u) => { off = u; });
     return () => off?.();
   }, [slug]);
-  const problem = (a: Answer) => (a.signed_in === false ? t("storageWin.signIn") : a.offline ? t("storage.serverDown") : a.error ?? "");
+  const problem = (a: Answer) => (a.signed_in === false ? t("storageWin.signIn") : a.offline ? t("storage.serverDown")
+    : a.error === "org_mode_unknown" ? t("storageWin.orgModeUnknown") : a.error ?? "");
   const check = (to: Mode) => {
     setStage({ at: "checking", to });
     sx3("plan", slug, { to }).then((a) => {
       if (a.refused === "org_no_local") { setStage({ at: "refused", text: t("storage.orgNoLocal") }); return; }
       if (a.refused === "org_mode") { setStage({ at: "refused", text: orgLine || t("storage.switch.refused") }); return; }
+      if (a.refused === "org_mode_unknown") { setStage({ at: "refused", text: t("storageWin.orgModeUnknown") }); return; }
       if (!a.ok || !a.plan || !a.kind) { setStage({ at: "refused", text: a.plan?.code ? t("storage.switch.refused") : problem(a) || t("storage.switch.refused") }); return; }
       if ((a.plan.blockers ?? []).length > 0) { setStage({ at: "refused", text: t("storage.switch.refused") }); return; }
       setStage({ at: "confirm", to, kind: a.kind, plan: a.plan, unsynced: a.unsynced_calls ?? 0 });

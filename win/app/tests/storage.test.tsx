@@ -113,4 +113,14 @@ describe("where a project is kept", () => {
     expect(screen.queryByTestId("storage-org-line")).toBeNull();
     expect((screen.getAllByRole("radio")[0] as HTMLInputElement).disabled).toBe(false);
   });
+
+  it("PB-331: when the organization's mode cannot be read, nothing moves and the card says to try again", async () => {
+    answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: null, unknown: true, may_set: false, org_name: "Northwind" }
+      : a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", refused: "org_mode_unknown" } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    await waitFor(() => expect(calls("org_mode")).toHaveLength(1));
+    fireEvent.click(screen.getAllByRole("radio")[2]!);
+    expect((await screen.findByRole("alert")).textContent).toBe(t("storageWin.orgModeUnknown"));
+    expect(calls("start")).toEqual([]);
+  });
 });

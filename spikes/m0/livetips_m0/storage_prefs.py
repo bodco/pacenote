@@ -295,6 +295,10 @@ def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[
         first = decide(local, server, None, None, b, org)
         empty = None if first == ("keep",) else folder_empty(now.get("root"))
         d = decide(local, server, mode_of(synced.get(k)), empty, b, org)
+        if d[0] == "adopt" and d[1] not in OFFERED:
+            # G8: while "only on the server" is not offered on this PC, an empty project does not become it by itself;
+            # the request waits under Waiting for you with "comes later", and the project stays on this PC
+            d = ("ask", d[1])
         if d[0] == "keep":
             if not b and (org or server) == local:
                 synced[k] = local

@@ -421,7 +421,9 @@ sees it; chosen without network, it is sent at the next start). Under Waiting fo
 changed on the server, with one button, Review the move: nothing moves on this PC until you confirm the check. This list
 and the mode this PC agreed with the server are kept per Pacenote account, so a second account never asks about the
 first one's projects. When an organization keeps a project in its own mode, the project's card says so and offers only
-that mode (setting the organization's mode for everyone is on the Mac for now). Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
+that mode (setting the organization's mode for everyone is on the Mac for now); while the server cannot say which mode
+that is, nothing moves. A project the server keeps on Pacenote server alone is not switched to it on this PC by itself,
+even when its folder is empty: it waits under Waiting for you. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
 on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
 server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in
@@ -433,7 +435,8 @@ A project another computer put on Pacenote server alone records its calls into a
 folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.
 A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
 continue stays (its files are uploaded at once, and it leaves when Continue call is no longer offered, at
-most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too, and a call whose
+transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
 Windows. Deleting or moving such a call, changing it, and choosing Pacenote server alone for a project here are not on

@@ -37,6 +37,8 @@ class Http:
             return 200, json.dumps(ME).encode(), {}
         if path == "/v1/projects":
             return 201, json.dumps({"id": U1}).encode(), {}
+        if path.startswith("/v1/projects/") and path.endswith("/storage"):
+            return 200, json.dumps({"mode": "m1"}).encode(), {}      # PB-331: no organization mode set
         return 404, b"{}", {}
 
 

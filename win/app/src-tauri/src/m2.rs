@@ -177,6 +177,17 @@ pub fn project_id(p: &Value) -> String {
     if id.chars().all(|c| c == '-' || c == '_') { "project".into() } else { id }
 }
 
+/// Does a call start need the core's `place` for this project: only a project kept on the server alone, or when
+/// projects.json cannot be read (the core then answers as before). Review of 53f7eb92: every start ran the core, about
+/// 0.4 s, and any error of it stopped the start of a local project too.
+pub fn needs_place(data: &Path, slug: &str) -> bool {
+    let reg: Option<Value> = std::fs::read(data.join("projects.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    match reg {
+        None => true,
+        Some(r) => r["projects"].as_array().and_then(|ps| ps.iter().find(|p| p["slug"] == slug)).is_some_and(|p| p["storage_mode"] == "server"),
+    }
+}
+
 fn project(data: &Path, slug: &str) -> Option<Value> {
     let reg: Value = std::fs::read(data.join("projects.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
     reg["projects"].as_array()?.iter().find(|p| p["slug"] == slug).cloned()
@@ -275,6 +286,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("pn-m2-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("projects.json"), r#"{"projects":[{"slug":"a","storage_mode":"server"},{"slug":"b","storage_mode":"server_copy"},{"slug":"c"}]}"#).unwrap();
+        assert!(needs_place(&d, "a") && !needs_place(&d, "b") && !needs_place(&d, "c") && !needs_place(&d, "nope"));
         assert_eq!(waiting_projects(&d), vec!["a".to_string()]);
         for f in ["workspace/orbit/live", "workspace/.open/x/live", "workspace/.sx3-tmp", "workspace/empty"] {
             std::fs::create_dir_all(d.join(f)).unwrap();

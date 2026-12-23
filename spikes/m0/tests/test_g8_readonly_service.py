@@ -74,7 +74,9 @@ def test_the_helper_is_used_only_for_files_the_mirror_lets_the_app_rewrite():
              "spikes/m0/livetips_m0/quality.py": [".quality.json"],
              "spikes/m0/livetips_m0/gmeet.py": [".meet.md", ".speakers.json"],
              "spikes/m0/livetips_m0/wrapup_notion.py": [".notion-blocks.json", ".notion-blocks.pending.json"],
-             "recorder/src/transcriber.py": [".named.md"]}
+             "recorder/src/transcriber.py": [".named.md"],
+             # the phone pull (win/phone-pull): a decision or risk from the phone, in a copy on this PC
+             "spikes/m0/livetips_m0/call_page_edit.py": [".tips.jsonl"]}
     for f, suffixes in sites.items():
         text = (APP / f).read_text(encoding="utf-8")
         assert "replace_service(" in text, f

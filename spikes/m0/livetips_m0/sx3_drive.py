@@ -376,14 +376,16 @@ def org_storage(api: CS.Api, sid: str) -> dict:
     """PB-331: the organization's mode of a project (`org_mode` of GET /v1/projects/{id}/storage) and whether this
     account may set it. Unknown (no answer, a personal project) is {"org_mode": None, "may_set": False}."""
     from . import storage_prefs as SP
-    out = {"org_mode": None, "may_set": False}
+    out = {"org_mode": None, "may_set": False, "unknown": False}
     if not sid or not callable(getattr(api, "call", None)):     # no server to ask (a check before any request)
         return out
     try:
         code, body = api.call("GET", SP.project_path(sid))
-        o = json.loads(body or b"{}") if code == 200 else {}
+        o = json.loads(body or b"{}") if code == 200 else None
     except (CS.Offline, CS.ServerError, ValueError):
-        return out
+        o = None
+    if not isinstance(o, dict):
+        return {**out, "unknown": True}     # could not be read: never taken as "no organization mode"
     if isinstance(o, dict):
         out.update(org_mode=SP.wire_mode(o.get("org_mode")), may_set=o.get("may_set_org_mode") is True)
     return out
@@ -441,6 +443,12 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     cur = mode_of(p)
     if op in ("plan", "start", "switch") and args.get("to") in MODES:
         om = org_storage(api, sid)
+        o = CS.me_org(me, org)
+        if om["unknown"] and o is not None and o.get("kind") != "personal" and args["to"] != cur:
+            # review of 53f7eb92: an organization project never moves while its mode cannot be read; try again later
+            if op == "plan":
+                return {"ok": True, "mode": cur, "kind": kind_of(cur, args["to"]), "refused": "org_mode_unknown"}
+            return {"ok": False, "error": "org_mode_unknown", "mode": cur}
         if not org_allows(om, cur, args["to"]):
             # PB-331: never stored or moved against the organization's mode; the files stay as they are
             if op == "plan":

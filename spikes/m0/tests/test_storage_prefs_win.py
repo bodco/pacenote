@@ -115,7 +115,8 @@ def test_an_unconfirmed_cache_is_dropped_and_the_server_default_counts_as_chosen
     assert st["default"] == "server_copy"                                   # an unknown word keeps the cache
 
 
-def test_reconcile_adopts_an_empty_folder_pushes_a_new_mode_and_asks_for_the_rest(tmp_path):
+def test_reconcile_adopts_an_empty_folder_pushes_a_new_mode_and_asks_for_the_rest(tmp_path, monkeypatch):
+    monkeypatch.setattr(SP, "OFFERED", SP.MODES)                # the Mac's rule, for when this PC offers M2
     a, b, c = make(tmp_path, "acme", "nw", "zeta")
     reg = projects.Registry(tmp_path)
     reg.by_slug(a)["serverSync"] = True                                     # empty folder, the server says M2
@@ -157,3 +158,16 @@ def test_reconcile_skips_a_refused_or_unreachable_server_and_never_runs_during_a
     st.mkdir(exist_ok=True)
     (st / "call-active.json").write_text(json.dumps({"started_at": "2099-01-01T00:00:00Z", "pid": __import__("os").getpid()}), encoding="utf-8")
     assert SP.step(None, {"op": "reconcile"}, data=tmp_path) == {"ok": True, "skipped": "call"}
+
+
+def test_an_empty_project_does_not_become_server_alone_while_this_pc_does_not_offer_it(tmp_path):
+    """Review of 53f7eb92: the Mac's adopt of an empty folder would start M2 on Windows with nobody choosing it."""
+    a, = make(tmp_path, "acme")
+    reg = projects.Registry(tmp_path)
+    reg.by_slug(a)["serverSync"] = True
+    reg.save()
+    x = Api({("GET", "/v1/projects/p-a/storage"): (200, {"mode": "m2"})})
+    assert "server" not in SP.OFFERED
+    assert SP.reconcile(x, tmp_path, lambda s: "p-a") == {a: "ask"}
+    assert projects.Registry(tmp_path).by_slug(a).get("storage_mode") is None
+    assert SP.load(tmp_path)["requests"] == {a: "server"}
