@@ -140,7 +140,7 @@ func pb331Failure() {
     expect(F.step(for: "incomplete") == "upload" && F.step(for: "needs_fetch") == "fetch" && F.step(for: "download_failed") == "download"
            && F.step(for: "mode_not_set") == "mode" && F.step(for: "exited") == "worker" && F.step(for: "offline") == "offline"
            && F.step(for: "graph_not_restored") == "memory" && F.step(for: "kept_files") == "files" && F.step(for: "not_verified") == "verify"
-           && F.step(for: nil) == "other" && F.step(for: "something_new") == "other", "PB-331: a failed end names its step")
+           && F.step(for: nil) == "other" && F.step(for: "something_new") == "other" && F.step(for: "local_file_missing") == "other", "PB-331: a failed end names its step")
     let at = Date(timeIntervalSince1970: 1_766_400_000)
     let f = F(target: .serverCopy, kind: StorageSwitchKind.toCopy.rawValue, reason: "incomplete", at: at)
     expect(f.step == "upload" && f.textKey == "storage.failed.step.upload", "PB-331: the step and its text key")

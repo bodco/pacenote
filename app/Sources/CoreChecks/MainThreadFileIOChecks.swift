@@ -687,7 +687,7 @@ func mainThreadFileIOPB164() {
            let status = bgSrc.range(of: "self.status = st"), let done = bgSrc.range(of: "completion?(cfg, reg, st, live, month)") {
             expect(g.upperBound < routes.lowerBound && g.upperBound < status.lowerBound && g.upperBound < done.lowerBound,
                    "PB-164 r6: a stale poll publishes nothing and does not call its completion")
-            expect(bgSrc.contains("ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { return }"),
+            expect(bgSrc.contains("ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { span.end(); return }"),
                    "PB-164 r6: a registry saved during the poll drops it too")
         } else { expect(false, "PB-164 r6: the poll checks the config and registry generations before publishing") }
         // the sync's server requests ask again after the token, also before the retry after 401

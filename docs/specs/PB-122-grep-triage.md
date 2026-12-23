@@ -204,6 +204,7 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `storage.toServerFromCopy.m` | stays true | same |
 | `storage.flagged.sub` | stays true | same |
 | `storage.quota.hit` | stays true | same |
+| `storage.failed.step.files` | stays true | PB-331: the switch stopped because files were kept in the project folder (`kept_files`, `conflict`); nothing was removed or overwritten |
 | `excl.sub` | stays true | same (exclusions never leave the Mac) |
 | `excl.removeUploaded.m` | stays true | same |
 | `workspace.firstLaunch.sub` | stays true | same |

@@ -139,7 +139,7 @@ public struct StorageSwitchFailure: Codable, Equatable {
             return "verify"
         case "download_failed", "server_changed":
             return "download"
-        case "kept_files", "local_file_missing", "conflict":
+        case "kept_files", "conflict":      // local_file_missing is not here: that file is not on this Mac
             return "files"
         case "mode_not_set", "not_settled", "flip_failed", "plan_changed", "bad_switch":
             return "mode"
