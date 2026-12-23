@@ -19,7 +19,9 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     // G8 (M2): the crash scan and the start cleanup of the temporary workspace
     "workspace_start",
     // G8: What the server keeps of a project (read only)
-    "server_objects"];
+    "server_objects",
+    // PB-331: the organization's mode of a project (read only)
+    "org_mode"];
 /// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere
 /// of a call in a copy on this PC, from `pn_call_delete`).
 pub const SHELL_OPS: &[&str] = &["delete_call"];

@@ -407,8 +407,11 @@ suggested); until you choose, every project stays on this PC as before, and Not 
 start. With "Use this for all my projects" Pacenote names the projects that would move and moves them one by one only
 when you click Move now; a project whose organization keeps projects on the server stays as it is if you choose This PC
 only. Settings > Storage changes the default for new projects (it is kept on your Pacenote account, so another computer
-sees it; chosen without network, it is sent at the next start) and shows a project another computer moved, with Move here
-too or Not now. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
+sees it; chosen without network, it is sent at the next start). Under Waiting for you it lists a project whose mode was
+changed on the server, with one button, Review the move: nothing moves on this PC until you confirm the check. This list
+and the mode this PC agreed with the server are kept per Pacenote account, so a second account never asks about the
+first one's projects. When an organization keeps a project in its own mode, the project's card says so and offers only
+that mode (setting the organization's mode for everyone is on the Mac for now). Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
 on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
 server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in

@@ -930,5 +930,8 @@
   "htask.add",
   "ntask.hideHere",
   "meet.which",
-  "meet.noneOfThese"
+  "meet.noneOfThese",
+  "storage.org.keeps",
+  "storage.wait.title",
+  "storage.wait.review"
 ]

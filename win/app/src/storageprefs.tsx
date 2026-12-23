@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { T } from "./i18n";
-import { pcWords, type Mode } from "./storage";
+import { pcWords, ProjectStorage, type Mode } from "./storage";
 
 const MOD = "livetips_m0.storage_prefs";
 const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3" };
@@ -165,6 +165,8 @@ export function StorageDefaults({ t }: { t: T }) {
   const [s, setS] = useState<Status | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [d, setD] = useState<Decision | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const w = pcWords(t);
   const reload = () => step<Status>("status").then((a) => { if (a.ok) setS(a); }, () => {});
   useEffect(() => { load().then((a) => { if (a.ok) setS(a); }, () => {}); }, []);
   if (!s) return null;
@@ -196,12 +198,14 @@ export function StorageDefaults({ t }: { t: T }) {
           {items.length > 0 && <Mover t={t} items={items} to={d.default} done={() => { void reload(); }} />}
         </div>
       )}
+      {s.requests.length > 0 && <h3>{t("storage.wait.title")}</h3>}
       {s.requests.map((r) => (
         <div key={r.slug} className="note" data-testid={`storage-request-${r.slug}`}>
-          <p>{t("storagePrefsWin.request", { project: r.name, mode: modeName(t, r.mode) })}</p>
+          <p>{w("storage.wait.line", { project: r.name, mode: modeName(t, r.mode) })}</p>
           {r.mode === "server" ? <p className="muted">{t("storageWin.m2Later")}</p>
-            : <Mover t={t} items={[{ slug: r.slug, name: r.name }]} to={r.mode} done={() => { void step("dismiss", { slug: r.slug }).then(reload); }} />}
-          <p><button onClick={() => { void step("dismiss", { slug: r.slug }).then(reload); }}>{t("storagePrefsWin.notNow")}</button></p>
+            : reviewing === r.slug ? <ProjectStorage t={t} slug={r.slug} mode={s.projects.find((p) => p.slug === r.slug)?.mode ?? "local"}
+                review={r.mode} inCall={s.in_call} onChanged={() => { void reload(); }} />
+            : <p><button className="primary" disabled={s.in_call} onClick={() => setReviewing(r.slug)}>{t("storage.wait.review")}</button></p>}
         </div>
       ))}
     </section>

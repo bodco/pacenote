@@ -15,7 +15,7 @@ type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; b
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
   plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string } | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
-  unsynced_calls?: number; calls_left?: { call: string; why: string }[] };
+  unsynced_calls?: number; calls_left?: { call: string; why: string }[]; org_mode?: Mode | null };
 type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
 
 export function size(b: number | undefined, lang = "en"): string {
@@ -41,7 +41,7 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
 
 /** The Mac's words that name the Mac have their own Windows keys (storageWin.*, "this PC"). */
 const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
-  "toLocal.m", "toServer.m", "toServerFromCopy.m"]);
+  "toLocal.m", "toServer.m", "toServerFromCopy.m", "wait.line"]);
 /** PB-279: the Mac's pause texts (storage.migrate.paused.*), used until win/app/src/i18n/shared.json lists the keys. */
 type PausedWords = { call: string; battery: string; metered: string } & Record<string, string>;
 const PAUSED_EN: PausedWords = { call: "Paused during a call", battery: "Paused: battery is under 20%", metered: "Paused on a metered network" };
@@ -99,10 +99,25 @@ export function ServerKeeps({ t, slug }: { t: T; slug: string }) {
   );
 }
 
-export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false, onChanged }:
-  { t: T; slug: string; mode: Mode; lang?: string; inCall?: boolean; onChanged?: () => void }) {
+/** PB-331: the organization's mode of a project, when the server tells it (`org_mode` op). */
+type OrgMode = { org_mode?: Mode | null; may_set?: boolean; org_name?: string };
+
+/** ProjectModeChoice.offered: with an organization mode set, only that mode and the current one can be chosen. */
+export function orgAllows(org: OrgMode | null, cur: Mode, m: Mode): boolean {
+  return !org?.org_mode || m === org.org_mode || m === cur;
+}
+
+export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false, onChanged, review }:
+  { t: T; slug: string; mode: Mode; lang?: string; inCall?: boolean; onChanged?: () => void; review?: Mode }) {
   const t = pcWords(mac);
   const [stage, setStage] = useState<Stage>({ at: "idle" });
+  const [org, setOrg] = useState<OrgMode | null>(null);
+  useEffect(() => {
+    let live = true;
+    sx3<Answer & OrgMode>("org_mode", slug).then((a) => { if (live && a.ok) setOrg(a); }, () => undefined);
+    return () => { live = false; };
+  }, [slug]);
+  const orgLine = org?.org_mode && org.org_name ? t("storage.org.keeps", { org: org.org_name, mode: t(`storage.${NAME[org.org_mode]}.name`) }) : "";
   const [exportNote, setExportNote] = useState<{ text: string; error: boolean } | null>(null);
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -128,6 +143,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     setStage({ at: "checking", to });
     sx3("plan", slug, { to }).then((a) => {
       if (a.refused === "org_no_local") { setStage({ at: "refused", text: t("storage.orgNoLocal") }); return; }
+      if (a.refused === "org_mode") { setStage({ at: "refused", text: orgLine || t("storage.switch.refused") }); return; }
       if (!a.ok || !a.plan || !a.kind) { setStage({ at: "refused", text: a.plan?.code ? t("storage.switch.refused") : problem(a) || t("storage.switch.refused") }); return; }
       if ((a.plan.blockers ?? []).length > 0) { setStage({ at: "refused", text: t("storage.switch.refused") }); return; }
       setStage({ at: "confirm", to, kind: a.kind, plan: a.plan, unsynced: a.unsynced_calls ?? 0 });
@@ -155,18 +171,21 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       : { error: true, text: t("storage.migrate.failed", { reason: a.reason ?? problem(a) }) });
   }, (e) => setExportNote({ text: String(e), error: true }));
   const busy = stage.at === "checking" || stage.at === "running";
+  // Waiting for you > Review the move: the check of the waiting mode runs at once
+  useEffect(() => { if (review && review !== mode) check(review); }, [review]);
   return (
     <fieldset data-testid={`storage-${slug}`}>
       <legend>{t("storage.title")}</legend>
       {MODES.map((m) => (
         <label key={m} className="block">
-          <input type="radio" name={`storage-${slug}`} checked={m === mode} disabled={busy || inCall || (m === "server" && mode !== "server")}
+          <input type="radio" name={`storage-${slug}`} checked={m === mode} disabled={busy || inCall || (m === "server" && mode !== "server") || !orgAllows(org, mode, m)}
             onChange={() => m !== mode && check(m)} />
           {" "}<b>{t(`storage.${NAME[m]}.name`)}</b>
           <span className="muted"> {t(`storage.${NAME[m]}.sub`)}</span>
           {m === "server" && mode !== "server" && <span className="note"> {t("storageWin.m2Later")}</span>}
         </label>
       ))}
+      {orgLine && <p className="note" data-testid="storage-org-line">{orgLine}{org?.may_set ? <> {t("storageWin.orgModeLater")}</> : null}</p>}
       {stage.at === "checking" && <p className="muted">{t("storage.switch.checking")}</p>}
       {stage.at === "refused" && <p className="error" role="alert">{stage.text}</p>}
       {stage.at === "confirm" && (

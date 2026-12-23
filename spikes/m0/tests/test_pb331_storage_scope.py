@@ -70,3 +70,68 @@ def test_status_and_dismiss_read_this_accounts_requests_only(tmp_path):
     assert [(r["slug"], r["mode"]) for r in out["requests"]] == [(slug, "server_copy")]
     SP.step(T.api(), {"op": "dismiss", "slug": slug}, data=tmp_path)
     assert SP.load(tmp_path)["requests"] == {"u-other|" + slug: "local"}
+
+
+# ---------------------------------------------------------------- the move never goes against the organization's mode
+
+import json  # noqa: E402
+
+import test_sx3_drive_win as W  # noqa: E402
+from livetips_m0 import server_step as SS  # noqa: E402
+from livetips_m0 import sx3_drive as D  # noqa: E402
+
+
+class OrgHttp(W.Http):
+    def __init__(self, storage):
+        super().__init__()
+        self.storage = storage
+
+    def __call__(self, method, url, body, headers):
+        path = "/" + url.split("://", 1)[1].split("/", 1)[1]
+        if path.endswith("/storage") and path.startswith("/v1/projects/"):
+            self.seen.append((method, path))
+            return 200, json.dumps(self.storage).encode(), {}
+        return super().__call__(method, url, body, headers)
+
+
+def drive(tmp, req, storage):
+    W.FakeWorker.seen = []
+    h = OrgHttp(storage)
+    out = SS.run_step(dict(req, session=W.SESSION, dedup_key=W.KEY), "https://api.example.test", "test",
+                      lambda a, r: D.step(a, r, "https://api.example.test", tmp, lambda e: None,
+                                          lambda host, d: W.FakeWorker(host, d)), http=h)
+    return out, h
+
+
+def test_a_move_against_the_organizations_mode_is_refused_before_the_worker(tmp_path):
+    slug = W.setup(tmp_path, storage_mode="server_copy", orgProjectID="op-1", orgProjectOrg=W.U2)
+    for op, extra in (("plan", {}), ("switch", {"plan_id": "p1"})):
+        out, _ = drive(tmp_path, {"op": op, "slug": slug, "args": {"to": "local", **extra}}, {"mode": "m3", "org_mode": "m3"})
+        assert out.get("refused") == "org_mode" or out.get("error") == "org_mode", (op, out)
+        assert out["org_mode"] == "server_copy" and W.FakeWorker.seen == []
+    assert projects.Registry(tmp_path).by_slug(slug)["storage_mode"] == "server_copy"
+
+
+def test_a_person_who_may_set_it_is_held_to_it_on_windows_too(tmp_path):
+    slug = W.setup(tmp_path)
+    out, _ = drive(tmp_path, {"op": "start", "slug": slug, "args": {"to": "server_copy"}},
+                   {"mode": "m1", "org_mode": "m1", "may_set_org_mode": True})
+    assert (out["ok"], out["error"], out["mode"], out["org_mode"]) == (False, "org_mode", "local", "local") and W.FakeWorker.seen == []
+
+
+def test_a_move_to_the_organizations_mode_runs_and_no_org_mode_changes_nothing(tmp_path):
+    slug = W.setup(tmp_path, evidence_uid="ev-1")
+    out, _ = drive(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}}, {"mode": "m1", "org_mode": "m3"})
+    assert out["ok"] and out["kind"] == "m1_to_m3" and "refused" not in out
+    out, _ = drive(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}}, {"mode": "m1"})
+    assert out["ok"] and "refused" not in out
+
+
+def test_the_card_reads_the_organizations_mode(tmp_path):
+    slug = W.setup(tmp_path, orgProjectID="op-1", orgProjectOrg=W.U2, orgID=W.U2)
+    out, h = drive(tmp_path, {"op": "org_mode", "slug": slug, "args": {}}, {"mode": "m1", "org_mode": "m3"})
+    assert out["ok"] and out["org_mode"] is None                       # not on the server yet: nothing to read
+    assert ("POST", "/v1/projects") not in h.seen                       # and reading it never registers the project
+    drive(tmp_path, {"op": "plan", "slug": slug, "args": {"to": "server_copy"}}, {"mode": "m1"})   # now it is known
+    out, h = drive(tmp_path, {"op": "org_mode", "slug": slug, "args": {}}, {"mode": "m1", "org_mode": "m3"})
+    assert out["ok"] and out["org_mode"] == "server_copy" and out["may_set"] is False and out["org_name"] == "Northwind"

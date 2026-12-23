@@ -89,9 +89,15 @@ describe("where projects are kept by default", () => {
     expect(ops("set_default")[0]!.args).toEqual({ mode: "server_copy", apply_all: false });
     fireEvent.click(screen.getByRole("button", { name: "Use this for all my projects" }));
     expect(await screen.findByText(/Skipped, because their organization keeps projects on the server: Northwind \(Northwind\)\./)).toBeTruthy();
-    expect(screen.getByTestId("storage-request-nw").textContent).toContain("Northwind is kept as Pacenote server and a copy on this PC on the Pacenote server");
+    // PB-331: Waiting for you, one button per project; the review is the project's own check of the move
+    expect(screen.getByText("Waiting for you")).toBeTruthy();
+    const nw = screen.getByTestId("storage-request-nw");
+    expect(nw.textContent).toContain("Northwind: kept in Pacenote server and a copy on this PC on the server. Nothing moves on this PC until you review it.");
     expect(screen.getByTestId("storage-request-acme").textContent).toContain(t("storageWin.m2Later"));
-    fireEvent.click(screen.getByTestId("storage-request-nw").querySelectorAll("button")[1]!);   // Not now
-    await waitFor(() => expect(ops("dismiss")[0]!.args).toEqual({ slug: "nw" }));
+    expect(nw.querySelectorAll("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Review the move" }));
+    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === "pn_sx3" && (c[1] as Args).op === "plan"
+      && (c[1] as Args).slug === "nw" && (c[1] as Args).args.to === "server_copy")).toBe(true));
+    expect(ops("dismiss")).toEqual([]);
   });
 });

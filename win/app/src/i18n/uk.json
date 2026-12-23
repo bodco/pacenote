@@ -423,6 +423,8 @@
   "orgreg.kindWin.decision": "Рішення",
   "orgreg.kindWin.task": "Задача",
   "orgreg.kindWin.risk": "Ризик",
+  "storageWin.wait.line": "{project}: на сервері режим {mode}. На цьому ПК нічого не переміститься, доки ви не переглянете перехід.",
+  "storageWin.orgModeLater": "Задати режим організації для всіх поки можна лише на Mac; на Windows цей проєкт іде за ним.",
   "storageWin.m2Later": "На Windows проєкт зберігається на сервері з копією на цьому ПК; лише сервер Pacenote буде пізніше.",
   "storageWin.signIn": "Спершу увійдіть в акаунт Pacenote.",
   "storageWin.m1.name": "Лише на цьому ПК",

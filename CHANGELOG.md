@@ -7,7 +7,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Windows: an organization project keeps its storage mode after a change of accounts (PB-331).** As on the Mac, the
   mode this PC agreed with the server and the moves waiting for you are kept per account, and a mode the organization
-  sets holds for every member. Files on this PC still move only after your choice.
+  sets holds for every member: a project's card says so and offers only that mode, and Pacenote never moves a project
+  against it. Settings > Storage lists the moves under Waiting for you with one button, Review the move. Files on this PC
+  still move only after your choice. Setting the organization's mode for everyone is on the Mac for now.
 - **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
   tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
   projects are kept got none of what the window sent, so they always failed ("Could not open the call").

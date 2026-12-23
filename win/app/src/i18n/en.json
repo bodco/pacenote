@@ -423,6 +423,8 @@
   "orgreg.kindWin.decision": "Decision",
   "orgreg.kindWin.task": "Task",
   "orgreg.kindWin.risk": "Risk",
+  "storageWin.wait.line": "{project}: kept in {mode} on the server. Nothing moves on this PC until you review it.",
+  "storageWin.orgModeLater": "Setting the organization's mode for everyone is on the Mac for now; on Windows this project follows it.",
   "storageWin.m2Later": "On Windows a project is kept on the server with a copy on this PC; Pacenote server alone comes later.",
   "storageWin.signIn": "Sign in to your Pacenote account first.",
   "storageWin.m1.name": "This PC only",

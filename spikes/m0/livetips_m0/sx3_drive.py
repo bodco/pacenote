@@ -47,7 +47,7 @@ from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
        "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call",
-       "server_objects")
+       "server_objects", "org_mode")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
@@ -372,6 +372,30 @@ def context(api: CS.Api, data: Path, slug: str, register: bool = True):
     return p, me, org, sid
 
 
+def org_storage(api: CS.Api, sid: str) -> dict:
+    """PB-331: the organization's mode of a project (`org_mode` of GET /v1/projects/{id}/storage) and whether this
+    account may set it. Unknown (no answer, a personal project) is {"org_mode": None, "may_set": False}."""
+    from . import storage_prefs as SP
+    out = {"org_mode": None, "may_set": False}
+    if not sid or not callable(getattr(api, "call", None)):     # no server to ask (a check before any request)
+        return out
+    try:
+        code, body = api.call("GET", SP.project_path(sid))
+        o = json.loads(body or b"{}") if code == 200 else {}
+    except (CS.Offline, CS.ServerError, ValueError):
+        return out
+    if isinstance(o, dict):
+        out.update(org_mode=SP.wire_mode(o.get("org_mode")), may_set=o.get("may_set_org_mode") is True)
+    return out
+
+
+def org_allows(org: dict, cur: str, to: str) -> bool:
+    """ProjectModeChoice.offered: with an organization mode set, a project moves only to that mode (or stays). Windows
+    cannot set the organization's mode yet, so a person who may set it is held to it here too (the Mac sets it)."""
+    om = org.get("org_mode")
+    return om is None or to in (om, cur)
+
+
 def base_op(p: dict, sid: str, org: str, name: str, oid: str, **extra: Any) -> dict:
     op = {"op": name, "id": oid, "project": sid, "root": p.get("root") or p.get("path"), "slug": p.get("slug")}
     if p.get("evidence_uid") and CS.org_query(org):
@@ -408,8 +432,20 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         # G8: "only on the server" is not offered on Windows until it passed live (storage_prefs.OFFERED); a project
         # already kept so (moved by another computer) stays server-only and is never moved here
         return {"ok": False, "error": "m2_later"}
+    if op == "org_mode":                                       # PB-331: what the project's card says and offers
+        p, me, org, sid = context(api, data, slug, register=False)
+        o = CS.me_org(me, org)
+        name = "" if (o is None or o.get("kind") == "personal") else str(o.get("name") or "")
+        return {"ok": True, "org_name": name, **org_storage(api, sid)}
     p, me, org, sid = context(api, data, slug)
     cur = mode_of(p)
+    if op in ("plan", "start", "switch") and args.get("to") in MODES:
+        om = org_storage(api, sid)
+        if not org_allows(om, cur, args["to"]):
+            # PB-331: never stored or moved against the organization's mode; the files stay as they are
+            if op == "plan":
+                return {"ok": True, "mode": cur, "kind": kind_of(cur, args["to"]), "refused": "org_mode", "org_mode": om["org_mode"]}
+            return {"ok": False, "error": "org_mode", "mode": cur, "org_mode": om["org_mode"]}
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
     bop = lambda name, oid, **e: base_op(p, sid, org, name, oid, exclusions=ex, **e)
     # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them

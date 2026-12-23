@@ -93,4 +93,24 @@ describe("where a project is kept", () => {
     expect(await screen.findByText("2 recordings expired and are not included.")).toBeTruthy();
     expect(calls("switch")).toEqual([]);
   });
+
+  it("PB-331: a project the organization keeps in its mode says so, offers only that mode, and a refused move says why", async () => {
+    answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: "server_copy", may_set: false, org_name: "Northwind" }
+      : a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", refused: "org_mode", org_mode: "server_copy" } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    expect((await screen.findByTestId("storage-org-line")).textContent).toBe("Northwind keeps this project in Pacenote server and a copy on this PC for everyone.");
+    const [m1, m2, m3] = screen.getAllByRole("radio") as HTMLInputElement[];
+    expect([m1!.disabled, m2!.disabled, m3!.disabled]).toEqual([false, true, false]);
+    fireEvent.click(m3!);
+    expect((await screen.findByRole("alert")).textContent).toBe("Northwind keeps this project in Pacenote server and a copy on this PC for everyone.");
+    expect(calls("start")).toEqual([]);
+  });
+
+  it("PB-331: without an organization mode nothing is limited or said", async () => {
+    answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: null, may_set: false, org_name: "" } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    await waitFor(() => expect(calls("org_mode")).toHaveLength(1));
+    expect(screen.queryByTestId("storage-org-line")).toBeNull();
+    expect((screen.getAllByRole("radio")[0] as HTMLInputElement).disabled).toBe(false);
+  });
 });
