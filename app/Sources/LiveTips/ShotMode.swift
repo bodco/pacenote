@@ -148,6 +148,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "site023" { siteShots(theme); continue }   // 0.23.0: the site pictures in Roadbook
             if env["LT_SHOTS_ONLY"] == "home024" { if lang == "en" { home024(theme) }; continue }   // 0.24 (R1): Home by the boards HM, HS, HB
             if env["LT_SHOTS_ONLY"] == "day" { if lang == "en" || theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the Day screen (style Daybook)
+            if env["LT_SHOTS_ONLY"] == "day-tabs" { if theme == "light", lang == "en" { dayShots(theme) }; continue }   // Decisions and Risks alone
             if env["LT_SHOTS_ONLY"] == "day-lists" { if theme == "light" { dayShots(theme + (lang == "uk" ? "-uk" : "")) }; continue }   // the same, light only
             if env["LT_SHOTS_ONLY"] == "r5" { if lang == "en" || theme == "light" { r5(theme, uk: lang == "uk") }; continue }   // 0.25 (R5): Settings with Advanced closed and open
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
@@ -565,8 +566,9 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             self.next(after: 1.6)
         }
         // LT_SHOTS_ONLY=day-lists: Tasks, Statistics and a series alone, one picture of each
-        if ProcessInfo.processInfo.environment["LT_SHOTS_ONLY"] == "day-lists" {
-            dayListShots(shot, brief: true)
+        let part = ProcessInfo.processInfo.environment["LT_SHOTS_ONLY"] ?? ""
+        if part == "day-lists" || part == "day-tabs" {
+            dayListShots(shot, only: part == "day-tabs" ? ["tasks-decisions", "tasks-risks"] : ["tasks", "stats", "series"])
             steps.append { [unowned self] in
                 HomeNav.shared.path = []; HomeWindow.window?.close(); HomeWindow.window = nil
                 PNThemeModel.shared.style = PNStyle.buildDefault
@@ -651,7 +653,10 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     }
 
     /// Daybook: Tasks on the demo mirror, Statistics and a series. The PM's own filters come back at the end.
-    private func dayListShots(_ shot: (String, CGFloat, CGFloat, @escaping () -> Void) -> Void, brief: Bool = false) {
+    private func dayListShots(_ take: (String, CGFloat, CGFloat, @escaping () -> Void) -> Void, only: Set<String> = []) {
+        func shot(_ name: String, _ w: CGFloat, _ h: CGFloat, _ set: @escaping () -> Void) {
+            if only.isEmpty || only.contains(name) { take(name, w, h, set) }
+        }
         let ud = UserDefaults.standard
         let texts = ["trackerTab", "trackerWS", "trackerProject", "trackerCall", "trackerOwner", "trackerStatus", "statsPeriod", "statsScope2", "statsSales"]
         let keep = texts.map { ($0, ud.object(forKey: $0)) }
@@ -673,14 +678,14 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             self.next(after: 1)
         }
         shot("tasks", 1280, 860) { tasks("tasks") }
-        if !brief { shot("tasks-decisions", 1280, 860) { tasks("decisions") } }
-        if !brief { shot("tasks-risks", 1280, 860) { tasks("risks") } }
-        if !brief { shot("tasks-narrow", 820, 860) { tasks("tasks") } }
+        shot("tasks-decisions", 1280, 860) { tasks("decisions") }
+        shot("tasks-risks", 1280, 860) { tasks("risks") }
+        shot("tasks-narrow", 820, 860) { tasks("tasks") }
         shot("stats", 1280, 860) { stats(nil) }
-        if !brief { shot("stats-day", 1280, 860) { stats(Self.busyDay()) } }
-        if !brief { shot("stats-narrow", 820, 860) { stats(nil) } }
+        shot("stats-day", 1280, 860) { stats(Self.busyDay()) }
+        shot("stats-narrow", 820, 860) { stats(nil) }
         shot("series", 1280, 1000) { [unowned self] in if let r = demoCall { HomeNav.shared.path = [.series(r.file)] } }
-        if !brief { shot("series-narrow", 820, 1000) {} }
+        shot("series-narrow", 820, 1000) {}
         steps.append { [unowned self] in
             Self.removeDemoMirror(); TrackerModel.shotNotion = false; StatsScreen.shotDay = nil
             for (k, v) in keep { if let v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } }

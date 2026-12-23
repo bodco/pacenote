@@ -141,7 +141,7 @@ extension StatsScreen {
             }
             .frame(maxWidth: .infinity).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(hint).accessibilityLabel(hint)
+        .buttonStyle(.plain).help(hint).accessibilityLabel(hint.replacingOccurrences(of: "\n", with: ", "))
         .accessibilityAddTraits(sel ? [.isSelected] : [])
     }
 
@@ -167,7 +167,7 @@ extension StatsScreen {
             HStack(alignment: .lastTextBaseline) {
                 DayGroupHead(text: L("stats.calls"))
                 Spacer(minLength: 0)
-                if day != nil { HomeLink(L("stats.backToTheWhole")) { day = nil; allCalls = false }.padding(.trailing, 14) }
+                if day != nil { HomeLink(L("stats.backToTheWhole")) { day = nil; allCalls = false } }
             }
             ForEach(shown) { r in
                 let hour = HomeView.hhmm(r.start)
@@ -198,7 +198,7 @@ extension StatsScreen {
             Spacer(minLength: 4)
             Text(value).font(t.homeText(15)).monospacedDigit().foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.tail)
         }
-        .padding(.horizontal, 14).frame(minHeight: 36).contentShape(Rectangle()).help(help)
+        .padding(.leading, 14).frame(minHeight: 36).contentShape(Rectangle()).help(help)
         .accessibilityElement(children: .combine)
     }
 }

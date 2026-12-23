@@ -95,7 +95,7 @@ struct DaySeries: View {
             let made = c.createdDate ?? ShotDemo.now
             let n = calls.filter { $0.start >= made.addingTimeInterval(-3600) }.count
             let from = calls.first { CommitmentRegister.callKey($0.file) == CommitmentRegister.callKey(c.call) }
-            return Line(id: "c" + c.id, text: c.text, who: c.mine ? L("series.you") : c.owner, hint: age(n, made), file: from?.file)
+            return Line(id: "c" + c.id, text: c.text, who: c.mine ? L("series.you") : c.owner, hint: (c.due.isEmpty ? "" : L("tracker.h.due") + ": " + Register.dueText(c.due) + "\n") + age(n, made), file: from?.file)
         }
         let asked = (calls.first.flatMap { outcomes.outcome($0.file) }?.openQuestions ?? []).map { q -> Line in
             var n = 1, since = calls.first?.start ?? ShotDemo.now
@@ -152,7 +152,7 @@ struct DaySeries: View {
             HStack(alignment: .lastTextBaseline) {
                 DayGroupHead(text: L("day.tasks.series.register"))
                 Spacer(minLength: 0)
-                HomeLink(L("page.tasks.openTracker")) { HomeNav.shared.open(.tracker) }.padding(.trailing, 14)
+                HomeLink(L("page.tasks.openTracker")) { HomeNav.shared.open(.tracker) }
             }
             ForEach(Array(decided.prefix(10).enumerated()), id: \.offset) { _, x in
                 let parts = x.split(separator: "\n").map(String.init)
@@ -179,8 +179,8 @@ private struct DaySeriesRow: View {
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 if !who.isEmpty { Text(who).font(t.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(1).fixedSize() }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44)
-            .background(hover && file != nil ? PN.C.surface2 : .clear, in: RoundedRectangle(cornerRadius: t.radiusField))
+            .padding(.leading, 14).padding(.vertical, 10).frame(minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: t.radiusField).fill(hover && file != nil ? PN.C.surface2 : .clear).padding(.trailing, -10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }.help(hint)

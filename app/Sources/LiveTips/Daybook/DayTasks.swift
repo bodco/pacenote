@@ -301,15 +301,15 @@ private struct DayTaskRow: View {
             Text(r.title).font(t.homeText(15)).foregroundStyle(r.done ? PN.C.text3 : PN.C.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if wide { source.frame(width: 210, alignment: .leading) }
             if r.kind == .task && screen.owner != "me" { quiet(who).frame(width: wide ? 110 : 90, alignment: .leading) }
-            quiet(state, warn: warn).frame(width: 100, alignment: .trailing)
             Menu { screen.rowMenu(r) } label: {
                 Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .opacity(hover ? 1 : 0.0001).help(L("home.more")).accessibilityLabel(L("home.more"))
+            quiet(state, warn: warn).frame(width: 84, alignment: .trailing)
         }
-        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 4).frame(minHeight: 44)
-        .background(hover ? PN.C.surface2 : .clear, in: RoundedRectangle(cornerRadius: t.radiusField))
+        .padding(.leading, 14).padding(.vertical, 4).frame(minHeight: 44)
+        .background(RoundedRectangle(cornerRadius: t.radiusField).fill(hover ? PN.C.surface2 : .clear).padding(.trailing, -10))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { screen.dayOpen(r) }
@@ -333,7 +333,7 @@ private struct DayTaskRow: View {
     private var warn: Bool {
         switch r.kind {
         case .task: return due == .overdue
-        case .decision: return ["proposed", "draft", "pending", "waiting"].contains(r.status.lowercased())
+        case .decision: return false      // the group says that it waits; a coloured date would read as overdue
         case .risk: return !r.done && TrackerScreen.weight(r) <= 1
         }
     }
