@@ -16,6 +16,7 @@ func sx3CheckIntP() async {
     await sx3IntPFakeWorker()
     sx3IntPTexts()
     sx3IntPSources()
+    sx3IntPRestartGate()
 }
 
 private final class IntPLog<T>: @unchecked Sendable {
@@ -430,10 +431,33 @@ func sx3IntPSources() {
     } else { expect(false, "SX3 IntP: the read-back port exists") }
     expect(svc.contains("if let conditions { w.update(conditions) }") && svc.contains("c.longRunning ? nil : 120"),
            "SX3 IntP: a new worker pauses at once during a call; a move has no default timeout")
-    expect(svc.contains("guard !restarted") && svc.contains("restarted = true") && svc.contains("hub.exited()"), "SX3 IntP: one restart after an unexpected exit")
+    expect(svc.contains("gate.ended(spoke:") && svc.contains("gate.closed") && svc.contains("gate.reset()") && svc.contains("sx3.worker.gaveUp") && svc.contains("hub.exited()"),
+           "SX3 IntP: restarts after an unexpected exit go through SX3RestartGate (PB-348)")
     expect(svc.contains("SX3ProjectIDs.shared.remember(slug: p.slug, id: id)") && svc.contains("CallSyncService.shared.projectID(p, orgID: bodyOrg, personal: bodyOrg.isEmpty)"),
            "SX3 IntP: the server project id goes through the call sync's registration, cached")
     expect(!svc.contains("print(") && !svc.contains("NSLog("), "SX3 IntP: the holder prints nothing")
     expect(sync.contains("\n    func projectID(_ p: Project, orgID: String, personal: Bool) async throws -> String {") && !sync.contains("private func projectID("),
            "SX3 IntP: the registration is callable from SX3Service")
+}
+
+/// PB-348: a worker that ends right after its start is restarted at most 3 times, the person is told once.
+func sx3IntPRestartGate() {
+    var g = SX3RestartGate()
+    expect(!g.closed, "PB-348: a new gate is open")
+    for i in 1...3 { expect(g.ended(spoke: false) == .restart && !g.closed, "PB-348: early end \(i) is restarted") }
+    expect(g.ended(spoke: false) == .giveUp(notify: true) && g.closed, "PB-348: the 4th early end closes the gate with one notice")
+    expect(g.ended(spoke: false) == .giveUp(notify: false) && g.closed, "PB-348: no second notice in the same streak")
+    g.reset()
+    expect(!g.closed && g.ended(spoke: false) == .restart, "PB-348: a reset (new session, Try again) opens the gate")
+    var h = SX3RestartGate()
+    _ = h.ended(spoke: false); _ = h.ended(spoke: false)
+    expect(h.ended(spoke: true) == .restart && h.earlyEnds == 0, "PB-348: a worker that spoke clears the count")
+    expect(h.ended(spoke: true) == .giveUp(notify: false) && !h.closed,
+           "PB-348: a worker that spoke and ended again is not restarted at once (an op starts it), and the gate stays open")
+    h.reset()
+    for _ in 1...3 { _ = h.ended(spoke: false) }
+    expect(h.ended(spoke: false) == .giveUp(notify: true), "PB-348: after a worker that spoke the next streak is told again")
+    let svc = (try? String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("LiveTips/SX3Service.swift").path, encoding: .utf8)) ?? ""
+    expect(svc.contains("if gate.closed { throw"), "PB-348: ensureStarted spawns nothing while the gate is closed (the lazy op path)")
 }

@@ -25,6 +25,7 @@ The checked .app is never written to and never launched: copies go to a temp fol
 helpers (which exit after --help) run. Python 3.9 compatible and stdlib only (the Mac's system python3 runs it).
 """
 import fnmatch
+import importlib.util
 import json
 import os
 import plistlib
@@ -33,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BUNDLE_SH = os.path.join(ROOT, "app", "buildtools", "bundle.sh")
@@ -267,6 +269,21 @@ def check_files(app):
     if miss:
         return False, "missing: " + ", ".join(miss)
     return True, "%d required files present" % len(required)
+
+
+def check_engine_imports(app):
+    """PB-348: every engine entry module's top-level imports are in the tips.lock the app installs from."""
+    if not hasattr(sys, "stdlib_module_names"):
+        return True, "skipped: this python3 is older than 3.10 (run tools/engine_imports.py on a newer one)"
+    spec = importlib.util.spec_from_file_location("engine_imports", os.path.join(ROOT, "tools", "engine_imports.py"))
+    ei = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ei)
+    res = os.path.join(app, "Contents", "Resources")
+    with open(os.path.join(res, "python", "tips.lock"), encoding="utf-8") as f:
+        gaps = ei.static_gaps(f.read(), Path(res) / "engine" / "spikes" / "m0", launchers=[])
+    if gaps:
+        return False, "; ".join(gaps[:6])
+    return True, "every entry module's imports are in tips.lock"
 
 
 def check_info_plist(app, bundle_id, min_os):
@@ -533,6 +550,7 @@ def main(argv):
         ("codesign", guarded("codesign", check_codesign, app)),
         ("identifiers", guarded("identifiers", check_identifiers, app, bundle_id)),
         ("info-plist", guarded("info-plist", check_info_plist, app, bundle_id, min_os)),
+        ("engine-imports", guarded("engine-imports", check_engine_imports, app)),
     ]
     tmp = tempfile.mkdtemp(prefix="artifact-gate-")
     try:

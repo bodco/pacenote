@@ -27,7 +27,10 @@ final class SX3Service: ObservableObject {
     private let current = WorkerRef()
     private var hub: SX3Hub!
     private var starting: Task<Void, Error>?
-    private var restarted = false
+    /// PB-348: at most 3 restarts of a worker that ends right after its start; then no process, and one notice.
+    private var gate = SX3RestartGate()
+    /// Set by the worker's first line (`ready`); an end before it is a worker that could not start.
+    private var spoke = false
     private var stopping = false
     /// Bumped by each start: the exit of an older worker (stopped, then replaced) changes nothing.
     private var generation = 0
@@ -55,6 +58,7 @@ final class SX3Service: ObservableObject {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
                     SX3ProjectIDs.shared.clear()
+                    self?.gate.reset()
                     self?.stop()
                 }
             }
@@ -168,6 +172,8 @@ final class SX3Service: ObservableObject {
 
     func ensureStarted() async throws {
         if running { return }
+        // PB-348: the gate is closed after the restarts a worker that cannot start was allowed: nothing is spawned again
+        if gate.closed { throw SX3Worker.StartError.launch("the engine keeps ending right after its start") }
         if let starting { return try await starting.value }
         let t = Task { @MainActor in try await self.launch() }
         starting = t
@@ -203,13 +209,14 @@ final class SX3Service: ObservableObject {
         let hub = self.hub!
         generation += 1
         stopping = false
+        spoke = false
         let gen = generation
         let w = SX3Worker(
             spawn: spawn, api: PacenoteAccount.shared.base.absoluteString, dedupKey: key,
             token: { @MainActor in try? await PacenoteAccount.shared.accessToken() },
             queue: .main, log: { AppLog.app($0) },
             onStatus: { [weak self] s in MainActor.assumeIsolated { self?.status = s } },
-            onEvent: { id, e in hub.receive(id: id, event: e) },
+            onEvent: { [weak self] id, e in MainActor.assumeIsolated { if let self, self.generation == gen { self.spoke = true } }; hub.receive(id: id, event: e) },
             onExit: { [weak self] code in MainActor.assumeIsolated { self?.exited(code, generation: gen) } })
         startConditionWatch()
         refreshConditions()                                // PB-279: the Mac's state is known before the first op
@@ -232,10 +239,27 @@ final class SX3Service: ObservableObject {
         current.worker = nil
         if stopping { stopping = false; return }
         guard flagOn, PacenoteAccount.shared.signedIn else { return }
-        // 0.34.2: a second end is not tried again by itself: the call page says why its files wait
-        guard !restarted else { if startError == nil { startError = "exit \(code)" }; return }
-        restarted = true
-        AppLog.app("sx3 worker: ended by itself (\(code)), starting it again once")
+        // PB-348 (0.34.2 started it once; later ops started it again without end, 161 times on build 5013): up to 3
+        // restarts of a worker that ends right after its start, then the gate closes and the person sees one notice
+        switch gate.ended(spoke: spoke) {
+        case .restart:
+            AppLog.app("sx3 worker: ended by itself (\(code)), starting it again")
+            Task { @MainActor in try? await self.ensureStarted() }
+        case .giveUp(let notify):
+            if startError == nil { startError = "exit \(code)" }     // the call page says why its files wait
+            guard notify else { return }
+            AppLog.app("sx3 worker: ended right after its start \(SX3RestartGate.restartsAllowed + 1) times (\(code)), not started again")
+            NoticeCenter.shared.post(L("sx3.worker.gaveUp"), level: .warning, retry: { [weak self] in
+                MainActor.assumeIsolated { self?.reopen() }
+            })
+        }
+    }
+
+    /// PB-348: opens the restart gate and starts the worker (the notice's Try again; a repair of the components or a
+    /// retry of the waiting files can call it too).
+    func reopen() {
+        gate.reset()
+        startError = nil
         Task { @MainActor in try? await self.ensureStarted() }
     }
 

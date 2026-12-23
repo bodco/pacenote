@@ -5565,5 +5565,6 @@
  "hsafe.kind.delete": "Delete {object} {id}",
  "hsafe.linked": "This commitment is already linked to a task; nothing was sent.",
  "hsafe.offline": "HubSpot did not answer; it still waits here. Try Confirm again later.",
- "hsafe.callGone": "The call of this write was deleted; nothing was sent."
+ "hsafe.callGone": "The call of this write was deleted; nothing was sent.",
+ "sx3.worker.gaveUp": "Files of your calls are waiting: the Pacenote engine for storage kept stopping, so it was restarted 3 times and is paused. Update Pacenote or open Settings > Components to repair it, then try again."
 }
