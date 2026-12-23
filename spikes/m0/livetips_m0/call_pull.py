@@ -402,7 +402,7 @@ def pull(data: Path, session: Optional[dict], server_url: str, http: Optional["S
         me = S.parse_me(S._json_obj(d)) if code == 200 else None
         if me is None or not me["user_id"]:
             raise S.ServerError(code, S.problem_text(d, code))
-        push = dict(server_url=server_url, http=http, data=data, device=device, app_version=app_version,
+        push = dict(server_url=server_url, http=http, data=data, device=device or S.device_key(data), app_version=app_version,
                     me_label=me_label, my_name=my_name, sx3=sx3, now=now)
         if sweep:
             out["swept"] = _sweep(data, api, me, push)
@@ -456,7 +456,7 @@ def _pull(data: Path, api: "S.Api", me: dict, out: dict, lang: str, in_work: Lis
             ids += sorted(x for x, o in pending.items() if o == org and x in calls)
             for cid in dict.fromkeys(ids):
                 t, p = calls[cid]
-                got = _one(data, api, cid, t, p, org, me, names, lang, in_work, pending)
+                got = _one(data, api, cid, t, p, org, me, names, lang, in_work, pending, push["device"])
                 if got is None:
                     ok = False
                     continue
@@ -488,7 +488,7 @@ def _pull(data: Path, api: "S.Api", me: dict, out: dict, lang: str, in_work: Lis
 
 
 def _one(data: Path, api: "S.Api", cid: str, t: str, p: dict, org: str, me: dict, names: List[str], lang: str,
-         in_work: List[str], pending: Dict[str, str]) -> Optional[Tuple[int, int]]:
+         in_work: List[str], pending: Dict[str, str], device: str) -> Optional[Tuple[int, int]]:
     """One call: (items taken, phone notes taken), None when it has to be read again."""
     with S.call_lock(data, t, 0) as held:
         if not held:
@@ -501,7 +501,7 @@ def _one(data: Path, api: "S.Api", cid: str, t: str, p: dict, org: str, me: dict
         if kind == "missing" or not os.path.exists(t):
             pending.pop(cid, None)
             return n, 0
-        what, k = phone_notes.take(api, t, st["callID"], S.org_query(org), lang, in_work)
+        what, k = phone_notes.take(api, t, st["callID"], S.org_query(org), device, lang, in_work)
         if what == "wait" or (blocked and what == "done"):
             pending[cid] = org
         elif what == "done":

@@ -1,9 +1,10 @@
 """Notes added on the phone after a call (PB-323), taken into the call's notes on this computer: the Mac's
 CallPhoneNotes.swift and CallSyncService.takePhoneNotes.
 
-The server (pwa_write.py, 0.25): GET /v1/calls/{id}/phone-notes gives {"items": [{"id", "text", "created_at"}]}, the notes
-no computer has taken; POST /v1/calls/{id}/phone-notes/{note_id}/taken confirms one (204, a second time too). The order is
-append, ledger, confirm: each step may repeat, the marker in the notes stops a second copy. The notes file is never
+The contract is the Mac's: GET /v1/calls/{id}/phone-notes?device=D gives {"notes": [{"id", "text", "created_at"}]}, not the
+ones another computer has claimed; POST .../claim {ids, device} gives {"claimed": [ids]} (the first computer wins, a claim
+lapses after 24 h); POST .../confirm {ids, device}. The order is claim, append (on the disk), ledger, confirm: each step
+may repeat, the marker in the notes and the ledger stop a second copy. The notes file is never
 made from a phone note (the notes writer skips a call that has one): the note waits on the server until it is there.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ import datetime as dt
 import json
 import os
 import re
+import urllib.parse
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set
 
@@ -26,7 +28,7 @@ TEXTS = {"en": ("From your phone, {time}", "From your phone"),      # app/Resour
 
 def parse(o) -> Optional[List[dict]]:
     """The notes of the answer; None when it is not one. A row without a usable id or text is left out."""
-    rows = o.get("items") if isinstance(o, dict) else None
+    rows = o.get("notes") if isinstance(o, dict) else None
     if not isinstance(rows, list):
         return None
     seen, out = set(), []
@@ -86,7 +88,10 @@ def write_text(p, text: str) -> None:
     p = Path(p)
     tmp = p.with_name(p.name + ".{}.phone.tmp".format(os.getpid()))
     try:
-        tmp.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+        with open(tmp, "wb") as f:
+            f.write(text.encode("utf-8", errors="surrogateescape"))
+            f.flush()
+            os.fsync(f.fileno())                # on the disk before the server hears that it was taken
         os.replace(tmp, p)
     finally:
         if tmp.exists():
@@ -139,13 +144,22 @@ class Kept:
 
 # MARK: one call
 
-def take(api, transcript, call_id: str, query: str, lang: str = "en", in_work: Iterable[str] = ()) -> tuple:
-    """("done", how many were added), ("wait", 0): the call's notes are not written yet or
-    the answer is not known here, read it again next time without holding the cursor, or
-    ("retry", 0): a step did not get through, the cursor stays."""
+def claimed(o) -> Optional[Set[str]]:
+    """The ids this computer may take, of {"claimed": [ids]}; None when the answer is not that."""
+    ids = o.get("claimed") if isinstance(o, dict) else None
+    return {x.lower() for x in ids} if isinstance(ids, list) and all(isinstance(x, str) for x in ids) else None
+
+
+def take(api, transcript, call_id: str, query: str, device: str, lang: str = "en", in_work: Iterable[str] = ()) -> tuple:
+    """("done", how many were added), ("wait", 0): the call's notes are not written yet or the answer is not known here,
+    read it again next time without holding the cursor, or ("retry", 0): a step did not get through, the cursor stays."""
     from . import call_sync as S
     base = "/v1/calls/{}/phone-notes".format(call_id)
-    code, d = api.call("GET", base + query)
+
+    def post(step: str, ids: List[str]) -> tuple:
+        return api.call("POST", "{}/{}{}".format(base, step, query), S.json_bytes({"ids": ids, "device": device}))
+
+    code, d = api.call("GET", "{}{}{}device={}".format(base, query, "&" if query else "?", urllib.parse.quote(device, safe="")))
     if code in (403, 404, 410) or code == 503 and b"pwa_write_not_enabled" in (d or b""):
         return "done", 0
     if code != 200:
@@ -159,20 +173,31 @@ def take(api, transcript, call_id: str, query: str, lang: str = "en", in_work: I
     text = read_text(p)
     busy = os.path.normcase(str(transcript)) in {os.path.normcase(str(x)) for x in in_work}
     had = {r["id"] for r in read_ledger(transcript)}
-    known = [n for n in notes if n["id"] in had or text is not None and marker(n["id"]) in text]
-    new = [n for n in notes if n not in known]
-    wait = bool(new) and (text is None or busy)
-    if new and not wait:
-        if not os.access(p, os.W_OK):           # the read-only copy of a project on the server: the note stays there
-            wait = True
-        else:
-            try:
-                write_text(p, appended(text, new, lang))
-                add_ledger(transcript, new)
-            except OSError:
-                return "retry", 0
-    for n in known + ([] if wait else new):
-        code, _ = api.call("POST", "{}/{}/taken{}".format(base, n["id"], query), b"{}")
-        if not (200 <= code < 300 or code in (404, 410)):
+    known = [n["id"] for n in notes if n["id"] in had or text is not None and marker(n["id"]) in text]
+    new = [n for n in notes if n["id"] not in known]
+    if new and (text is None or busy or not os.access(p, os.W_OK)):     # no notes yet, or a read-only copy: claim nothing
+        return "wait", 0
+    mine: List[dict] = []
+    if new:
+        code, d = post("claim", [n["id"] for n in new])
+        got = claimed(S._json_obj(d)) if code == 200 else None
+        if got is None:
             return "retry", 0
-    return ("wait", 0) if wait else ("done", len(new))
+        mine = [n for n in new if n["id"] in got]                       # the rest is another computer's
+    if mine:
+        try:
+            now = read_text(p)                  # read again: the markers decide, a second write of one note adds nothing
+            if now is None:
+                return "retry", 0
+            fresh = [n for n in mine if marker(n["id"]) not in now]
+            if fresh:
+                write_text(p, appended(now, fresh, lang))
+            add_ledger(transcript, mine)
+        except OSError:
+            return "retry", 0
+    ids = known + [n["id"] for n in mine]
+    if ids:
+        code, _ = post("confirm", ids)
+        if not (200 <= code < 300 or code == 404):
+            return "retry", 0
+    return "done", len(mine)

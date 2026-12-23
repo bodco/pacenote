@@ -21,6 +21,7 @@ class Phone(RevFake):
         super().__init__()
         self.changed, self.notes, self.taken, self.sync_status = {"": []}, [], [], 200
         self.owner, self.orgs, self.note_status, self.on_read = USER, [], 200, None
+        self.claims, self.fail, self.on_claim = {}, "", None
 
     def edit(self, part, was, org="", **new):
         row = next(r for r in self.items[part].values() if r["text"] == was)
@@ -49,14 +50,25 @@ class Phone(RevFake):
             return self.sync_status, json.dumps({"changed": rows[at:], "deleted": [], "cursor": str(len(rows)), "more": False}).encode(), {}
         if path == KNOWN and self.on_read:
             self.on_read()
-        if path == KNOWN + "/phone-notes":
+        if path.startswith(KNOWN + "/phone-notes"):
             self.requests.append({"method": method, "path": path, "body": body, "headers": dict(headers)})
-            return self.note_status, json.dumps({"call_id": "call-1", "items": self.notes}).encode(), {}
-        if path.startswith(KNOWN + "/phone-notes/") and path.endswith("/taken"):
-            nid = path.split("/")[-2]
-            self.taken.append(nid)
-            self.notes = [n for n in self.notes if n["id"] != nid]
-            return 204, b"", {}
+            step = path[len(KNOWN + "/phone-notes"):]
+            if step == "":
+                me = dict(x.split("=") for x in q.split("&") if x)["device"]
+                rows = [n for n in self.notes if self.claims.get(n["id"], me) == me]
+                return self.note_status, json.dumps({"call_id": "call-1", "notes": rows}).encode(), {}
+            b = json.loads(body)
+            if step == self.fail:
+                return 500, b"{}", {}
+            if step == "/claim":
+                if self.on_claim:
+                    self.on_claim()
+                got = [i for i in b["ids"] if self.claims.setdefault(i, b["device"]) == b["device"]]
+                return 200, json.dumps({"claimed": got}).encode(), {}
+            assert step == "/confirm" and set(b) == {"ids", "device"}
+            self.taken += b["ids"]
+            self.notes = [n for n in self.notes if n["id"] not in b["ids"]]
+            return 200, b"{}", {}
         return super().__call__(method, url, body, headers)
 
 
@@ -184,6 +196,35 @@ def test_an_unknown_shape_of_the_notes_never_holds_the_ticks(here, monkeypatch):
     assert (r["ok"], r["merged"], here.taken) == (True, 1, [])
     monkeypatch.setattr(phone_notes, "parse", parse)
     assert pull(here)["merged"] == 1 and here.taken == ["n1"]            # the call was kept to be read again
+
+
+def test_a_note_another_computer_claimed_is_left_to_it(here):
+    here.note("n1", "Ask about the venue")
+    here.note("n2", "Bring the badge")
+    here.claims["n1"] = "mac00001"
+    assert pull(here)["merged"] == 1 and here.taken == ["n2"]
+    here.note("n3", "Call Emily")
+    here.on_claim = lambda: here.claims.setdefault("n3", "mac00001")     # it wins between our list and our claim
+    r = pull(here)
+    assert (r["ok"], r["merged"], here.taken) == (True, 0, ["n2"])
+    assert "venue" not in notes_of(here) and "Call Emily" not in notes_of(here)
+
+
+def test_a_step_that_fails_never_doubles_a_note(here, monkeypatch):
+    before = notes_of(here)
+    here.note("n1", "Ask about the venue")
+    here.fail = "/claim"                                     # nothing is written before the claim
+    assert not pull(here)["ok"] and notes_of(here) == before
+    here.fail = ""
+    real = phone_notes.add_ledger
+    monkeypatch.setattr(phone_notes, "add_ledger", lambda *a: (_ for _ in ()).throw(OSError("stopped here")))
+    assert not pull(here)["ok"] and here.taken == [] and notes_of(here).count("Ask about the venue") == 1
+    monkeypatch.setattr(phone_notes, "add_ledger", real)
+    here.fail = "/confirm"
+    pull(here)
+    assert here.taken == [] and notes_of(here).count("Ask about the venue") == 1
+    here.fail = ""
+    assert pull(here)["ok"] and here.taken == ["n1"] and notes_of(here).count("Ask about the venue") == 1
 
 
 def test_a_note_waits_for_the_call_s_notes(here):
