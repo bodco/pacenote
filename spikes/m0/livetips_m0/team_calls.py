@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import call_analysis_team as CAT
 from . import server_step as SS
+from . import shell_access
 
 PERIODS = ("days7", "days30", "days90", "quarter", "custom")
 OPS = ("orgs", "people", "calls", "overview", "search", "call", "views", "analysis")
@@ -418,7 +419,7 @@ def main(argv=None) -> int:
     ap.add_argument("--app-version", default="dev")
     a = ap.parse_args(argv)
     try:
-        req = json.loads(sys.stdin.read() or "{}")
+        req = shell_access.read_request()
     except ValueError:
         req = {}
     if not isinstance(req, dict) or req.get("op") not in OPS:

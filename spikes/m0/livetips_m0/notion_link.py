@@ -13,8 +13,9 @@ consent Pacenote makes (or finds) its "Pacenote" page at the top of the workspac
     python -m livetips_m0.notion_link databases                  stdin {"token"}
 
 `connect` prints {"open": url} for the shell to open in the browser, then one answer: {"ok", "record", "meetings_db",
-"meetings_name", "workspace"} or {"ok": false, "error"}. Any answer may carry "session" (the Pacenote session rotated
-by a refresh, for the shell to keep) or "ended" (the session is over). Errors are short words the page translates.
+"meetings_name", "workspace"} or {"ok": false, "error"}. The Pacenote session comes without its refresh token and the
+access token is asked from the shell (shell_access); "ended": the session is over. Errors are short words the page
+translates.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from . import pn_account
+from . import pn_account, shell_access
 
 NOTION = "https://api.notion.com/v1"
 NOTION_VERSION = "2025-09-03"   # the same as wrapup_notion and the Mac's NotionAPI
@@ -241,9 +242,9 @@ def databases(token: str, call=_notion, limit: int = 100) -> dict:
 
 # ---------------------------------------------------------------- the Pacenote server
 
-def _access(srv, session, now: float) -> tuple[str | None, dict]:
+def _access(srv, session, now: float, stale: bool = False) -> tuple[str | None, dict]:
     """A fresh access token of the Pacenote session, and what the answer must carry (a rotated session, or ended)."""
-    s2, access, early = pn_account.refreshed(srv, session, now)
+    s2, access, early = pn_account.refreshed(srv, session, now, stale)
     if early is not None:
         extra = {"ended": True} if early.get("ended") else {}
         return None, extra
@@ -301,6 +302,11 @@ def connect(req: dict, srv, say, wait: float = WAIT_S, call=_notion, now: float 
     if kind != "handoff":
         return dict(extra, ok=False, error="exchange")
     st, pair, _ = srv.call("POST", CLAIM, {"handoff": value}, token=access)
+    if st == 401 and shell_access.held(req["session"]):         # the token ran out while the browser was open
+        access, extra = _access(srv, req["session"], now, stale=True)
+        if not access:
+            return dict(extra, ok=False, error="sign_in")
+        st, pair, _ = srv.call("POST", CLAIM, {"handoff": value}, token=access)
     rec = record_from(pair, None, now) if st == 200 else None
     if rec is None:
         return dict(extra, ok=False, error="exchange")
@@ -357,7 +363,7 @@ def main(argv=None) -> int:
         api = argv[i + 1] if i + 1 < len(argv) else ""
         del argv[i:i + 2]
     cmd = argv[0] if argv else ""
-    req = json.loads(sys.stdin.read() or "{}")
+    req = shell_access.read_request()
 
     def say(o):
         print(json.dumps(o), flush=True)

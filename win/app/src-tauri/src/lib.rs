@@ -44,6 +44,9 @@ pub mod sync;
 pub mod slice7;
 pub mod tips;
 pub mod secret;
+pub mod session;
+#[cfg(all(test, windows))]
+mod session_tests;
 mod sx3;
 pub mod server;
 pub mod settings;
