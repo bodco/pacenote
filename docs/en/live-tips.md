@@ -1150,6 +1150,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | Participants see the window while you share the entire screen | The meeting app captures the screen in a way that ignores `sharingType = none`. Share a window or a tab instead of the entire screen, or minimise the window while sharing |
 | `start.json` is there but the recording does not start within 60 s | The LaunchAgent is not loaded or the install was never run. `launchctl list \| grep live-transcriber`; if empty, run `install.sh`. The skill then renames the file to `start.json.pending` so the recording does not start by surprise later |
 | `system=silent`, the transcript has only "Я" lines | No permission to record system audio. System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only → Terminal. Check: play sound and run `bin/audiocap --source system --seconds 5 \| wc -c`, it must be above zero |
+| The audio helper log says `WARNING system audio at N% of real time for 10 s` | A 10 s window had less than 130000 of the 160000 frames, the window before it also had frames and no tap build fell in it: part of the call audio is lost (the line gives frames, callbacks, expected rate and peak of the window). The first partial window after a pause or a rebuild is not a warning: the log says `system audio started (N s in this window)` or `system audio after a tap build`. Every tap build logs its cause (`start`, `no IO in 3 s`, `rate change`, `output change`) |
 | Your voice is thin or garbled with a headset (the headset switched to its call mode) | Record the Mac's own microphone: `audio.mic: mac_mic`, or say "mac mic" when starting. Keep the headset in the meeting app. In a noisy place the Mac microphone also picks up the room, so use the `🎙` mute |
 | `mic=silent` | Microphone permission for Terminal (Privacy & Security → Microphone) or the wrong input device |
 | Many `mic restart: engine configuration change` in `audiocap-mic.log`, several a minute; "Я" lines garbled and their times lag behind | A restart loop, fixed in 1.6.3: re-run `install.sh` to rebuild `audiocap`. The `health` line shows `restarts=N`; one restart per headphone switch is normal |
@@ -2141,9 +2142,16 @@ second of speech, about 30 s of spoken reference sentences per pass), stored per
 v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
 family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
 calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
-more than 1 point worse on each; Small and any model without such numbers are never taken by themselves, only when
-you choose them. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
-first). Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
+more than 1 point worse on each; a model without such numbers is not taken by itself while Large v3 Turbo is faster
+than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,
+Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
+minutes behind is worse than a slightly less accurate one (PB-342); after the speed check the line "Speech model
+for calls" in `setup.log` names that model and why (when battery and power pick different models, a line "Speech
+model on battery" or "on power" names the other one), and you can choose another model in Settings > Components. When
+a call or an app update moves this Mac to that model or back, the speed check runs once more (after the call, or after
+the update), so `setup.log` names the new choice. In the
+other cases Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
 none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue

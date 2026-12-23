@@ -55,9 +55,14 @@ first_run:
 # PB-271 (owner rule W3, quality wins): a lighter model is picked by itself only when it is verified and its WER on
 # every set below is no more than max_wer_loss points over the default's. Nothing passes: the default stays and the
 # transcript may lag. A person can still choose any listed model in Settings > Components.
+# PB-342 (owner decision 1, 23.12): when the pick among the models that passed is still slower than speech (RTF over
+# slower_than_speech_rtf), the fastest verified model is taken even without WER numbers, and setup.log says so (a
+# transcript minutes behind is worse than a slightly less accurate one); asr_model.json why says too_slow. Windows
+# has one live model, so it never changes there.
 offer:
   max_wer_loss: 1.0
   langs: [uk, en, mixed]
+  slower_than_speech_rtf: 1.0
 # During a call the model never changes (W3, and a second model would not fit an 8 GB Mac). When segments wait, the
 # engine decodes longer chunks: the waiting phrases of each side are merged into one decode (Whisper costs about the
 # same per call whatever the length; the other side's turn between them is not a pause; the mic's run ends where the
