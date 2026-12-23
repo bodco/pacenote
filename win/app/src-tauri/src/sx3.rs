@@ -13,7 +13,9 @@ use std::time::Duration;
 use crate::account;
 
 pub const MODULE: &str = "livetips_m0.sx3_drive";
-pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export"];
+pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export",
+    // G8: the copy's pass (the folder watcher, m3watch.rs), the exclusion list and the copy's removed list and notices
+    "mirror", "exclusions", "copy", "own_keep", "notice_dismiss"];
 
 pub fn key_target(identifier: &str) -> String {
     format!("{identifier}/sx3_dedup_key")

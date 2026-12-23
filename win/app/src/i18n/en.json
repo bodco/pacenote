@@ -432,5 +432,12 @@
   "storageWin.toLocal.done": "Back on this PC. Every call is in the project folder.",
   "storageWin.toLocal.m": "Pacenote downloads your calls and files of this project ({size}) to this PC, checks each one, and then deletes them from the server. Your team will no longer see them. Recordings that already expired cannot be downloaded: {n}.",
   "storageWin.toServer.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this PC only after the server confirms them. Your own files stay where they are.",
-  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched."
+  "storageWin.toServerFromCopy.m": "Pacenote removes the copy of this project from this PC. A file that was changed outside Pacenote is saved aside first. The server keeps everything. Your own files are not touched.",
+  "storageFilesWin.remove": "Remove {pattern}",
+  "storageFilesWin.pickFolder": "Choose a folder of the project",
+  "storageFilesWin.outside": "Only a folder inside the project folder can be added.",
+  "storageFilesWin.notSaved": "The list could not be saved. Nothing changed.",
+  "storageFilesWin.uncounted": "Saved. Files that match and are already on the server stay there: Pacenote removes nothing from the server here.",
+  "storageFilesWin.removedSub": "These files were removed from your folder but are still on the server. Keep leaves a file on the server and takes it off this list.",
+  "storageFilesWin.sub": "Folders and files listed here stay on this PC. They are never uploaded, never searched on the server and never seen by your team. Pacenote does not move or delete them."
 }

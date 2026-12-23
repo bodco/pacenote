@@ -20,6 +20,9 @@ ops (`mint` makes a new dedup key for the shell to keep, nothing else): `plan {t
 dry_run}` (M1 to the server), `switch {to, plan_id}` (M2 and M3 to each other, or back to M1), `after_call` (M3:
 the mirror check; M2: the workspace upload; then the graph of the new calls), `backfill` (the 90-day backfill), `graph`
 (the graph upload), `export {dest}` (a zip of my calls and files of the project, built from the server).
+G8: `mirror {trigger}` (M3: one pass of the copy, the folder watcher's and the app start's, under the same pauses as the
+upload after a call), and the local ops `exclusions {action, ...}`, `copy`, `own_keep {rel}`, `notice_dismiss {file}`
+(`sx3_local`: the project's exclusion list, sent with every worker op, and the copy's removed list and notices).
 """
 from __future__ import annotations
 
@@ -36,14 +39,18 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import call_sync as CS
 from . import server_step as SS
+from . import sx3_local as L
 
-OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export")
+OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
+       "exclusions", "copy", "own_keep", "notice_dismiss")
+LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
+TRIGGERS = ("watcher", "app_start", "before_preparation")
 MODES = ("local", "server", "server_copy")
 WIRE = {"local": "m1", "server": "m2", "server_copy": "m3"}
 FROM_WIRE = {v: k for k, v in WIRE.items()}
 # the event that answers each worker op (an `error` with the op's id answers any of them)
 ANSWERS = {"start": ("dry_run", "state"), "switch": ("state",), "switch_plan": ("switch_plan",), "upload_pending": ("pending",),
-           "mirror_check": ("mirror",), "graph_upload": ("graph",), "graph_backfill": ("graph",)}
+           "mirror_check": ("mirror",), "mirror_sweep": ("mirror",), "graph_upload": ("graph",), "graph_backfill": ("graph",)}
 QUIET = ("progress", "graph_progress", "state", "needs_fetch", "restored", "log")
 
 
@@ -372,10 +379,14 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     data = data or support()
     slug, args, key = str(req.get("slug") or ""), req.get("args") if isinstance(req.get("args"), dict) else {}, str(req.get("dedup_key") or "")
     op = req.get("op")
-    if op in ("after_call", "graph", "backfill") and mode_of(_reload(data, slug)) == "local":
+    if op in LOCAL_OPS:
+        return local_step(data, slug, op, args)
+    if op in ("after_call", "graph", "backfill", "mirror") and mode_of(_reload(data, slug)) == "local":
         return {"ok": True, "skipped": "local"}                # a project on this PC only asks the server nothing
     p, me, org, sid = context(api, data, slug)
     cur = mode_of(p)
+    ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
+    bop = lambda name, oid, **e: base_op(p, sid, org, name, oid, exclusions=ex, **e)
     # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them
     run = lambda ops, feed=conditions: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed)
     if op == "plan":
@@ -386,21 +397,21 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         if to == "local" and org_policy(me, org).get("allow_local_only") is False:
             return {"ok": True, "mode": cur, "kind": k, "refused": "org_no_local"}
         if k in ("m1_to_m2", "m1_to_m3"):
-            a = run([base_op(p, sid, org, "start", "plan", target=WIRE[to], dry_run=True)], None)[0]
+            a = run([bop("start", "plan", target=WIRE[to], dry_run=True)], None)[0]
         else:
-            a = run([base_op(p, sid, org, "switch_plan", "plan", **{"from": WIRE[cur], "to": WIRE[to]})], None)[0]
+            a = run([bop("switch_plan", "plan", **{"from": WIRE[cur], "to": WIRE[to]})], None)[0]
         return {"ok": a is not None and a.get("event") != "error", "mode": cur, "kind": k, "plan": a}
     if op == "start":
         to = args.get("to")
         if cur != "local" or to not in ("server", "server_copy"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
-        a = run([base_op(p, sid, org, "start", "move", target=WIRE[to], dry_run=False)])[0]
+        a = run([bop("start", "move", target=WIRE[to], dry_run=False)])[0]
         return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
     if op == "switch":
         to = args.get("to")
         if kind_of(cur, to) in (None, "m1_to_m2", "m1_to_m3"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
-        a = run([base_op(p, sid, org, "switch", "switch", plan_id=str(args.get("plan_id") or ""),
+        a = run([bop("switch", "switch", plan_id=str(args.get("plan_id") or ""),
                          **{"from": WIRE[cur], "to": WIRE[to]})])[0]
         return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
     if op in ("after_call", "graph", "backfill"):
@@ -408,24 +419,56 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             return {"ok": True, "skipped": "local"}
         ops = []
         if op == "after_call" and cur == "server_copy":
-            ops.append(base_op(p, sid, org, "mirror_check", "mirror"))
+            ops.append(bop("mirror_check", "mirror"))
         if op == "after_call" and cur == "server" and args.get("workspace"):
-            ops.append(base_op(p, sid, org, "upload_pending", "pending", workspace=args["workspace"]))
+            ops.append(bop("upload_pending", "pending", workspace=args["workspace"]))
         if op != "backfill" and (op == "graph" or cur == "server_copy"):
-            ops.append(base_op(p, sid, org, "graph_upload", "graph"))
+            ops.append(bop("graph_upload", "graph"))
         if op == "backfill":
-            ops.append(base_op(p, sid, org, "graph_backfill", "backfill"))
+            ops.append(bop("graph_backfill", "backfill"))
         if not any(o.get("uid") for o in ops) and op != "after_call":
             return {"ok": True, "skipped": "no_graph"}
         res = run(ops, conditions if op == "after_call" else None)
         out = {"ok": all(a is not None and a.get("event") != "error" for a in res), "answers": res, "mode": cur}
+        if op == "after_call" and cur == "server_copy":
+            out["copy"] = L.apply_pass(data, slug, res[0])
         why = next((a.get("paused") for a in res if a and a.get("paused")), None)
         if why:
             out["paused"] = why                                 # files stay pending; the app asks again (sx3.rs)
         return out
+    if op == "mirror":
+        if cur != "server_copy":
+            return {"ok": True, "skipped": "not_m3", "mode": cur}
+        trig = args.get("trigger") if args.get("trigger") in TRIGGERS else "watcher"
+        try:
+            why = pause_reason_of(conditions() or {}) if conditions else None
+        except Exception:
+            why = None
+        if why:                                                  # PB-279: a pass uploads own files, so it waits too
+            return {"ok": False, "paused": why, "mode": cur, "trigger": trig, "copy": L.view(data, slug)}
+        ops = [bop("mirror_check", "mirror")]
+        if trig == "app_start":
+            ops.append(bop("mirror_sweep", "sweep"))            # old saved-aside versions, as M3Host at app start
+        a = run(ops, None)[0]
+        return {"ok": a is not None and a.get("event") != "error", "mode": cur, "trigger": trig, "answer": a,
+                "copy": L.apply_pass(data, slug, a)}
     if op == "export":
         return export(api, api_url, p, sid, me, str(args.get("dest") or ""))
     return {"ok": False, "error": "unknown op"}
+
+
+def local_step(data: Path, slug: str, op: str, args: dict) -> dict:
+    from . import projects
+    p = projects.Registry(data).by_slug(slug)
+    if p is None:
+        return {"ok": False, "error": "unknown_project"}
+    if op == "exclusions":
+        return L.edit_exclusions(data, slug, args, mode_of(p), str(p.get("root") or p.get("path") or ""))
+    if op == "own_keep":
+        return {"ok": True, **L.keep(data, slug, args.get("rel"))}
+    if op == "notice_dismiss":
+        return {"ok": True, **L.dismiss(data, slug, args.get("file"))}
+    return {"ok": True, "mode": mode_of(p), **L.view(data, slug)}
 
 
 def _reload(data: Path, slug: str) -> dict:

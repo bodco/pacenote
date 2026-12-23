@@ -49,6 +49,7 @@ pub mod speakers;
 pub mod stall;
 pub mod judge;
 pub mod winact;
+pub mod m3watch;
 
 use serde::Serialize;
 use std::io::{BufRead, BufReader};
@@ -3612,6 +3613,19 @@ pub fn run() {
                 if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
                     let target = secret::target(&line::current().credential_target);
                     server::start_calendar_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                    // G8: the folder watcher of every project kept as the server and a copy on this PC
+                    {
+                        let (py, root, dd, v, h) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string(), app.handle().clone());
+                        m3watch::start(d.clone(), move |slug, trigger| {
+                            sx3::run(&py, &root, &dd, &line::current(), &v, "mirror", slug, &serde_json::json!({ "trigger": trigger }), |_| {})
+                        }, move |slug, a| {
+                            let _ = h.emit("pn://sx3-copy", m3watch::event(slug, a));
+                            let (files, days) = m3watch::new_restores(a);
+                            if let Some(t) = m3watch::restored_text(&files, days, ui_lang() == "uk") {
+                                notices::post(&h, &t, notices::Level::Info, None);
+                            }
+                        });
+                    }
                     evidence::start_worker(c.python, c.root, d, move || secret::get(&target).ok().flatten());
                 }
             }

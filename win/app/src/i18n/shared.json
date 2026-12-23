@@ -538,5 +538,18 @@
   "call.delete.notionSection",
   "call.delete.notionUnconfirmed",
   "callEdit.err.noAccess",
-  "auto.title"
+  "auto.title",
+  "excl.title",
+  "excl.callsNote",
+  "excl.addPattern",
+  "excl.pattern.hint",
+  "excl.addFolder",
+  "excl.maxFile",
+  "excl.maxArchive",
+  "excl.reset",
+  "storage.copy.readOnly",
+  "storage.m3.restored.notice",
+  "storage.ownRemoved.title",
+  "storage.ownRemoved.keep",
+  "common.ok"
 ]

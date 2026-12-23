@@ -3,6 +3,7 @@
 // rule for This Mac only), the move with its progress and the 90-day backfill of the project memory, and Export. The
 // core decides and runs the SX3 worker (livetips_m0.sx3_drive through pn_sx3); progress comes as pn://sx3 events.
 import { useEffect, useState } from "react";
+import { CopyFiles, Exclusions } from "./storagefiles";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { T } from "./i18n";
@@ -144,6 +145,8 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       )}
       {stage.at === "running" && <p role="status">{stage.line}{stage.graph ? <><br />{stage.graph}</> : null}</p>}
       {stage.at === "result" && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
+      {mode === "server_copy" && <CopyFiles t={mac} slug={slug} />}
+      <Exclusions t={mac} slug={slug} />
       {mode !== "local" && (
         <p>
           <button disabled={busy} onClick={doExport} title={t("storage.export.sub")}>{t("storage.export.title")}</button>{" "}
