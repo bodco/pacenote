@@ -7761,7 +7761,17 @@ func callFolders() {
     expect(L.migrate(live: live, now: Date(timeIntervalSinceNow: 7200), dryRun: true).isEmpty, "folders: dry run after the move reports nothing")
     fm.createFile(atPath: live + "/" + k + ".tips.jsonl", contents: Data("late".utf8), attributes: [.modificationDate: old])
     let c = L.migrate(live: live)
-    expect(c.conflicts.count == 1 && fm.fileExists(atPath: live + "/" + k + ".tips.jsonl"), "folders: conflict leaves the file")
+    // PB-349: a taken name gets a suffix and moves; nothing overwritten, nothing left to retry at the next start
+    let tw = dir + "/.work/" + k + ".tips.jsonl"
+    expect(c.conflicts.isEmpty && c.renamed.count == 1 && c.moved.count == 1 && c.renamed[0].from == live + "/" + k + ".tips.jsonl", "PB-349: conflict is renamed, not left \(c.conflicts) \(c.renamed)")
+    expect(!fm.fileExists(atPath: live + "/" + k + ".tips.jsonl") && fm.fileExists(atPath: tw + ".conflict-2"), "PB-349: late file moved with a suffix")
+    expect((try? String(contentsOfFile: tw, encoding: .utf8)) == "x" && (try? String(contentsOfFile: tw + ".conflict-2", encoding: .utf8)) == "late", "PB-349: both contents kept")
+    expect(L.migrate(live: live, now: Date(timeIntervalSinceNow: 7200)).isEmpty, "PB-349: the next start has nothing to retry")
+    fm.createFile(atPath: live + "/" + k + ".tips.jsonl", contents: Data("later".utf8), attributes: [.modificationDate: old])
+    let c3 = L.migrate(live: live)
+    expect(c3.renamed.count == 1 && fm.fileExists(atPath: tw + ".conflict-3") && fm.fileExists(atPath: tw + ".conflict-2"), "PB-349: next free suffix")
+    let d1 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(L.logDue(last: nil, now: d1) && !L.logDue(last: L.logDay(d1), now: d1.addingTimeInterval(60)) && L.logDue(last: L.logDay(d1), now: d1.addingTimeInterval(3 * 86400)), "PB-349: the line is due once a day")
     let listed = L.files(live: live).map { ($0 as NSString).lastPathComponent }
     expect(listed.contains(k + ".md") && listed.contains("2026-11-19-0900-standup.app.md") && !listed.contains(k + ".sync.json"), "folders: files() lists both layouts, no service files")
     try? fm.removeItem(atPath: (live as NSString).deletingLastPathComponent)
