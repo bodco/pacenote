@@ -941,7 +941,28 @@ struct SheetBlocksStep: View {
                 dayFocus
                 dayReady
             }
-        } else { page }
+        } else {
+            VStack(alignment: .leading, spacing: 22) {
+                PrepPageHead(title: L("sheet.ui.s2.title"), sub: L("sheet.ui.s2.sub", ["name": draft.preset?.name ?? draft.presetID]))
+                // 0.26.0 (owner 19.11): what a block is, what happens to one that is hidden or not added, what "Only if there is data" does
+                Text(L("sheet.ui.s2.how")).font(th.homeText(14)).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 680, alignment: .leading)
+                HStack(alignment: .top, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 28) {
+                        focusPlate
+                        shownList
+                        if !hidden.isEmpty { hiddenList }
+                        addBlock
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 22) {
+                        readyMeans
+                        saveBox
+                    }
+                    .frame(width: 270, alignment: .topLeading)
+                }
+            }
+        }
     }
 
     private var dayPreset: some View {
@@ -972,29 +993,6 @@ struct SheetBlocksStep: View {
                         Text(ruleName(r)).font(th.homeText(14)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-            }
-        }
-    }
-
-    private var page: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            PrepPageHead(title: L("sheet.ui.s2.title"), sub: L("sheet.ui.s2.sub", ["name": draft.preset?.name ?? draft.presetID]))
-            // 0.26.0 (owner 19.11): what a block is, what happens to one that is hidden or not added, what "Only if there is data" does
-            Text(L("sheet.ui.s2.how")).font(th.homeText(14)).foregroundStyle(PN.C.text2)
-                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 680, alignment: .leading)
-            HStack(alignment: .top, spacing: 28) {
-                VStack(alignment: .leading, spacing: 28) {
-                    focusPlate
-                    shownList
-                    if !hidden.isEmpty { hiddenList }
-                    addBlock
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                VStack(alignment: .leading, spacing: 22) {
-                    readyMeans
-                    saveBox
-                }
-                .frame(width: 270, alignment: .topLeading)
             }
         }
     }
@@ -1784,36 +1782,70 @@ struct SheetDraftSourceRow: View {
     @State private var pasting = false
     @State private var pasted = ""
 
-    var body: some View { if th.style == .daybook { dayRow } else { row } }
-
     /// Daybook: the name and what to do about it; the kind, the size and why it is here stand in the hint. Only a source
-    /// that did not open says so.
-    private var dayRow: some View {
-        let ok = source.access == "ok", wait = source.access == "pending"
-        let cut: String? = source.read.flatMap { $0.worthSaying ? SheetLabels.read($0) : nil }
-        let note: String? = cut ?? (ok || wait ? nil : source.reason ?? SheetLabels.access(source: source))
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Toggle("", isOn: $source.checked).toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(source.title)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(source.title).font(th.homeText(15)).foregroundStyle(source.checked ? PN.C.text : PN.C.text2).lineLimit(1).truncationMode(.middle)
-                    if let note { Text(note).font(th.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
+    /// that did not open says so. (One body for both looks: the PB-164 guard counts every function that reaches a check.)
+    var body: some View {
+        if th.style == .daybook {
+            let ok = source.access == "ok", wait = source.access == "pending"
+            let cut: String? = source.read.flatMap { $0.worthSaying ? SheetLabels.read($0) : nil }
+            let note: String? = cut ?? (ok || wait ? nil : source.reason ?? SheetLabels.access(source: source))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Toggle("", isOn: $source.checked).toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(source.title)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.title).font(th.homeText(15)).foregroundStyle(source.checked ? PN.C.text : PN.C.text2).lineLimit(1).truncationMode(.middle)
+                        if let note { Text(note).font(th.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    Spacer(minLength: 8)
+                    if wait { PNSpinner(size: 14).accessibilityLabel(SheetLabels.access(source: source)) }
+                    if source.type == SourceType.folder.rawValue { daysMenu }
+                    action
+                    Button { draft.removeSource(id: source.id) } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28, height: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(L("call.remove")).accessibilityLabel(L("call.remove") + ": " + source.title)
                 }
-                Spacer(minLength: 8)
-                if wait { PNSpinner(size: 14).accessibilityLabel(SheetLabels.access(source: source)) }
-                if source.type == SourceType.folder.rawValue { daysMenu }
-                action
-                Button { draft.removeSource(id: source.id) } label: {
-                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help(L("call.remove")).accessibilityLabel(L("call.remove") + ": " + source.title)
+                extras
             }
-            extras
+            .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .background(ok || wait ? PN.C.surface2 : PN.C.notready.opacity(0.12), in: RoundedRectangle(cornerRadius: th.radiusField))
+            .padding(.leading, source.parentURI == nil ? 0 : 24)
+            .help(dayHint)
+        } else {
+            let st = SourceType(rawValue: source.type)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Toggle("", isOn: $source.checked).toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(source.title)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(source.title).font(th.homeText(15, .semibold)).foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.middle)
+                            if source.deck { PagePill(text: L("sheet.ui.deck"), color: PN.C.docs) }
+                        }
+                        Text(([SheetLabels.kind(st), source.tokens.map { "~" + SheetLabels.tokens($0) } ?? ""] + source.why).filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(th.homeMono(11)).foregroundStyle(PN.C.text3).lineLimit(2)
+                        if let f = source.folder {
+                            Text(SheetLabels.folderLine(f)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                        } else if let rd = source.read, rd.worthSaying, let line = SheetLabels.read(rd) {
+                            // PB-116: what was cut (how much) or why the file was not read, in the PM's language
+                            Text(line).font(th.homeText(13)).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
+                        } else if let r = source.reason {
+                            Text(r).font(th.homeText(13)).foregroundStyle(source.access == "ok" ? PN.C.text2 : PN.C.pending).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if source.type == SourceType.folder.rawValue { daysMenu }
+                    }
+                    Spacer(minLength: 8)
+                    PrepStatusTag(text: SheetLabels.access(source: source), color: color)
+                    action
+                    Button { draft.removeSource(id: source.id) } label: {
+                        Image(systemName: "xmark").font(PN.sys(10, .semibold)).foregroundStyle(PN.C.text3).frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.plain).help(L("call.remove")).accessibilityLabel(L("call.remove") + ": " + source.title)
+                }
+                extras
+            }
+            .padding(.leading, source.parentURI == nil ? 0 : 30)
+            .pageRow(10)
         }
-        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-        .background(ok || wait ? PN.C.surface2 : PN.C.notready.opacity(0.12), in: RoundedRectangle(cornerRadius: th.radiusField))
-        .padding(.leading, source.parentURI == nil ? 0 : 24)
-        .help(dayHint)
     }
 
     private var dayHint: String {
@@ -1823,42 +1855,6 @@ struct SheetDraftSourceRow: View {
         lines += source.why
         if source.access == "ok", let r = source.reason { lines.append(r) }
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
-    }
-
-    @ViewBuilder private var row: some View {
-        let st = SourceType(rawValue: source.type)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Toggle("", isOn: $source.checked).toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(source.title)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(source.title).font(th.homeText(15, .semibold)).foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.middle)
-                        if source.deck { PagePill(text: L("sheet.ui.deck"), color: PN.C.docs) }
-                    }
-                    Text(([SheetLabels.kind(st), source.tokens.map { "~" + SheetLabels.tokens($0) } ?? ""] + source.why).filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(th.homeMono(11)).foregroundStyle(PN.C.text3).lineLimit(2)
-                    if let f = source.folder {
-                        Text(SheetLabels.folderLine(f)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
-                    } else if let rd = source.read, rd.worthSaying, let line = SheetLabels.read(rd) {
-                        // PB-116: what was cut (how much) or why the file was not read, in the PM's language
-                        Text(line).font(th.homeText(13)).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
-                    } else if let r = source.reason {
-                        Text(r).font(th.homeText(13)).foregroundStyle(source.access == "ok" ? PN.C.text2 : PN.C.pending).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if source.type == SourceType.folder.rawValue { daysMenu }
-                }
-                Spacer(minLength: 8)
-                PrepStatusTag(text: SheetLabels.access(source: source), color: color)
-                action
-                Button { draft.removeSource(id: source.id) } label: {
-                    Image(systemName: "xmark").font(PN.sys(10, .semibold)).foregroundStyle(PN.C.text3).frame(width: 20, height: 20)
-                }
-                .buttonStyle(.plain).help(L("call.remove")).accessibilityLabel(L("call.remove") + ": " + source.title)
-            }
-            extras
-        }
-        .padding(.leading, source.parentURI == nil ? 0 : 30)
-        .pageRow(10)
     }
 
     @ViewBuilder private var extras: some View {
