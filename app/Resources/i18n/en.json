@@ -2418,6 +2418,8 @@
  "meet.get": "Google Meet record",
  "meet.looking": "Looking for the Google Meet record…",
  "meet.none": "No Google Meet record for this call",
+ "meet.which": "Google has no exact match for this call. Which meeting was it?",
+ "meet.noneOfThese": "None of these",
  "meet.participants": "Participants",
  "meet.transcript": "Meet transcript",
  "meet.noTranscript": "Transcription was not turned on in Meet for this call.",

@@ -25,7 +25,7 @@ func meetRecordStem() {
     // The app target is not linked into CoreChecks: pin that the click passes the transcript's stem.
     let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips/CallPage.swift")
     let src = (try? String(contentsOf: page, encoding: .utf8)) ?? ""
-    let calls = src.components(separatedBy: "MeetAfterCall.apply(").dropFirst()
+    let calls = src.components(separatedBy: "MeetAfterCall.save(").dropFirst()
     expect(calls.count == 1 && calls.allSatisfy { $0.hasPrefix("stem: stem,") } && src.contains("let stem = CallSync.stem(file), out = CallLayout.sidecar(stem, \".meet.md\")"),
            "meet record: the call page passes the transcript's stem, not one cut from the .meet.md path")
 }

@@ -97,7 +97,7 @@ enum MainThreadIOBaseline {
         "GoogleClientConfig.load", "GoogleDriveCopy.existing", "GoogleDriveCopy.sweep", "GooglePickerConfig.load",
         "GoogleService.readLinks", "LivePrep.prepFinished",
         "LocalAIService.apply", "LocalAIService.start", "LocalAIService.writeCoreConfig",
-        "LocalAIService.writeLauncher", "LogFile.append", "MeetAfterCall.apply", "MeetingLauncher.readEnvironment",
+        "LocalAIService.writeLauncher", "LogFile.append", "MeetingLauncher.readEnvironment",
         "MeetingSheetIO.save", "NotionCallLinks.all", "NotionTargets.configText", "NotionTargets.projectArgs",
         "PrepBench.tick", "PrepRunner.claudeVersionProblem", "PrepRunner.contextManifest", "PrepRunner.keepRun",
         "PrepRunner.ledger", "PrepRunner.salesPrompt", "PrepRunner.skillDir", "PrepRunner.start",

@@ -7893,6 +7893,7 @@ meetingThreadsB4()
 callFolders()
 callFoldersB4()
 meetRecordStem()
+meetPick()
 callSpeakersB2()
 
 /// 0.26.2 (speakers on the call page, B3): Rewrite notes.

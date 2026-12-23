@@ -2937,7 +2937,7 @@ Remove, which also revokes Pacenote's access at Google.
 | Calendars | The main calendar of each account is on; tick the others. Events from 3 hours ago to 36 hours ahead, refreshed every 5 minutes, or at once with the round arrow on Home. The same event that macOS also shows (Internet Accounts) appears once. Outlook and other calendars still come through macOS |
 | Links for the brief | A Google Docs, Sheets or Slides link in What matters or the call context, and a document attached to the invitation, is read through the first account that can open it, also when it is private. A Markdown copy goes to `<project>/live/google/`; the brief reads the copy. Other Drive files (PDF, Word) are not read, except one you confirm with Confirm in Google in the Meeting Sheet's Sources (Google Picker, 0.10.0) |
 | Export | Export on a past call has Google Docs: a new doc in the chosen account, opened in the browser |
-| Google Meet | On a past call, "..." > Google Meet record saves the participants and, if transcription was on in Meet, the Meet transcript as `<call>.meet.md` next to the call. Your own transcript does not change |
+| Google Meet | On a past call, "..." > Google Meet record saves the participants and, if transcription was on in Meet, the Meet transcript as `<call>.meet.md` next to the call. Your own transcript does not change. When it is not clear which meeting it was, the page shows the meetings with their time and participants and asks; nothing is saved before you choose |
 
 Only reading, except the export you click. Rules: `rules/google.yaml`.
 
