@@ -20,12 +20,15 @@ import { HubSpotTasksRow, NotionTasksRow, TaskRows } from "../src/tasksources";
 import { OnYouCard } from "../src/onyou";
 import { note, rows, shownLinks, writeAllowed, type TasksView } from "../src/taskrows";
 import { translator } from "../src/i18n";
+import { forgetRights, type GateRights } from "../src/gate";
 import type { Ctx } from "../src/ctx";
 
 const t = translator("en");
 const ctx = () => ({ t, lang: "en", report: vi.fn() }) as unknown as Ctx;
-afterEach(() => { cleanup(); calls.length = 0; answers = {}; vi.useRealTimers(); });
+afterEach(() => { cleanup(); forgetRights(); calls.length = 0; answers = {}; vi.useRealTimers(); });
 
+const readOnly = { basis: "live", stale_days: 0, org: "o1", plan: "Solo", trial_days_left: null, locked: [], quotas_exhausted: [],
+  all_plans_free: true, levels: { notion: "read" }, ranks: { notion: ["off", "read", "write"] } } as unknown as GateRights;
 const view = (over: Partial<{ n: unknown[]; h: unknown[] }> = {}): TasksView => ({
   ok: true,
   notion: { enabled: true, ready: true, database: "Tasks", tickValue: "Done", tickProperty: "Status", dueProperty: "Due",
@@ -54,11 +57,27 @@ describe("the pure parts", () => {
     expect(note(t, "hubspot", "tick", "X", { ok: false, error: "account_changed" })!.error).toBe(true);
     expect(note(t, "notion", "tick", "X", { ok: false, error: "refused", reason: "no" })!.text).toBe("Notion refused: no");
     expect(note(t, "notion", "tick", "X", { ok: true, queued: true })!.text).toMatch(/Waiting for an answer/);
-    expect(writeAllowed("notion", "tick")).toBe(true);
+    expect(writeAllowed("notion", "tick", null)).toBe(true); // no checked plan closes nothing
+    expect(writeAllowed("notion", "tick", readOnly)).toBe(false);
+    expect(writeAllowed("notion", "tick", { ...readOnly, levels: { notion: "write" } })).toBe(true);
+    expect(writeAllowed("notion", "remove", readOnly) && writeAllowed("hubspot", "tick", readOnly)).toBe(true); // as on the Mac
   });
 });
 
 describe("On you", () => {
+  it("a plan that only reads Notion closes the tick and says so; HubSpot still ticks (E4 with G3)", async () => {
+    answers = { pn_tasks: view(), pn_register: { ok: true, mine: [], theirs: [], done: [] }, pn_account: { ok: true, rights: readOnly },
+      pn_task_act: { ok: true, title: "Call Mike", value: "", undo: null } };
+    render(<OnYouCard t={t} report={vi.fn()} />);
+    const row = await screen.findByTestId("task-notion-p1");
+    fireEvent.click(row.querySelector("input")!);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_analytics" && JSON.stringify(c.args).includes("module_locked"))).toBe(true));
+    expect(calls.some((c) => c.cmd === "pn_task_act")).toBe(false);
+    expect(screen.getByTestId("task-notion-p1")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("task-hubspot-5").querySelector("input")!);
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_task_act")).toHaveLength(1));
+  });
+
   it("shows the tasks with their badges and a linked commitment once", async () => {
     answers = {
       pn_tasks: view(),

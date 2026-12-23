@@ -314,8 +314,8 @@ Compare plans (in the card, and from a closed feature) shows every plan you can 
 the beta struck through, free now), trial, what it includes and its limits, as on the Mac. An owner or admin switches
 an organization to another plan there after a confirm step that says what is added and what turns off; a downgrade
 that does not fit names what to make room for. From the personal space a plan with teams starts a team organization.
-A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, a call series,
-the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
+A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, Ask, a call series,
+ticking a Notion task, the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
 plan, compare plans, or use your own API key when tip time ran out), and nothing starts. Recording or Sales that the
 plan closes leave the call to start without them. Without a checked plan (signed out, or this build has no account)
 nothing is closed.

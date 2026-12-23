@@ -49,7 +49,12 @@ export function CallSearch({ c, open }: { c: Ctx; open: (id: string) => void }) 
   // W15 (C6): Ask, the call memory's question in plain words (Claude answers with one quote from the calls)
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [asking, setAsking] = useState(false);
+  // G3: Ask is the Mac's call memory window, closed with the search by the same module (MemoryWindow.show)
   const ask = () => {
+    if (q.trim().length < 3) return;
+    allow("search").then((ok) => ok && askNow(), () => askNow());
+  };
+  const askNow = () => {
     const words = q.trim();
     if (words.length < 3) return;
     setAsking(true);

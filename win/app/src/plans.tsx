@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { account, type Account, type Org } from "./account";
 import { onLocked, planName, quotaLine, rememberRights, type GateRights, type Locked } from "./gate";
 import { optional } from "./optional";
-import { track } from "./screenview";
+import { overlayView, track } from "./screenview";
 
 type T = (k: string, a?: Record<string, string | number>) => string;
 export type Item = { id: string; label: string; level: string };
@@ -287,6 +287,9 @@ export function GateHost({ t, lang, goSettings }: { t: T; lang: string; goSettin
     openers.add(f);
     return () => { off(); openers.delete(f); };
   }, []);
+  // G7: the Mac's screens module_lock and plans
+  const over = plans ? "plans" : locked ? "modulelock" : null;
+  useEffect(() => (over ? overlayView(over) : undefined), [over]);
   return (
     <>
       {locked && <LockedPanel t={t} lang={lang} l={locked} signedIn={signedIn} close={() => setLocked(null)} goSettings={goSettings} />}

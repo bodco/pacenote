@@ -7,6 +7,7 @@ import type { Ctx } from "./ctx";
 import type { T } from "./i18n";
 import { optional } from "./optional";
 import { usePageTimer } from "./pagetimer";
+import { allow, rights } from "./gate";
 import { ago, errorLine, late, note, rows, second, writeAllowed, type ActAnswer, type Note, type Row, type Source,
   type TasksView } from "./taskrows";
 
@@ -79,8 +80,14 @@ export function TaskRows({ t, report, onShown }: { t: T; report: (what: string, 
       .then((x) => (x.available ? x.value : null));
   const hide = (r: Row, on: boolean) => setGone((g) => { const n = new Set(g); const k = `${r.source}:${r.id}`; if (on) n.add(k); else n.delete(k); return n; });
 
+  // G3: a plan without writing to Notion shows why and writes nothing (allow draws the closed-feature panel)
   const tick = (r: Row) => {
-    if (!writeAllowed(r.source, "tick")) return;
+    rights().then((g) => {
+      if (writeAllowed(r.source, "tick", g)) tickNow(r);
+      else allow("notion", "write").catch(() => {});
+    }, () => tickNow(r));
+  };
+  const tickNow = (r: Row) => {
     setBusy(r.id);
     hide(r, true);
     act(r, "tick").then((a) => {

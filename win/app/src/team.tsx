@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { optional } from "./optional";
+import { screenView } from "./screenview";
 import type { T } from "./i18n";
 import { AveragesCard, ColleagueAnalysis, chipText, type Averages, type Level, type RowAnalysis, type Shown } from "./teamanalysis";
 
@@ -128,6 +129,9 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
 
   const analysis = (d: Detail) => (): Promise<Shown | null> =>
     step<{ analysis: Shown | null }>("analysis", { org, id: d.id, level, private: d.is_private, lang }).then((a) => (a.ok ? a.analysis : null));
+  // G7: the Team tab's parts as the Mac names them (team_calls, team_overview, team_search, team_call_page)
+  const part = open ? "teamcall" : mode === "overview" ? "teamoverview" : hits ? "teamsearch" : "teamcalls";
+  useEffect(() => { screenView(part); }, [part]);
   if (open) return <ColleagueCall t={t} lang={lang} d={open} back={() => setOpen(null)} analysis={level && !open.is_private ? analysis(open) : undefined} />;
   const lead = orgs.find((o) => o.id === org);
   return (

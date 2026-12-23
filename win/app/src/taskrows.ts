@@ -2,6 +2,7 @@
 // HubSpotTasks, rules/notion-tasks.yaml, rules/hubspot-tasks.yaml). The core reads and writes; this file only orders
 // the rows and names what an answer means.
 import type { T } from "./i18n";
+import { moduleState, type GateRights } from "./gate";
 
 export type Source = "notion" | "hubspot";
 export type TaskLink = { id: string; call: string; live: string } | null;
@@ -21,13 +22,11 @@ export type ActAnswer = { ok: boolean; note?: string; title?: string; value?: st
 export type Row = { source: Source; id: string; title: string; status: string; project: string; due: string; url: string;
   linked: TaskLink; before: string; portal: string };
 
-/** Parity G3: the Mac writes a Notion tick only when `ModuleGate.allow("notion", "write")`; the other task writes are
- * not gated there. At the merge with win/g-parity-gate, return `moduleState(rights, "notion", "write").kind !== "plan"`
- * here for the Notion tick (src/gate.ts), and show its closed-feature line when it is false. */
-export function writeAllowed(source: Source, op: string): boolean {
-  void source;
-  void op;
-  return true;
+/** Parity G3: the Mac writes a Notion tick only when the plan opens `notion` at `write` (NotionTasks.tick); the other
+ * task writes are not gated there. */
+export function writeAllowed(source: Source, op: string, rights: GateRights | null): boolean {
+  if (source !== "notion" || op !== "tick") return true;
+  return moduleState(rights, "notion", "write").kind !== "plan";
 }
 
 /** The commitments order (rules/commitments.yaml, the Mac's On you): late first, then by due date, then without one. */
