@@ -333,8 +333,17 @@ this PC (a project another computer put on Pacenote server alone can move to the
 first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,
 and then project memory reads your own calls of the last 90 days in the background, within your daily limit. After each
 call of a project on the server, the copy is checked and the call's memory goes to the server. Export builds a zip of
-your calls and files of the project from the server, where you choose. Pacenote server alone, the first-run choice,
-Delete everywhere and opening a call from the server are not on Windows yet.
+your calls and files of the project from the server, where you choose.
+
+After you sign in, Home asks once where your projects should be kept (Pacenote server and a copy on this PC is
+suggested); until you choose, every project stays on this PC as before, and Not now brings the question back at the next
+start. With "Use this for all my projects" Pacenote names the projects that would move and moves them one by one only
+when you click Move now; a project whose organization keeps projects on the server stays as it is if you choose This PC
+only. Settings > Storage changes the default for new projects (it is kept on your Pacenote account, so another computer
+sees it; chosen without network, it is sent at the next start) and shows a project another computer moved, with Move here
+too or Not now. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
+and opens Settings) or Delete everywhere. Pacenote server alone as a target, the sync exclusions and the copy's folder
+watcher are not on Windows yet.
 
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
@@ -374,7 +383,10 @@ A team lead or C-level in a team organization gets a Team tab, as on the Mac: th
 chosen period (7, 30 or 90 days or this quarter), one person or everyone, a search of titles, summaries, decisions,
 tasks and risks, and an overview of numbers per person. A colleague's call opens read only (summary, decisions, tasks,
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
-that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
+that it happened and how long it was. The call's files on the Pacenote server are listed by name; opening one downloads
+it for this page only (the owner sees it in Who viewed my calls), a recording plays in Pacenote's own player and never in
+another app, and closing the page removes the files from this PC. With the server unreachable the page says so and lists
+nothing. Nothing else of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
 
 Team calendar: in Settings > Google Calendar > Team you choose, calendar by calendar, what your team lead sees. A
