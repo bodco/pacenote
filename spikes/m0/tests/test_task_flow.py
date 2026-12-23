@@ -278,7 +278,7 @@ def test_a_tick_on_an_item_whose_hubspot_task_is_not_in_the_list_goes_to_the_sav
     cache(data, T.H_CACHE, {"portal": "4711", "tasks": []})
     add_item(data, "c-1", "Send the deck to Emily", crm_task="55")
     h = hubspot()
-    out = F.item_act(data, live(data), "c-1", "done", "", "key", http=h)
+    out = F.item_act(data, live(data), "c-1", "done", "key", http=h)
     assert out["ok"] and [c[2] for c in h.sent("PATCH", "/tasks/55")] == [{"properties": {"hs_task_status": "COMPLETED"}}]
     assert item(data, "c-1")["status"] == "done"
 
@@ -287,17 +287,18 @@ def test_another_portal_changes_the_item_alone_and_says_the_account_changed(data
     settings(data, hubspot={"enabled": True})
     add_item(data, "c-1", "Send the deck to Emily", crm_task="55", portal="999")
     h = hubspot()
-    out = F.item_act(data, live(data), "c-1", "done", "", "key", http=h)
+    out = F.item_act(data, live(data), "c-1", "done", "key", http=h)
     assert out == {"ok": True, "note": "account_changed"} and h.sent("PATCH") == []
     assert item(data, "c-1")["status"] == "done"
 
 
-def test_a_notion_linked_item_not_in_the_list_is_ticked_in_the_register_alone(data):
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_notion_linked_item_is_ticked_in_the_register_alone_in_the_list_or_not(data, listed):
     settings(data, notion=NS)
-    cache(data, T.N_CACHE, {"database": DB, "tasks": []})
+    cache(data, T.N_CACHE, {"database": DB, "tasks": [{"id": "page-x", "title": "Send the deck", "tickBefore": ""}] if listed else []})
     add_item(data, "c-1", "Send the deck to Emily", notion_page="page-x")
     n = notion()
-    assert F.item_act(data, live(data), "c-1", "done", "tok", "", http=n)["ok"] and n.calls == []
+    assert F.item_act(data, live(data), "c-1", "done", "", http=n)["ok"] and n.calls == []
     assert item(data, "c-1")["status"] == "done"
 
 
@@ -330,6 +331,29 @@ def test_the_call_window_ticks_by_id(data):
     assert F.call_action(data, md(data), "hs-77", "tick", "", "key", http=h)["ok"]
     assert h.sent("PATCH", "/tasks/77")
     assert F.call_action(data, md(data), "c-1", "remove", "", "", http=h)["ok"] and item(data, "c-1")["status"] == "dropped"
+
+
+def test_the_call_window_ticks_a_notion_page_unless_the_plan_keeps_it_closed(data):
+    settings(data, notion=NS)
+    page = {"id": "page-a", "title": "Fix the login", "projectValues": [], "open": True, "status": "In progress", "due": "", "tickBefore": ""}
+    cache(data, T.N_CACHE, {"database": DB, "tasks": [page]})
+    add_item(data, "c-1", "Fix the login", notion_page="page-a")
+    n = notion()
+    for iid in ("c-1", "page-a"):      # NotionTasks.tick: the gate stands before the page and the register item
+        for op in ("tick", "untick"):
+            assert F.call_action(data, md(data), iid, op, "tok", "", http=n, notion_write=False) == {"ok": False, "error": "locked"}
+    assert n.calls == [] and item(data, "c-1")["status"] == "open"
+    assert F.call_action(data, md(data), "c-1", "tick", "tok", "", http=n)["ok"]
+    assert n.sent("PATCH", "/pages/page-a") and item(data, "c-1")["status"] == "done"
+
+
+def test_remove_in_the_call_window_is_not_gated_and_trashes_a_page_out_of_the_list(data):
+    settings(data, notion=NS)
+    cache(data, T.N_CACHE, {"database": DB, "tasks": []})
+    add_item(data, "c-1", "Fix the login", notion_page="page-a")
+    n = notion()
+    assert F.call_action(data, md(data), "c-1", "remove", "tok", "", http=n, notion_write=False)["ok"]
+    assert [c[2] for c in n.sent("PATCH", "/pages/page-a")] == [{"in_trash": True}] and item(data, "c-1")["status"] == "dropped"
 
 
 # ---------------------------------------------------------------- the Tracker

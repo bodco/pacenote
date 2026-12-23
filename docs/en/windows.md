@@ -315,7 +315,7 @@ the beta struck through, free now), trial, what it includes and its limits, as o
 an organization to another plan there after a confirm step that says what is added and what turns off; a downgrade
 that does not fit names what to make room for. From the personal space a plan with teams starts a team organization.
 A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, Ask, a call series,
-ticking a Notion task or adding one to Notion, the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
+ticking a Notion task, the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
 plan, compare plans, or use your own API key when tip time ran out), and nothing starts. Recording or Sales that the
 plan closes leave the call to start without them. Without a checked plan (signed out, or this build has no account)
 nothing is closed.
@@ -757,7 +757,7 @@ the open tasks of your projects' registers, your HubSpot tasks, the Notion local
 and your colleagues' items of projects linked to an organization. Filter by workspace, project, call, owner (Me,
 Anyone, Others; your names under Settings > Your names count as you), status and words. Tasks are grouped Overdue,
 This week and Later, decisions Waiting and Confirmed, risks Open and Closed. A tick closes a register item (and its
-Notion page or HubSpot task where it is linked), a HubSpot task in HubSpot, a colleague's item in the organization
+HubSpot task where it is linked; a linked Notion page is ticked in On you or in the call window), a HubSpot task in HubSpot, a colleague's item in the organization
 when you may edit it; a row of the Notion copy opens in Notion. New task adds a task of yours to the project you
 choose. Without Notion the Tracker says that everything is kept in Pacenote.
 

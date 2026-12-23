@@ -260,21 +260,18 @@ pub async fn pn_task_add(app: tauri::AppHandle, bundled: tauri::State<'_, crate:
 }
 
 /// A tick ("done", "reopen") or Remove ("drop") on a register item, linked to a task or not, in the list or not.
-/// A plan that keeps writing to Notion closed: the item alone changes, as the Mac does with a linked Notion page.
+/// An item linked to a Notion page changes alone, as on the Mac.
 #[tauri::command]
 pub async fn pn_task_item(app: tauri::AppHandle, bundled: tauri::State<'_, crate::Bundled>, id: String, op: String) -> Result<Value, String> {
     if !["done", "reopen", "drop"].contains(&op.as_str()) {
         return Err("Unknown task action".into());
     }
     let folder = crate::project_dir(&app).map(|p| p.join("live")).ok();
-    let (b, version) = (bundled.0.clone(), app.package_info().version.to_string());
+    let b = bundled.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut f = Flow::new("item");
         (f.id, f.action, f.folder) = (&id, &op, folder.as_deref());
-        let core = crate::sidecar::probe_here(b)?;
-        let data = crate::line::data_dir(&crate::line::current(), crate::line::appdata())?;
-        let args = flow_args(&f, &data)?;
-        flow(&core, &data, &args, write_source(&core, &data, &version), json!({}))
+        flow_here(b, f, "hubspot", json!({}))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -338,11 +335,10 @@ pub fn notion_write_open(rights: &Value) -> bool {
     have != "off" && (have == "write" || rank(have) >= rank("write"))
 }
 
-/// What a write without the page may reach: "both", or "hubspot" when the plan keeps writing to Notion closed. Then
-/// the core gets no Notion token and writes nothing there. The rights are the signed ones on this PC, no network.
-fn write_source(core: &crate::sidecar::Core, data: &Path, version: &str) -> &'static str {
+/// The plan's answer for a Notion tick made without the page: the signed rights on this PC, no network.
+fn notion_write_now(core: &crate::sidecar::Core, data: &Path, version: &str) -> bool {
     let r = crate::account::run(&core.python, &core.root, data, &crate::line::current(), version, &json!({ "op": "rights" }));
-    if r.map_or(true, |a| notion_write_open(&a["rights"])) { "both" } else { "hubspot" }
+    r.map_or(true, |a| notion_write_open(&a["rights"]))
 }
 
 /// True when the PM turned on an automatic add after a call (notionTasks.autoAdd, crm.tasks.autoAdd): both are off
@@ -361,7 +357,6 @@ pub fn after_call(app: &tauri::AppHandle, data: &Path, md: &Path) {
     use tauri::{Emitter, Manager};
     let (app, data, md) = (app.clone(), data.to_path_buf(), md.to_path_buf());
     let bundled = app.try_state::<crate::Bundled>().and_then(|b| b.0.clone());
-    let version = app.package_info().version.to_string();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(40));
         let l = lang();
@@ -369,7 +364,7 @@ pub fn after_call(app: &tauri::AppHandle, data: &Path, md: &Path) {
             let mut f = Flow::new("after_call");
             (f.file, f.lang) = (Some(md.as_path()), &l);
             let args = flow_args(&f, &data)?;
-            flow(&core, &data, &args, write_source(&core, &data, &version), json!({}))
+            flow(&core, &data, &args, "both", json!({}))
         });
         match r {
             Ok(v) => {
@@ -407,12 +402,14 @@ pub fn call_tick(core: &crate::sidecar::Core, data: &Path, md: &Path, sync: bool
     onyou_js(&v)
 }
 
-/// A tick (`ext-tick`) or Remove (`onme-remove`) in the call window's On me, by id.
-pub fn call_action(core: &crate::sidecar::Core, data: &Path, md: &Path, id: &str, op: &str) -> Result<Value, String> {
+/// A tick (`ext-tick`) or Remove (`onme-remove`) in the call window's On me, by id. G3: the Mac's Notion tick asks the
+/// plan first; closed, the core changes nothing and answers `locked`.
+pub fn call_action(core: &crate::sidecar::Core, data: &Path, md: &Path, id: &str, op: &str, version: &str) -> Result<Value, String> {
     let mut f = Flow::new("call_action");
     (f.file, f.id, f.action) = (Some(md), id, op);
     let args = flow_args(&f, data)?;
-    flow(core, data, &args, "both", json!({}))
+    let open = op == "remove" || id.starts_with("hs-") || notion_write_now(core, data, version);
+    flow(core, data, &args, "both", json!({ "notion_write": open }))
 }
 
 /// Open in Notion or Open in HubSpot.
@@ -493,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_without_notion_write_keeps_the_token_back() {
+    fn a_plan_without_notion_write_closes_the_tick() {
         let r = |l: &str| json!({"levels": {"notion": l}, "ranks": {"notion": ["off", "read", "write"]}});
         assert!(notion_write_open(&r("write")));
         assert!(!notion_write_open(&r("read")) && !notion_write_open(&r("off")));

@@ -585,16 +585,17 @@ def undo_adds(data, file, source: str, ids: List[str], token: str, key: str, por
 
 # ---------------------------------------------------------------- a tick on a linked item, wherever it is
 
-def item_act(data, folder, iid: str, op: str, token: str, key: str, http=_http) -> dict:
+def item_act(data, folder, iid: str, op: str, key: str, http=_http) -> dict:
     """A tick ("done", "reopen") or Remove ("drop") on a register item: linked to a HubSpot task, the saved task id and
-    portal (in the list or not; HubSpot off or another portal: the item alone, with the account line); linked to a
-    Notion page in the list, that page; else the register alone."""
+    portal (in the list or not; HubSpot off or another portal: the item alone, with the account line); else the
+    register alone, a Notion page's item too: On you, the Tracker and the call page of the Mac write nothing to Notion
+    (`if !htasks.mark(c, ...) { register.mark(c, ...) }`); only the call window does (call_action)."""
     if op not in ("done", "reopen", "drop"):
         return {"ok": False, "error": "unknown op"}
     item = find_item(data, folder, iid)
     if item is None:
         return {"ok": False, "error": "no_item"}
-    _st, s, h = _settings(data)
+    _st, _s, h = _settings(data)
     if item.get("crm_task") and item.get("crm_portal"):
         cache = TS._read(Path(data) / TS.H_CACHE)
         portal = ""
@@ -608,11 +609,6 @@ def item_act(data, folder, iid: str, op: str, token: str, key: str, http=_http) 
             return TS.h_act(data, folder, hop, item["crm_task"], "NOT_STARTED", item["crm_portal"], key, http)
         TS.mark(item, op)
         return {"ok": True, "note": "account_changed" if h["enabled"] else ""}
-    if item.get("notion_page") and TS.n_ready(s) and token:
-        tasks = TS._read(Path(data) / TS.N_CACHE).get("tasks") or []
-        if any(t["id"] == item["notion_page"] for t in tasks):
-            nop = {"done": "tick", "reopen": "untick", "drop": "remove"}[op]
-            return TS.n_act(data, folder, nop, item["notion_page"], "", token, http)
     TS.mark(item, op)
     return {"ok": True}
 
@@ -672,8 +668,10 @@ def call_payload(data, file, lang: str = "en") -> dict:
     return out
 
 
-def call_action(data, file, iid: str, op: str, token: str, key: str, http=_http) -> dict:
-    """A tick or Remove from the call window, by id: "hs-<task>", a register id "c-..." or a Notion page id."""
+def call_action(data, file, iid: str, op: str, token: str, key: str, http=_http, notion_write: bool = True) -> dict:
+    """A tick or Remove from the call window, by id: "hs-<task>", a register id "c-..." or a Notion page id
+    (NotionTasks.callAction: an item linked to a page in the list ticks that page, Remove trashes its page).
+    `notion_write` False: the plan keeps the Notion tick closed (NotionTasks.tick's ModuleGate), nothing changes."""
     md = Path(file)
     live = str(call_layout.live_folder(md))
     if op not in ("tick", "untick", "remove"):
@@ -683,7 +681,14 @@ def call_action(data, file, iid: str, op: str, token: str, key: str, http=_http)
         hc = TS._read(Path(data) / TS.H_CACHE)
         return TS.h_act(data, live, op, tid, "NOT_STARTED", hc.get("portal", ""), key, http)
     if iid.startswith("c-"):
-        return item_act(data, live, iid, {"tick": "done", "untick": "reopen", "remove": "drop"}[op], token, key, http)
+        item = find_item(data, live, iid)
+        page = (item or {}).get("notion_page")
+        listed = page and any(t["id"] == page for t in TS._read(Path(data) / TS.N_CACHE).get("tasks") or [])
+        if not (page and token and TS.n_ready(_settings(data)[1]) and (listed or op == "remove")):
+            return item_act(data, live, iid, {"tick": "done", "untick": "reopen", "remove": "drop"}[op], key, http)
+        iid = page
+    if op != "remove" and not notion_write:
+        return {"ok": False, "error": "locked"}
     return TS.n_act(data, live, op, iid, "", token, http)
 
 
@@ -951,11 +956,11 @@ def main(argv=None) -> int:
         elif a.op == "undo_adds":
             out = undo_adds(a.data, a.file, a.source, [str(x) for x in req.get("ids") or []][:50], tok, key, a.portal)
         elif a.op == "item":
-            out = item_act(a.data, a.folder, a.id, a.action, tok, key)
+            out = item_act(a.data, a.folder, a.id, a.action, key)
         elif a.op == "call_payload":
             out = {"ok": True, "payload": call_payload(a.data, a.file, a.lang)}
         elif a.op == "call_action":
-            out = call_action(a.data, a.file, a.id, a.action, tok, key)
+            out = call_action(a.data, a.file, a.id, a.action, tok, key, notion_write=req.get("notion_write") is not False)
         elif a.op == "tracker":
             out = tracker(a.data, a.notion_on, a.lang)
         else:

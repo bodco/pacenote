@@ -1919,7 +1919,11 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
             let core = sidecar::probe_here(app.state::<Bundled>().0.clone())?;
             let app2 = app.clone();
             std::thread::spawn(move || {
-                match tasksrc::call_action(&core, &data, &file, &id, &op) {
+                match tasksrc::call_action(&core, &data, &file, &id, &op, &app2.package_info().version.to_string()) {
+                    Ok(v) if v["error"] == "locked" => {   // G3: the closed feature's panel, as the Mac's LockedModuleWindow
+                        show_main(&app2);
+                        let _ = app2.emit("pn://module-locked", serde_json::json!({ "module": "notion", "level": "write" }));
+                    }
                     Ok(v) if v["ok"].as_bool() == Some(false) => tips::log_window(&data, &format!("On me {op}: {}", v["error"].as_str().unwrap_or("refused"))),
                     Err(e) => tips::log_window(&data, &format!("On me {op}: {e}")),
                     _ => {}

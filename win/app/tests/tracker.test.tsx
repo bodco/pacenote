@@ -29,7 +29,6 @@ import { OnYouCard } from "../src/onyou";
 import { translator } from "../src/i18n";
 import type { Ctx } from "../src/ctx";
 import type { TasksView } from "../src/taskrows";
-import { forgetRights, onLocked } from "../src/gate";
 
 const t = translator("en");
 const ctx = () => ({ t, lang: "en", report: vi.fn() }) as unknown as Ctx;
@@ -190,22 +189,6 @@ describe("On you's menus", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Hide here" })[0]!);
     await waitFor(() => expect(screen.queryByText("Book the venue")).toBeNull());
     expect([...hiddenIds()]).toEqual(["c1"]);
-  });
-
-  it("a plan without writing to Notion adds nothing there and shows why; HubSpot still works", async () => {
-    forgetRights();
-    const locked = vi.fn();
-    const off = onLocked(locked);
-    const rights = { basis: "live", levels: { notion: "read" }, ranks: { notion: ["off", "read", "write"] } };
-    answers = { pn_register: reg, pn_tasks: tasks(true, true), pn_task_add: { ok: true, id: "p1" }, pn_account: { ok: true, rights } };
-    render(<OnYouCard t={t} report={vi.fn()} />);
-    fireEvent.click((await screen.findAllByRole("button", { name: "Add to Tracker" }))[0]!);
-    await waitFor(() => expect(locked).toHaveBeenCalled());
-    expect(calls.some((c) => c.cmd === "pn_task_add")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Add to HubSpot tasks" }));
-    await waitFor(() => expect(calls.find((c) => c.cmd === "pn_task_add")?.args).toEqual({ source: "hubspot", id: "c1" }));
-    off();
-    forgetRights();
   });
 
   it("hides a task row here and keeps its linked commitment out, but never offers Hide here on Promised to you", async () => {

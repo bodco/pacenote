@@ -22,11 +22,10 @@ export type ActAnswer = { ok: boolean; note?: string; title?: string; value?: st
 export type Row = { source: Source; id: string; title: string; status: string; project: string; due: string; url: string;
   linked: TaskLink; before: string; portal: string };
 
-/** Parity G3: writing tasks to Notion needs the plan's `notion` at `write`: a tick (NotionTasks.tick on the Mac) and
- * Add to Notion tasks. The Mac asks only for the tick; its add and automatic add have no gate of their own. Remove and
- * the HubSpot writes are not gated, as there. The automatic add after a call is gated in the shell: tasksrc::after_call. */
+/** Parity G3: the Mac writes a Notion tick only when the plan opens `notion` at `write` (NotionTasks.tick); add, the
+ * automatic add, Remove and the HubSpot writes have no gate there. The call window's tick asks in tasksrc::call_action. */
 export function writeAllowed(source: Source, op: string, rights: GateRights | null): boolean {
-  if (source !== "notion" || (op !== "tick" && op !== "add")) return true;
+  if (source !== "notion" || op !== "tick") return true;
   return moduleState(rights, "notion", "write").kind !== "plan";
 }
 

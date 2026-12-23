@@ -4,9 +4,8 @@
 import { useEffect, useState } from "react";
 import { optional } from "./optional";
 import type { T } from "./i18n";
-import { allow, rights } from "./gate";
 import { TaskRows } from "./tasksources";
-import { writeAllowed, type TasksView } from "./taskrows";
+import { type TasksView } from "./taskrows";
 import { addTo, canAdd } from "./taskflow";
 import { hiddenIds, hideHere } from "./trackerrows";
 
@@ -65,9 +64,7 @@ export function OnYouCard({ t, open, report }: { t: T; open?: (call: string) => 
   };
   const menu: Omit<Menu, "can"> = {
     add: (source, id) => {
-      const go = () => addTo(t, source, id).then((x) => { setLine(x); run("list"); }, (e) => report("problem.tasks", e));
-      // G3: a plan without writing to Notion shows why and adds nothing
-      rights().then((g) => { if (writeAllowed(source, "add", g)) go(); else allow("notion", "write").catch(() => {}); }, go);
+      addTo(t, source, id).then((x) => { setLine(x); run("list"); }, (e) => report("problem.tasks", e));
     },
     hide: (id) => setHidden(hideHere(id)),
   };
