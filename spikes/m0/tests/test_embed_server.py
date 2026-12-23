@@ -209,7 +209,9 @@ def _raw(port, payload, wait_reply=True):
     if not wait_reply:
         s.close()
         return None
-    data = s.recv(65536)
+    data = b""
+    while part := s.recv(65536):                         # to the end: the headers and the body may come apart
+        data += part
     s.close()
     return data
 
@@ -220,9 +222,11 @@ def _post_bytes(body):
             + str(len(b)).encode() + b"\r\n\r\n" + b)
 
 
-def _served(gone):
+def _served(gone, first):
+    """A server that begins to answer only after `first(port)`: what it did waits in the listen queue."""
     eng = FakeEngine()
     srv = E.ThreadingHTTPServer(("127.0.0.1", 0), E.make_handler(eng, gone=gone))
+    first(srv.server_address[1])
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, eng
 
@@ -237,9 +241,9 @@ def _wait(cond, secs=3.0):
 
 def test_closed_client_is_dropped_before_the_model_and_counted(capsys):
     gone = E.Gone()
-    srv, eng = _served(gone)
+    # asked and closed before the server reads it: otherwise a fast server answers before the close is there
+    srv, eng = _served(gone, lambda port: _raw(port, _post_bytes({"input": "abc"}), wait_reply=False))
     try:
-        _raw(srv.server_address[1], _post_bytes({"input": "abc"}), wait_reply=False)
         assert _wait(lambda: gone.summary() is not None)
         assert eng.seen == [] and gone.n["dropped"] == 1
         assert capsys.readouterr().err == ""             # no traceback
