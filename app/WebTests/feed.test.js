@@ -1062,7 +1062,7 @@ test('PB-49: the call-language chip and menu come from the status echo, the tips
   assert.ok(/l\.langs\.length >= 2/.test(body), 'the Tips in segment needs a mixed call');
   assert.ok(/call: \['uk','en'\]/.test(src) && /langs: Array\.isArray\(t\.langs\)/.test(src), 'setTipsLang carries the call languages');
   assert.ok(/key: 'call_lang'/.test(body), 'the chip sends call_lang');
-  assert.ok(/(\.slice\(0, 3\))/.test(body), 'the menu lists at most three languages');
+  assert.ok(/langIndex\.rows/.test(body) && /LANG_ALL/.test(body), 'the menu lists every language (23.12)');
 });
 
 test('PB-49: an ack keeps the key and value it applied and counts, for the window to confirm a tips language', () => {

@@ -86,7 +86,7 @@ def test_tips_window_block_touches_daybook_only():
     sels = [m.group(1) for m in re.finditer(r"([^{}@]+)\{[^{}]*\}", block)]
     assert len(sels) > 20
     for sel in sels:
-        assert all(p.strip().startswith('[data-style="daybook"]') for p in sel.split(",")), sel
+        assert all(p.strip().startswith('[data-style="daybook"]') for p in re.split(r",(?![^()]*\))", sel)), sel   # not the commas inside :is()
 
 
 def test_home_takes_the_day_screen_in_daybook_only():

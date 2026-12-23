@@ -571,13 +571,16 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   `🎙` mic mute and `⚙` (one menu for everything else). A small "Tips paused" pill shows while tips are
   paused.
 - **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
-  a second click closes the panel). The language chip next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) opens a
-  menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase; the
+  a second click closes the panel). The language button next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) is there
+  for the whole call. Its menu has every language the speech model knows, with a search (by name or code): tick up to
+  five, say which is the main one with **Make main**, then **Done** or a click outside; Esc changes nothing, **Only
+  this** switches to one language in one click. For the first 16 seconds of a call a line under the header says "This
+  call is in English" with **Change** and a close button (the compact card shows it too). A pick changes only what is transcribed, from the next phrase; the
   call's output language still follows the language mostly spoken. The picked languages become the default for the
   next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
   English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
-  "Tips in" (UK or EN); switching to one language also moves the tips to it, once the recorder confirms (the message
-  says "Call and tips language"). A mixed row lists at most three languages. Below 760 px the strip has two rows.
+  "Tips in" (UK or EN, when the call has both); switching to one language also moves the tips to it, once the recorder confirms (the message
+  says "Call and tips language"). Below 760 px the strip has two rows.
 - **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
   (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
   (keeps the call's languages and adds it), **Switch to Ukrainian** (that language only) and **Not now**. Add and
@@ -2219,7 +2222,15 @@ button at its end and Prepare after the last one. People stand in two columns: t
 remove, and the arrow or a drag to move a person to the other side. A click on a section sets it up, a drag changes the
 order. Day (or Esc in Expert) leads back, and the preparation stays as you left it. A preparation started during a call still opens in its own window next to the tips.
 
-The other screens, the tips window and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
+**The tips window** in Daybook shows one thing at a time. The coloured head has the time, the microphone, pause, proactive tips,
+the call language, the recording, the "..." menu (Home and the AI status are there) and End call; in a very narrow window it
+takes two rows. Under it are the tabs: **Tips** (one big tip, the earlier ones folded under it; Shorter, Pin, Edit and Hide
+appear when the pointer is on the tip), **Speech** (your prepared speech, the texts to read word for word and the agenda), **Brief**
+(with Prepare now, Correct context and the call's project), **Transcript** (with the speakers) and **Tasks**. Questions
+appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
+tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
+
+The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
 using them yet, so nothing you see changes: title with up to two accent words, panel (a deep blue panel on Light, a glass
