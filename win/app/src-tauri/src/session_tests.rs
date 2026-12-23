@@ -14,6 +14,11 @@ use crate::{account, hello, line::Line, secret, server};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 const TEAM: &str = "livetips_m0.team_calls";
+/// How long a held request waits for the test, and the test for it. A step cold-starts two Python processes (the step
+/// and the shell's refresh); under a loaded PC (the full core suite beside it) 60 s was not always enough. A request
+/// that the deadline let go instead of the test is a failure of its own (`expired`), so the order a test checks stays
+/// the order it ran in.
+const HOLD: Duration = Duration::from_secs(300);
 
 #[derive(Default, Clone)]
 struct Device {
@@ -36,6 +41,8 @@ struct World {
     held: bool,
     open: bool,
     refuse: bool,
+    /// A held request went on because the deadline passed, not because the test released it.
+    expired: bool,
 }
 
 struct Fake {
@@ -72,7 +79,8 @@ impl Fake {
             w.hold = None;
             w.held = true;
             self.change.notify_all();
-            w = self.change.wait_timeout_while(w, Duration::from_secs(60), |w| !w.open).unwrap().0;
+            w = self.change.wait_timeout_while(w, HOLD, |w| !w.open).unwrap().0;
+            w.expired |= !w.open;
             refuse = w.refuse;
         }
         match path {
@@ -220,12 +228,13 @@ impl Rig {
 
     fn wait_held(&self) {
         let w = self.fake.world();
-        let (w, _) = self.fake.change.wait_timeout_while(w, Duration::from_secs(60), |w| !w.held).unwrap();
+        let (w, _) = self.fake.change.wait_timeout_while(w, HOLD, |w| !w.held).unwrap();
         assert!(w.held, "the step did not reach the server");
     }
 
     fn release(&self, refuse: bool) {
         let mut w = self.fake.world();
+        assert!(!w.expired, "the held request went on before the test released it");
         (w.open, w.refuse) = (true, refuse);
         self.fake.change.notify_all();
     }
@@ -257,6 +266,7 @@ impl Drop for Rig {
         let _ = secret::delete(&hello::lock_target(&self.line.credential_target));
         let _ = std::fs::remove_dir_all(&self.data);
         if !std::thread::panicking() {
+            assert!(!self.fake.world().expired, "a held request went on before the test released it");
             assert!(!leak, "a token in a file of the data folder");
         }
     }
