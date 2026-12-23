@@ -140,16 +140,19 @@ class Kept:
 # MARK: one call
 
 def take(api, transcript, call_id: str, query: str, lang: str = "en", in_work: Iterable[str] = ()) -> tuple:
-    """("done", how many were added), ("wait", 0): the call's notes are not written yet, read it again next time, or
+    """("done", how many were added), ("wait", 0): the call's notes are not written yet or
+    the answer is not known here, read it again next time without holding the cursor, or
     ("retry", 0): a step did not get through, the cursor stays."""
     from . import call_sync as S
     base = "/v1/calls/{}/phone-notes".format(call_id)
     code, d = api.call("GET", base + query)
     if code in (403, 404, 410) or code == 503 and b"pwa_write_not_enabled" in (d or b""):
         return "done", 0
-    notes = parse(S._json_obj(d)) if code == 200 else None
-    if notes is None:
+    if code != 200:
         return "retry", 0
+    notes = parse(S._json_obj(d))
+    if notes is None:                           # a server with another shape of the notes: ticks and edits go on without them
+        return "wait", 0
     if not notes:
         return "done", 0
     p = Path(call_lists.notes_path(Path(transcript)))

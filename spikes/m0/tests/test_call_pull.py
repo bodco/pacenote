@@ -175,6 +175,17 @@ def test_the_phone_s_note_goes_into_the_notes_once_and_to_the_server(here):
     assert pull(here)["merged"] == 0 and here.taken == ["n1", "n1"] and notes_of(here) == text
 
 
+def test_an_unknown_shape_of_the_notes_never_holds_the_ticks(here, monkeypatch):
+    here.note("n1", "Ask about the venue")
+    here.edit("tasks", "Send the plan", status="done")
+    parse = phone_notes.parse
+    monkeypatch.setattr(phone_notes, "parse", lambda o: None)
+    r = pull(here)
+    assert (r["ok"], r["merged"], here.taken) == (True, 1, [])
+    monkeypatch.setattr(phone_notes, "parse", parse)
+    assert pull(here)["merged"] == 1 and here.taken == ["n1"]            # the call was kept to be read again
+
+
 def test_a_note_waits_for_the_call_s_notes(here):
     p = Path(call_lists.notes_path(here.t))
     was = p.read_bytes()
