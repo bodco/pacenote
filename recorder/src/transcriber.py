@@ -4469,6 +4469,19 @@ def release_embed_server(cfg: dict, client=None) -> bool:
     return ok
 
 
+def embed_wait_line(ev: str | None, sem_on: bool) -> str | None:
+    """PB-340: the log line for line embedding when the 'behind' flag (ASR.BEHIND) changes. While it is set,
+    SemanticLive.batch_due sends only a full batch or after twice semantic_batch_s, and a question of theirs no longer
+    goes at once. None when nothing changed or the semantic layer is off for this call."""
+    if not sem_on:
+        return None
+    if ev == "on":
+        return "semantic: line embedding waits while transcription is behind (full batches or twice the interval only)"
+    if ev == "off":
+        return "semantic: line embedding resumes its normal pace (transcription caught up)"
+    return None
+
+
 class SemanticLive(threading.Thread):
     """Live semantic matching, in its own thread (never blocks ASR, the writer or the speaker worker).
 
@@ -4497,7 +4510,7 @@ class SemanticLive(threading.Thread):
         # PB-272: (line, is_question, queued at) waiting for the next batch; room for two full batches
         self.q: "collections.deque[tuple]" = collections.deque(
             maxlen=max(1, int(cfg.get("semantic_queue", 6)), 2 * int(self.f("semantic_batch_max"))))
-        self.behind = lambda: False          # PB-271 hook: True while transcription is behind (batches wait longer)
+        self.behind = lambda: False          # PB-271 hook, set to ASR.Behind's flag by the call (PB-340)
         self.inflight = False                # a batch request is running
         self.next_hold = 0.0
         self.ev = threading.Event()
@@ -8014,6 +8027,8 @@ def main() -> int:
     tr_worker = None
     translator = None
     behind = ASR.Behind()      # PB-271: far behind, secondary work waits (ASR.BEHIND, rules/asr.yaml > backlog)
+    if sem_live is not None:
+        sem_live.behind = behind.flag.is_set   # PB-340: line embedding waits too (was always lambda: False)
     if cfg.get("translate", True):
         translator = TR.Translator(cfg, translation_ok, log=log)
         tr_worker = TR.TranslateWorker(translator.translate, apply_translation, translation_ok,
@@ -8201,6 +8216,9 @@ def main() -> int:
                 "(behind flag set)")
         elif ev == "off":
             log(f"transcription caught up ({segq.qsize()} segments waiting): live translation resumes (behind flag clear)")
+        line = embed_wait_line(ev, sem_live is not None)
+        if line:
+            log(line)
 
     def worker() -> None:
         while not flushed.is_set():
