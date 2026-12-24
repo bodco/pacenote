@@ -45,8 +45,24 @@ final class MeetingEndWatch {
         UNUserNotificationCenter.current().getNotificationCategories { have in
             UNUserNotificationCenter.current().setNotificationCategories(have.filter { $0.identifier != MeetingEndWatch.category }.union([cat]))
         }
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in let s = ActionTrail.span(UITimerPolicy.tickName("meeting_end")); MainActor.assumeIsolated { MeetingEndWatch.shared.tick() }; s.end() }
+        sync()
+    }
+
+    /// PB-346: the timer runs only while a call may be live (the engine runs, or the polled state is recording or standby).
+    /// With no call there is no tick at all (it woke the main thread every 2 s for nothing). The menu bar poll calls this
+    /// on every status, so a call that starts arms the timer within one poll; the first check comes one `step` later, and
+    /// the policy needs several seconds of a meeting holding the microphone anyway.
+    func sync() {
+        let ce = CallEngine.shared
+        let wanted = enabled && (ce.isRunning || Self.liveStates.contains(CallLiveState.polledStatusState))
+        if wanted {
+            guard timer == nil else { return }
+            timer = Timer.scheduledTimer(withTimeInterval: Self.step, repeats: true) { _ in let s = ActionTrail.span(UITimerPolicy.tickName("meeting_end")); MainActor.assumeIsolated { MeetingEndWatch.shared.tick() }; s.end() }
+        } else if let t = timer {
+            t.invalidate(); timer = nil
+            if asking { hideAsk() }
+            callKey = ""
+        }
     }
 
     /// PB-333: the main thread only reads memory here. With no call (the polled status says idle and the engine is not
@@ -75,6 +91,8 @@ final class MeetingEndWatch {
     /// One check's result, on the main thread: the same decision the tick took before PB-333.
     func apply(status st: EngineStatus, live: Bool, holders: [String]?, wasRunning: Bool = false) {
         checkInFlight = false
+        // PB-346: the timer was stopped (the call ended) while this check ran; its result must not show the question again
+        guard timer != nil else { return }
         let span = ActionTrail.span("meeting_end.apply"); defer { span.end() }
         // The call ended (End call by hand) while this check ran: its result is stale and must not stop anything
         if wasRunning && !CallEngine.shared.isRunning { return }

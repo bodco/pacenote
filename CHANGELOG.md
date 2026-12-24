@@ -12,6 +12,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed on Windows: Compare plans, a closed feature and the choice of what to record open over the window.** They used to appear at the very bottom of the page, so the button looked dead. Every feature in Compare plans now has its Ukrainian name.
 - **Windows: a change made on your phone stays.** When you ticked or edited a task, a decision or a risk of a call on the phone, a later sync of the same call from Windows could put the old value back on the server. Now the newer change stays. Windows does not show changes made on the phone yet.
 - **More room for the speech model while the transcript is behind.** When the transcript falls behind, matching the call's lines to the fact book and cards by meaning now waits too (before, only live translation did), and the log says when it waits and when it resumes. On the Mac a project index pass also no longer runs at the raised priority that a call, a preparation or a Meeting Sheet build gives the Local AI engine.
+- Fewer short freezes of the app with the tips window open after a call: the menu bar panel is no longer laid out while closed, the calendar is read off the main thread, the meeting-end check runs only during a call, an open Meeting Sheet no longer re-reads its file every 5 seconds, and the freeze log names the screen that is really on show.
 
 ## 0.35.1 (2026-12-24)
 
