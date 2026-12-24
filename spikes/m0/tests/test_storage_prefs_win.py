@@ -54,8 +54,8 @@ def test_the_rules_as_the_mac_has_them():
     assert SP.default_to_push("local", True, False) is None and SP.default_to_push("local", True, True) == "local"
     assert SP.server_default_applies("local", "local", False) and not SP.server_default_applies(None, "local", False)
     assert SP.audience(None, 0) == "newAccount" and SP.audience(None, 2) == "existing" and SP.audience("newAccount", 5) == "newAccount"
-    assert SP.suggested("existing") == "server_copy" and SP.suggested("newAccount") == "server_copy"   # no M2 target here yet
-    assert SP.suggested("newAccount", offered=SP.MODES) == "server"
+    assert SP.suggested("existing") == "server_copy" and SP.suggested("newAccount") == "server"   # every mode offered
+    assert SP.suggested("newAccount", offered=("local", "server_copy")) == "server_copy"     # were M2 hidden again
     assert SP.decide("local", "server", None, True, False) == ("adopt", "server")
     assert SP.decide("local", "server", None, False, False) == ("ask", "server")
     assert SP.decide("server_copy", "local", "local", None, False) == ("push", "server_copy")
@@ -67,7 +67,7 @@ def test_the_first_run_is_due_until_confirmed_and_names_who_moves(tmp_path):
     a, b = make(tmp_path, "acme", "nw", org=ORG)
     st = SP.step(api(), {"op": "status"}, data=tmp_path)
     assert st["due"] and st["default"] is None and st["audience"] == "existing" and st["suggested"] == "server_copy"
-    assert st["offered"] == ["local", "server_copy"] and st["org_note"] is True
+    assert st["offered"] == ["local", "server", "server_copy"] and st["org_note"] is True
     assert [(p["slug"], p["mode"], p["m1_allowed"], p["org_name"]) for p in st["projects"]] == [(a, "local", True, ""), (b, "local", False, "Northwind")]
     x = api()
     r = SP.step(x, {"op": "confirm", "args": {"mode": "server_copy", "apply_all": True}}, data=tmp_path)
@@ -83,7 +83,8 @@ def test_the_first_run_is_due_until_confirmed_and_names_who_moves(tmp_path):
     assert r["decision"]["moves"] == []
     st = SP.step(api({("GET", "/v1/me/storage"): (200, {"default_mode": "m1"})}), {"op": "status"}, data=tmp_path)
     assert not st["due"] and st["default"] == "local"
-    assert SP.step(api(), {"op": "confirm", "args": {"mode": "server"}}, data=tmp_path)["error"] == "bad_mode"
+    assert SP.step(api(), {"op": "confirm", "args": {"mode": "server"}}, data=tmp_path)["default"] == "server"
+    assert SP.step(api(), {"op": "confirm", "args": {"mode": "cloud"}}, data=tmp_path)["error"] == "bad_mode"
 
 
 def test_a_new_account_with_no_project_is_new_and_stays_new(tmp_path):
@@ -160,8 +161,10 @@ def test_reconcile_skips_a_refused_or_unreachable_server_and_never_runs_during_a
     assert SP.step(None, {"op": "reconcile"}, data=tmp_path) == {"ok": True, "skipped": "call"}
 
 
-def test_an_empty_project_does_not_become_server_alone_while_this_pc_does_not_offer_it(tmp_path):
-    """Review of 53f7eb92: the Mac's adopt of an empty folder would start M2 on Windows with nobody choosing it."""
+def test_an_empty_project_does_not_become_server_alone_while_this_pc_does_not_offer_it(tmp_path, monkeypatch):
+    """Review of 53f7eb92: were M2 hidden on this PC again, the Mac's adopt of an empty folder would start it with
+    nobody choosing it."""
+    monkeypatch.setattr(SP, "OFFERED", ("local", "server_copy"))
     a, = make(tmp_path, "acme")
     reg = projects.Registry(tmp_path)
     reg.by_slug(a)["serverSync"] = True

@@ -180,11 +180,10 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       <legend>{t("storage.title")}</legend>
       {MODES.map((m) => (
         <label key={m} className="block">
-          <input type="radio" name={`storage-${slug}`} checked={m === mode} disabled={busy || inCall || (m === "server" && mode !== "server") || !orgAllows(org, mode, m)}
+          <input type="radio" name={`storage-${slug}`} checked={m === mode} disabled={busy || inCall || !orgAllows(org, mode, m)}
             onChange={() => m !== mode && check(m)} />
           {" "}<b>{t(`storage.${NAME[m]}.name`)}</b>
           <span className="muted"> {t(`storage.${NAME[m]}.sub`)}</span>
-          {m === "server" && mode !== "server" && <span className="note"> {t("storageWin.m2Later")}</span>}
         </label>
       ))}
       {orgLine && <p className="note" data-testid="storage-org-line">{orgLine}{org?.may_set ? <> {t("storageWin.orgModeLater")}</> : null}</p>}

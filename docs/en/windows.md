@@ -401,8 +401,8 @@ updates it every hour in the background and never during a call, and removes eve
 call, HELP NOW, typed questions and tips search the copy of the call's organization and say plainly when it holds
 nothing; nothing is read from the internet then.
 
-Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
-this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
+Settings > Projects > Where this project is kept moves a project between This PC only, Pacenote server alone and Pacenote
+server and a copy on this PC, as on the Mac; a new account is suggested Pacenote server alone. Pacenote
 first counts what would move and says it; nothing is uploaded or removed until you confirm. A call of the project that
 is not on the Pacenote server yet is sent too when you confirm (its record with the summary, decisions, tasks, risks and
 Meeting Sheet), and the check says how many; Sync to Pacenote server stays off. A call removed from your list, marked
@@ -424,8 +424,8 @@ changed on the server, with one button, Review the move: nothing moves on this P
 and the mode this PC agreed with the server are kept per Pacenote account, so a second account never asks about the
 first one's projects. When an organization keeps a project in its own mode, the project's card says so and offers only
 that mode (setting the organization's mode for everyone is on the Mac for now); while the server cannot say which mode
-that is, nothing moves. A project the server keeps on Pacenote server alone is not switched to it on this PC by itself,
-even when its folder is empty: it waits under Waiting for you. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
+that is, nothing moves. A project the server keeps on Pacenote server alone and whose folder
+on this PC is empty takes that mode at once, as on the Mac; otherwise it waits under Waiting for you. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
 on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
 server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in
@@ -433,7 +433,7 @@ the list with the reason; close what uses it and choose Delete everywhere again.
 choose What the server keeps under Where this project is kept (Settings > Projects): it lists every call that still has files on the server
 and counts the project's other files; a deleted call is not in the list. It only reads and changes nothing.
 
-A project another computer put on Pacenote server alone records its calls into a temporary folder in Pacenote's data
+A project kept on Pacenote server alone records its calls into a temporary folder in Pacenote's data
 folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.
 A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
 continue stays (its files are uploaded at once, and it leaves when Continue call is no longer offered, at
@@ -441,8 +441,7 @@ most 60 minutes after the call), and so does a call whose quality rating is not 
 transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
-Windows. Deleting or moving such a call, changing it, and choosing Pacenote server alone for a project here are not on
-Windows yet.
+Windows. Deleting or moving such a call and changing it here are not on Windows yet.
 
 Not uploaded, in the same place, lists the folders and files of the project that stay on this PC: they are never
 uploaded, never searched on the server and never seen by your team. It starts with Pacenote's defaults (`.git/`,
