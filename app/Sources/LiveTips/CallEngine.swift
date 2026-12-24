@@ -659,6 +659,12 @@ final class CallEngine {
                 info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
             }
             info["finishing"] = tail != nil
+            // PB-377: the notes are owed from this moment (before the tail and every after-call step), so a quit or a
+            // crash before they are written leaves the mark; a continued part counts its own lines
+            if saved, let f = st.file ?? self.lastFile,
+               self.notesDue(saved: true, apiAllowed: p.apiAllowed, lines: self.lastLines, tailRunning: tail != nil) {
+                self.oweNotes(file: f, continued: p.resume != nil)
+            }
             // PB-262: the tips window and the menu end the call now (callSaved); what reads the whole transcript (the
             // notes, the server copy, quality, the tips engine's wrap-up) runs once the recorder has exited (callEnded)
             NotificationCenter.default.post(name: CallEngine.callSaved, object: nil, userInfo: info)
@@ -725,6 +731,7 @@ final class CallEngine {
                     // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
                     // The call page shows why (NothingRecorded).
                     AppLog.app("call: no lines, the notes after the call are skipped")
+                    self.settleOwedNotes(file: file, notDue: true)       // PB-377: nothing to write notes from
                     // PB-335: one line for a call that left no trace (a call with audio keeps the call page's own reason)
                     DispatchQueue.global(qos: .utility).async {
                         guard DeadCall.leavesNoTrace(transcript: file) else { return }
@@ -1044,11 +1051,17 @@ final class CallEngine {
     /// rules/notes.yaml: full notes of the call (<stem>.notes.md) after every call, with or without Notion, once per call; later
     /// preparations read them instead of the older transcripts. On the "After the call" way; Sonnet on Claude.
     /// 0.9.5.2: true when the notes are being written (the meeting page then waits for their Meeting notes).
-    @discardableResult func writeCallNotes(file: String, config c: AppConfig, hasConfig: Bool, projectConfig pc: String? = nil) -> Bool {
+    /// PB-377: `done` (on the main thread) gets whether the notes file was written, when this run started them.
+    @discardableResult func writeCallNotes(file: String, config c: AppConfig, hasConfig: Bool, projectConfig pc: String? = nil,
+                                           done: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         let projectConfig = pc ?? self.projectConfig        // PB-130: a rebuild passes its snapshot's
         let notes = CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".notes.md")
         // 0.26.0 (review 2): Try again on a Notion notice must not start the same notes twice; the page waits for them.
-        if Self.notesInWork.contains(notes) { AppLog.app("notes: already in work call=\(AppLog.stem(file))"); return true }
+        if Self.notesInWork.contains(notes) {
+            AppLog.app("notes: already in work call=\(AppLog.stem(file))")
+            if let done { DispatchQueue.main.async { MainActor.assumeIsolated { done(true) } } }
+            return true
+        }
         guard !FileManager.default.fileExists(atPath: notes), AIRoute.canRun(job: "after", config: c),
               !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return false }
         let p = Process()
@@ -1075,6 +1088,8 @@ final class CallEngine {
             Self.notesInWork.remove(notes)
             EvidenceService.notesWritten(file: file)          // PB-52 G2 (S5): a project memory pass after the notes
             let ok = proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: notes)
+            if ok { CallEngine.shared.settleOwedNotes(file: file) }      // PB-377: the mark goes only now, with the file on disk
+            if let done { DispatchQueue.main.async { MainActor.assumeIsolated { done(ok) } } }
             let ms = Int(Date().timeIntervalSince(t0) * 1000), code = proc.terminationReason == .uncaughtSignal ? "crashed" : "other"
             // 0.24.1 (F7): the AI that really wrote the notes (after a switch), the chosen one as fallback_to's origin
             let switched = AIRoute.switchedTo(job: "after_notes", since: t0)
@@ -1261,6 +1276,7 @@ final class CallEngine {
                     MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, usd) }
                 }
                 let err: String? = (d["ok"] as? Bool) == true ? nil : ((d["error"] as? String) ?? L("page.mn.failed"))
+                if err == nil { CallEngine.shared.settleOwedNotes(file: file) }      // PB-377: Make wrote the owed notes
                 MainActor.assumeIsolated {
                     if err == nil { CallEngine.shared.fillNotionNotes(file: file) }     // PB-127: the Notion page gets the new notes
                     done(err)
@@ -1325,6 +1341,7 @@ final class CallEngine {
                         return
                     }
                     AppLog.app("notes: rewritten call=\(AppLog.stem(file))")
+                    self.settleOwedNotes(file: file)          // PB-377: a continued call's whole notes are written
                     if syncNotion {      // Regenerate writes the page itself: this heading-based sync would archive the PM's own blocks under Decisions
                         let sync = CallPageSync.of(file)
                         for s in ["decisions", "open", "risks", "actions"] { sync.changed(s) }   // no Notion page: nothing happens
@@ -1787,6 +1804,11 @@ final class CallEngine {
                         let snap = OrphanSnap(ctx: CallContext(request: self.callRequest, renamed: self.renamed, projectConfig: cfg,
                                                                projectRoot: self.projectRoot, apiAllowed: api),
                                               tips: self.appTipsFile)
+                        // PB-377: a call that lost its recorder owes its notes from its saved moment (a quit while its
+                        // tail runs would otherwise leave no trace of them)
+                        if self.notesDue(saved: saved, apiAllowed: api, lines: st.lines, tailRunning: true) {
+                            self.oweNotes(file: file, continued: st.resumedN != nil)
+                        }
                         onDone(file, saved, st.lines)
                         DispatchQueue.global(qos: .utility).async {
                             var rec = CallTail.record(appRoot: root, file: file)
@@ -1846,6 +1868,11 @@ final class CallEngine {
         let api = snap?.ctx.apiAllowed
             ?? ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
         if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
+        // PB-377: a call that lost its recorder owes its notes like any other (kept if the saved moment wrote it)
+        if notesDue(saved: saved, apiAllowed: api, lines: st.lines, tailRunning: false) {
+            oweNotes(file: file, continued: st.resumedN != nil)
+            workspaceHoldNotes(file: file)          // no afterTail runs for an orphan: its M2 call is held here
+        }
         if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
             MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written,
                                                             projectConfig: snap?.ctx.projectConfig) }
@@ -1965,6 +1992,7 @@ final class CallEngine {
     /// 0.10.1 (A2): a call's files moved; the last call (Send last call to Notion) follows them.
     func callMoved(from old: String, to new: String, root: String, config: String) {
         continueMoved(from: old, to: new, root: root, config: config)       // PB-130: the offer follows the moved call
+        owedNotesMoved(from: old, to: new)          // PB-377: owed notes follow the moved call
         if lastFile == old {
             lastFile = new
             callRequest["project_dir"] = root
@@ -1984,9 +2012,18 @@ final class CallEngine {
         let status = statusPath
         let root = appRoot, python = config.engine.python
         Self.statusQueue.async {
-            if DeadCall.closeIfDead(statusPath: status, engineRunning: false) { AppLog.app("launch: closed the status of a dead call") }
+            let dead = EngineStatus.load(path: status)
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: false) {
+                AppLog.app("launch: closed the status of a dead call")
+                self.oweNotesOfDeadStatus(dead)         // PB-377: the app and its recorder ended during the call
+            }
             Self.finishLeftTails(root: root, python: python)
-            DispatchQueue.main.async { MainActor.assumeIsolated { then() } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    then()
+                    self.writeOwedNotesAtLaunch()       // PB-377: once per app run, after the dead status and the left tails
+                }
+            }
         }
     }
 
@@ -2033,7 +2070,9 @@ final class CallEngine {
             // PB-172: End call always closes: a recorder that is gone leaves a live status behind, which is closed now
             // (Home, the menu and the tips window stop showing a running call at once)
             let alive = process?.isRunning == true
+            let dead = EngineStatus.load(path: status)
             if DeadCall.closeIfDead(statusPath: status, engineRunning: alive) {
+                self.oweNotesOfDeadStatus(dead)         // PB-377: the call ended with its recorder gone
                 AppLog.app("call: End call closed a call whose recorder was gone (state \(state))")
                 return
             }
@@ -2122,11 +2161,11 @@ extension CallEngine {
     /// What waits for the server and the banner it gives (spec 4.3); the view that shows it reads this.
     static var workspaceWaiting = WorkspaceService.Waiting()
 
-    private func workspaceBridge(_ c: AppConfig) -> WorkspaceService.Bridge {
+    func workspaceBridge(_ c: AppConfig) -> WorkspaceService.Bridge {
         WorkspaceService.Bridge(python: c.engine.sidecarPython, coreDir: c.engine.sidecarDir)
     }
 
-    private func workspaceNote(_ what: String, _ r: WorkspaceService.Report) {
+    func workspaceNote(_ what: String, _ r: WorkspaceService.Report) {
         if let e = r.error { AppLog.app("workspace: \(what) failed (\(e)), nothing wiped") }
         else if !r.wiped.isEmpty || !r.blocked.isEmpty || !r.added.isEmpty || !r.reclaimed.isEmpty {
             AppLog.app("workspace: \(what) added=\(r.added.count) again=\(r.reclaimed.count) wiped=\(r.wiped.count) kept=\(r.blocked.count)")
@@ -2164,7 +2203,9 @@ extension CallEngine {
             // PB-335: a call stopped before it recorded anything (model load) is never registered, so no pass sends it
             if DeadCall.leavesNoTrace(transcript: file) { AppLog.app("workspace: after call register skipped, nothing was recorded"); return }
             DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
-            guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge) else { return }
+            // PB-377: a call whose notes are owed is held, never wiped, until they are written
+            let owed = NotesOwed.load(path: self.notesOwedPath).calls[file] != nil
+            guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge, notesOwed: owed) else { return }
             self.workspaceNote("after call register", r.registered)
             self.workspaceNote("after call wipe", r.wipe)
         }
@@ -2176,7 +2217,15 @@ extension CallEngine {
         guard SX3Flag.on(c) else { return }
         let root = WorkspaceService.root(support: AppPaths.support.path)
         let bridge = workspaceBridge(c)
-        Self.workspaceQueue.async { self.workspaceNote("app start", WorkspaceService.appStart(root: root, bridge: bridge)) }
+        Self.workspaceQueue.async {
+            // PB-377: the calls whose notes are owed (a quit during the tail may have left no hold yet) are held first
+            // and kept by the app-start wipe
+            let owed = NotesOwed.load(path: self.notesOwedPath)
+            for f in owed.calls.keys.sorted() where WorkspaceService.callKey(transcript: f, root: root) != nil && FileManager.default.fileExists(atPath: f) {
+                self.workspaceNote("notes hold", WorkspaceService.holdForNotes(transcript: f, root: root, bridge: bridge))
+            }
+            self.workspaceNote("app start", WorkspaceService.appStart(root: root, bridge: bridge, held: NotesOwed.heldCalls(owed, root: root)))
+        }
         workspaceWatchNetwork()
         workspaceKick("app start", after: 20)
     }
@@ -2297,7 +2346,8 @@ extension CallEngine {
             if !stoppedEarly && !pausedPass && !workspaceAfterCallWork() {      // a paused pass wipes nothing: the next one does
                 let after = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }
                 if after.error == nil {
-                    for call in WorkspaceService.confirmedCalls(after.entries) {
+                    let held = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: self.workspaceHeldCalls(root: root)) } }
+                    for call in WorkspaceService.confirmedCalls(after.entries) where !held.contains(call) {      // PB-377: never a call that owes its notes
                         workspaceNote("wipe after upload", await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.wipeCall(call, root: root, bridge: bridge)) } })
                     }
                     let last = await withCheckedContinuation { k in Self.workspaceQueue.async { k.resume(returning: WorkspaceService.entries(root: root, bridge: bridge)) } }

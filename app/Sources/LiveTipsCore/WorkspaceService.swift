@@ -220,6 +220,26 @@ try:
         out = {"reclaimed": reclaimed}
         if hasattr(ws, "clear_stale_holds"):
             out["cleared"] = ws.clear_stale_holds()      # PB-332: a held missing file that is there now waits again
+    elif op == "hold":
+        rel = req["path"]
+        e = ws.entries().get(rel)
+        if os.path.lexists(ws._abs(rel)):
+            out = {"error": "hold path exists"}
+        elif not (isinstance(e, dict) and e.get("state") == "pending"):
+            ws.mark_pending(rel, call=req.get("call"))
+            out = {"added": [rel]}
+        else:
+            out = {}
+    elif op == "release":
+        rel = req["path"]
+        out = {"dropped": []}
+        if not os.path.lexists(ws._abs(rel)):
+            with ws._txn() as doc:
+                e = doc["entries"].get(rel)
+                if isinstance(e, dict) and e.get("state") == "pending":
+                    del doc["entries"][rel]
+                    ws._save(doc)
+                    out["dropped"] = [rel]
     elif op == "wipe_call":
         out = ws.wipe_call(req["call"])
     elif op == "wipe_app_start":
@@ -281,6 +301,25 @@ print(json.dumps(out))
     public static func register(files: [String], call: String, root: String, bridge: Bridge) -> Report {
         let rels = files.compactMap { relative($0, root: root) }
         return bridge.run(["op": "register", "root": root, "paths": rels, "call": call, "max_days": maxDays])
+    }
+
+    /// PB-377: the entry that holds a call whose notes are owed (NotesOwed.holdPath): never a file, never waiting.
+    public static func isNotesHold(_ key: String) -> Bool { key.hasSuffix(".notes-owed") }
+
+    /// PB-377: while a call's notes are owed, a pending entry that is never written keeps the whole call on this Mac:
+    /// the core's `wipe_call` and the worker's wipe after an upload skip a call with a pending file, and the upload
+    /// pass notes it `missing` (never sent, never counted). A hold path that is a real file is refused.
+    public static func holdForNotes(transcript: String, root: String, bridge: Bridge) -> Report {
+        guard let call = callKey(transcript: transcript, root: root),
+              let rel = relative(NotesOwed.holdPath(transcript: transcript), root: root) else { return Report() }
+        return bridge.run(["op": "hold", "root": root, "path": rel, "call": call, "max_days": maxDays])
+    }
+
+    /// PB-377: the notes are written (or no longer due, or the call is gone): the hold entry goes, so the next pass
+    /// uploads the notes and wipes the call once every file is confirmed. Never touches a file on disk.
+    public static func releaseNotesHold(transcript: String, root: String, bridge: Bridge) -> Report {
+        guard let rel = relative(NotesOwed.holdPath(transcript: transcript), root: root) else { return Report() }
+        return bridge.run(["op": "release", "root": root, "path": rel, "max_days": maxDays])
     }
 
     /// Spec 4.2 item 3: the call's files go only when every one of them is confirmed (the core's `wipe_call`).
@@ -378,7 +417,7 @@ print(json.dumps(out))
     }
 
     private static func counted(_ key: String, _ e: Entry, _ folders: Set<String>?) -> Bool {
-        guard e.state == "pending", !isVoicePrint(key), !isWorkLock(key) else { return false }
+        guard e.state == "pending", !isVoicePrint(key), !isWorkLock(key), !isNotesHold(key) else { return false }
         guard let folders else { return true }
         return key.split(separator: "/").first.map { folders.contains(String($0)) } ?? false
     }
@@ -489,10 +528,16 @@ print(json.dumps(out))
     /// After the recorder ended: register every file of the call as pending, then ask the core to wipe the call. The
     /// core wipes nothing while any file is not confirmed, so with the server down (nothing confirmed) every file stays.
     /// nil when the call is not in the workspace.
-    public static func afterCall(transcript: String, root: String, bridge: Bridge, fm: FileManager = .default) -> (registered: Report, wipe: Report)? {
+    /// PB-377: `notesOwed` (the call's notes are not written yet): the call is held and not wiped.
+    public static func afterCall(transcript: String, root: String, bridge: Bridge, notesOwed: Bool = false,
+                                 fm: FileManager = .default) -> (registered: Report, wipe: Report)? {
         guard let call = callKey(transcript: transcript, root: root) else { return nil }
         let reg = register(files: callFiles(transcript: transcript, fm: fm), call: call, root: root, bridge: bridge)
         guard reg.error == nil else { return (reg, Report(error: "not registered")) }     // fail closed: no wipe after a failed register
+        if notesOwed {
+            let held = holdForNotes(transcript: transcript, root: root, bridge: bridge)
+            return (reg, held.error == nil ? Report() : held)          // no wipe while the notes are owed
+        }
         return (reg, wipeCall(call, root: root, bridge: bridge))
     }
 
@@ -507,11 +552,18 @@ print(json.dumps(out))
     }
 
     /// App start: wipe what no upcoming call needs, then report what waits.
-    public static func appStart(root: String, bridge: Bridge, now: Date = Date()) -> Report {
+    /// PB-377: `held` (the calls whose notes are owed) are needed too: the app-start wipe goes file by file, so a
+    /// pending hold entry alone would not keep the call's confirmed files.
+    public static func appStart(root: String, bridge: Bridge, held: Set<String> = [], now: Date = Date()) -> Report {
         guard FileManager.default.fileExists(atPath: root) else { return Report() }     // nothing to wipe yet
         let known = entries(root: root, bridge: bridge)
         guard known.error == nil else { return known }                                    // fail closed: no wipe
-        return wipeAppStart(needed: neededCalls(known.entries, now: now), root: root, bridge: bridge)
+        return wipeAppStart(needed: appStartNeeded(known.entries, held: held, now: now), root: root, bridge: bridge)
+    }
+
+    /// The calls the app-start wipe keeps: the prepared ones still in the window and every call whose notes are owed.
+    public static func appStartNeeded(_ entries: [String: Entry], held: Set<String>, now: Date) -> [String] {
+        Array(Set(neededCalls(entries, now: now)).union(held)).sorted()
     }
 
     // MARK: what the person sees (the views that show it mount these; texts are the app-T1 keys)
