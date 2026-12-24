@@ -166,5 +166,5 @@ def test_a_longer_soft_cut_from_config_json_is_kept(T, tmp_path):
 def test_the_call_start_applies_it_and_reports_it(T):
     src = SRC.read_text(encoding="utf-8")
     assert "    resolve_model(cfg, req.get(\"model\"))\n    resolve_load(cfg)" in src
-    assert "AfterCallVoices(bool(cfg.get(\"voices_after_call\")) or not voices_live(stored_rtf(cfg)), allow=voices_may_wait())" in src   # PB-378: never on the Mac
+    assert "AfterCallVoices(bool(cfg.get(\"voices_after_call\")) or not voices_live(stored_rtf(cfg)), allow=voices_may_wait()," in src   # PB-378: never on the Mac
     assert "status.update(load_mode=" in src

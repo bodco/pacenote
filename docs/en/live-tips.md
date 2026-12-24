@@ -1724,6 +1724,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   update also ends itself within a second or two when its app is gone, and a call, the time limit or the app being gone
   now stops even a single long database step. Relabeling a store no longer scans the whole store once per piece. While
   another update holds the store, the project memory page shows "Changes waiting, updates soon".
+  Every update moves forward: a store written before the file limits is shortened first, and the relabeling of a new
+  client folder goes on after the last finished file.
 - **A data file is kept only up to a limit (PB-359).** A project with large data exports (an 11 GB store, 96% of its
   text from .csv files) was chunked and indexed like documents and one pass ran for days. Now project memory keeps a
   table or data file (.csv, .tsv, .json, .jsonl, .xlsx, .xls, .log, .txt) up to 200 000 characters and any other file of

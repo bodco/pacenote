@@ -5895,10 +5895,11 @@ class AfterCallVoices:
     observe_late, before named.md; a known voice is named by itself, no card opens. A line whose print did not fit
     the budget is tagged like a short line (the speaker just before it, or none)."""
 
-    def __init__(self, deferred: bool, rules: dict | None = None, clock=time.monotonic, allow: bool = True):
+    def __init__(self, deferred: bool, rules: dict | None = None, clock=time.monotonic, allow: bool = True, pinned: bool = False):
         self.r = dict(VOICE_RULES, **(rules or {}))
         self.allow = bool(allow)               # PB-378 (owner): False on the Mac, the voices are always live there
         self.deferred = bool(deferred) and self.allow
+        self.pinned = bool(pinned) and self.deferred     # Light mode (PB-354): held for the whole call, whatever its speed
         self.clock = clock
         self.items: list[dict] = []
         self.kept_s = 0.0
@@ -5919,6 +5920,17 @@ class AfterCallVoices:
         self.inflight = 0
         self.catcher: threading.Thread | None = None
 
+    def _measure(self, meter: dict) -> None:
+        """Only the steady measure for asr_model.json, no switching (the Mac, and Light)."""
+        audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+        da, dd = audio - self.seen[0], max(0.0, dec - self.seen[1])
+        self.seen = [audio, dec]
+        if da > 1e-9:
+            if self.speech_s >= float(self.r["warmup_s"]):
+                self.steady["audio_s"] += da
+                self.steady["decode_s"] += dd
+            self.speech_s += da
+
     def check(self, meter: dict) -> bool:
         """PB-378: this call's own measure, as a sliding window of window_s seconds of speech over the latest decodes
         (the decodes of the first warmup_s seconds of speech after the model load are left out). Over live_max_rtf for
@@ -5928,15 +5940,13 @@ class AfterCallVoices:
         choice stays (the tail's lines follow the call's)."""
         if self.deadline is not None:
             return self.deferred
+        if self.pinned:                        # Light: "a call keeps the mode it started with"; the measure still counts
+            self._measure(meter)
+            return True
         audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
         da, dd = audio - self.seen[0], max(0.0, dec - self.seen[1])
         if not self.allow:                     # PB-378: the Mac only keeps the steady measure for asr_model.json
-            self.seen = [audio, dec]
-            if da > 1e-9:
-                if self.speech_s >= float(self.r["warmup_s"]):
-                    self.steady["audio_s"] += da
-                    self.steady["decode_s"] += dd
-                self.speech_s += da
+            self._measure(meter)
             return False
         self.seen = [audio, dec]
         if da <= 1e-9:
@@ -8359,8 +8369,8 @@ def main() -> int:
     status.update(load_mode=cfg.get("load_mode") or "full", load_reason=cfg.get("load_reason"),
                   load_setting=cfg.get("load_setting") or "auto")
     if cfg.get("load_mode") == "light":
-        log(f"load mode: light ({cfg.get('load_setting')}, {cfg.get('load_reason')}): no line embedding, voices after"
-            f" the call, soft cut {cfg.get('soft_segment')} s")
+        log(f"load mode: light ({cfg.get('load_setting')}, {cfg.get('load_reason')}): no line embedding,"
+            f"{' voices after the call,' if voices_may_wait() else ''} soft cut {cfg.get('soft_segment')} s")
     log("microphone: " + ("the Mac's built-in microphone" if cfg["mic_device"] == "builtin" else "system default input"))
 
     # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
@@ -8396,7 +8406,8 @@ def main() -> int:
     tracker: SpeakerTracker | None = None
     # PB-355 (rules/asr.yaml > speakers): without headroom the voices are named after the call, not during it
     # PB-354: Light postpones them too. PB-378 (owner): never on the Mac, in any load mode
-    voices = AfterCallVoices(bool(cfg.get("voices_after_call")) or not voices_live(stored_rtf(cfg)), allow=voices_may_wait())
+    voices = AfterCallVoices(bool(cfg.get("voices_after_call")) or not voices_live(stored_rtf(cfg)), allow=voices_may_wait(),
+                             pinned=bool(cfg.get("voices_after_call")))
     if status["speakers"] == "loading":
         lib = VoiceLibrary(ROOT / str(cfg.get("voices_dir") or "voices") / "voices.json",
                            project=cfg.get("slug") or "", team_names=cfg.get("people_team") or [],
@@ -8652,7 +8663,7 @@ def main() -> int:
     host_load = HostLoad()                                       # PB-378: no stored speed from a loaded computer
     live_lock = threading.Lock()
 
-    def go_live() -> None:
+    def voices_go_live() -> None:
         """PB-378: the voices are live again. The live worker gets a one-thread voice model (the after-call one may use
         more cores, which would compete with decoding), then the held lines are tagged in order, one at a time, only
         while no segment waits for the speech model."""
@@ -8676,11 +8687,11 @@ def main() -> int:
                 w.start()
                 spk["worker"] = w
         voices.start_catch_up(spk.get("embed_live") or spk["embed"], tracker,
-                              lambda: segq.qsize() == 0 and not behind.flag.is_set())
+                              lambda: segq.qsize() == 0 and inflight.seg is None and not behind.flag.is_set())
 
     def voices_changed(deferred: bool) -> None:
         if not deferred:
-            threading.Thread(target=go_live, daemon=True).start()
+            threading.Thread(target=voices_go_live, daemon=True).start()
         elif tracker is not None:
             tracker.publish()                      # the roster for "Who said this?" while the voices wait
 

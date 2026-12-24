@@ -220,17 +220,20 @@ final class EvidenceService: ObservableObject {
         writeTrackerSnapshot(p)
         progress[next.uid] = 0
         // the pass carries the current revoked list, read off the main thread first
-        refreshNotionRevoked(p) { [weak self] _, web in self?.startPass(next, p, t, webDirs: web) }
+        refreshNotionRevoked(p) { [weak self] changed, web in self?.startPass(next, p, t, webDirs: web, lostPages: changed) }
     }
 
     /// The second half of `drain`, once the mirror is read. A call that began meanwhile (or project memory turned off)
     /// puts the pass back: the queue starts it when the call ends.
-    private func startPass(_ next: EvidenceQueue.Entry, _ p: Project, _ t: EvidenceCommand.Target, webDirs: [String]) {
+    private func startPass(_ next: EvidenceQueue.Entry, _ p: Project, _ t: EvidenceCommand.Target, webDirs: [String],
+                           lostPages: Bool) {
         guard on, !Self.callActiveNow, !IndexGentle.holdsMemory(IndexService.shared.holdReasons) else {
             busy = false
             running.remove(next.uid)
             progress[next.uid] = nil
             if on { queue.add(next.uid, next.trigger, running: running) }
+            // the lists are saved already, so no later check would see them change: the lost pages leave memory now
+            if lostPages { stateRequest(p, .exclude(hidden: false, revoked: true)) }
             return
         }
         let c = config

@@ -11,6 +11,7 @@ or a stub in tests); without one, vec stays NULL and a later pass fills it.
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -508,9 +509,12 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     old_uni = set(store.meta_json("label_universe", []) or [])
     added = sorted(set(universe) - old_uni)
     halt = (lambda: bool(limits.stop())) if limits is not None else (lambda: False)
-    # PB-382: stopped between revisions at a hold or the budget; the next pass relabels the rest
-    rep_relabel = relabel(store, set(universe), added, stop=halt) if added and old_uni is not None else {}
     ctx = Ctx(store, root, universe, CS.labels(root), embedder, observed, valid_from, between, limits)
+    # PB-382: the shortening first. The relabel reads a whole stored revision in one step, and a store written before
+    # PB-359 holds exports of 200 million characters: no pass ever ended its first step, so none moved forward
+    healed = heal_cut(ctx)
+    # PB-382: stopped between revisions at a hold or the budget; the next pass relabels the rest
+    rep_relabel = relabel(store, set(universe), added, stop=halt, done=limits.done if limits is not None else None) if added and old_uni is not None else {}
     found = walk(root, web_dirs)
     now = time.time()
     # in-progress transcripts wait for the next pass (spec section 5.2 item 7)
@@ -616,7 +620,11 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
             ctx.report["cut"], ctx.report["cut_bytes"], ctx.report["cut_kept"]))
     # PB-359: a store written before the limit is shortened before any vector is asked for (the embedding of the
     # snippets that go would spend the budget); units of heal_batch snippets, stopped by a hold or the budget
-    ctx.report["heal"] = heal_cut(ctx) if not halt() else {"files": 0, "snippets": 0, "left": None}
+    late = heal_cut(ctx) if not halt() else {"files": 0, "snippets": 0, "left": healed.get("left") or None}
+    for k in ("files", "snippets", "chars_before", "chars_after"):
+        late[k] = late.get(k, 0) + healed.get(k, 0)         # with what the start of the pass shortened
+    late["fts"] = late.get("fts") or healed.get("fts") or ""
+    ctx.report["heal"] = late
     # a hide, unhide or revoke applied while the pass ran is newer than the lists it started with: that list stays
     # (section 13.1; the app may have quit before it could send it again)
     apply_state(store, hidden_calls=hidden_calls if store.meta("hidden_calls") == started_lists[0] else None,
@@ -1814,24 +1822,41 @@ def write_override(store: S.Store, p: dict) -> None:
 
 # ---------------------------------------------------------------- relabel on an added label (spec section 5.2)
 
-def relabel(store: S.Store, universe: set, added: List[str], stop: Optional[Callable[[], bool]] = None) -> dict:
+def relabel(store: S.Store, universe: set, added: List[str], stop: Optional[Callable[[], bool]] = None,
+            done: Optional[Callable[[], None]] = None) -> dict:
     """Split stored snippets where the invariant now asks for a cut, from snippet.text alone (superseded revisions
     included): new rows with ord renumbered, their marks, and every evidence row re-anchored by its offset inside the
     old snippet to the new piece that holds the whole quote. A quote that crosses a new cut is dropped. Claims, edges
     and pm_override rows keep their natural keys. In the same transaction, every topic that read a relabelled
-    revision's source loses its summary and goes `pending` (S4, section 8.7). No model, network or embed request."""
+    revision's source loses its summary and goes `pending` (S4, section 8.7). No model, network or embed request.
+    A stopped relabel goes on where it ended: `relabel_at` in meta holds the last finished revision and the labels it
+    was cut with (other labels start it again), written with that revision. `done()` counts a finished revision as a
+    unit of the pass, so the time limit ends it between two revisions."""
     rep = {"added": list(added), "revisions": 0, "split": 0, "dropped_quotes": 0, "topics_invalidated": 0}
     add = set(added)
     revs = [r[0] for r in store.q(
         "SELECT DISTINCT sn.revision_id FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
-        " ON s.id=rv.source_id WHERE s.kind NOT IN ('register','tracker')")]
+        " ON s.id=rv.source_id WHERE s.kind NOT IN ('register','tracker') ORDER BY sn.revision_id")]
+    key = hashlib.sha256(json.dumps([sorted(universe), sorted(add)], ensure_ascii=False).encode()).hexdigest()[:16]
+    at = store.meta_json("relabel_at", {}) or {}
+    last = int(at.get("revision") or 0) if at.get("key") == key else 0
+    revs = [r for r in revs if r > last]
+    seen_to = last
+
+    def mark(rid: int) -> None:
+        store.set_meta("relabel_at", json.dumps({"key": key, "revision": rid}))
+
     labels = set(store.meta_json("labels", []) or [])
     for n, rid in enumerate(revs):
         if stop is not None and stop():
             rep["left"] = len(revs) - n         # PB-382: the universe stays old, the next pass goes on from here
+            if seen_to > last:
+                with store.conn:
+                    mark(seen_to)               # also past the revisions that needed no cut
             return rep
         rows = store.q("SELECT * FROM snippet WHERE revision_id=? ORDER BY ord", (rid,))
         if not any(add & CS._names(r["text"]) for r in rows):
+            seen_to = rid
             continue
         src = store.one("SELECT s.uri FROM source s JOIN revision rv ON rv.source_id=s.id WHERE rv.id=?", (rid,))[0]
         pmarks = path_marks(src) if not src.startswith("/") else set()
@@ -1901,8 +1926,13 @@ def relabel(store: S.Store, universe: set, added: List[str], stop: Optional[Call
                 store.conn.execute("DELETE FROM snippet WHERE id=?", (r["id"],))
                 rep["split"] += 1
             rep["revisions"] += 1
+            mark(rid)
+        seen_to = rid
+        if done is not None:
+            done()
     with store.conn:
         store.set_meta("label_universe", json.dumps(sorted(universe)))
+        store.set_meta("relabel_at", "{}")
     return rep
 
 

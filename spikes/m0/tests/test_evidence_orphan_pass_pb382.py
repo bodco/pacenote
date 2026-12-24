@@ -409,3 +409,49 @@ def test_relabel_reuses_a_vector_of_the_same_text_of_the_same_file_only(env):
     vecs = {r[0]: r[1] for r in st.q("SELECT text, vec FROM snippet WHERE revision_id=2")}
     assert vecs.get("Initech wants the rollout early.") == b"\x01" * 16
     assert all(v is None for t, v in vecs.items() if t != "Initech wants the rollout early.")
+
+
+def test_a_stopped_relabel_goes_on_after_the_last_finished_revision(env):
+    root = env
+    for i in range(4):
+        put(root, f"docs/acme/note-{i}.md", f"# Note {i}\n\nShared alpha {i}.\nInitech wants part {i} early.\nShared beta {i}.\n")
+    st = S.Store.open(uid="p-9", root=str(root))
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    uni = set(st.meta_json("label_universe", [])) | {"initech"}
+    units = []
+    first = IG.relabel(st, uni, ["initech"], stop=lambda: len(units) >= 2, done=lambda: units.append(1))
+    assert len(units) == 2 and first["left"] >= 1 and first["revisions"] == 2
+    seen = []
+    st.conn.set_trace_callback(seen.append)
+    second = IG.relabel(st, uni, ["initech"], done=lambda: units.append(1))
+    st.conn.set_trace_callback(None)
+    assert second["revisions"] == 2 and second["split"] >= 2        # only the rest, none of the finished two again
+    assert sum(x.startswith("SELECT * FROM snippet WHERE revision_id") for x in seen) == first["left"]
+    assert "initech" in st.meta_json("label_universe", []) and not st.meta_json("relabel_at", {})
+
+
+def test_other_labels_start_a_stopped_relabel_again(env):
+    root = env
+    for i in range(3):
+        put(root, f"docs/acme/note-{i}.md", f"# Note {i}\n\nShared {i}.\nInitech wants part {i}.\nUmbra wants part {i}.\n")
+    st = S.Store.open(uid="p-10", root=str(root))
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    uni = set(st.meta_json("label_universe", []))
+    n = []
+    IG.relabel(st, uni | {"initech"}, ["initech"], stop=lambda: len(n) >= 1, done=lambda: n.append(1))
+    rep = IG.relabel(st, uni | {"initech", "umbra"}, ["initech", "umbra"])
+    assert rep["revisions"] == 3
+
+
+def test_an_over_limit_file_is_shortened_before_the_relabel_reads_it(env, monkeypatch):
+    """The project memory of 11 GB: exports stored whole before the limit; the relabel read one of them in one step."""
+    root = env
+    put(root, "docs/acme/plan.md", "# Acme plan\n\nAcme pilot starts in January.\n")
+    st = S.Store.open(uid="p-11", root=str(root))
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    (root / "docs" / "initech").mkdir()
+    order, heal, rel = [], IG.heal_cut, IG.relabel
+    monkeypatch.setattr(IG, "heal_cut", lambda *a, **k: (order.append("heal"), heal(*a, **k))[1])
+    monkeypatch.setattr(IG, "relabel", lambda *a, **k: (order.append("relabel"), rel(*a, **k))[1])
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    assert order[:2] == ["heal", "relabel"]

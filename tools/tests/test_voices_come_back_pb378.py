@@ -381,3 +381,32 @@ def test_the_speakers_bar_stays_with_one_line_while_voices_wait():
 def test_the_window_strings_exist_in_both_languages():
     src = (ROOT / "app/Resources/tips/tips.js").read_text(encoding="utf-8")
     assert src.count("spkWait:") == 2
+
+
+def test_light_mode_holds_the_voices_for_the_whole_call(T):
+    """Light (PB-354) says "a call keeps the mode it started with": a fast computer does not bring the voices back."""
+    v = T.AfterCallVoices(True, pinned=True)
+    assert all(run_meter(v, [(600, 0.1)]))
+    assert v.switches == 0 and v.steady["audio_s"] > 0         # the next call still learns this computer's speed
+    assert not any(run_meter(T.AfterCallVoices(True, allow=False, pinned=True), [(600, 0.9)]))   # never on the Mac
+
+
+def test_no_function_of_the_call_loop_is_defined_twice():
+    """The voices' go_live was replaced by the standby go_live(why) further down in main(): the thread that starts the
+    live voices died with a TypeError and every line stayed held until End call."""
+    import ast
+    import collections
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+
+    def own(body):
+        for n in body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                yield n.name
+            elif not isinstance(n, ast.ClassDef):
+                for f in ("body", "orelse", "finalbody"):
+                    yield from own(getattr(n, f, None) or [])
+                for h in getattr(n, "handlers", None) or []:
+                    yield from own(h.body)
+    twice = [k for k, c in collections.Counter(own(main.body)).items() if c > 1]
+    assert twice == []
