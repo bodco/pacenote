@@ -59,7 +59,7 @@ final class CalendarService: ObservableObject {
     }
 
     @Published private(set) var access: Access = .unknown
-    @Published private(set) var events: [CalEvent] = []          // from 3 h ago to 36 h ahead, no all-day, not declined
+    @Published private(set) var events: [CalEvent] = []          // from 3 h ago to 36 h ahead, no all-day, not declined (the phone reads 7 days apart: readAhead)
     @Published private(set) var calendars: [EKCalendar] = []
     @Published var excluded: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "calExcluded") ?? []) {
         didSet { UserDefaults.standard.set(Array(excluded), forKey: "calExcluded"); refresh() }
@@ -296,6 +296,39 @@ final class CalendarService: ObservableObject {
         return use.isEmpty ? [] : fetch(from: from, to: to, calendars: use)
     }
     var isDemo: Bool { demo != nil }
+
+    /// PB-384: the phone upload's own read (PhoneCalendar.pastWindow back, aheadWindow ahead: 7 days), apart from `events`,
+    /// which Home, Up next, auto start, the tips and the team calendar keep at 36 hours. EventKit is read on `eventQueue`
+    /// like refresh(), Google through fetchChecked, with the same filters, merge and dedup, so a row keeps the uid and the
+    /// event key it has in `events`. `complete` is false when the first macOS read is not done or a Google calendar did not
+    /// answer (or is not listed yet): the caller then keeps what it had.
+    func readAhead(from: Date, to: Date) async -> (events: [CalEvent], complete: Bool) {
+        if let d = demo { return (d.filter { $0.start >= from && $0.start <= to }, true) }
+        let ekReady = access != .granted || firstReadDone
+        var ek: [CalEvent] = []
+        if access == .granted {
+            let store = self.store, excl = excluded
+            ek = await withCheckedContinuation { (c: CheckedContinuation<EventKitRead, Never>) in
+                Self.eventQueue.async {
+                    let use = store.calendars(for: .event).filter { !excl.contains($0.calendarIdentifier) }
+                    c.resume(returning: EventKitRead(calendars: [], events: use.isEmpty ? [] : Self.fetch(store: store, from: from, to: to, calendars: use)))
+                }
+            }.events
+        }
+        let g = GoogleService.shared
+        func isListed() -> Bool { PhoneCalendar.googleListed(loaded: !g.firstLoadPending, accounts: g.calendarAccounts, listed: Set(g.calendars.map(\.account))) }
+        var listed = isListed()
+        // a calendar list that failed (offline at start) is never read again by the 5-minute timer: ask for it once here,
+        // or the phone would keep its old set all session
+        if !listed && !g.firstLoadPending && g.connected { await g.refreshCalendars(); listed = isListed() }
+        var google: [CalEvent] = [], answered = true
+        if g.connected && listed {
+            let r = await g.fetchChecked(from: from, to: to)
+            google = r.events; answered = r.complete
+        }
+        let complete = PhoneCalendar.readComplete(eventKitReady: ekReady, googleListed: listed, googleAnswered: answered)
+        return (Self.dedup(Self.merge(ek: ek, google: google)), complete)
+    }
 
     /// The synchronous reads that return a value (the Day screen, PrepBench) keep reading here; the poll no longer does.
     private func fetch(from: Date, to: Date, calendars use: [EKCalendar]) -> [CalEvent] {

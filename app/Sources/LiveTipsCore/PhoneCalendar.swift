@@ -9,11 +9,15 @@ import Foundation
 /// the event key, when a request is made at all and what a refusal does. The contract with the server is in `Contract`.
 public enum PhoneCalendar {
 
-    /// The server contract as the app assumes it (spec 4.8, 4.9, 5.1; names of the paths are the app's, to be matched
-    /// with PB-29-P1-SRV at the integration). A server without them answers 404, 405 or 501: nothing is shown, no error.
+    /// The server contract (spec 4.8, 4.9, 5.1; pacenote-server openapi.yaml, PB-384: the Mac's upload routes are under
+    /// /v1/me, the phone reads /v1/m). A server without them answers 404, 405 or 501: nothing is shown, no error.
     public enum Contract {
-        public static let eventsPath = "/v1/m/events"                                  // PUT {"events": [...]} replaces the set
-        public static func sheetPath(eventKey: String) -> String { "/v1/m/events/" + eventKey + "/sheet" }   // PUT the sheet, DELETE revokes it
+        public static let eventsPath = "/v1/me/events"                                 // PUT {"events": [...]} replaces the set
+        public static func sheetPath(eventKey: String) -> String { "/v1/me/events/" + eventKey + "/sheet" }   // PUT the sheet, DELETE revokes it
+        /// The only event_key the server takes (openapi.yaml `eventKey`, pwa.py EVENT_KEY, the checks of migrations 0053
+        /// and 0064). Anything else is 422 for the whole set.
+        public static let eventKeyPattern = "^[0-9a-f]{64}$"
+        public static func validKey(_ k: String) -> Bool { k.range(of: eventKeyPattern, options: .regularExpression) != nil }
     }
 
     // MARK: the setting (per Pacenote account, off until the person turns it on)
@@ -41,11 +45,42 @@ public enum PhoneCalendar {
 
     // MARK: which events go
 
-    /// Back 3 hours, ahead 36 hours: what `CalendarService.events` holds, the same window as the team calendar. Spec 4.8
-    /// asks for 7 days ahead; that needs a wider calendar read (EventKit and Google), which Home, Up next and the team
-    /// calendar do not share, so it is a follow-up. Widen `aheadWindow` together with that read.
+    /// Back 3 hours, ahead 7 days (spec 4.8; PB-384, it was 36 hours): a preparation can be asked for on the phone with
+    /// the Mac off, so the phone already holds next week's calls. The Mac reads this window apart from
+    /// `CalendarService.events` (`CalendarService.readAhead`, EventKit on its queue and Google), so Home, Up next, auto
+    /// start, the tips and the team calendar keep their 36 hours.
     public static let pastWindow: TimeInterval = 3 * 3600
-    public static let aheadWindow: TimeInterval = 36 * 3600
+    public static let aheadWindow: TimeInterval = 7 * 86400
+    /// The server refuses a set of more than 300 events (422): the nearest 300 go, the farthest stay on the Mac.
+    public static let maxEvents = 300
+    /// The wider read (Google answers over the network) runs at most this often, unless the calendar changed or the phone
+    /// asked for an event the Mac does not hold. Never during a live call: the last read is used then.
+    public static let readEvery: TimeInterval = 240
+
+    /// PB-384: whether the Mac reads its calendars for the phone now. Switch off or nothing ticked: no read at all (an
+    /// empty set or a revocation needs no rows). A live call: no calendar request, the last read stands.
+    public static func reads(on: Bool, ticked: Set<String>, callOn: Bool, lastAt: Double?, now: Double, force: Bool) -> Bool {
+        guard on, !ticked.isEmpty, !callOn else { return false }
+        guard let l = lastAt else { return true }
+        return force || now - l >= readEvery
+    }
+
+    /// PB-384: the Google side is ready to read: its first load is done and every account with the calendar scope has its
+    /// calendar list (a failed list read drops that account's calendars, and a read over nothing looks complete).
+    public static func googleListed(loaded: Bool, accounts: [String], listed: Set<String>) -> Bool {
+        loaded && accounts.allSatisfy { listed.contains($0) }
+    }
+
+    /// PB-384: a read counts only when macOS gave its first read and every Google calendar answered. Otherwise the server's
+    /// set is not replaced and no sheet is revoked (`Input.readOK`).
+    public static func readComplete(eventKitReady: Bool, googleListed: Bool, googleAnswered: Bool) -> Bool {
+        eventKitReady && googleListed && googleAnswered
+    }
+
+    /// PB-384: the row of an uploaded event, by the key the phone knows it by (a prep request).
+    public static func find<T>(_ rows: [T], key: String, userID: String, sourceKey: (T) -> String, start: (T) -> Date) -> T? {
+        rows.first { eventKey(userID: userID, sourceKey: sourceKey($0), start: start($0)) == key }
+    }
 
     /// Decision 7a: the project of an event (and the sheet) goes only when the project syncs and its calls are not private
     /// by default (such a call is invisible to the phone, so its preparation is not uploaded either).
@@ -67,40 +102,55 @@ public enum PhoneCalendar {
     public static func uploadsSheet(mode: StorageMode) -> Bool { !mode.onServer }
 
     /// An event goes when the switch is on, a calendar it is in is ticked, it is not hidden with Not my call, and it
-    /// starts inside the window.
+    /// starts inside the window. PB-384: at most `maxEvents`, the nearest first (by start, ties by the source key and the
+    /// title, so the same rows always give the same set); the order of the rest is kept.
     public static func select(_ rows: [Item], on: Bool, ticked: Set<String>, now: Date) -> [Item] {
         guard on else { return [] }
-        return rows.filter {
+        let inside = rows.filter {
             TeamCalendar.shares($0.source, ticked: ticked)
                 && $0.source.start >= now.addingTimeInterval(-pastWindow) && $0.source.start <= now.addingTimeInterval(aheadWindow)
         }
+        guard inside.count > maxEvents else { return inside }
+        let keep = Set(inside.indices.sorted {
+            (inside[$0].source.start, inside[$0].sourceKey, inside[$0].source.title, $0)
+                < (inside[$1].source.start, inside[$1].sourceKey, inside[$1].source.title, $1)
+        }.prefix(maxEvents))
+        return inside.indices.filter { keep.contains($0) }.map { inside[$0] }
     }
 
     // MARK: what leaves the Mac
 
-    /// The only fields of an uploaded event: the five of the team calendar plus the two keys of spec 4.9.
-    public static let fields: Set<String> = TeamCalendar.fields.union(["event_key", "project_id"])
+    /// The only fields of an uploaded event: the five of the team calendar plus the two keys of spec 4.9, under the names of
+    /// the server's EventIn (PB-384: PUT /v1/me/events refuses any other field with 422).
+    public static let fields: Set<String> = ["event_key", "title", "starts_at", "ends_at", "attendee_count", "link", "project_id"]
+    /// PB-384: the server's name of each team calendar field.
+    static let serverName = ["title": "title", "start": "starts_at", "end": "ends_at", "attendees": "attendee_count", "link": "link"]
 
     /// An opaque, stable key: the same event keeps it between uploads and on every Mac of the account, and it says
-    /// nothing about the event. One per occurrence (the start is in it).
+    /// nothing about the event. One per occurrence (the start is in it). PB-384: the whole SHA-256, 64 lowercase hex
+    /// characters (`Contract.eventKeyPattern`), the same as the PC's calendar_share.event_key for the same account.
     public static func eventKey(userID: String, sourceKey: String, start: Date) -> String {
         let s = "pn-event|" + userID + "|" + sourceKey + "|" + TeamCalendar.iso.string(from: start)
-        return SHA256.hash(data: Data(s.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     public static func key(_ i: Item, userID: String) -> String { eventKey(userID: userID, sourceKey: i.sourceKey, start: i.source.start) }
 
     public static func event(_ i: Item, userID: String) -> [String: Any] {
-        var o = TeamCalendar.event(i.source)
+        var o: [String: Any] = [:]
+        for (k, v) in TeamCalendar.event(i.source) { if let n = serverName[k] { o[n] = v } }
         o["event_key"] = key(i, userID: userID)
         if let p = i.projectID, !p.isEmpty { o["project_id"] = p }
         return o
     }
 
-    /// The body of `PUT Contract.eventsPath`: the whole set, sorted, so the same events make the same bytes.
+    /// The body of `PUT Contract.eventsPath`: the whole set, sorted, so the same events make the same bytes. PB-384: one
+    /// event per event_key (the server refuses a set with a key twice), so one event in two ticked calendars goes once.
     public static func body(_ rows: [Item], userID: String) -> Data {
+        var seen = Set<String>()
         let evs = rows.map { (key($0, userID: userID), $0) }
             .sorted { ($0.1.source.start, $0.1.source.title, $0.0) < ($1.1.source.start, $1.1.source.title, $1.0) }
+            .filter { seen.insert($0.0).inserted }
             .map { event($0.1, userID: userID) }
         return (try? JSONSerialization.data(withJSONObject: ["events": evs], options: [.sortedKeys])) ?? Data()
     }
@@ -147,9 +197,13 @@ public enum PhoneCalendar {
         public var rows: [Item]
         public var sheets: [String: Data]         // event key -> the event's Meeting Sheet file, for upcoming events that have one
         public var now: Date
-        public init(account: String, userID: String, on: Bool, ticked: Set<String>, rows: [Item], sheets: [String: Data], now: Date) {
+        /// PB-384: false when the calendar read did not finish (a Google calendar did not answer, the first read is not
+        /// done) and no earlier good read is there: with the switch on nothing is sent and nothing is revoked.
+        public var readOK: Bool
+        public init(account: String, userID: String, on: Bool, ticked: Set<String>, rows: [Item], sheets: [String: Data], now: Date,
+                    readOK: Bool = true) {
             self.account = account; self.userID = userID; self.on = on; self.ticked = ticked
-            self.rows = rows; self.sheets = sheets; self.now = now
+            self.rows = rows; self.sheets = sheets; self.now = now; self.readOK = readOK
         }
     }
 
@@ -166,6 +220,7 @@ public enum PhoneCalendar {
     /// Nothing is requested while nothing is ticked and the server holds nothing from here; a set the server holds is
     /// replaced only when it changed or after 6 hours; switching off or unticking everything sends an empty set once.
     public static func eventsStep(_ i: Input, state: State) -> Step? {
+        if i.on && !i.readOK { return nil }             // PB-384: an unfinished read never replaces the server's set
         let rows = select(i.rows, on: i.on, ticked: i.ticked, now: i.now)
         let b = body(rows, userID: i.userID), h = TeamCalendar.hash(b), now = i.now.timeIntervalSince1970
         if rows.isEmpty { return state.sent == nil ? nil : Step(kind: .events(empty: true), path: Contract.eventsPath, body: b, hash: h) }
@@ -175,6 +230,7 @@ public enum PhoneCalendar {
 
     /// One request per upcoming event whose sheet changed since the server took it. Only for an event in the set.
     public static func sheetSteps(_ i: Input, state: State) -> [Step] {
+        guard i.readOK else { return [] }
         let rows = select(i.rows, on: i.on, ticked: i.ticked, now: i.now).filter { $0.source.end > i.now }
         var out: [Step] = []
         for r in rows {
@@ -192,19 +248,24 @@ public enum PhoneCalendar {
     /// unticked or the event is hidden with Not my call, its project no longer syncs or is private by default (no project
     /// id), the project moved to M2 or M3 (SX3 holds it, no second copy), or the event is over or gone from the calendar
     /// read. A record leaves only when the server answered the DELETE, so it always lists what the server still holds.
+    /// PB-384: an event left out by the 300 cap counts as gone (it is not in the set); an unfinished read revokes nothing.
     public enum Fate: Equatable { case keep, drop }
 
     public static func fate(of key: String, _ i: Input) -> Fate {
+        fate(of: key, i, selected: select(i.rows, on: i.on, ticked: i.ticked, now: i.now))
+    }
+
+    private static func fate(of key: String, _ i: Input, selected: [Item]) -> Fate {
         guard i.on else { return .drop }
-        guard let r = i.rows.first(where: { Self.key($0, userID: i.userID) == key }),
-              r.source.start >= i.now.addingTimeInterval(-pastWindow), r.source.start <= i.now.addingTimeInterval(aheadWindow) else { return .drop }
-        let entitled = TeamCalendar.shares(r.source, ticked: i.ticked) && !(r.projectID ?? "").isEmpty && uploadsSheet(mode: r.mode)
-        return entitled ? .keep : .drop
+        guard i.readOK else { return .keep }
+        guard let r = selected.first(where: { Self.key($0, userID: i.userID) == key }) else { return .drop }
+        return !(r.projectID ?? "").isEmpty && uploadsSheet(mode: r.mode) ? .keep : .drop
     }
 
     /// One DELETE per recorded sheet the person took back. No body.
     public static func dropSteps(_ i: Input, state: State) -> [Step] {
-        state.sheets.keys.sorted().filter { fate(of: $0, i) == .drop }.map {
+        let selected = select(i.rows, on: i.on, ticked: i.ticked, now: i.now)
+        return state.sheets.keys.sorted().filter { fate(of: $0, i, selected: selected) == .drop }.map {
             Step(kind: .dropSheet(eventKey: $0), path: Contract.sheetPath(eventKey: $0), body: Data(), hash: TeamCalendar.hash(Data(("drop|" + $0).utf8)))
         }
     }
