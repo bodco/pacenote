@@ -74,6 +74,7 @@ struct LanguagePicker: View {
             Text(note).font(day ? t.homeText(13) : PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
         .padding(day ? 16 : 12).frame(width: day ? 330 : 300, height: day ? 430 : 380)
+        .popoverInk()
         .onAppear { top = Languages.suggested(including: codes) }
     }
 

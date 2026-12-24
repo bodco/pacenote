@@ -358,12 +358,12 @@ extension CallPageView {
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help(L("day.page.more")).accessibilityLabel(L("day.page.more"))
         .background {
-            Color.clear.popover(isPresented: $reassigning, arrowEdge: .bottom) { ReassignPickerView(file: file, done: { reassigning = false }) }
+            Color.clear.popover(isPresented: $reassigning, arrowEdge: .bottom) { ReassignPickerView(file: file, done: { reassigning = false }).popoverInk() }
         }
         .background {
             Color.clear.popover(isPresented: $seriesPicking, arrowEdge: .bottom) {
                 if let r = record {
-                    SeriesPickerView(anchor: SeriesAnchor(file: r.file, title: r.title, project: r.project), done: { seriesPicking = false })
+                    SeriesPickerView(anchor: SeriesAnchor(file: r.file, title: r.title, project: r.project), done: { seriesPicking = false }).popoverInk()
                 }
             }
         }

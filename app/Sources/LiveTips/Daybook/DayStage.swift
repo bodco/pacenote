@@ -9,6 +9,12 @@ extension EnvironmentValues {
     var dayTight: Bool { get { self[DayTightKey.self] } set { self[DayTightKey.self] = newValue } }
 }
 
+extension View {
+    /// The content of a popover: its own ink and ground. A popover inherits the text colour of the view it opens from,
+    /// and on the coloured head of a call (DayHero) that is white, so its words were white on white (24.12).
+    @MainActor func popoverInk() -> some View { foregroundStyle(PN.C.text).background(PN.C.bg) }
+}
+
 /// A button on the coloured head: white for the main one, a light veil for the rest. All of one height.
 struct DayHeroButtonStyle: ButtonStyle {
     var main = false
