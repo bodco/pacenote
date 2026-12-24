@@ -179,6 +179,11 @@ def run(req: dict, provider: "R.RoutedProvider", recorder: "R.CallRecorder", *, 
         except Exception:  # noqa: BLE001  an unreadable book leaves the numbers out, the problem stands
             return {"cap": None, "app_ceiling": None}
 
+    if not ok and any(a["result"] == "refused" and a["reason"] == "executor_busy" for a in attempts):
+        # T15 (4.4, 6.2): nothing answered and the local model was held by a call, a preparation or a Meeting Sheet
+        # build; it answers once they end, so this comes before the problems that last longer (cap, paid fallback)
+        return {"type": "executor_busy", "title": "Executor busy", "status": 503,
+                "retry_after": getattr(provider.gate, "busy_retry_after", None), "attempts": attempts}
     if not ok:
         # T10 (6.2, 6.4): a key route refused for its cap or the app's ceiling is its own 429 problem
         spend = next(((a["reason"], a["route"]) for a in attempts if a["result"] == "refused"
