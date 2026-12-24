@@ -129,6 +129,99 @@ def test_a_call_that_is_there_is_never_forgotten(tmp_path):
     assert ws.forget_gone_calls() == [] and set(ws.entries()) == before
 
 
+BSTEM = "2026-12-17-1530-weekly-sync"                                 # a second call of the same series folder
+B_TRANSCRIPT = FOLDER + "/" + BSTEM + ".app.md"
+B_NOTES = FOLDER + "/" + BSTEM + ".app.notes.md"
+B_SYNC = FOLDER + "/.work/" + BSTEM + ".app.sync.json"
+B_QUALITY = FOLDER + "/.work/" + BSTEM + ".app.quality.json"
+
+
+def _two_calls(fake, ws, wsdir, register_b=True, under_a=None):
+    """Call A waits (no sync record), call B of the same folder is synced; B's quality file (or `under_a`) was
+    registered under A's key (the app registers the whole call folder under the call it knows first)."""
+    under_a = under_a or B_QUALITY
+    key_a, key_b = "orbit/" + TRANSCRIPT, "orbit/" + B_TRANSCRIPT
+    _m2_call(wsdir)
+    register(ws, wsdir.parent, wsdir / TRANSCRIPT, key_a)
+    _write(wsdir, B_TRANSCRIPT, b"[00:00:01] Emily (en): second call\n")
+    _write(wsdir, B_NOTES, b"# Notes\n- Mike sends the plan\n")
+    _write(wsdir, B_SYNC, json.dumps({"schema": 1, "callID": fake.add_call(PID), "clientCallID": "mac-" + BSTEM}).encode())
+    if register_b:
+        for rel in (B_TRANSCRIPT, B_NOTES, B_SYNC, B_QUALITY):
+            if rel != under_a:
+                ws.mark_pending("orbit/" + rel, call=key_b)
+    _write(wsdir, B_QUALITY, b'{"local": {}}')
+    ws.mark_pending("orbit/" + under_a, call=key_a)
+    return key_a, key_b
+
+
+def _remove_own_files(wsdir, stem):
+    """What the app's delete or move takes: only the files named for the call (CallReassign.belongs)."""
+    for p in list((wsdir / FOLDER).rglob("*")) + list((wsdir / "video").glob("*")):
+        if p.is_file() and p.name.startswith(stem + "."):
+            p.unlink()
+
+
+def test_a_deleted_call_never_holds_a_file_of_another_call_registered_under_its_key(tmp_path):
+    """Review round 1: the gone or left-behind decision is made per file by the call's name, not by the key it is
+    registered under. B's quality file under A's key goes to B: it is sent, confirmed and wiped with B; A leaves nothing."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key_a, key_b = _two_calls(fake, ws, wsdir)
+    _remove_own_files(wsdir, STEM)                                     # call A is deleted
+    r = s.project(PID).upload_pending(wsdir)
+    assert not [k for k, e in ws.entries().items() if e.get("call") == key_a], ws.entries()
+    assert r["wiped_calls"] == 1 and ws.entries() == {}, (r, ws.entries())   # B went up whole, its quality file too
+    assert not (wsdir / B_QUALITY).exists() and not (wsdir / TRANSCRIPT).exists()
+    p = s.project(PID)
+    p.workspace = wsdir
+    assert p.pending_here() == []
+
+
+def test_a_raw_file_of_another_call_under_a_deleted_calls_key_goes_with_its_own_call(tmp_path):
+    """The reviewer's repro: B's notes (a file sent by itself, not in an archive) under A's key."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    _two_calls(fake, ws, wsdir, under_a=B_NOTES)
+    _remove_own_files(wsdir, STEM)
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["wiped_calls"] == 1 and ws.entries() == {}, (r, ws.entries())
+    notes = [o for o in fake.objects.values() if o.get("rel_path") == B_NOTES]
+    assert len(notes) == 1 and notes[0]["state"] == "confirmed", notes
+
+
+def test_a_server_copy_under_an_upcoming_calls_key_keeps_its_call(tmp_path):
+    """Prepared material is downloaded under the upcoming call's key (no transcript yet); a file of it named for an
+    earlier call of the series is never given away."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    upcoming = "orbit/" + B_TRANSCRIPT
+    assert ws.add_downloaded("orbit/" + NOTES, b"# Notes of the last call\n", "h", "obj-1", call=upcoming)
+    ws.clear_stale_holds()
+    s.project(PID).upload_pending(wsdir)
+    assert ws.entries()["orbit/" + NOTES]["call"] == upcoming and (wsdir / NOTES).is_file()
+
+
+def test_a_file_of_an_unregistered_call_under_a_deleted_calls_key_is_sent_by_itself(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    _two_calls(fake, ws, wsdir, register_b=False)
+    _remove_own_files(wsdir, STEM)
+    r = s.project(PID).upload_pending(wsdir)
+    e = ws.entries()
+    assert list(e) == ["orbit/" + B_QUALITY], e                        # A left nothing
+    assert e["orbit/" + B_QUALITY]["call"] is None and e["orbit/" + B_QUALITY]["state"] == "confirmed", (r, e)
+    assert (wsdir / B_QUALITY).is_file()                               # no call to wipe it with: it stays
+
+
+def test_the_apps_refresh_gives_the_file_to_its_own_call(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key_a, key_b = _two_calls(fake, ws, wsdir)
+    _remove_own_files(wsdir, STEM)
+    ws.clear_stale_holds()
+    e = ws.entries()
+    assert e["orbit/" + B_QUALITY]["call"] == key_b and not [k for k, v in e.items() if v.get("call") == key_a], e
+    assert W.foreign_key("orbit/" + NOTES, key_a) is None              # A's own file stays A's
+    assert W.foreign_key("orbit/" + FOLDER + "/readme.txt", key_a) is None   # a name of no call stays with A
+    assert W.call_key("orbit/" + FOLDER + "/" + STEM + ".app.named.md") == STEM
+
+
 # ---------------------------------------------------------------- 2. an edit to a call opened from the server
 
 

@@ -52,6 +52,9 @@ Rules that keep a pending file safe:
 - PB-367: `forget_gone_calls` drops the entries of a recorded call that is no longer on the disk at all (deleted, or
   moved to another project): its transcript and every file it listed are gone, so nothing of it is uploaded later and
   it no longer counts as waiting. It never removes a file, and a call with any file still on the disk keeps every entry.
+  The decision is made per file by its name (`call_key`, `foreign_key`, as `CallReassign.key` and `belongs`): a file
+  named for call B but registered under call A (two calls of one series folder) is given to B's registered transcript,
+  or to no call, once A's transcript is gone, so it is sent and wiped with B and never dropped or held with A.
 """
 from __future__ import annotations
 
@@ -102,6 +105,22 @@ def quality_rel(call):
     if len(parts) not in (3, 4) or parts[1] != "live" or any(p in ("", ".", "..") for p in parts):
         return None
     return call_layout.sidecar_of(call, QUALITY_SUFFIX).as_posix()
+
+
+def call_key(path):
+    """PB-367: the call a file is named for (`call_layout.parse`, the same key as `CallReassign.key` in Swift:
+    `.../2026-12-17-1354-weekly-sync.app.md`, `.../.work/2026-12-17-1354-weekly-sync.app.quality.json` and
+    `video/2026-12-17-1354-weekly-sync.recording.m4a` -> `2026-12-17-1354-weekly-sync`), or None for a name of no call."""
+    p = call_layout.parse(path.rsplit("/", 1)[-1]) if isinstance(path, str) else None
+    return p["key"] if p else None
+
+
+def foreign_key(rel: str, call: str):
+    """PB-367: the key of the other call a workspace file belongs to when it is registered under `call` but named for
+    another call of the folder (two calls of one series folder: the app registers the folder's files under one call's
+    key). None when the file is the call's own, or either name names no call (the file stays with `call`)."""
+    own, k = call_key(call), call_key(rel)
+    return k if own is not None and k is not None and k != own else None
 
 
 def _recorded(entries: dict, call) -> bool:
@@ -441,13 +460,44 @@ class Workspace:
         not counted as waiting. No file is touched: every one of them is already gone. Returns the dropped paths."""
         with self._txn() as doc:
             ents = doc["entries"]
+            moved = self._rebind_foreign(ents, prefix)
             gone = {c for c in self.gone_calls(ents) if prefix is None or c.startswith(prefix + "/")}
             dropped = sorted(r for r, e in ents.items() if isinstance(e, dict) and e.get("call") in gone)
             for r in dropped:
                 del ents[r]
-            if dropped:
+            if dropped or moved:
                 self._save(doc)
         return dropped
+
+    def _rebind_foreign(self, ents: dict, prefix: str | None = None) -> bool:
+        """PB-367: a file named for call B but registered under call A (one series folder holds both) is B's: once A's
+        transcript is off the disk, its entry is given to B's registered transcript (same project, same key; None when
+        B's transcript is not registered), so it is sent and wiped with B, never dropped or held with A. Only the `call`
+        field changes (and a stale `missing` hold): its state, hash and object stay. A is a recorded call only: its
+        transcript is registered under its own key (an upcoming call's key names no transcript entry), and a server copy
+        (downloaded, or `from_server`) keeps its call. True when something changed."""
+        changed = False
+        owners: dict = {}
+        for k, e in ents.items():
+            if isinstance(e, dict) and e.get("call") == k and quality_rel(k) is not None:
+                owners.setdefault((k.split("/", 1)[0], call_key(k)), []).append(k)
+        for rel, e in ents.items():
+            c = e.get("call") if isinstance(e, dict) else None
+            if quality_rel(c) is None or (prefix is not None and not c.startswith(prefix + "/")) or self._on_disk(c):
+                continue
+            if not (isinstance(ents.get(c), dict) and ents[c].get("call") == c):
+                continue                                       # not a recorded call's key
+            if e.get("state") == DOWNLOADED or e.get(FROM_SERVER):
+                continue                                       # a server copy stays where it was put
+            fk = foreign_key(rel, c)
+            if fk is None:
+                continue
+            cands = sorted(owners.get((rel.split("/", 1)[0], fk), []))
+            e["call"] = next((k for k in cands if self._on_disk(k)), cands[0] if cands else None)
+            if held_reason(e) == "missing":
+                e.pop(UPLOAD_NOTE, None)                       # it waits again; the next pass looks at its file
+            changed = True
+        return changed
 
     def note_upload(self, rel: str, kind=None, call_id=None, reason=None, retry_at=None, tries=None) -> bool:
         """PB-332: record what the upload pass learned about a pending file (see UPLOAD_NOTE). Only the codes and ids

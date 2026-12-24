@@ -17,12 +17,17 @@ def _load(name, path):
     return mod
 
 
+# The Mac's second wave (PerfReading, after PB-380): top-level keys Windows does not write yet (parity H14b, limit 6).
+MAC_SECOND_WAVE = {"phase", "sys_cpu_pct", "other_cpu_pct", "gpu_pct"}
+
+
 def test_the_windows_line_has_the_macs_top_level_keys():
-    mac = set(re.findall(r'o\["(\w+)"\]\s*=', PERF_SWIFT)) | set(re.findall(r'm\["(\w+)"\]\s*=', PERF_SWIFT))
-    mac |= {"roles", "at", "sampler_ms"}
+    body = PERF_SWIFT.split("public func line() -> String {", 1)[1].split("var rs:", 1)[0]
+    mac = set(re.findall(r'"(\w+)":', body)) | set(re.findall(r'o\["(\w+)"\]\s*=', body)) | {"roles"}
     win = set(re.findall(r'o\.insert\("(\w+)"', PERF_RS))
     win -= {"n", "cpu_pct", "mem_mb"}
-    assert mac == win, (mac ^ win)
+    assert MAC_SECOND_WAVE <= mac, (MAC_SECOND_WAVE - mac)
+    assert mac - MAC_SECOND_WAVE == win, ((mac - MAC_SECOND_WAVE) ^ win)
 
 
 def test_the_per_role_keys_and_role_names_are_the_macs():
@@ -33,8 +38,9 @@ def test_the_per_role_keys_and_role_names_are_the_macs():
     assert re.findall(r'"(\w+)"', swift) == re.findall(r'"(\w+)"', rust)
 
 
-def test_the_rotation_is_the_macs_one_megabyte_three_copies():
-    assert "maxBytes: Int64 = 1_000_000" in PERF_SWIFT and "keep = 3" in PERF_SWIFT
+def test_the_rotation_is_one_megabyte_three_copies_and_the_macs_is_wider():
+    # the Mac's log also runs outside a call since its second wave, so it keeps more: 2 MB and 5 copies
+    assert "maxBytes: Int64 = 2_000_000" in PERF_SWIFT and "keep = 5" in PERF_SWIFT
     assert "MAX_BYTES: u64 = 1_000_000" in PERF_RS and "KEEP: usize = 3" in PERF_RS
     assert 'fileName = "perf.jsonl"' in PERF_SWIFT and 'FILE_NAME: &str = "perf.jsonl"' in PERF_RS
 

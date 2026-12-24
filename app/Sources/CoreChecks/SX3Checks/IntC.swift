@@ -76,6 +76,7 @@ func sx3IntCVoicePrintCall(_ bridge: WorkspaceService.Bridge) {
     // PB-367: a recorded call is wiped only once its quality file is confirmed too
     let quality = (dir as NSString).appendingPathComponent(".work/sync.app.quality.json")
     fm.createFile(atPath: quality, contents: Data("{\"local\": {}}\n".utf8))
+    expect(fm.fileExists(atPath: quality), "SX3 IntC: the quality file is there before the wipe (the check below is not empty)")
     for f in files + [quality] {
         let rel = WorkspaceService.relative(f, root: root) ?? f
         let size = ((try? fm.attributesOfItem(atPath: f))?[.size] as? NSNumber)?.intValue ?? 0
