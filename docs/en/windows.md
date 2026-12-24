@@ -406,7 +406,8 @@ nothing; nothing is read from the internet then.
 
 Settings > Projects > Where this project is kept moves a project between This PC only, Pacenote server alone and Pacenote
 server and a copy on this PC, as on the Mac; a new account is suggested Pacenote server alone. Pacenote
-first counts what would move and says it; nothing is uploaded or removed until you confirm. A call of the project that
+first counts what would move and says it; nothing is uploaded or removed until you confirm. A move from This PC only to
+Pacenote server alone uploads the files and leaves those already on this PC where they are. A call of the project that
 is not on the Pacenote server yet is sent too when you confirm (its record with the summary, decisions, tasks, risks and
 Meeting Sheet), and the check says how many; Sync to Pacenote server stays off. A call removed from your list, marked
 not to sync, recorded with another account or that you may still continue is not sent: the move then names each such

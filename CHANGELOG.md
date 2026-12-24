@@ -27,7 +27,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Windows: Pacenote server alone, as on the Mac (G8, M2).** Where this project is kept, the first-run choice and the
   default for new projects offer Pacenote server alone, and a new account is suggested it. Its calls record into a
   temporary folder and leave this PC only after a verified upload; a call whose transcript a quit or a crash left
-  unfinished stays until Pacenote has finished it and uploaded the rest.
+  unfinished stays until Pacenote has finished it and uploaded the rest. When you move a project that is already on this
+  PC, its files are uploaded and also stay here; on the Mac you can then remove them.
 - **Fixed on Windows: Home shows a call kept on the Pacenote server alone as one after its files left (G8, M2).** When
   a pass removed a call from this PC, Home kept the old row, and its page tried to open the files that were gone. Home
   now reads its calls again after every pass.
