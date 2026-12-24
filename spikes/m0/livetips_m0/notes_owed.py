@@ -119,12 +119,82 @@ def has_notes(file) -> bool:
     return (f.parent / want).exists() or (f.parent / ".work" / want).exists()
 
 
-def has_speech(file) -> bool:
+def has_speech(file) -> Optional[bool]:
+    """None when the transcript cannot be read now (locked by another program): the mark stays (review of 0e8b0833)."""
     try:
         with open(file, encoding="utf-8", errors="replace") as fh:
             return any(SPEECH.match(line) for line in fh)
     except OSError:
+        return None
+
+
+def _roots(data) -> Optional[list]:
+    """The project folders Pacenote knows (projects.json) and M2's workspace folders; None when it cannot be read
+    (transcriber._tail_roots, the same rule as a left tail's)."""
+    try:
+        reg = json.loads((Path(data) / "projects.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        reg = {"projects": []}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(reg, dict) or not isinstance(reg.get("projects"), list):
+        return None
+    roots = [Path(p["root"]) for p in reg["projects"] if isinstance(p, dict) and isinstance(p.get("root"), str) and p["root"]]
+    ws = Path(data) / "workspace"
+    try:
+        roots += sorted(d for d in ws.iterdir() if d.is_dir()) if ws.is_dir() else []
+    except OSError:
+        return None
+    return roots
+
+
+def _same_dir(a, b) -> bool:
+    return os.path.normcase(os.path.normpath(os.path.abspath(str(a)))) == os.path.normcase(os.path.normpath(os.path.abspath(str(b))))
+
+
+def folder_away(data, file) -> bool:
+    """The transcript's project folder is not there, yet it is still a project of Pacenote (or projects.json cannot be
+    read): its drive is off, so the mark waits (transcriber.tail_folder_away). A folder that is there but has lost the
+    call, or a project removed from Pacenote, means the call was deleted."""
+    from . import call_layout
+    root = call_layout.live_folder(Path(file)).parent
+    if root.exists():
         return False
+    roots = _roots(data)
+    return roots is None or any(_same_dir(r, root) for r in roots)
+
+
+def moved_to(data, file) -> Optional[str]:
+    """The transcript at its new place after Change project: the same file name in a known project's live/ (or one of
+    its call folders); None when not found or not unique (transcriber.tail_moved_to)."""
+    name = Path(file).name
+    found = set()
+    for r in _roots(data) or []:
+        live = r / "live"
+        try:
+            for c in (live / name, *(d / name for d in live.iterdir() if d.is_dir())):
+                if c.is_file():
+                    found.add(_norm(c))
+        except OSError:
+            continue
+    return found.pop() if len(found) == 1 else None
+
+
+def live(data, file) -> bool:
+    """The call runs now (state/status.json names it with a live state and its recorder is alive) or its tail is
+    still being finished: nothing is judged or written over it (review of 0e8b0833)."""
+    from . import call_tail
+    try:
+        st = json.loads((Path(data) / "state" / "status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = None
+    if isinstance(st, dict) and isinstance(st.get("file"), str) and st["file"] and _norm(st["file"]) == _norm(file):
+        if st.get("state") in call_tail.LIVE_STATES and not call_tail.is_dead(st.get("state"), False, call_tail.recorder_pid(Path(data))):
+            return True
+    try:
+        return call_tail.finishing(Path(data), str(file))
+    except (OSError, ValueError):
+        return True
 
 
 def _offer_until(data, file) -> Optional[float]:
@@ -140,23 +210,50 @@ def _offer_until(data, file) -> Optional[float]:
         return None
 
 
-def _gone_why(d: dict, now: float) -> Optional[str]:
+def _follow(data, d: dict) -> dict:
+    """A mark whose transcript moved (Change project) follows it: the mark is written again under the new path."""
+    if os.path.exists(d["file"]):
+        return d
+    new = moved_to(data, d["file"])
+    if new is None:
+        return d
+    old = path_of(data, d["file"])
+    d = {**d, "file": new}
+    _write(path_of(data, new), d)
+    try:
+        old.unlink()
+    except OSError:
+        pass
+    return d
+
+
+def _gone_why(data, d: dict, now: float) -> Optional[str]:
+    """Why the mark goes now, or None while it is owed. A call that runs or whose tail is open, a project folder that
+    is away (drive off) and a transcript that cannot be read now are never judged: the mark stays."""
     f = d["file"]
+    if live(data, f):
+        return None
     if not os.path.exists(f):
-        return "deleted"
+        return None if folder_away(data, f) else "deleted"
     if has_notes(f):
         return "notes"
-    if not has_speech(f):
+    if has_speech(f) is False:
         return "no_speech"
     if now - float(d.get("at") or now) > OWED_MAX_S:
         return "expired"
     return None
 
 
+def _ready(data, d: dict) -> bool:
+    """The notes can be written now: the call does not run, its transcript is here and readable."""
+    f = d["file"]
+    return not live(data, f) and os.path.exists(f) and has_speech(f) is True
+
+
 def status(data, file, now: Optional[float] = None) -> dict:
     d = get(data, file)
     now = time.time() if now is None else now
-    if d is None or _gone_why(d, now):
+    if d is None or _gone_why(data, d, now):
         return {"ok": True, "owed": False, "tries": 0, "last_error": None, "stopped": False}
     t = int(d.get("tries") or 0)
     return {"ok": True, "owed": True, "tries": t, "last_error": d.get("last_error"), "stopped": t >= MAX_TRIES}
@@ -165,7 +262,7 @@ def status(data, file, now: Optional[float] = None) -> dict:
 def owed(data, file, now: Optional[float] = None) -> bool:
     """For the workspace hold: the call still waits for its notes (a mark that a pass would not clear)."""
     d = get(data, file)
-    return d is not None and _gone_why(d, time.time() if now is None else now) is None
+    return d is not None and _gone_why(data, d, time.time() if now is None else now) is None
 
 
 def due(data, now: Optional[float] = None) -> dict:
@@ -182,7 +279,9 @@ def due(data, now: Optional[float] = None) -> dict:
         d = _read(p)
         if d is None:
             continue
-        why = _gone_why(d, now)
+        d = _follow(data, d)
+        p = path_of(data, d["file"])
+        why = _gone_why(data, d, now)
         if why:
             try:
                 p.unlink()
@@ -192,6 +291,8 @@ def due(data, now: Optional[float] = None) -> dict:
             continue
         marks.append(d)
     for d in sorted(marks, key=lambda x: float(x.get("at") or 0)):
+        if not _ready(data, d):
+            continue                                  # runs, folder away or unreadable now: the next start looks again
         until = _offer_until(data, d["file"])
         if until is not None and until > now:
             waits.append(until)

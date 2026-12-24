@@ -168,3 +168,81 @@ def test_a_call_without_a_mark_leaves_as_before(tmp_path):
     confirm_all(tmp_path)
     W.wipe_confirmed(tmp_path, p, lambda path, e: True)
     assert not md.exists() and W.held_calls(tmp_path, "orbit") == 0
+
+
+# Review of 0e8b0833: a mark is never dropped for a reason that may pass (drive off, file locked, call still live).
+
+def _register(data, *roots):
+    (data / "projects.json").write_text(json.dumps({"projects": [{"slug": f"p{i}", "root": str(r)} for i, r in enumerate(roots)]}),
+                                        encoding="utf-8")
+
+
+def test_a_project_folder_that_is_away_keeps_the_mark_until_it_is_back(tmp_path):
+    root = tmp_path / "drive" / "orbit"
+    md = call(root / "live" / "2026-12-24-release", "2026-12-24-1000-release")
+    _register(tmp_path, root)
+    N.mark(tmp_path, md)
+    away = tmp_path / "drive" / "orbit-off"
+    root.rename(away)                                               # the drive is off
+    d = N.due(tmp_path)
+    assert d["cleared"] == [] and d["write"] == [] and N.get(tmp_path, md) is not None
+    away.rename(root)                                               # back again
+    assert N.due(tmp_path)["write"] == [os.path.abspath(md)]
+
+
+def test_a_folder_that_is_there_but_lost_the_call_is_deleted(tmp_path):
+    root = tmp_path / "orbit"
+    md = call(root / "live" / "2026-12-24-release", "2026-12-24-1000-release")
+    _register(tmp_path, root)
+    N.mark(tmp_path, md)
+    md.unlink()
+    assert N.due(tmp_path)["cleared"] == [{"file": os.path.abspath(md), "why": "deleted"}]
+
+
+def test_a_call_moved_by_change_project_takes_its_mark_along(tmp_path):
+    a, b = tmp_path / "orbit", tmp_path / "nova"
+    md = call(a / "live" / "2026-12-24-release", "2026-12-24-1000-release")
+    _register(tmp_path, a, b)
+    N.mark(tmp_path, md)
+    (b / "live").mkdir(parents=True)
+    md.parent.rename(b / "live" / "2026-12-24-release")
+    new = b / "live" / "2026-12-24-release" / md.name
+    d = N.due(tmp_path)
+    assert d["cleared"] == [] and d["write"] == [os.path.normcase(os.path.abspath(new))]
+    assert N.get(tmp_path, new) is not None and N.get(tmp_path, md) is None
+
+
+def test_a_transcript_that_cannot_be_read_now_keeps_the_mark(tmp_path, monkeypatch):
+    md = call(tmp_path / "c", "2026-12-24-1000-release")
+    N.mark(tmp_path, md)
+
+    def locked(*a, **k):
+        raise PermissionError("locked by another program")
+    monkeypatch.setattr(N, "open", locked, raising=False)
+    d = N.due(tmp_path)
+    assert d["cleared"] == [] and d["write"] == [] and N.owed(tmp_path, md)
+    monkeypatch.undo()
+    assert N.due(tmp_path)["write"] == [os.path.abspath(md)]
+
+
+def test_a_live_call_without_speech_yet_keeps_its_mark(tmp_path):
+    md = call(tmp_path / "c", "2026-12-24-1000-release", text="# Live transcript: Release call\n")
+    N.mark(tmp_path, md)
+    st = tmp_path / "state"
+    st.mkdir(exist_ok=True)
+    (st / "status.json").write_text(json.dumps({"state": "recording", "file": str(md)}), encoding="utf-8")
+    (st / "pid").write_text(str(os.getpid()), encoding="utf-8")
+    d = N.due(tmp_path)                                             # the start's second look, during the call
+    assert d["cleared"] == [] and d["write"] == [] and N.owed(tmp_path, md)
+    (st / "status.json").write_text(json.dumps({"state": "stopped", "file": str(md)}), encoding="utf-8")
+    assert N.due(tmp_path)["cleared"] == [{"file": os.path.abspath(md), "why": "no_speech"}]
+
+
+def test_a_call_whose_tail_is_still_finished_is_not_judged(tmp_path):
+    md = call(tmp_path / "c", "2026-12-24-1000-release", text="# Live transcript: Release call\n")
+    N.mark(tmp_path, md)
+    tails = tmp_path / "state" / "tails"
+    tails.mkdir(parents=True)
+    (tails / "t.json").write_text(json.dumps({"file": str(md), "state": "running", "pid": os.getpid()}), encoding="utf-8")
+    d = N.due(tmp_path)
+    assert d["cleared"] == [] and d["write"] == []

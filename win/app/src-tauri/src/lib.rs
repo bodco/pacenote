@@ -204,7 +204,12 @@ fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
     }
     let ident = line::current().credential_target.clone();
     let version = app.package_info().version.to_string();
+    let running = || app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true);
     for _ in 0..2 {
+        // review of 0e8b0833: the call first, then due, so a running call's mark is never judged
+        if running() {
+            return;
+        }
         let due = match notesowed::run(&python, &core.root, &data, "due", None, &[]) {
             Ok(v) => v,
             Err(e) => {
@@ -212,7 +217,6 @@ fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
                 return;
             }
         };
-        let running = || app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let (write, wait) = notesowed::plan(&due, running(), now);
         for md in write {
@@ -1609,6 +1613,12 @@ struct NotesDone {
     ok: bool,
     path: Option<String>,
     error: Option<String>,
+    /// The call's id (its transcript's file name): a page acts only on its own call (review of 0e8b0833).
+    id: String,
+}
+
+fn call_id(md: &std::path::Path) -> String {
+    md.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// After a call: its local numbers (livetips_m0.quality, <stem>.quality.json). `pn://call-quality` with the summary.
@@ -1693,7 +1703,7 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
     }
     // owed notes: one writer per call (the after-call step, the start, Try again and the page's button never write twice)
     let Some(_writing) = Writing::begin(&md) else { return tips::find_notes(&md).is_some() };
-    let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
+    let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None, id: call_id(&md) }); // started
     let _work = pull::NotesWork::begin(&md);
     let ev = evidence::notes_args(python, core, data, &md); // B16: the notes compare with the project memory
     let r = tips::notes(python, core, data, &md, key.as_deref()).and_then(|mut c| {
@@ -1718,7 +1728,7 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
     if ok {
         clear_owed(python, core, data, &md);
     }
-    let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
+    let _ = app.emit("pn://call-notes", NotesDone { ok, path, error, id: call_id(&md) });
     ok
 }
 

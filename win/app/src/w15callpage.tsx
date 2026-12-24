@@ -298,7 +298,8 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
     // W15 (A14): a speakers change on this page makes the notes out of date at once
     const changed = (e: Event) => { if ((e as CustomEvent).detail === id) check(); };
     window.addEventListener("pn:speakers-changed", changed);
-    const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
+    const sub = listen<{ ok: boolean; error: string | null; id?: string }>("pn://call-notes", (e) => {
+      if (e.payload.id !== id) return; // the notes of another call (the start writes owed notes one by one)
       if (e.payload.ok) { setRunning(false); setStale(false); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
     });
     return () => { sub.then((f) => f()); window.removeEventListener("pn:speakers-changed", changed); };
@@ -331,7 +332,8 @@ export function MakeNotes({ c, id, made }: { c: Ctx; id: string; made: () => voi
   const [sent, setSent] = useState(false);
   useEffect(() => {
     optional<Owed>("pn_notes_owed", { id, op: "status" }).then((r) => r.available && setOwed(r.value), () => {});
-    const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
+    const sub = listen<{ ok: boolean; error: string | null; id?: string }>("pn://call-notes", (e) => {
+      if (e.payload.id !== id) return; // the notes of another call (the start writes owed notes one by one)
       if (e.payload.ok) { setRunning(false); made(); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
     });
     return () => { sub.then((f) => f()); };
