@@ -7,7 +7,7 @@ func phonePrepPB363() {
     typealias P = PhonePrep
     let uid = "11111111-1111-1111-1111-111111111111", dev = "22222222-2222-2222-2222-222222222222"
 
-    final class Got { var ids: [String] = [] }
+    final class Got { var ids: [String] = []; var logs: [String] = [] }
 
     func pending(_ ids: [(String, String)], poll: Int? = nil, enabled: Bool? = nil) -> Data {
         var o: [String: Any] = ["requests": ids.map { ["id": $0.0, "event_key": $0.1, "kind": "sheet"] }]
@@ -22,6 +22,7 @@ func phonePrepPB363() {
         var pendingStatus: Int? = 200
         var pendingBody = Data()
         var claimStatus: [String: Int] = [:]          // per request id; default 200
+        var reportStatus: [Int?] = []                 // the answers to complete and failed, in order; then 200
         var sent: [String] { log.map { $0.method + " " + $0.path } }
         func send(_ m: String, _ p: String, _ b: Data?) -> (status: Int, body: Data)? {
             log.append((m, p, String(data: b ?? Data(), encoding: .utf8) ?? ""))
@@ -30,6 +31,7 @@ func phonePrepPB363() {
                 let id = p.replacingOccurrences(of: "/v1/prep-requests/", with: "").replacingOccurrences(of: "/claim", with: "")
                 return (claimStatus[id] ?? 200, Data())
             }
+            if !reportStatus.isEmpty { return reportStatus.removeFirst().map { ($0, Data()) } }
             return (200, Data())
         }
     }
@@ -41,7 +43,7 @@ func phonePrepPB363() {
             out = await P.tick(env, state: state, send: { m, p, b in f.send(m, p, b) }, prepare: { r in
                 got?.ids.append(r.id)
                 return prepare(r)
-            })
+            }, log: { got?.logs.append($0) })
             sem.signal()
         }
         sem.wait()
@@ -198,11 +200,81 @@ func phonePrepPB363() {
         expect(P.parse(status: 500, body: Data()) == .trouble && P.parse(status: 401, body: Data()) == .trouble, "PB-363: 5xx and 401 are a trouble")
     }
 
-    // 13. waiting for the preparation
-    expect(P.settled(.ready, since: 1) == .done && P.settled(.failed, since: 1) == .failed, "PB-363: ready is done, failed is failed")
-    expect(P.settled(.running, since: 600) == nil && P.settled(.queued, since: 600) == nil, "PB-363: running or queued: keep waiting")
-    expect(P.settled(.idle, since: 5) == nil && P.settled(.idle, since: P.idleGraceS) == .failed, "PB-363: nothing shown after the grace: stopped, failed")
-    expect(P.settled(.running, since: P.giveUpS) == .failed, "PB-363: a preparation never ends the wait forever")
+    // 13. waiting for the preparation: the state of the Mac -> the answer (fix round 1, B1). Only this run's own end,
+    // noted after its mark for its own call id, says ready. The round-0 inline logic got rows a and b wrong: a read
+    // `idle` (any runner busy counted) and answered `error` after the grace; b read the old prepBase as ready and sent
+    // complete with the old sheet.
+    let mine = UUID(), other = UUID()
+    struct Row {
+        let name: String; let notes: [(UUID, Bool, Bool)]; let before: [(UUID, Bool, Bool)]
+        let running: Bool; let queued: Bool; let idleFor: Double; let started: Double; let want: String
+    }
+    // notes: (call id, ok, stopped) noted after the mark; before: noted before it (an older run of this event)
+    let rows: [Row] = [
+        Row(name: "a. another preparation starts right after this one", notes: [(mine, true, false)], before: [],
+            running: false, queued: false, idleFor: 120, started: 300, want: "complete"),
+        Row(name: "b. Stop, with an old ready of this event", notes: [(mine, false, true)], before: [(mine, true, false)],
+            running: false, queued: false, idleFor: 1, started: 60, want: "error"),
+        Row(name: "b2. an old ready of this event, this run not ended yet", notes: [], before: [(mine, true, false)],
+            running: true, queued: false, idleFor: 0, started: 60, want: "wait"),
+        Row(name: "c. an ordinary ready", notes: [(mine, true, false)], before: [],
+            running: false, queued: false, idleFor: 1, started: 90, want: "complete"),
+        Row(name: "c2. another call ended ready, this one waits in line", notes: [(other, true, false)], before: [],
+            running: false, queued: true, idleFor: 0, started: 90, want: "wait"),
+        Row(name: "d. a failure mark", notes: [(mine, false, false)], before: [],
+            running: false, queued: false, idleFor: 1, started: 90, want: "error"),
+        Row(name: "e. running for this call", notes: [], before: [], running: true, queued: false, idleFor: 0, started: 600, want: "wait"),
+        Row(name: "g. nothing shown yet, inside the grace", notes: [], before: [], running: false, queued: false, idleFor: 5, started: 5, want: "wait"),
+        Row(name: "h. a route switch gap after a long run", notes: [], before: [], running: false, queued: false, idleFor: 2, started: 900, want: "wait"),
+        Row(name: "i. ended with no record, past the grace", notes: [], before: [], running: false, queued: false, idleFor: P.idleGraceS, started: 200, want: "error"),
+        Row(name: "j. never ends", notes: [], before: [], running: true, queued: false, idleFor: 0, started: P.giveUpS, want: "error"),
+    ]
+    for r in rows {
+        var rec = P.Finishes()
+        for n in r.before { rec.note(n.0, ok: n.1, stopped: n.2) }
+        let mark = rec.mark
+        for n in r.notes { rec.note(n.0, ok: n.1, stopped: n.2) }
+        let o = P.observe(finish: rec.finish(of: mine, after: mark), mineRunning: r.running, queued: r.queued)
+        let got: String
+        if let v = P.settled(o, idleFor: r.idleFor, started: r.started) {
+            got = P.code(v, creditOut: false, setupMissing: false)?.rawValue ?? "complete"
+        } else { got = "wait" }
+        expect(got == r.want, "PB-363: \(r.name): \(got), want \(r.want)")
+    }
+    expect(P.observe(finish: .ok, mineRunning: true, queued: false) == .ready, "PB-363: a recorded end wins over a runner that already runs again")
+    expect(P.code(.failed, creditOut: true, setupMissing: false) == .noCredit && P.code(.failed, creditOut: false, setupMissing: true) == .needsSetup
+           && P.code(.stopped, creditOut: true, setupMissing: true) == .error && P.code(.done, creditOut: true, setupMissing: true) == nil,
+           "PB-363: a failed run is credit, then setup; a Stop or a give-up is error; done is no failure")
+    do {
+        var rec = P.Finishes()
+        rec.note(mine, ok: true, stopped: false)
+        let m1 = rec.mark
+        expect(rec.finish(of: mine, after: m1) == nil, "PB-363: an end noted before the mark is not this run's")
+        rec.note(other, ok: false, stopped: false)
+        expect(rec.finish(of: mine, after: m1) == nil && rec.finish(of: other, after: m1) == .failed, "PB-363: another call's end is not mine")
+        rec.note(mine, ok: false, stopped: true)
+        expect(rec.finish(of: mine, after: m1) == .stopped, "PB-363: this run's Stop is read")
+    }
+
+    // 13b. complete and failed: a lost answer or a 5xx is sent once more and logged; a 4xx is not sent again
+    do {
+        let f = Fake(); f.pendingBody = pending([("r1", "k1")]); f.reportStatus = [nil]
+        let got = Got()
+        _ = tick(f, env: on, got: got)
+        expect(f.sent.filter { $0.hasSuffix("/complete") }.count == 2 && got.logs.contains("complete no network"), "PB-363: no answer to complete: once more, logged: \(f.sent) \(got.logs)")
+    }
+    do {
+        let f = Fake(); f.pendingBody = pending([("r1", "k1")]); f.reportStatus = [503, 503]
+        let got = Got()
+        _ = tick(f, env: on, prepare: { _ in .failed(.busy) }, got: got)
+        expect(f.sent.filter { $0.hasSuffix("/failed") }.count == 2 && got.logs == ["failed 503", "failed 503"], "PB-363: failed 5xx: twice at most: \(got.logs)")
+    }
+    do {
+        let f = Fake(); f.pendingBody = pending([("r1", "k1")]); f.reportStatus = [409]
+        let got = Got()
+        _ = tick(f, env: on, got: got)
+        expect(f.sent.filter { $0.hasSuffix("/complete") }.count == 1 && got.logs == ["complete 409"], "PB-363: a 4xx answer is not sent again")
+    }
 
     // 14. nothing in a request but the ids and codes: no title, no text of the sheet
     let all = [String(data: P.claimBody(deviceID: dev), encoding: .utf8)!, String(data: P.completeBody(localOnly: true), encoding: .utf8)!]

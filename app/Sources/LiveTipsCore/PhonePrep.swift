@@ -181,14 +181,23 @@ public enum PhonePrep {
                 }
                 switch await prepare(req) {
                 case .done(let local):
-                    let x = await send("POST", Contract.completePath(req.id), completeBody(localOnly: local))
-                    if let x, !(200..<300).contains(x.status) { log("complete \(x.status)") }
+                    await report(send, Contract.completePath(req.id), completeBody(localOnly: local), "complete", log)
                 case .failed(let f):
-                    let x = await send("POST", Contract.failedPath(req.id), failedBody(f))
-                    if let x, !(200..<300).contains(x.status) { log("failed \(x.status)") }
+                    await report(send, Contract.failedPath(req.id), failedBody(f), "failed", log)
                 }
             }
             return s
+        }
+    }
+
+    /// complete or failed: no answer or a 5xx is sent once more (the request is already this Mac's, a lost answer would
+    /// leave it claimed until it expires); every unanswered or refused report is logged with its status only.
+    static func report(_ send: Send, _ path: String, _ body: Data, _ what: String, _ log: (String) -> Void) async {
+        for _ in 0..<2 {
+            let x = await send("POST", path, body)
+            if let x, (200..<300).contains(x.status) { return }
+            log(what + " " + (x.map { String($0.status) } ?? "no network"))
+            if let x, x.status < 500 { return }          // a 4xx is the server's answer: sending again changes nothing
         }
     }
 
@@ -205,22 +214,68 @@ public enum PhonePrep {
 
     // MARK: waiting for the preparation
 
-    public enum Observed: Equatable { case running, queued, ready, failed, idle }
-    public enum Verdict: Equatable { case done, failed }
+    public enum Observed: Equatable { case running, queued, ready, failed, stopped, idle }
+    public enum Verdict: Equatable { case done, failed, stopped }
+
+    /// How this call's preparation ended, as Up next was told (`UpNext.prepFinished`), recorded after this run was asked
+    /// for. Only this record says ready: an older `prepBase` of the event, or another call's run, never does.
+    public enum Finish: Equatable { case ok, failed, stopped }
+
+    /// The numbered record of how each call's latest preparation ended (Up next keeps one, in memory). A phone request
+    /// takes the `mark` before it starts the run and reads only an end noted after it, for its own call id.
+    public struct Finishes {
+        public private(set) var mark = 0
+        private var last: [UUID: (seq: Int, finish: Finish)] = [:]
+        public init() {}
+        public mutating func note(_ id: UUID, ok: Bool, stopped: Bool) {
+            mark += 1
+            let f: Finish = ok ? .ok : stopped ? .stopped : .failed
+            last[id] = (seq: mark, finish: f)
+        }
+        public func finish(of id: UUID, after mark: Int) -> Finish? {
+            guard let e = last[id], e.seq > mark else { return nil }
+            return e.finish
+        }
+    }
+
+    /// The answer for a settled wait: nil is done (complete, after the upload check). A Stop, a run that ended with no
+    /// record and a wait that gave up are `error`; a failure is credit, then setup, then error.
+    public static func code(_ v: Verdict, creditOut: Bool, setupMissing: Bool) -> Failure? {
+        switch v {
+        case .done: return nil
+        case .stopped: return .error
+        case .failed: return failure(creditOut: creditOut, setupMissing: setupMissing)
+        }
+    }
+
+    /// What the Mac sees of this request's preparation. `mineRunning` is the runner working for this call id (not any
+    /// call), `queued` is this call waiting in line, `finish` is the end recorded since this run was asked for (nil:
+    /// none yet). An end wins over everything else: another preparation may already run right after this one.
+    public static func observe(finish: Finish?, mineRunning: Bool, queued: Bool) -> Observed {
+        switch finish {
+        case .ok: return .ready
+        case .failed: return .failed
+        case .stopped: return .stopped
+        case nil: return mineRunning ? .running : queued ? .queued : .idle
+        }
+    }
 
     /// How long a started preparation may show nothing before it counts as stopped (the Google links step and the
-    /// server step run before the runner shows itself), and how long it may run at all.
+    /// server step run before the runner shows itself, a route switch has a short gap), and how long it may run at all.
     public static let idleGraceS: TimeInterval = 30
     public static let giveUpS: TimeInterval = 45 * 60
 
-    /// nil: keep waiting. `failed` covers a Stop (the runner ends with neither a sheet nor a failure mark) too.
-    public static func settled(_ o: Observed, since started: TimeInterval) -> Verdict? {
-        if started >= giveUpS { return .failed }
+    /// nil: keep waiting. `idleFor` counts from the last time this run was seen running or queued (from the start when
+    /// it never was), `started` from the start. `stopped` is a Stop, a run that ended with no record or a wait that gave
+    /// up (all answered `error`).
+    public static func settled(_ o: Observed, idleFor: TimeInterval, started: TimeInterval) -> Verdict? {
+        if started >= giveUpS { return .stopped }
         switch o {
         case .ready: return .done
         case .failed: return .failed
+        case .stopped: return .stopped
         case .running, .queued: return nil
-        case .idle: return started >= idleGraceS ? .failed : nil
+        case .idle: return idleFor >= idleGraceS ? .stopped : nil
         }
     }
 }

@@ -282,11 +282,16 @@ final class UpNext: ObservableObject {
 
     func unqueue(_ m: StartCallModel) { queue.removeAll { $0 === m } }
 
+    /// PB-363: how the latest preparation of each call ended, numbered, so a phone request waits for the end of its own
+    /// run, not an older `prepBase` or another call's run (PhonePrep.Finishes). In memory only.
+    private(set) var finishes = PhonePrep.Finishes()
+
     /// Called by PrepRunner when a preparation ends (done, failed or stopped): remember the result on its
     /// call and start the next one in line.
     func prepFinished(id: UUID?, base: String?, ok: Bool, stopped: Bool = false) {
         LivePrep.prepFinished(id: id, ok: ok)         // 0.9.x: a correction's prep that failed restores the agenda
         if let id = id {
+            finishes.note(id, ok: ok, stopped: stopped)
             let owners = items.filter { $0.id == id } + queue.filter { $0.id == id }
             for m in owners {
                 if ok, let b = base {

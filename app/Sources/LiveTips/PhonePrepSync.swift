@@ -89,11 +89,16 @@ final class PhonePrepSync {
 
     /// Why this Mac cannot (or could not) prepare: a code, never a text. The chosen AI out of credit first, then a missing
     /// route, key or Claude Code, else a plain error.
-    private func troubleCode(noRequest: Bool = false) -> PhonePrep.Failure {
+    /// `route`: the AI this run ended on (after a switch), else the chosen one.
+    private func troubleCode(noRequest: Bool = false, route: String? = nil) -> PhonePrep.Failure {
+        let t = trouble(route: route)
+        return PhonePrep.failure(creditOut: t.creditOut, setupMissing: noRequest || t.setupMissing)
+    }
+
+    private func trouble(route: String?) -> (creditOut: Bool, setupMissing: Bool) {
         let c = AIRoute.effective(AppConfigStore.shared.config)
-        let chosen = c.ai.prep
-        let out = SheetRunner.outWhy(chosen) != nil || SpendWatch.capped(route: chosen, config: c)
-        return PhonePrep.failure(creditOut: out, setupMissing: noRequest || routeSetupMissing(chosen))
+        let chosen = route ?? c.ai.prep
+        return (SheetRunner.outWhy(chosen) != nil || SpendWatch.capped(route: chosen, config: c), routeSetupMissing(chosen))
     }
 
     private func prepare(_ req: PhonePrep.Request) async -> PhonePrep.Prepared {
@@ -116,41 +121,40 @@ final class PhonePrepSync {
         UpNext.shared.save(m)
 
         let project = m.project
-        if let err = UpNext.shared.prepare(m, unattended: true) {
+        let up = UpNext.shared
+        let since = up.finishes.mark      // only an end recorded after this point is this run's end
+        let sheetBefore = PhoneCalendarSync.shared.sheetHash(eventKey: req.eventKey)
+        if let err = up.prepare(m, unattended: true) {
             _ = err         // the line is for the person; the server gets a code only
             AppLog.app("phone prep: not started")
             return .failed(troubleCode())
         }
-        // wait for the preparation: the runner, or the line it waits in, until Up next knows how it ended
+        // wait for this run's own end (PhonePrep.observe): another call's run, or an older prepBase of this event, is
+        // never read as this one's result
         let t0 = Date()
-        var sawBusy = false
+        var lastSeen = t0
+        var ranRoute: String?             // the AI the sheet run of this call took (after a switch), once it was seen
         while true {
-            let busy = PrepRunner.shared.running || SheetRunner.shared.running
-            sawBusy = sawBusy || busy
-            let o: PhonePrep.Observed
-            // An older preparation of this event can leave a `prepBase` that reads as ready: a failure mark wins, and a
-            // ready state counts only after this run was seen working and has stopped.
-            if m.prepFailed && !busy { o = .failed } else {
-                switch UpNext.shared.prepState(m) {
-                case .running: o = .running
-                case .queued: o = .queued
-                case .ready: o = (sawBusy && !busy) ? .ready : .idle
-                case .failed: o = .failed
-                case .none: o = .idle
-                }
-            }
-            if let v = PhonePrep.settled(o, since: Date().timeIntervalSince(t0)) {
-                if v == .failed { return .failed(troubleCode()) }
-                break
+            let p = PrepRunner.shared, sr = SheetRunner.shared
+            let mine = p.running && p.callID == m.id
+            let queued = up.queue.contains { $0 === m }
+            // the Google links and server pre-steps run before the runner shows this call's id; nothing else was running
+            // when this one started, so a busy runner keeps the wait alive (a recorded end still decides)
+            if mine || queued || p.running || sr.running { lastSeen = Date() }
+            if sr.running && sr.callID == m.id { ranRoute = p.runRoute }
+            let o = PhonePrep.observe(finish: up.finishes.finish(of: m.id, after: since), mineRunning: mine, queued: queued)
+            if let v = PhonePrep.settled(o, idleFor: Date().timeIntervalSince(lastSeen), started: Date().timeIntervalSince(t0)) {
+                let t = v == .failed ? trouble(route: ranRoute) : (creditOut: false, setupMissing: false)
+                if let f = PhonePrep.code(v, creditOut: t.creditOut, setupMissing: t.setupMissing) { return .failed(f) }
+                return await uploaded(for: m, project: project, eventKey: req.eventKey, sheetBefore: sheetBefore)
             }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
-        return await uploaded(for: m, project: project, eventKey: req.eventKey)
     }
 
     /// The sheet goes up by the phone calendar pass, only when the event's project syncs; otherwise nothing is uploaded
     /// and the answer says `local_only`.
-    private func uploaded(for m: StartCallModel, project: Project?, eventKey: String) async -> PhonePrep.Prepared {
+    private func uploaded(for m: StartCallModel, project: Project?, eventKey: String, sheetBefore: String?) async -> PhonePrep.Prepared {
         let sync = CallSyncService.shared
         let goes = project.map { PhoneCalendar.projectGoes(syncs: sync.syncsForPhone($0), privateByDefault: $0.privateByDefault) } ?? false
         let pid: String? = goes ? await sync.projectIDForPhone(project!) : nil
@@ -158,8 +162,10 @@ final class PhonePrepSync {
         let local = PhonePrep.localOnly(projectGoes: goes, hasProjectID: pid != nil, phoneSwitchOn: PhoneCalendarSync.enabled, mode: mode)
         if !local, PhoneCalendar.uploadsSheet(mode: mode) {
             await PhoneCalendarSync.shared.syncNow()
-            // the sheet is on the server, or the preparation did not reach the phone: nothing is claimed as done
-            if !PhoneCalendarSync.shared.holdsSheet(eventKey: eventKey) { return .failed(.error) }
+            // the new sheet is on the server (its record changed), or the preparation did not reach the phone: an older
+            // sheet the server already held is not claimed as done
+            let now = PhoneCalendarSync.shared.sheetHash(eventKey: eventKey)
+            if now == nil || now == sheetBefore { return .failed(.error) }
         }
         return .done(localOnly: local)
     }

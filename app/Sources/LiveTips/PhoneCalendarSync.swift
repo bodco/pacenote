@@ -67,10 +67,10 @@ final class PhoneCalendarSync {
         await inflight?.value
     }
 
-    /// PB-363: the server took this event's sheet from this Mac (it is in the record of this account).
-    func holdsSheet(eventKey: String) -> Bool {
+    /// PB-363: the hash of this event's sheet the server took from this Mac (the record of this account), nil when none.
+    func sheetHash(eventKey: String) -> String? {
         let who = PacenoteAccount.shared.session?.email ?? ""
-        return loadState(who).sheets[eventKey] != nil
+        return loadState(who).sheets[eventKey]
     }
 
     func soon() {
