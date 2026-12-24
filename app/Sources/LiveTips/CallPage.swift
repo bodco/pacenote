@@ -2530,3 +2530,61 @@ enum NothingRecordedNote {
         return r
     }
 }
+
+// MARK: the three-dot menu of the Daybook page (PB-379)
+
+extension CallPageView {
+    /// The actions of barMenu, in groups: go to a part of the notes; ask and the series; open or copy; this call; last, in
+    /// the danger colour, the deletes. The groups and where the lines go come from DayMorePlan (CoreChecks). barMenu keeps
+    /// its own order for the other styles. Without a CRM there is no "Connect HubSpot" row here.
+    @ViewBuilder func dayMoreItems(_ proj: Project?, places: [(String, String)]) -> some View {
+        let groups = DayMorePlan.layout(dayMoreSet(places: places))
+        ForEach(Array(groups.enumerated()), id: \.offset) { gi, group in
+            if gi > 0 { Divider() }
+            ForEach(group, id: \.self) { item in dayMoreRow(item, proj, places: places) }
+        }
+    }
+
+    private func dayMoreSet(places: [(String, String)]) -> Set<DayMorePlan.Item> {
+        var s: Set<DayMorePlan.Item> = [.ask, .copyLink, .finder, .transcript, .reassign]
+        if !places.isEmpty { s.insert(.place) }
+        if let r = record {
+            if nth != nil { s.insert(.nth) }
+            s.insert(.seriesPick); s.insert(.deleteCall)
+            if Self.series(of: r).count > 1 { s.insert(.callSeries) }
+            if r.notionURL.flatMap({ URL(string: $0) }) != nil { s.insert(.notion) }
+            else if r.source == nil, r.end != nil, NotionGate.tooShort(lines: r.lines) { s.insert(.notionNote) }
+            if GoogleService.shared.accounts.contains(where: { $0.has(GoogleScopes.meet) }) { s.insert(.meet) }
+        }
+        if serverSync.project(for: file) != nil, serverSync.offersSkip(file) { s.insert(.syncSkip) }
+        if serverSync.canDelete(file) { s.insert(.deleteServer) }
+        if CRMService.shared.connected { s.insert(.crmUpdate) }
+        return s
+    }
+
+    @ViewBuilder private func dayMoreRow(_ item: DayMorePlan.Item, _ proj: Project?, places: [(String, String)]) -> some View {
+        switch item {
+        case .place:
+            ForEach(places, id: \.0) { k, name in Button(name) { tab = k; dayTalk = false } }
+        case .ask: Button(L("page.ask")) { MemoryWindow.show(project: proj?.root ?? folderRoot) }
+        case .nth: if let r = record, let n = nth { Button(L("day.page.nth", ["nth": n])) { SeriesWindow.show(record: r) } }
+        case .seriesPick: Button(L("page.seriesPick")) { if ModuleGate.allow("series") { seriesPicking = true } }
+        case .callSeries:
+            if let r = record { Button(L("call.page.series", ["n": "\(Self.series(of: r).count)"])) { SeriesWindow.show(record: r) } }
+        case .notion:
+            if let u = record?.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        case .notionNote: Text(L("notion.tooShort")).foregroundStyle(PN.C.text2)
+        case .copyLink: Button(L("callLink.copy")) { copyCallLink() }
+        case .finder: Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
+        case .transcript: Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
+        case .meet: if let r = record { Button(L("meet.get")) { getMeet(r) } }
+        case .reassign: Button(L("reassign.menu")) { reassigning = true }
+        case .syncSkip:
+            let skipped = serverSync.isSkipped(file)
+            Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
+        case .crmUpdate: Button(L("crm.update.title", ["crm": "HubSpot"])) { CRMUpdateWindow.show(file: file) }
+        case .deleteCall: Button(L("call.delete.menu"), role: .destructive) { DeleteCallPanel.show(file: file) }
+        case .deleteServer: Button(L("sync.call.delete"), role: .destructive) { confirmServerDelete = true }
+        }
+    }
+}

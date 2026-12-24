@@ -129,7 +129,10 @@ enum MainThreadIOBaseline {
     /// (clicks of the side menu), ten of the past call's page (`CallPageView.day*`: nine clicks and a save while the
     /// Sales section is edited), `FollowUpView.dayBody` (Rewrite), and `SettingsView.dayBody` and
     /// `ProjectWizardView.dayBody`, which call the panes of the older bodies (see `daybookSettings`).
-    static let maxRoots = 314
+    /// 316 with PB-379: the Daybook call page's grouped three-dot menu (`CallPageView.dayMoreItems` and its rows) reads the
+    /// same helpers as `barMenu` (the sync state of the call, the CRM link) while it is built, and `barMenu` stays for the
+    /// other styles. No new file access: the sinks are the ones `barMenu` already reaches.
+    static let maxRoots = 316
 
     /// 2026-12-23: old code of Settings and the project wizard that the guard sees for the first time, because their
     /// Daybook bodies are in the `Daybook/` surface. Clicks: the usage preview, Show log, Add sample, Import configs, Scan,
