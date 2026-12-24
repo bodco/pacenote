@@ -264,6 +264,9 @@ public enum CallDeleteServer {
         public var callID: String
         public var relPath: String
         public var state: String
+        public init(objectID: String, ownerID: String, callID: String, relPath: String, state: String) {
+            self.objectID = objectID; self.ownerID = ownerID; self.callID = callID; self.relPath = relPath; self.state = state
+        }
     }
 
     /// `GET /v1/objects` of one project, every revision (`current_only=false`), one page.

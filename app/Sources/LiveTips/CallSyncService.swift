@@ -835,13 +835,6 @@ final class CallSyncService: ObservableObject {
         }
     }
 
-    /// PB-6 T7c: the one server delete (spec PB-6 4.4 Server) for the sheet's step (ids from the journal, `userID` the
-    /// user snapshotted when the PM confirmed) and for "Delete from server…" (`userID` nil). The logic is
-    /// `CallDeleteServer.run` (LiveTipsCore, CoreChecks 5); this hands it the account, the server and the sync's
-    /// `running` set: a call that is syncing is `busy` at once (no wait: the sync may wait for the delete queue), and a
-    /// sync asked for meanwhile runs after it, where the ledger gate stops it. `transcript`: the call's transcript when
-    /// the caller knows it (the key of `running`); else it is found by the state path among the records.
-    /// PB-361: `files` (M2, M3) also deletes every revision of the call's files on the server, with the upload pass held.
     /// PB-361: the call's files in a project kept on the server (M2, M3): the project's slug in the registry and the
     /// path match. `files` nil: the key could not be told, so nothing is said deleted.
     struct ServerFiles: Sendable {
@@ -855,6 +848,13 @@ final class CallSyncService: ObservableObject {
         return ServerFiles(project: p.slug, files: ServerCallFiles.of(transcript: t))
     }
 
+    /// PB-6 T7c: the one server delete (spec PB-6 4.4 Server) for the sheet's step (ids from the journal, `userID` the
+    /// user snapshotted when the PM confirmed) and for "Delete from server…" (`userID` nil). The logic is
+    /// `CallDeleteServer.run` (LiveTipsCore, CoreChecks 5); this hands it the account, the server and the sync's
+    /// `running` set: a call that is syncing is `busy` at once (no wait: the sync may wait for the delete queue), and a
+    /// sync asked for meanwhile runs after it, where the ledger gate stops it. `transcript`: the call's transcript when
+    /// the caller knows it (the key of `running`); else it is found by the state path among the records.
+    /// PB-361: `files` (M2, M3) also deletes every revision of the call's files on the server, with the upload pass held.
     func deleteServerCopy(callID: String, orgID: String, statePath: String, files: ServerFiles? = nil, userID: String?,
                           transcript: String? = nil, abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
         let t = transcript ?? CallHistory.shared.records.first { CallSync.statePath(transcript: $0.file) == statePath }?.file ?? statePath
