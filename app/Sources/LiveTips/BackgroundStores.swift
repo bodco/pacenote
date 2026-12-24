@@ -230,6 +230,9 @@ final class LiveStatusStore: ObservableObject {
     @Published private(set) var economyOn = false
     @Published private(set) var micMutedFile = false
     @Published private(set) var liveHasBrief = false
+    /// The sheet and the brief beside the running call's transcript, when they are there (Open the Meeting Sheet).
+    @Published private(set) var liveSheetPath: String?
+    @Published private(set) var liveBriefPath: String?
     @Published private(set) var resumable: ResumableCall?
     @Published private(set) var resumableFileExists = false
     @Published private(set) var rebuilds: [String: ResumedRebuild] = [:]
@@ -322,10 +325,12 @@ final class LiveStatusStore: ObservableObject {
                 briefs[b] = fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md"))
             }
 
-            var liveBrief = false
+            var liveSheet: String?, liveBrief: String?
             if let lf = liveFile, !lf.isEmpty {
                 let stem = lf.hasSuffix(".md") ? String(lf.dropLast(3)) : lf
-                liveBrief = fm.fileExists(atPath: CallLayout.sidecar(stem, ".brief.md"))
+                let sheet = CallLayout.sidecar(stem, ".sheet.json"), brief = CallLayout.sidecar(stem, ".brief.md")
+                if fm.fileExists(atPath: sheet) { liveSheet = sheet }
+                if fm.fileExists(atPath: brief) { liveBrief = brief }
             }
 
             var probs: [String] = []
@@ -395,7 +400,10 @@ final class LiveStatusStore: ObservableObject {
                     if self.prepEstimateSeconds != prepEst { self.prepEstimateSeconds = prepEst }
                     if self.economyOn != econ { self.economyOn = econ }
                     if self.micMutedFile != micMuted { self.micMutedFile = micMuted }
-                    if self.liveHasBrief != liveBrief { self.liveHasBrief = liveBrief }
+                    let hasBrief = liveSheet != nil || liveBrief != nil
+                    if self.liveHasBrief != hasBrief { self.liveHasBrief = hasBrief }
+                    if self.liveSheetPath != liveSheet { self.liveSheetPath = liveSheet }
+                    if self.liveBriefPath != liveBrief { self.liveBriefPath = liveBrief }
                     if changed(newStamps.resumable, prevStamps?.resumable) { self.resumable = resumable }
                     if self.resumableFileExists != resumableExists { self.resumableFileExists = resumableExists }
                     if changed(newStamps.rebuilds, prevStamps?.rebuilds) { self.rebuilds = rebuilds }

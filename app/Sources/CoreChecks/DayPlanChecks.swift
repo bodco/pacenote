@@ -100,6 +100,24 @@ func dayPlanChecks() {
            && ProjectColours.key("", projects: regP, workspaces: regW) == nil, "colours: a workspace, an unknown name, no project")
     expect(ProjectColours.key(ofProjectKey: "orbit") == "project:orbit" && ProjectColours.key(ofProjectKey: "other:x") == "name:x", "colours: the statistics keys map to the same keys")
 
+    let twinP: [(slug: String, name: String)] = [("volt", "Volt Internal"), ("lumen-app", "Lumen")]
+    expect(ProjectColours.key("Volt", projects: twinP, workspaces: ["Volt"]) == "workspace:Volt"
+           && ProjectColours.key("volt", projects: twinP, workspaces: ["Volt"]) == "project:volt"
+           && ProjectColours.key("Lumen", projects: twinP, workspaces: ["Volt"]) == "project:lumen-app"
+           && ProjectColours.key("VOLT", projects: twinP, workspaces: ["Volt"]) == "project:volt", "colours: an exact workspace name comes before a project found without case")
+
+    // a colour taken by hand frees itself from the project that had it automatically, when another one is free
+    var h = ProjectColours()
+    h.assign(["project:a", "project:b"])
+    h.set("project:a", to: 1)
+    expect(h.slot("project:a") == 1 && h.slot("project:b") == 0 && !h.isChosen("project:b"), "colours: the automatic one moves to a free colour")
+    h.set("project:c", to: 1)
+    expect(h.slot("project:a") == 1 && h.slot("project:b") == 0, "colours: two choices of one colour both stay")
+    var full = ProjectColours()
+    full.assign((1...6).map { "p\($0)" })
+    full.set("p1", to: 1); full.set("p7", to: 2)
+    expect(full.slot("p2") == 0 && full.slot("p3") == 2, "colours: with no free colour the automatic one stays")
+
     // an old file is folded: one key per project, no slot 4 or 6, the choices stay
     let old = Data(#"{"slots":{"project:orbit":0,"name:orbit":4,"name:Northwind Studio":1,"project:northwind":2,"name:solo":6,"project:late":3,"name:Emily Side Gig":7}}"#.utf8)
     var f = try! JSONDecoder().decode(ProjectColours.self, from: old)

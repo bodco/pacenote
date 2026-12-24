@@ -9,11 +9,14 @@ import LiveTipsCore
 //
 // Rows are the items' own Buttons and Toggles, restyled from the list (a PrimitiveButtonStyle and a ToggleStyle), so a
 // Button, a Toggle, a disabled row, a destructive row and a Divider need no change. A Picker or a system Menu inside
-// the items cannot be restyled: use DayMenuPick and a nested DayMenu.
+// the items cannot be restyled: use DayMenuPick and a nested DayMenu. A view that other styles draw too uses AppMenu
+// (AppMenu.swift): DayMenu in Daybook, the system Menu elsewhere.
 
 extension Notification.Name {
     /// ShotMode: draw the open menu of this name inside its window (a panel is not part of a window's picture).
     static let pnShotMenu = Notification.Name("pnShotDayMenu")
+    /// The menu closed because the keyboard went to another window; the object is the window it was opened from.
+    static let pnDayMenuLeft = Notification.Name("pnDayMenuLeft")
 }
 
 // MARK: state of one open list
@@ -56,13 +59,21 @@ extension Notification.Name {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { e.fire() }
     }
 
+    /// A submenu opens when the pointer rests on its row, and stays while the pointer crosses other rows on its way to it.
     func hover(_ id: UUID, _ inside: Bool) {
-        if inside {
-            guard entries[id]?.enabled == true else { return }
-            keyboard = false
-            current = id
-            if let s = openSub, s.id != id { s.controller.close(); openSub = nil }
-        } else if current == id { current = nil }
+        guard inside else { if current == id { current = nil }; return }
+        guard let e = entries[id], e.enabled else { return }
+        keyboard = false
+        current = id
+        let other = openSub.map { $0.id != id } ?? false
+        guard e.sub || other else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.current == id, self.controller?.isOpen == true else { return }
+                if let s = self.openSub, s.id != id { s.controller.close(); self.openSub = nil }
+                if e.sub, self.openSub == nil { self.entries[id]?.fire() }
+            }
+        }
     }
 }
 
@@ -93,6 +104,7 @@ struct DayMenuRowFrame<Label: View>: View {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.pnTheme) private var t
     @State private var id = UUID()
+    @AccessibilityFocusState private var spoken: Bool
 
     init(tick: Bool? = nil, sub: Bool = false, danger: Bool = false, fire: @escaping (UUID) -> Void, @ViewBuilder label: @escaping () -> Label) {
         self.tick = tick; self.sub = sub; self.danger = danger; self.fire = fire; self.label = label
@@ -106,10 +118,11 @@ struct DayMenuRowFrame<Label: View>: View {
                 Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(PN.C.accent)
                     .opacity(tick ? 1 : 0).frame(width: 14).accessibilityHidden(true)
             }
-            label().frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) { label() }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             if sub { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(PN.C.text3).accessibilityHidden(true) }
         }
         .font(t.homeText(15)).foregroundStyle(ink)
+        .padding(.vertical, 5)
         .frame(minHeight: 32, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .background(RoundedRectangle(cornerRadius: max(t.radiusField - 4, 6), style: .continuous).fill(hot ? PN.C.surface2 : Color.clear))
@@ -124,6 +137,9 @@ struct DayMenuRowFrame<Label: View>: View {
         .onDisappear { menu.entries[id] = nil }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(tick == true ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { menu.run(id) }           // VoiceOver presses the row, it does not tap it
+        .accessibilityFocused($spoken)
+        .onChange(of: menu.current) { if menu.keyboard && menu.current == id { spoken = true } }      // the arrows move what is read
     }
 
     private func register() {
@@ -163,14 +179,16 @@ struct DayMenuSurface<Content: View>: View {
     @ObservedObject var menu: DayMenuModel
     let size: CGSize?
     let scrolls: Bool
+    var width: CGFloat? = nil          // nil: as wide as the longest row; else long rows wrap
     let content: () -> Content
     @Environment(\.pnTheme) private var t
 
     private var list: some View {
-        VStack(alignment: .leading, spacing: 0) { content() }
+        let w = width ?? size?.width
+        return VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.horizontal, 16).padding(.vertical, 6)
-            .frame(minWidth: 200, maxWidth: 380, alignment: .leading)
-            .fixedSize(horizontal: true, vertical: true)
+            .frame(minWidth: w ?? 200, maxWidth: w, alignment: .leading)
+            .fixedSize(horizontal: w == nil, vertical: true)
             .coordinateSpace(name: "daymenu")
             .onPreferenceChange(DayMenuYKey.self) { y in MainActor.assumeIsolated { menu.ys = y } }
     }
@@ -205,9 +223,31 @@ private final class DayMenuPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The popovers on screen. A popover closes by itself on a click outside it, and the panel of a menu is a window of its
+/// own, so while a menu opened from a popover is on screen the popover waits (its behavior is given back at the close).
+@MainActor private final class DayMenuPopovers {
+    static let shared = DayMenuPopovers()
+    private let shown = NSHashTable<NSPopover>.weakObjects()
+    private init() {
+        NotificationCenter.default.addObserver(forName: NSPopover.didShowNotification, object: nil, queue: .main) { [weak self] n in
+            MainActor.assumeIsolated { if let p = n.object as? NSPopover { self?.shown.add(p) } }
+        }
+    }
+    func holding(_ w: NSWindow) -> NSPopover? { shown.allObjects.first { $0.isShown && $0.contentViewController?.view.window === w } }
+}
+
 /// Opens and closes the panels of one button (and its submenus). The root holds the monitors: Esc, the arrows, a click
-/// outside, the app going to the back, the window moving.
+/// outside, the app going to the back, the window moving. Every panel watches the keyboard: when it goes to a window
+/// that is not of this menu (Command-`, a notification), the menu closes.
 @MainActor final class DayMenuController {
+    private static weak var opened: DayMenuController?
+    /// True while a menu opened from this window has the keyboard: a panel that closes when it loses it must wait.
+    static func holds(_ w: NSWindow) -> Bool { opened.map { $0.isOpen && $0.host === w } ?? false }
+    /// Popovers are known from here on; called when a button of a menu appears.
+    static func start() { _ = DayMenuPopovers.shared }
+
+    private weak var popover: NSPopover?
+    private var popoverWas = NSPopover.Behavior.transient
     private var panel: DayMenuPanel?
     private var model: DayMenuModel?
     private weak var parentController: DayMenuController?
@@ -231,12 +271,16 @@ private final class DayMenuPanel: NSPanel {
         m.controller = self
         m.close = { [weak self] in self?.root.close() }
         model = m
-        // measured once with the same look; the list is built again for the panel
-        let probe = NSHostingView(rootView: DayMenuSurface(menu: DayMenuModel(), size: nil, scrolls: false, content: content).environment(\.colorScheme, scheme))
-        let fit = probe.fittingSize
         let vis = (win.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // measured with the same look (again when a long row has to wrap); the list is built again for the panel
+        func measure(_ w: CGFloat?) -> CGSize {
+            NSHostingView(rootView: DayMenuSurface(menu: DayMenuModel(), size: nil, scrolls: false, width: w, content: content).environment(\.colorScheme, scheme)).fittingSize
+        }
+        let most = min(380, vis.width - 8)
+        var fit = measure(nil)
+        if fit.width > most { fit = CGSize(width: most, height: measure(most).height) }
         let h = DayMenuPlan.height(content: fit.height, screen: vis.height)
-        let size = CGSize(width: min(max(fit.width, 160), vis.width - 8), height: h)
+        let size = CGSize(width: max(fit.width, 160), height: h)
         let view0 = DayMenuSurface(menu: m, size: size, scrolls: fit.height > h + 0.5, content: content).environment(\.colorScheme, scheme)
         let hv = NSHostingView(rootView: view0)
         hv.setAccessibilityRole(.menu)
@@ -244,15 +288,30 @@ private final class DayMenuPanel: NSPanel {
         let p = DayMenuPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true; p.isReleasedWhenClosed = false
         p.appearance = win.effectiveAppearance
+        // the menu bar panel floats over other apps and can be open while this app is not the active one
+        p.hidesOnDeactivate = false
+        p.level = win.level
+        p.collectionBehavior = win.collectionBehavior.intersection(.canJoinAllSpaces).union(.fullScreenAuxiliary)
         p.contentView = hv
         anchorScreen = win.convertToScreen(view.convert(view.bounds, to: nil))
         let o = DayMenuPlan.origin(size: size, anchor: anchorScreen, screen: vis, rightOf: parent != nil)
         p.setFrame(NSRect(x: o.x, y: o.y - size.height, width: size.width, height: size.height), display: true)
         win.addChildWindow(p, ordered: .above)
         panel = p
+        if parent == nil {
+            Self.opened = self
+            if let pop = DayMenuPopovers.shared.holding(win) { popover = pop; popoverWas = pop.behavior; pop.behavior = .applicationDefined }
+        }
         p.makeKeyAndOrderFront(nil)
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p, queue: .main) { [weak self] _ in
+            // the next key window (a submenu, the parent list) is known only after this event
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.keyLeft() } }
+        })
         if parent == nil { watch(win) }
     }
+
+    private func keyLeft() { if isOpen && !root.hasKey { root.close(focus: false) } }
+    private var hasKey: Bool { panel?.isKeyWindow == true || child?.hasKey == true }
 
     private func watch(_ win: NSWindow) {
         let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
@@ -266,19 +325,19 @@ private final class DayMenuPanel: NSPanel {
             return out
         }
         let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+            MainActor.assumeIsolated { self?.close(focus: false) }
         }
         for t in [local, clicks, outside] { if let t { monitors.append(t) } }
         let nc = NotificationCenter.default
-        func observe(_ name: Notification.Name, _ object: NSWindow?) {
+        func observe(_ name: Notification.Name, _ object: NSWindow?, focus: Bool) {
             observers.append(nc.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.close() }
+                MainActor.assumeIsolated { self?.close(focus: focus) }
             })
         }
-        observe(NSApplication.didResignActiveNotification, nil)
-        observe(NSWindow.willCloseNotification, win)
-        observe(NSWindow.didMoveNotification, win)
-        observe(NSWindow.didResizeNotification, win)
+        observe(NSApplication.didResignActiveNotification, nil, focus: false)
+        observe(NSWindow.willCloseNotification, win, focus: false)
+        observe(NSWindow.didMoveNotification, win, focus: true)
+        observe(NSWindow.didResizeNotification, win, focus: true)
     }
 
     private func owns(_ w: NSWindow) -> Bool { w === panel || child?.owns(w) == true }
@@ -291,12 +350,14 @@ private final class DayMenuPanel: NSPanel {
     }
 
     private func key(_ e: NSEvent) -> NSEvent? {
-        guard let kw = NSApp.keyWindow, owns(kw) else { return e }
-        if e.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) { return e }
+        guard hasKey else { return e }
+        let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods.contains(.command) || mods.contains([.control, .option]) { return e }      // shortcuts, and the keys of VoiceOver
         let leaf = self.leaf
         guard let m = leaf.model else { return e }
         switch e.keyCode {
         case 53: if leaf === self { close() } else { leaf.close() }       // Esc
+        case 48: m.move(mods.contains(.shift) ? .up : .down)              // Tab
         case 125: m.move(.down)
         case 126: m.move(.up)
         case 115: m.move(.home)
@@ -309,9 +370,10 @@ private final class DayMenuPanel: NSPanel {
         return nil
     }
 
-    /// Closes this panel and the ones it opened; the root gives the focus back to its window.
-    func close() {
-        child?.close()
+    /// Closes this panel and the ones it opened; the root gives the focus back to its window (`focus`: not when another
+    /// window or app has taken it).
+    func close(focus: Bool = true) {
+        child?.close(focus: false)
         child = nil
         guard let p = panel else { return }
         for m in monitors { NSEvent.removeMonitor(m) }
@@ -319,9 +381,15 @@ private final class DayMenuPanel: NSPanel {
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
         host?.removeChildWindow(p)
-        p.orderOut(nil)
         panel = nil; model = nil
-        if let par = parentController { par.child = nil; par.model?.openSub = nil; par.panel?.makeKey() } else { host?.makeKey() }
+        p.orderOut(nil)
+        if let pop = popover { pop.behavior = popoverWas; popover = nil }
+        if let par = parentController {
+            par.child = nil; par.model?.openSub = nil
+            if focus { par.panel?.makeKey() }
+        } else if let h = host {
+            if focus { if h.isVisible { h.makeKey() } } else { NotificationCenter.default.post(name: .pnDayMenuLeft, object: h) }
+        }
     }
 }
 
@@ -340,6 +408,7 @@ struct DayMenu<Content: View, Label: View>: View {
     let content: () -> Content
     let label: Label
     private var shotName = ""
+    private var title = ""
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
     @Environment(\.dayMenuParent) private var parent
@@ -354,6 +423,9 @@ struct DayMenu<Content: View, Label: View>: View {
 
     /// ShotMode draws this menu open, inside the window, when it is sent `.pnShotMenu` with this name.
     func shot(_ name: String) -> DayMenu { var c = self; c.shotName = name; return c }
+
+    /// The name of the open list for VoiceOver (the button has its own label at the call site).
+    func named(_ name: String) -> DayMenu { var c = self; c.title = name; return c }
 
     var body: some View {
         if let parent { submenu(parent) } else { button }
@@ -373,13 +445,14 @@ struct DayMenu<Content: View, Label: View>: View {
                 if !shotName.isEmpty, n.object as? String == shotName { inlineOpen = true }
             }
             .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { _ in inlineOpen = false }
+            .onAppear { DayMenuController.start() }
             .onDisappear { controller.close() }
     }
 
     private func open() {
         guard enabled, let v = anchor.view else { return }
         if controller.isOpen { controller.close(); return }
-        controller.show(from: v, label: "", scheme: scheme, content: content)
+        controller.show(from: v, label: title.isEmpty ? L("home.more") : title, scheme: scheme, content: content)
     }
 
     /// Inside an open menu: a row with an arrow that opens the list on its right.
@@ -392,7 +465,7 @@ struct DayMenu<Content: View, Label: View>: View {
     private func openSub(_ id: UUID, _ parent: DayMenuModel) {
         guard let v = anchor.view, let pc = parent.controller, !controller.isOpen else { return }
         parent.openSub?.controller.close()
-        controller.show(from: v, label: "", scheme: scheme, parent: pc, content: content)
+        controller.show(from: v, label: title.isEmpty ? L("home.more") : title, scheme: scheme, parent: pc, content: content)
         parent.openSub = (id, controller)
     }
 }
@@ -400,5 +473,6 @@ struct DayMenu<Content: View, Label: View>: View {
 extension DayMenu where Label == Text {
     init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
         self.init(content: content, label: { Text(title) })
+        self.title = title
     }
 }

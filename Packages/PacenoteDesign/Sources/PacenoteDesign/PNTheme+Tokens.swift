@@ -184,7 +184,7 @@ extension PNTheme {
         bg: 0x212329, surface: 0x292C33, surface2: 0x17181D, frame: 0x343741,
         ink: 0xF3F3F6, ink2: 0xC4C7D2, ink3: 0xA8ACB9,
         rule: 0x343741, ruleStrong: 0x4A4E5B, field: 0x8B8FA0, focus: 0x292C33,
-        accent: 0x526DBA, onAccent: 0xFFFFFF, actEdge: 0x526DBA, link: 0xA8BCF5,
+        accent: 0x4465AD, onAccent: 0xFFFFFF, actEdge: 0x4465AD, link: 0xA8BCF5,
         hlBg: nil, hlFg: 0xF3F3F6,
         markBg: nil, markFg: 0xF3F3F6, markDot: 0x8FA5E7, spDot: 0x8FA5E7,
         ready: 0x22C55E, readyText: 0x4ADE80,

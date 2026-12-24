@@ -138,7 +138,7 @@ struct CallFilters: View {
         let projects = CallFilter.projects(in: records)
         HStack(spacing: 8) {
             if showsOrg, let me = acct.me, me.showsOrgFilter {
-                Menu {
+                AppMenu(name: L("org.filter.help"), arrow: true) {
                     Button(L("org.filter.all")) { org = "" }
                     Divider()
                     ForEach(me.orgs) { o in Button(o.name) { org = o.id } }
@@ -148,7 +148,7 @@ struct CallFilters: View {
                 .menuStyle(.borderlessButton).fixedSize().help(L("org.filter.help"))
             }
             if projects.count > 1 {
-                Menu {
+                AppMenu(name: L("proj.filter.help"), arrow: true) {
                     Button(L("proj.filter.all")) { project = "" }
                     Divider()
                     ForEach(projects, id: \.root) { p in Button(CallFilter.label(p)) { project = p.root } }
@@ -271,7 +271,7 @@ struct ProjectOrgSection: View {
                     HStack(spacing: 8) {
                         Text(target?.name ?? "-").foregroundStyle(PN.C.text2)
                         if moving { PNSpinner(size: 16) }
-                        Menu(L("proj.org.move")) {
+                        AppMenu(L("proj.org.move")) {
                             ForEach(me.orgs.filter { $0.id != target?.id }) { o in Button(o.name) { moveTo = o } }
                         }
                         .menuStyle(.borderlessButton).fixedSize().disabled(moving || acct.busy)

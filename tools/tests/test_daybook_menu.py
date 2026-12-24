@@ -1,15 +1,26 @@
-"""PB-379: Daybook draws its own menus. A button Menu from SwiftUI (the system look) must not come back in the Daybook
-folder; DayMenu (Daybook/DayMenu.swift) has the same shape. A right-click contextMenu stays native."""
+"""PB-379: Daybook draws its own menus. A button Menu from SwiftUI (the system look) must not come back on a screen a person
+meets in Daybook: DayMenu in the Daybook folder, AppMenu (AppMenu.swift) in a view every style draws. A right-click
+contextMenu stays native. ALLOWED lists every system Menu that is left, with the reason."""
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).absolute().parents[2]
 SRC = ROOT / "app" / "Sources" / "LiveTips"
 DAYBOOK = SRC / "Daybook"
-# `Menu {`, `Menu(`, `Menu(L("x")) {`: not contextMenu, DayMenu, DayBarMenu, DayChipMenu, NSMenu, MenuStyle
+# `Menu {`, `Menu(`, `Menu(L("x")) {`: not contextMenu, DayMenu, AppMenu, DayBarMenu, DayChipMenu, NSMenu, MenuStyle
 PLAIN = re.compile(r"(?<![A-Za-z0-9_.])Menu\s*[{(]")
-# Two menus whose items come from builders outside Daybook with system submenus (speakerMenu, OrgItemMenu): NEEDS in PB-379
-HELD = ("speakerMenu(", "screen.rowMenu(")
+# file: (how many, why)
+ALLOWED = {
+    "AppMenu.swift": (2, "the wrapper: the system menu of the other styles and of a contextMenu"),
+    "CallPage.swift": (2, "the bar and the turn name of the page of the other styles; Daybook has DayCallPage"),
+    "HomeWindow.swift": (4, "Home of the other styles; Daybook has DayHome and DayCalls"),
+    "StatsScreen.swift": (1, "Statistics of the other styles; Daybook has DayStats"),
+    "Tracker.swift": (2, "the tracker of the other styles; Daybook has DayTasks"),
+    "TranscribeWindow.swift": (1, "a submenu of a right-click contextMenu"),
+    "Volya/VolyaHome.swift": (4, "Volya only"),
+    "Volya/VolyaStats.swift": (1, "Volya only"),
+    "Volya/VolyaTracker.swift": (1, "Volya only"),
+}
 PICKER = re.compile(r"(?<![A-Za-z0-9_.])Picker\s*\(")
 
 
@@ -17,13 +28,33 @@ def code(text):
     return "\n".join(re.sub(r"//.*$", "", line) for line in text.splitlines())
 
 
-def test_no_system_menu_in_daybook():
-    bad = []
-    for f in sorted(DAYBOOK.glob("*.swift")):
-        for n, line in enumerate(code(f.read_text(encoding="utf-8")).splitlines(), 1):
-            if PLAIN.search(line) and not any(k in line for k in HELD):
-                bad.append(f"{f.name}:{n}: {line.strip()}")
-    assert not bad, "a plain Menu in Daybook (use DayMenu):\n" + "\n".join(bad)
+def test_no_system_menu_a_person_meets_in_daybook():
+    found = {}
+    for f in sorted(SRC.rglob("*.swift")):
+        text = code(f.read_text(encoding="utf-8"))
+        hits = [f"{text.count(chr(10), 0, m.start()) + 1}" for m in PLAIN.finditer(text)]
+        if hits:
+            found[f.relative_to(SRC).as_posix()] = hits
+    bad = [f"{name}: lines {', '.join(hits)}" for name, hits in found.items() if len(hits) > ALLOWED.get(name, (0, ""))[0]]
+    assert not bad, "a system Menu (use DayMenu in Daybook, AppMenu or AppSubMenu elsewhere):\n" + "\n".join(bad)
+    stale = [name for name, (n, _) in ALLOWED.items() if len(found.get(name, [])) != n]
+    assert not stale, f"the allow list is out of date: {stale}"
+
+
+def test_the_wrapper_gives_daybook_its_own_menu():
+    t = code((SRC / "AppMenu.swift").read_text(encoding="utf-8"))
+    assert t.index("if t.style == .daybook") < t.index("DayMenu(content: content") < t.index("Menu { content() }")
+    assert "if parent != nil { DayMenu(title" in t, "a submenu follows the menu around it"
+
+
+def test_a_menu_closes_with_the_keyboard_speaks_and_works_in_a_popover():
+    t = code((DAYBOOK / "DayMenu.swift").read_text(encoding="utf-8"))
+    for token in ("didResignKeyNotification", ".accessibilityAction { menu.run(id) }", ".accessibilityFocused(",
+                  "NSPopover.didShowNotification", ".applicationDefined", "pop.behavior = popoverWas"):
+        assert token in t, token
+    assert 'label: ""' not in t, "the open list has a name for VoiceOver"
+    panel = code((SRC / "MenuBarPanel.swift").read_text(encoding="utf-8"))
+    assert "DayMenuController.holds(p)" in panel.split("func windowDidResignKey")[1].split("\n    }\n")[0]
 
 
 def test_pickers_in_daybook_menus_are_rows_with_a_tick():

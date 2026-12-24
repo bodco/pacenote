@@ -848,8 +848,8 @@ struct DayPlayerBar: View {
         let total = max(1, player.axis.length)
         HStack(spacing: 12) {
             Button { player.toggle() } label: {
-                Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 14)).foregroundStyle(PN.C.bg)
-                    .frame(width: 36, height: 36).background(PN.C.accent, in: Circle()).contentShape(Circle())
+                Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 14)).foregroundStyle(PN.C.onAccent)
+                    .frame(width: 36, height: 36).background(PN.C.accentFill, in: Circle()).contentShape(Circle())
             }
             .buttonStyle(.plain).disabled(player.hold.on).opacity(player.hold.on ? 0.45 : 1)
             .help(L(player.hold.on ? "day.page.held" : player.playing ? "day.page.pause" : "day.page.play"))
@@ -959,8 +959,7 @@ extension TranscriptView {
     @ViewBuilder private func dayName(_ l: CallSpeakers.Line) -> some View {
         let label = Text(sp.isMe(l) ? L("day.you") : sp.display(l)).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text).lineLimit(1)
         if canEdit, let s = sp.owner(l) {
-            // PB-379 NEEDS: speakerMenu (CallPage.swift) holds system submenus, so this one stays a system Menu until it has DayMenu ones
-            Menu { speakerMenu(s) } label: { label.contentShape(Rectangle()) }
+            DayMenu { speakerMenu(s) } label: { label.contentShape(Rectangle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help(L("transcript.spk.menuHelp"))
         } else { label }
     }

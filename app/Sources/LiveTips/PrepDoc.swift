@@ -80,7 +80,7 @@ struct PrepDocView: View {
                     Button(L("common.cancel")) { load(); editingAll = false }.buttonStyle(.pnSecondary)
                     Button(L("common.save")) { save(); editingAll = false }.buttonStyle(.pnPrimary).keyboardShortcut("s", modifiers: .command)
                 } else {
-                    Menu {
+                    AppMenu {
                         Button(L("prep.editAll")) { editingAll = true }
                         Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                     } label: { Image(systemName: "ellipsis") }

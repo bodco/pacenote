@@ -4,6 +4,12 @@ The version is in `VERSION` (semantic versioning). A change of the theme source 
 with a new version here: `scripts/gen-theme.py` refuses to write a changed source under the old version
 (`themes.lock` records the version, the hash of the source and the hash of the generated JSON).
 
+## 1.3.1
+
+- Daybook, Dark: the accent (and the edge of the main button) is the first project blue, `#4465AD`, as in Light. It was
+  a second, lighter blue next to it. Links and thin marks on dark keep their light shade. No other style changes; the
+  theme JSON changes only in its `version` and `sourceSha256`.
+
 ## 1.3.0
 
 - `PNProjectPalette.automatic` (the slots given automatically and offered to the PM: blue, green, terracotta, plum, mustard, brown) and

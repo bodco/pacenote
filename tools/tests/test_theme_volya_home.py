@@ -39,7 +39,7 @@ def test_home_picks_its_body_by_style_and_the_old_body_stays():
 # --- acceptance: one view model per screen (the layout is an extension of HomeView, no logic of its own) ---
 
 def test_the_layout_is_an_extension_of_the_view_that_owns_the_state():
-    assert re.search(r"^extension HomeView\b", VOLYA_HOME, re.M)
+    assert re.search(r"^extension HomeView\b", VOLYA_HOME, re.MULTILINE)
     code = strip_comments(VOLYA_HOME)
     for banned in ("URLSession", "FileManager", "Process(", "try ", "ISO8601", "JSONDecoder", "@State", "@StateObject", "@ObservedObject",
                    "AppConfig.load", "SpendLedger", "CallStats", "CallEngine", "ProjectRegistry", "UserDefaults", "Task {"):
@@ -83,7 +83,7 @@ def test_states_are_chips_with_a_word_and_selected_is_accent():
     code = strip_comments(VOLYA_HOME)
     assert "VChip(text: L(\"home.nav.home\"), kind: .selected" in code
     assert "VChip(text: txt, kind: .state(k.chipState)" in code
-    m = re.search(r"var chipState: VChipState \{(.*?)\n    \}", code, re.S)
+    m = re.search(r"var chipState: VChipState \{(.*?)\n    \}", code, re.DOTALL)
     assert m
     for state in ("needs", "ready", "rec", "info", "off"):
         assert re.search(r"return \." + state + r"\b", m.group(1)), state
@@ -105,7 +105,7 @@ def test_the_actions_run_the_real_calls_and_both_layouts_share_them():
     wiring = {
         'VButton(L("home.callNow"), kind: .primary, arrow: true, symbol: "plus", height: VM.buttonInline) { newCallNow() }': "newCallNow",
         'VButton(L("home.hero.endCall"), kind: .link, height: VM.buttonInline) { endCall() }': "endCall",
-        'VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) { openLiveSheet() }': "openLiveSheet",
+        'VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) { li.hasBrief ? openReadySheet() : openLiveSheet() }': "openLiveSheet",
         'VButton(L("home.planCall"), kind: .secondary, height: VM.buttonInline) { planCall() }': "planCall",
         'VButton(symbol: "calendar.badge.plus", accessibilityLabel: L("home.planCall")) { planCall() }': "planCall",
         'VButton(L("menubar.showTips"), kind: .primary, arrow: true) { app.showTips() }': None,
@@ -116,6 +116,7 @@ def test_the_actions_run_the_real_calls_and_both_layouts_share_them():
     bodies = {
         "func endCall()": ["app.askEndCall(from: .window)", 'AnalyticsTracker.shared.action("end_call", scr: "home"'],
         "func openLiveSheet()": ["LivePrep.openSheet()", "note = e", 'AnalyticsTracker.shared.action("prepare_again", scr: "home"'],
+        "func openReadySheet()": ["LivePrep.openReady()", "note = e"],
         "func newCallNow()": ["StartCallWindow.startNow(delegate: app)"],
         "func planCall()": ["StartCallWindow.show(delegate: app, planOnly: true)"],
     }
@@ -126,7 +127,7 @@ def test_the_actions_run_the_real_calls_and_both_layouts_share_them():
             assert c in body, (sig, c)
     # the other layout calls the same two live-card actions, so a broken action breaks both
     assert "HomeLink(L(\"home.hero.endCall\"), size: 15, color: PN.C.recText) { endCall() }" in HOME
-    assert "Button(hasBrief ? L(\"home.hero.openSheet\") : L(\"bb.prepareNow\")) { openLiveSheet() }" in HOME
+    assert "Button(hasBrief ? L(\"home.hero.openSheet\") : L(\"bb.prepareNow\")) { hasBrief ? openReadySheet() : openLiveSheet() }" in HOME
     assert HOME.count("app.askEndCall(from: .window)") == 1 and VOLYA_HOME.count("askEndCall") == 0
     # the other layout (kept from before PB-77) starts and plans calls directly; pin every site so an emptied one fails
     old = strip_comments(HOME)
@@ -221,7 +222,7 @@ def test_no_new_keys_were_added_for_home():
 
 
 def test_home_empty_shows_home_empty_body_only():
-    m = re.search(r"private var volyaEmptyCard.*?\n    \}\n", VOLYA_HOME, re.S)
+    m = re.search(r"private var volyaEmptyCard.*?\n    \}\n", VOLYA_HOME, re.DOTALL)
     assert m
     body = m.group(0)
     assert 'L("home.empty.body")' in body

@@ -21,7 +21,7 @@ extension TeamCallPage {
             VStack(alignment: .leading, spacing: 0) {
                 back
                 if let d = detail {
-                    dayTeamHead(d).padding(.horizontal, 12)
+                    DayColoursWatch { dayTeamHead(d) }.padding(.horizontal, 12)      // a new colour of the project shows at once
                     if d.isPrivate && d.title == nil {
                         Text(L("team.private.page")).font(t.homeText(15)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 560, alignment: .leading).padding(24)

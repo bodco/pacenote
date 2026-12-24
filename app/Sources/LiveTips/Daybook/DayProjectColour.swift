@@ -13,6 +13,8 @@ struct ProjectColourRow: View {
     @Environment(\.pnTheme) private var t
 
     private func fill(_ slot: Int) -> Color { Color(pnHex: PNProjectPalette.fill[slot]) }
+    /// On the dark ground a fill is close to the ground, so it has an edge of its light shade.
+    private func edge(_ slot: Int) -> Color { t.dark ? DayInk.line(slot, t) : .clear }
     private func name(_ slot: Int) -> String { L("proj.colour." + PNProjectPalette.names[slot]) }
 
     /// Project colours are drawn in Daybook only, so the row is offered there only (team decision, PB-373).
@@ -29,7 +31,7 @@ struct ProjectColourRow: View {
                         }
                         Text(L("proj.colour.auto"))
                         if let s = now, PNProjectPalette.fill.indices.contains(s) {
-                            Circle().fill(fill(s)).frame(width: 10, height: 10)
+                            Circle().fill(fill(s)).overlay(Circle().strokeBorder(edge(s), lineWidth: 1.5)).frame(width: 10, height: 10)
                         }
                     }
                 }
@@ -41,7 +43,7 @@ struct ProjectColourRow: View {
                     let on = chosen && now == s
                     Button { day.setColour(key, to: s) } label: {
                         ZStack {
-                            Circle().fill(fill(s)).frame(width: 20, height: 20)
+                            Circle().fill(fill(s)).overlay(Circle().strokeBorder(edge(s), lineWidth: 1.5)).frame(width: 20, height: 20)
                             if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.white) }
                         }
                         .overlay(Circle().strokeBorder(on ? PN.C.text : Color.clear, lineWidth: 2).frame(width: 26, height: 26))

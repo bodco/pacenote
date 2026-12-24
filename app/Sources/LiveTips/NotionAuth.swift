@@ -379,7 +379,7 @@ struct NotionConnectSection: View {
                         status
                         // PB-297: a Reconnect that hangs can always be stopped, and the menu works in every state
                         if auth.can(.cancel) { Button(L("common.cancel")) { auth.cancel() }.buttonStyle(.pnTertiary) }
-                        Menu {
+                        AppMenu {
                             if auth.can(.reconnect) { Button(L("ntauth.reconnect.button")) { auth.connect() } }
                             Button(L("ntauth.createDbs")) { Task { await auth.setUp() } }.disabled(!auth.can(.createDatabases))
                             Button(L("ntauth.manage")) { if let u = URL(string: NotionOAuthCore.manageURL) { NSWorkspace.shared.open(u) } }

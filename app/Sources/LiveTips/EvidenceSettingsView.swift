@@ -153,7 +153,7 @@ struct ProjectMemorySection: View {
                 }
             }
             Spacer()
-            Menu {
+            AppMenu(name: L("mem.more")) {
                 Button(L("mem.updateNow")) { service.updateNow(p) }.disabled(running)
                 Button(L("mem.delete")) { deleting = p }.disabled(running)   // not under a running update
             } label: { Image(systemName: "ellipsis.circle") }
