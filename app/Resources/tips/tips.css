@@ -571,6 +571,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .spkbar .spks-h b{color:var(--text);font-weight:600}
 .spkbar .spk-count{color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .spkbar .spk-count.todo{color:var(--k-onme)}
+.spkbar .spk-wait{margin:0;padding:0 2px 2px;font-size:12px;line-height:1.35}
 .spkbar .spk-chev{margin-left:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--radius-s);color:var(--text-2)}
 .spkbar .spk-chev svg{width:18px;height:18px;transition:transform .15s ease}
 .spkbar .spks-h:hover .spk-chev{background:var(--surface);color:var(--text)}

@@ -5720,7 +5720,49 @@ class EmbedWorker(threading.Thread):
 
 
 # PB-355 (rules/asr.yaml > speakers, research P-17): mirrored here, a test keeps the two in step.
-VOICE_RULES: dict = {"live_max_rtf": 0.3, "after_call_s": 25, "keep_max_s": 1800, "after_call_threads": 4}
+VOICE_RULES: dict = {"live_max_rtf": 0.3, "after_call_s": 25, "keep_max_s": 1800, "after_call_threads": 4,
+                     # PB-378: the call's own measure is a sliding window, with hysteresis and a cap on switches
+                     "window_s": 60, "warmup_s": 15, "slow_hold_s": 30, "live_on_rtf": 0.25, "fast_hold_s": 60,
+                     "max_switches": 4, "catch_up_gap_s": 0.2}
+# PB-378 (rules/asr.yaml > call_measure): a call's speed is stored only when other programs left the processor free
+MEASURE_RULES: dict = {"max_load_per_core": 1.0, "max_busy_share": 0.25, "sample_s": 10}
+
+
+class HostLoad:
+    """PB-378: how loaded the computer was during the call, from the 1-minute load average per core, sampled at most
+    every sample_s. busy() is True when more than max_busy_share of the samples were over max_load_per_core (more
+    work waiting than cores: a build or another heavy program), so a short call loaded only at its start counts too;
+    None when the system has no load average (Windows), then nothing is known."""
+
+    def __init__(self, rules: dict | None = None, loadavg=None, cores: int | None = None, clock=time.monotonic):
+        self.r = rules or MEASURE_RULES
+        self.la = loadavg if loadavg is not None else (os.getloadavg if hasattr(os, "getloadavg") else None)
+        self.n = max(1, int(cores or os.cpu_count() or 1))
+        self.clock = clock
+        self.samples: list[float] = []
+        self.last: float | None = None
+
+    def sample(self) -> None:
+        if self.la is None:
+            return
+        t = self.clock()
+        if self.last is not None and t - self.last < float(self.r["sample_s"]):
+            return
+        self.last = t
+        try:
+            self.samples = (self.samples + [float(self.la()[0]) / self.n])[-720:]
+        except (OSError, ValueError, TypeError, IndexError):
+            pass
+
+    def per_core(self) -> float | None:
+        s = sorted(self.samples)
+        return s[len(s) // 2] if s else None
+
+    def busy(self) -> bool | None:
+        if not self.samples:
+            return None
+        bar = float(self.r["max_load_per_core"]) + 1e-9
+        return sum(1 for x in self.samples if x > bar) > float(self.r["max_busy_share"]) * len(self.samples)
 
 
 def stored_rtf(cfg: dict, root: Path | None = None) -> float | None:
@@ -5793,7 +5835,7 @@ def lightest_model(rules: dict, have) -> tuple[str | None, str | None]:
 
 def resolve_load(cfg: dict, root: Path | None = None, have=None, rules: dict | None = None) -> dict:
     """PB-354: the call's load mode, set in cfg as load_setting, load_mode (light or full) and load_reason. Light: no
-    line embedding in the call (semantic_enabled off), voices named after the call, longer phrases (soft cut
+    line embedding in the call (semantic_enabled off), voices named after the call (Windows only, PB-378), longer phrases (soft cut
     light_soft_segment). Only Light by hand changes the model (owner rule W3: never a lighter model by itself; Auto keeps
     the measured pick), and never a model the start request or the person chose. Auto off, Full: cfg as before."""
     r = rules or LOAD_RULES
@@ -5834,6 +5876,12 @@ def resolve_load(cfg: dict, root: Path | None = None, have=None, rules: dict | N
     return cfg
 
 
+def voices_may_wait(platform: str | None = None) -> bool:
+    """PB-378 (owner, 24.12): on the Mac the voices are always named live, as in 0.35.1; PB-355's postponing (from the
+    stored speed or this call's own measure) applies only on Windows (and other systems)."""
+    return (platform or sys.platform) != "darwin"
+
+
 def voices_live(rtf: float | None, rules: dict | None = None) -> bool:
     """PB-355: voice prints during the call only with headroom (RTF at most live_max_rtf). Never measured: live."""
     return rtf is None or float(rtf) <= float((rules or VOICE_RULES)["live_max_rtf"]) + 1e-9
@@ -5847,9 +5895,10 @@ class AfterCallVoices:
     observe_late, before named.md; a known voice is named by itself, no card opens. A line whose print did not fit
     the budget is tagged like a short line (the speaker just before it, or none)."""
 
-    def __init__(self, deferred: bool, rules: dict | None = None, clock=time.monotonic):
-        self.r = rules or VOICE_RULES
-        self.deferred = bool(deferred)
+    def __init__(self, deferred: bool, rules: dict | None = None, clock=time.monotonic, allow: bool = True):
+        self.r = dict(VOICE_RULES, **(rules or {}))
+        self.allow = bool(allow)               # PB-378 (owner): False on the Mac, the voices are always live there
+        self.deferred = bool(deferred) and self.allow
         self.clock = clock
         self.items: list[dict] = []
         self.kept_s = 0.0
@@ -5858,16 +5907,133 @@ class AfterCallVoices:
         self.thread: threading.Thread | None = None
         self.deadline: float | None = None
         self.embedded = 0
+        # PB-378: the call's own measure (seconds of speech and of decoding), a sliding window over the latest decodes
+        self.seen = [0.0, 0.0]
+        self.speech_s = 0.0
+        self.win: collections.deque = collections.deque()
+        self.window_rtf: float | None = None
+        self.steady = {"audio_s": 0.0, "decode_s": 0.0}      # after the warm-up: what the next call may start from
+        self.over_s = self.under_s = 0.0
+        self.switches = 0
+        self.on_change = None                 # f(deferred): the call loop starts the live voices or keeps the roster
+        self.inflight = 0
+        self.catcher: threading.Thread | None = None
 
     def check(self, meter: dict) -> bool:
-        """This call's own measure once it holds first_run call_min_audio_s: over the bar, the rest is held (one way).
-        From End call on the choice stays (the tail's lines follow the call's)."""
-        if not self.deferred and self.deadline is None:
-            audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
-            if audio >= float(ASR.RULES["first_run"]["call_min_audio_s"]) and not voices_live(dec / audio, self.r):
-                self.deferred = True
-                log(f"speakers: transcription at {dec / audio:.2f} x real time, voices are named after the call")
+        """PB-378: this call's own measure, as a sliding window of window_s seconds of speech over the latest decodes
+        (the decodes of the first warmup_s seconds of speech after the model load are left out). Over live_max_rtf for
+        slow_hold_s seconds of speech: the new lines are held. Back at live_on_rtf or under for fast_hold_s: the live
+        voices start again (the held lines are tagged in order by catch_up). At most max_switches per call, and a
+        switch to live only while one back is still allowed, so a flapping computer ends held. From End call on the
+        choice stays (the tail's lines follow the call's)."""
+        if self.deadline is not None:
+            return self.deferred
+        audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+        da, dd = audio - self.seen[0], max(0.0, dec - self.seen[1])
+        if not self.allow:                     # PB-378: the Mac only keeps the steady measure for asr_model.json
+            self.seen = [audio, dec]
+            if da > 1e-9:
+                if self.speech_s >= float(self.r["warmup_s"]):
+                    self.steady["audio_s"] += da
+                    self.steady["decode_s"] += dd
+                self.speech_s += da
+            return False
+        self.seen = [audio, dec]
+        if da <= 1e-9:
+            return self.deferred
+        start, self.speech_s = self.speech_s, self.speech_s + da
+        if start < float(self.r["warmup_s"]):
+            return self.deferred
+        self.steady["audio_s"] += da
+        self.steady["decode_s"] += dd
+        self.win.append((da, dd))
+        w = float(self.r["window_s"])
+        while len(self.win) > 1 and sum(a for a, _ in self.win) - self.win[0][0] >= w:
+            self.win.popleft()
+        held = sum(a for a, _ in self.win)
+        if held < w:
+            return self.deferred
+        rtf = sum(d for _, d in self.win) / held
+        self.window_rtf = rtf
+        cap = int(self.r["max_switches"])
+        one = dd / da                     # this decode: only slow decodes in a slow window count (a spike that ended
+        on = float(self.r["live_on_rtf"]) + 1e-9          # stops counting, it does not wait for the window to forget it)
+        if not self.deferred:
+            self.over_s = 0.0 if voices_live(rtf, self.r) else self.over_s + (da if not voices_live(one, self.r) else 0.0)
+            if self.over_s >= float(self.r["slow_hold_s"]) and self.switches < cap:
+                self._switch(True, rtf)
+        else:
+            self.under_s = 0.0 if rtf > on else self.under_s + (da if one <= on else 0.0)
+            if self.under_s >= float(self.r["fast_hold_s"]) and self.switches + 2 <= cap:
+                self._switch(False, rtf)
         return self.deferred
+
+    def _switch(self, deferred: bool, rtf: float) -> None:
+        self.deferred = deferred
+        self.switches += 1
+        self.over_s = self.under_s = 0.0
+        log(f"speakers: transcription at {rtf:.2f} x real time over the last {self.r['window_s']} s of speech, "
+            + ("voices wait (named later)" if deferred else "voices are named live again")
+            + f" (switch {self.switches} of at most {self.r['max_switches']})")
+        if self.on_change is not None:
+            try:
+                self.on_change(deferred)
+            except Exception as e:  # noqa: BLE001
+                log(f"speakers: {e!r}")
+
+    def pending(self) -> bool:
+        """Held lines not tagged yet: a new line waits behind them, so the lines are tagged in their order."""
+        with self.lock:
+            return bool(self.items) or self.inflight > 0
+
+    def step(self, embed_fn, tracker) -> bool:
+        """PB-378: one held line (the oldest) gets its voice print and its speaker, during the call. -> one was done."""
+        with self.lock:
+            if not self.items:
+                return False
+            x = min(self.items, key=lambda x: x["t0"])
+            self.items.remove(x)
+            if x["audio"] is not None:
+                self.kept_s = max(0.0, self.kept_s - len(x["audio"]) / SR)
+            self.inflight += 1
+        try:
+            emb = x["emb"]
+            if emb is None and x["audio"] is not None and embed_fn is not None:
+                try:
+                    emb = embed_fn(x["audio"].astype(np.float32))
+                    self.embedded += 1
+                except Exception as e:  # noqa: BLE001
+                    log(f"speakers: voice print failed ({e!r})")
+            with tracker.lock:
+                now_info = tracker.now_info
+                sid = tracker.observe_late(x["t"], x["t0"], x["t1"], emb, x["dur"], x["text"])
+                tracker.now_info = now_info        # an old line never shows as "Now speaking"
+            if sid:
+                tracker.after_line(sid)
+        finally:
+            with self.lock:
+                self.inflight -= 1
+        return True
+
+    def catch_up(self, embed_fn, tracker, idle, wait=None) -> None:
+        """PB-378: while the voices are live again, the held lines are tagged in order, one per step, only while the
+        speech model has nothing waiting (idle()), with catch_up_gap_s between steps; it stops when the voices wait
+        again or the call ends (the rest is tagged after End call)."""
+        gap = float(self.r["catch_up_gap_s"])
+        pause = wait or self.closed.wait
+        while not self.closed.is_set() and self.deadline is None and not self.deferred:
+            if not idle():
+                pause(gap)
+                continue
+            if not self.step(embed_fn, tracker):
+                return
+            pause(gap)
+
+    def start_catch_up(self, embed_fn, tracker, idle) -> None:
+        if self.catcher is not None and self.catcher.is_alive():
+            return
+        self.catcher = threading.Thread(target=self.catch_up, args=(embed_fn, tracker, idle), daemon=True)
+        self.catcher.start()
 
     def hold(self, t_hms: str, t_start: float, t_end: float, audio, dur: float, text: str) -> None:
         a = None
@@ -5901,7 +6067,7 @@ class AfterCallVoices:
         """At End call: the choice is final; when held, the prints are computed in the background while the tail adds
         lines, and once it is done (finish) until after_call_s after End call."""
         self.deadline = self.clock() + float(self.r["after_call_s"])
-        if not self.deferred or embed_fn is None:
+        if embed_fn is None or not (self.deferred or self.pending()):     # PB-378: a call that ended live may hold lines
             return
 
         def run() -> None:
@@ -5927,6 +6093,8 @@ class AfterCallVoices:
         """After the tail: wait for the prints (at most until the budget ends), then tag the held lines in order.
         -> lines tagged."""
         self.closed.set()
+        if self.catcher is not None:
+            self.catcher.join(5.0)             # PB-378: the live catch-up ends its line first
         if self.thread is not None:
             self.thread.join(max(0.0, (self.deadline or 0) - self.clock()) + 1.0)
         with self.lock:
@@ -6444,9 +6612,15 @@ def save_call_languages(transcript: Path, share: LangShare, t: float, prior: dic
     return True
 
 
-def apply_speaker_names(text: str, them_label: str, label_for) -> str:
+def hand_names() -> dict:
+    """PB-378: {line time: name} of the lines given to a person by hand in the window (line_who)."""
+    return {k[0]: v for k, v in LINE_EDITS["who"].items()}
+
+
+def apply_speaker_names(text: str, them_label: str, label_for, keep: dict | None = None) -> str:
     """Replace `{them_label} [S2]` (and untagged system lines with an override) by the display
-    name from label_for(line_time, sid) -> str | None. Other lines stay as they are."""
+    name from label_for(line_time, sid) -> str | None. Other lines stay as they are. keep (PB-378): a row whose
+    name was given by hand ({time: name}, already in the md by apply_line_edits) keeps it."""
     out = []
     for ln in text.splitlines(keepends=True):
         m = TAGGED_LINE.match(ln)
@@ -6456,7 +6630,9 @@ def apply_speaker_names(text: str, them_label: str, label_for) -> str:
                 ln = f"[{m.group(1)}] {lab} ({m.group(4)}): " + ln[m.end():]
         else:
             m = PLAIN_LINE.match(ln)
-            if m:      # 2026-10-27: an override also renames an untagged line of either channel
+            if m and keep and keep.get(m.group(1)) == m.group(2):
+                pass       # PB-378: the PM's own name for this line wins over a voice tagged after it
+            elif m:    # 2026-10-27: an override also renames an untagged line of either channel
                 lab = label_for(m.group(1), None)
                 if lab:
                     ln = f"[{m.group(1)}] {lab} ({m.group(3)}): " + ln[m.end():]
@@ -7342,6 +7518,11 @@ class SpeakerTracker:
             return {"clusters": cl, "roster": self._roster(), "overrides": dict(self.overrides), "merged": dict(self.merged),
                     "skipped": sorted(self.skipped), "rev": self.rev, "updated": hhmmss(now())}
 
+    def publish(self) -> None:
+        """PB-378: write speakers.json now (its roster: the invited people), also before any line was observed."""
+        with self.lock:
+            self._save()
+
     def _save(self) -> None:
         try:
             write_json_atomic(self.path, self.snapshot())
@@ -7391,8 +7572,10 @@ class SpeakerTracker:
         except Exception as e:  # noqa: BLE001
             log(f"speakers: cannot write the voice prints ({e!r})")
 
-    def finalize(self, transcript: Path, them_label: str) -> Path | None:
-        """On stop: final library sync, speakers.json, and <stem>.named.md (the md stays untouched)."""
+    def finalize(self, transcript: Path, them_label: str, keep: dict | None = None) -> Path | None:
+        """On stop: final library sync, speakers.json, and <stem>.named.md (the md stays untouched). keep (PB-378):
+        {line time: name} given by hand in the window (hand_names()); such a row keeps that name even when its voice
+        was tagged later (a held line, or a late print)."""
         with self.lock:
             self.merge_same_people()
             self._lib_sync()
@@ -7408,7 +7591,7 @@ class SpeakerTracker:
             named = call_layout.sidecar_of(transcript, ".named.md")
             text = transcript.read_text(encoding="utf-8")
             tmp = named.with_name(named.name + f".{os.getpid()}.tmp")
-            tmp.write_text(apply_speaker_names(text, them_label, self.label), encoding="utf-8")
+            tmp.write_text(apply_speaker_names(text, them_label, self.label, keep), encoding="utf-8")
             os.replace(tmp, named)
             return named
 
@@ -7630,13 +7813,20 @@ def _local_url(u: str) -> bool:
         return False
 
 
-def record_call_speed(cfg: dict, meter: dict, root: Path | None = None) -> float | None:
+def record_call_speed(cfg: dict, meter: dict, root: Path | None = None, load: "HostLoad | None" = None) -> float | None:
     """PB-263: a call with enough decoded speech (rules first_run > call_min_audio_s) stores its model's speed for this
-    power state in <app folder>/asr_model.json, so the next call picks from a measure of the live shape. -> speed_x."""
+    power state in <app folder>/asr_model.json, so the next call picks from a measure of the live shape. -> speed_x.
+    PB-378: not while other programs loaded the computer (load.busy(), rules call_measure): that figure would make the
+    next call hold its voices and could pick a smaller model (asr_choice.pick reads the same value). The stored value
+    stays, and a later call on a free computer replaces it."""
     audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
     if audio < float(ASR.RULES["first_run"]["call_min_audio_s"]) or dec <= 0 or cfg.get("asr_model_source") == "pinned":
         return None
     speed = audio / dec
+    if load is not None and load.busy():
+        log(f"speech model speed this call: {speed:.1f}x real time, not saved (the computer was busy: load "
+            f"{load.per_core():.2f} per core)")
+        return None
     try:
         p = (root or ROOT) / ASR.STATE_NAME
         ASR.save_state(p, ASR.record_measure(ASR.load_state(p), cfg["model"], speed, bool(cfg.get("on_battery")), "call",
@@ -8205,7 +8395,8 @@ def main() -> int:
     spk: dict = {"worker": None, "ready": False, "embed": None}
     tracker: SpeakerTracker | None = None
     # PB-355 (rules/asr.yaml > speakers): without headroom the voices are named after the call, not during it
-    voices = AfterCallVoices(bool(cfg.get("voices_after_call")) or not voices_live(stored_rtf(cfg)))   # PB-354: Light
+    # PB-354: Light postpones them too. PB-378 (owner): never on the Mac, in any load mode
+    voices = AfterCallVoices(bool(cfg.get("voices_after_call")) or not voices_live(stored_rtf(cfg)), allow=voices_may_wait())
     if status["speakers"] == "loading":
         lib = VoiceLibrary(ROOT / str(cfg.get("voices_dir") or "voices") / "voices.json",
                            project=cfg.get("slug") or "", team_names=cfg.get("people_team") or [],
@@ -8220,15 +8411,19 @@ def main() -> int:
         tracker.rosters = Rosters(lib.path.with_name("rosters.json"),
                                   f"{cfg.get('slug') or ''}|{series}" if series else "")
 
+        if voices.deferred:
+            tracker.publish()          # PB-378: the invited people reach "Who said this?" before any voice is tagged
+
         def load_speakers() -> None:
             after = voices.deferred       # PB-355: nothing runs during the call, the prints after it may use more cores
-            emb, reason = load_embedder(cfg, max(1, min(int(VOICE_RULES["after_call_threads"]),
-                                                        (os.cpu_count() or 2) // 2)) if after else 1)
+            threads = max(1, min(int(VOICE_RULES["after_call_threads"]), (os.cpu_count() or 2) // 2)) if after else 1
+            emb, reason = load_embedder(cfg, threads)
             if emb is None:
                 status.update(speakers="off", speakers_reason=reason)
                 log(f"speakers: off ({reason})")
                 return
             spk["embed"] = emb.embed
+            spk["threads"] = threads
             if after:
                 log("speakers: no headroom (measured speed), voices are named after the call")
             else:
@@ -8454,11 +8649,48 @@ def main() -> int:
     asr_empty = collections.Counter()
 
     asr_meter = {"audio_s": 0.0, "decode_s": 0.0, "parts": 1}    # parts: phrases in the chunk being decoded
+    host_load = HostLoad()                                       # PB-378: no stored speed from a loaded computer
+    live_lock = threading.Lock()
+
+    def go_live() -> None:
+        """PB-378: the voices are live again. The live worker gets a one-thread voice model (the after-call one may use
+        more cores, which would compete with decoding), then the held lines are tagged in order, one at a time, only
+        while no segment waits for the speech model."""
+        for _ in range(600):                       # the voice model may still be loading
+            if spk["ready"] or status.get("speakers") == "off" or voices.deadline is not None:
+                break
+            time.sleep(0.5)
+        if not spk["ready"] or spk["embed"] is None or tracker is None:
+            return
+        with live_lock:
+            if spk["worker"] is None:
+                embed = spk["embed"]
+                if int(spk.get("threads") or 1) > 1:
+                    emb1, reason = load_embedder(cfg, 1)
+                    if emb1 is None:
+                        log(f"speakers: live voice model not loaded ({reason}), voices are named after the call")
+                        return
+                    embed = emb1.embed
+                spk["embed_live"] = embed
+                w = EmbedWorker(embed, int(cfg.get("speaker_queue") or 8))
+                w.start()
+                spk["worker"] = w
+        voices.start_catch_up(spk.get("embed_live") or spk["embed"], tracker,
+                              lambda: segq.qsize() == 0 and not behind.flag.is_set())
+
+    def voices_changed(deferred: bool) -> None:
+        if not deferred:
+            threading.Thread(target=go_live, daemon=True).start()
+        elif tracker is not None:
+            tracker.publish()                      # the roster for "Who said this?" while the voices wait
+
+    voices.on_change = voices_changed
 
     def process(seg: Segment) -> None:
         job = None
         voiced = seg.speech_s >= float(cfg.get("speaker_min_s", 1.0))
-        if seg.channel == "them" and spk["worker"] is not None and voiced and not voices.deferred:
+        if seg.channel == "them" and spk["worker"] is not None and voiced and not voices.deferred \
+                and not voices.pending():           # PB-378: behind held lines this one waits its turn
             job = spk["worker"].submit(seg.audio)   # runs in parallel with the ASR below
         maybe_glossary()
         t_asr0 = time.time()
@@ -8466,7 +8698,8 @@ def main() -> int:
         t_asr1 = time.time()
         # PB-263: this call's measured speed (seconds only, no text); a merged chunk counts per phrase it holds
         meter_add(asr_meter, getattr(seg, "phrases_s", seg.duration), t_asr1 - t_asr0, asr_meter["parts"])
-        voices.check(asr_meter)                         # PB-355: this call's own speed, once it is measured
+        voices.check(asr_meter)                         # PB-355: this call's own speed (PB-378: a sliding window)
+        host_load.sample()                              # PB-378: was the computer busy with other programs?
         if res is None:
             # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
             # nothing was written" shows in the log; the first one and every 10th are logged
@@ -8484,7 +8717,9 @@ def main() -> int:
         if seg.channel == "them" and tracker is not None and spk["ready"]:
             try:
                 wait_s = float(cfg.get("speaker_wait_s", 0) or 0)
-                if job is None and voices.deferred:     # PB-355: tagged after End call, in this order
+                # PB-355: tagged after End call, in this order; PB-378: or during the call by the catch-up, while
+                # held lines wait or the live worker is not there yet
+                if job is None and (voices.deferred or voices.pending() or spk["worker"] is None):
                     voices.hold(hhmmss(seg.t_start), seg.t_start, seg.t_end, seg.audio if voiced else None,
                                 seg.duration, text)
                 elif job is not None and not job.done.is_set() and wait_s <= 0:
@@ -9101,7 +9336,10 @@ def main() -> int:
             if segq.qsize() >= int(ASR.RULES["backlog"]["warn_at"]):      # PB-263: rules/asr.yaml > backlog
                 log(f"warning: {segq.qsize()} segments waiting, transcription is behind")
 
-    record_call_speed(cfg, asr_meter)            # PB-263: the next call's pick uses this call's measured speed
+    # PB-263: the next call's pick uses this call's measured speed; PB-378: without the warm-up decodes (when the call
+    # had enough speech after it), and not when other programs loaded the computer
+    record_call_speed(cfg, voices.steady if voices.steady["audio_s"] >= float(ASR.RULES["first_run"]["call_min_audio_s"])
+                      else asr_meter, load=host_load)
     log("stopping...")
     status["state"] = "stopping"
     put_status()
@@ -9178,12 +9416,13 @@ def main() -> int:
         log(f"transcript edits failed ({e!r})")
     if tracker is not None and spk["ready"]:
         try:
-            if voices.deferred:
-                voices.finish(tracker)       # PB-355: the held lines get their speakers before named.md
+            if voices.deferred or voices.pending() or voices.catcher is not None:
+                voices.finish(tracker)       # PB-355: the held lines get their speakers before named.md (PB-378: also
+                                             # the lines a call that went live again had not tagged yet)
         except Exception as e:  # noqa: BLE001
             log(f"speakers: after-call tagging failed ({e!r})")
         try:
-            named = tracker.finalize(out, cfg["them_label"])
+            named = tracker.finalize(out, cfg["them_label"], keep=hand_names())   # PB-378: a name given by hand stays
             if named:
                 status["named_file"] = str(named)
                 log(f"speakers: {named.name} written")

@@ -764,6 +764,18 @@ apart on the Mac (sherpa-onnx with a WeSpeaker voice model) and you name them.
   no "Who is speaking?" card; a voice the library knows is still named by itself, the others on the call page. A computer never measured works as before. If the recorder quits
   before the end of the call is transcribed, that call gets no speakers. On Windows the Small model on a CPU is
   usually over 0.3, so most Windows calls name their voices after the call.
+- **Voices come back when the computer is free again** (PB-378, `rules/asr.yaml` > `speakers`, `call_measure`).
+  On the Mac voices are always named live, as in 0.35.1: the postponing above does not apply there (owner decision,
+  24.12). On Windows the call's own measure is a sliding window over the last 60 s of speech, without the decodes of the first 15 s
+  after the model loads. The voices wait only after 30 s of slow decodes while the window stays over 0.3, and they
+  come back after 60 s of decodes at 0.25 or under (a stricter bar, because live voice prints add work); the lines
+  held meanwhile are tagged in their order, one line at a time, only while no segment waits for the speech model.
+  At most 4 switches per call, and a computer that keeps changing ends with the voices waiting. A call does not
+  save its speed to `asr_model.json` when other programs kept the computer busy (the load average over 1.0 per core
+  in more than a quarter of the call; Windows has no load average, there it is saved as before), so neither the next call nor the model choice
+  starts from a figure of a busy computer, and a bad saved value is replaced by the next call on a free one. While
+  the voices wait, the Speakers bar stays with one line why, "Who said this?" offers the people of the invitation
+  at once, and a name you gave a line by hand stays in `named.md` when its voice is tagged later.
 - **"Who is speaking?"** After ~8 s of speech of a new voice, a card asks for a name, with
   the last quote and its time. The suggestions come from your local voice library (people
   you named on earlier calls, with a match dot) and from the project people (full names from
@@ -2191,8 +2203,8 @@ as buckets (`asr_rtf`, `queue_peak`).
 
 **Load mode (PB-354, rules/asr.yaml > load_mode).** Settings > Components > Load mode: Automatic (the default), Full or
 Light, kept in `asr_model.json` > `load_mode`. The recorder decides once at the start of a call and the call keeps it.
-Light: no line embedding during the call (the meaning search of the call's lines waits), the voices are named after the
-call, and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. Light chosen by hand also
+Light: no line embedding during the call (the meaning search of the call's lines waits), and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. The voices stay live on the Mac in every mode (PB-378).
+Light chosen by hand also
 takes the lightest verified speech model on this Mac (one you chose yourself in Speech model stays). Automatic turns
 Light on, with the speech model it measured, when this Mac transcribed slower than the bar, on battery under 20%, when
 macOS reports a serious or critical thermal state, or under memory pressure; the tips window says so once, for 30 s
