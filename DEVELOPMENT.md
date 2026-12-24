@@ -564,7 +564,7 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 ## Default style per build (0.28.0, PB-152)
 
 - `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from the variant's `defaultStyle`
-  (`app/variants/<id>.json`); `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` or `volya`; any other value stops the
+  (`app/variants/<id>.json`); `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet`, `volya` or `daybook`; any other value stops the
   build) still overrides it. In `swift run` or CoreChecks the default is Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
   pass (Roadbook moves to the build default, `appearanceStyleBuildPass` marks it done) use it. The mode never changes.
   `PNStyle.buildDefault` in PacenoteDesign stays Roadbook: the shot modes reset to it.

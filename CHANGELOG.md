@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: the Dev app opens in Daybook.** A fresh Dev install starts in the Daybook style, and once, after the update, a Dev app on Volya moves to Daybook. A style you pick after that (Volya again too) is kept, and the mode (light or dark) never changes. The standard Pacenote app stays on Broadsheet.
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).

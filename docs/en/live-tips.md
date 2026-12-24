@@ -2374,13 +2374,13 @@ so the button does not move. The heading of the required parts gives the size an
 still to install and says "Required · can't be removed" once everything is installed. In the sign-in window "Quit Pacenote" and the policy links take their own rows when they do not fit on one.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
-build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
+build may pick its own default style (Roadbook, Broadsheet, Volya or Daybook). A fresh install and a config without a style start
 on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
 0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
 again too) is kept. Since 0.32.0 the Volya build opens in the Volya style: once, after the update, a config on Roadbook
-or Broadsheet moves to Volya, and a style picked after that is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
+or Broadsheet moves to Volya, and a style picked after that is kept. The Dev build now opens in Daybook: once, after the update, a Dev app on Volya moves to Daybook, and a style picked after that (Volya again too) is kept; the standard Pacenote build stays on Broadsheet. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
 `PNDefaultStyle` into Info.plist from the build variant's `defaultStyle` (`app/variants/<id>.json`, PB-23); the
-`PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or `volya`) still overrides it. In `swift run`
+`PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet`, `volya` or `daybook`) still overrides it. In `swift run`
 it is Broadsheet.
 
 **Build variants (PB-23).** One code base builds Pacenote and Volya. A variant is one file in `app/variants`: the app
