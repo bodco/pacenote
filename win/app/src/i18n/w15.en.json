@@ -195,5 +195,5 @@
   "w15.load.auto": "Automatic",
   "w15.load.full": "Full",
   "w15.load.light": "Light",
-  "w15.load.hint": "Light: no line embedding during the call, voices named after the call, longer phrases. The speech model stays the same. Automatic turns Light on at the start of a call when this PC transcribes slower than the bar, on battery under 20% or when memory is running low, and says so in the tips window once. Full: everything live. A call keeps the mode it started with."
+  "w15.load.hint": "Light: no search by meaning over the call's lines during the call, voices named after the call, longer phrases. The speech model stays the same. Automatic turns Light on at the start of a call when this PC transcribes slower than the bar, on battery under 20% or when memory is running low, and says so in the tips window once. Full: everything live. A call keeps the mode it started with."
 }

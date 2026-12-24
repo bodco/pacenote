@@ -3832,7 +3832,7 @@
  "cmp.load.auto": "Automatic",
  "cmp.load.full": "Full",
  "cmp.load.light": "Light",
- "cmp.load.foot": "Light: no line embedding during the call, longer phrases, and the lighter speech model when you choose Light here. Automatic turns Light on at the start of a call when this Mac transcribes slower than the bar, on battery under 20%, when it runs hot or is short of memory, and says so in the tips window once. Full: everything live. The mode never changes during a call.",
+ "cmp.load.foot": "Light: no search by meaning over the call's lines during the call, longer phrases, and the lighter speech model when you choose Light here. Automatic turns Light on at the start of a call when this Mac transcribes slower than the bar, on battery under 20%, when it runs hot or is short of memory, and says so in the tips window once. Full: everything live. The mode never changes during a call.",
  "menu.asrBehind": "Transcript is {n} s behind",
  "cmp.speech.why.keepsUp": "{default} keeps up on this Mac: real-time factor {rtf}, the limit is {max}.",
  "cmp.speech.why.faster": "{default} is too slow on this Mac (real-time factor {rtf}, the limit is {max}), so calls use {name}: it is as accurate on our test calls, within 1 point.",

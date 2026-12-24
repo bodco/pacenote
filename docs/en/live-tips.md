@@ -2210,7 +2210,7 @@ as buckets (`asr_rtf`, `queue_peak`).
 
 **Load mode (PB-354, rules/asr.yaml > load_mode).** Settings > Components > Load mode: Automatic (the default), Full or
 Light, kept in `asr_model.json` > `load_mode`. The recorder decides once at the start of a call and the call keeps it.
-Light: no line embedding during the call (the meaning search of the call's lines waits), and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. The voices stay live on the Mac in every mode (PB-378).
+Light: no search by meaning over the call's lines during the call, and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. The voices stay live on the Mac in every mode (PB-378).
 Light chosen by hand also
 takes the lightest verified speech model on this Mac (one you chose yourself in Speech model stays). Automatic turns
 Light on, with the speech model it measured, when this Mac transcribed slower than the bar, on battery under 20%, when

@@ -555,8 +555,8 @@ as soon as you open it. Calls themselves are never slowed.
 
 ## Load mode
 
-Settings > Load mode: Automatic (the default), Full or Light. A call keeps the mode it started with. Light: no line
-embedding during the call, the voices are named after the call and longer phrases are transcribed at once; the speech
+Settings > Load mode: Automatic (the default), Full or Light. A call keeps the mode it started with. Light: no search by
+meaning over the call's lines during the call, the voices are named after the call and longer phrases are transcribed at once; the speech
 model stays the same. Automatic turns Light on at the start of a call when this PC transcribed slower than the bar, on
 battery under 20% or when Windows reports a memory load of 90% or more, and the tips window says so once. Full:
 everything live. Pacenote writes the battery and memory readings to `state\power.json` in its data folder (numbers and
