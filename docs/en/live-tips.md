@@ -2143,7 +2143,9 @@ v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Autom
 model with 4-bit weights) only when its word error rate on our reference calls (Ukrainian, English and mixed, from the
 anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no more than 1 point worse on each, and only when
 this Mac measured it faster than Large v3 Turbo; a smaller model is not assumed to be faster, and when q4 is not
-faster here, Large v3 Turbo stays. The measured word error rates (a Mac, 24.12): Large v3 Turbo 12.0 % Ukrainian,
+faster here, Large v3 Turbo stays. A q4 not measured yet is measured first (by the speech check, or by the first
+call on it when it was already downloaded) and the next pick follows that measure; a Mac slower than speech keeps
+using its measured Small until then, never Large v3 Turbo. The measured word error rates (a Mac, 24.12): Large v3 Turbo 12.0 % Ukrainian,
 4.1 % English, 0.6 % mixed; q4 12.0 %, 4.1 %, 0.0 %, so it passes; Small 20.9 %, 5.2 %, 3.9 %, so it does not. A model
 without such numbers is not taken by itself while Large v3 Turbo is faster than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
 first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,

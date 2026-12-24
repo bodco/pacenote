@@ -49,9 +49,6 @@ def _synthetic() -> dict:
     return r
 
 
-SYN = _synthetic()
-
-
 @pytest.fixture(autouse=True)
 def synthetic_table(request, monkeypatch):
     """PB-342 filled the shipped table with measured numbers (q4 passed, Small did not, no q8). The logic tests below

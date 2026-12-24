@@ -43,9 +43,6 @@ def _synthetic() -> dict:
     return r
 
 
-SYN = _synthetic()
-
-
 @pytest.fixture(autouse=True)
 def synthetic_table(request, monkeypatch):
     """PB-342 filled the shipped table with measured numbers (q4 passed, Small did not, no q8). The logic tests below
@@ -380,6 +377,62 @@ def test_shipped_slower_than_speech_skips_a_q4_that_is_not_faster():
     assert AC.pick(m, True, SHIPPED) == SMALL
     m = {TURBO: {"battery": 1 / 1.23}, Q4: {"battery": 1 / 0.9}, SMALL: {"battery": 1 / 0.4}}
     assert AC.pick(m, True, SHIPPED) == Q4                         # q4 faster than speech here: as accurate, it wins
+
+
+@pytest.mark.parametrize("batt", [False, True])
+def test_shipped_slow_mac_after_the_update_keeps_its_measured_small(batt):
+    """PB-342 review: Turbo measured at RTF 1.23, Small measured and used by calls, q4 (new in the update) neither
+    measured nor downloaded. Calls stay on Small, never back on the slower-than-speech Turbo, and the benchmark is
+    due so it measures q4 next."""
+    k = "battery" if batt else "power"
+    m = {TURBO: {k: 1 / 1.23}, SMALL: {k: 1 / 0.3}}
+    st = {"measured": m, "bench": {"models": [TURBO], "result": "measured"}}
+    no_q4 = lambda x: x != Q4  # noqa: E731
+    assert AC.pick(m, batt, SHIPPED) == SMALL
+    assert AC.why(m, batt, SHIPPED)["reason"] == "too_slow"
+    use = AC.resolve(None, st, batt, no_q4, SHIPPED)
+    assert use == {"model": SMALL, "source": "measured", "wanted": None}
+    # q4 downloaded in Settings but never measured: Small still, q4 is not used before it is measured
+    assert AC.resolve(None, st, batt, lambda x: True, SHIPPED)["model"] == SMALL
+    # the benchmark measures q4, also when the bench list is already current (a benchmark on power, a battery call)
+    assert AC.bench_due(st, no_q4, SHIPPED)
+    st["bench"]["models"] = AC.bench_models(SHIPPED)
+    assert AC.offer_unmeasured(st, SHIPPED) == Q4
+    assert AC.bench_due(st, no_q4, SHIPPED) == f"the speed of the {AC.label_of(Q4, SHIPPED)} speech model was never measured"
+    # q4 measured: the pick follows its speed
+    st["measured"] = dict(m, **{Q4: {k: 1 / 0.9}})
+    assert AC.pick(st["measured"], batt, SHIPPED) == Q4 and AC.offer_unmeasured(st, SHIPPED) is None
+    st["measured"] = dict(m, **{Q4: {k: 1 / 1.3}})
+    assert AC.pick(st["measured"], batt, SHIPPED) == SMALL
+
+
+@pytest.mark.parametrize("q4_rtf, battery_pick", [(0.9, Q4), (1.3, SMALL)])
+def test_shipped_bench_after_the_update_measures_q4_on_a_slow_mac_with_small(fake_mac, q4_rtf, battery_pick):
+    """The state of the review: Small measured and used, q4 new and not downloaded. The benchmark downloads and
+    measures q4 once, the pick follows the measure, and then nothing more is due."""
+    fake_mac.have.add(SMALL)
+    st = AC.record_measure(AC.record_measure({}, TURBO, 1 / 1.23, True, "call", SHIPPED), SMALL, 1 / 0.3, True,
+                           "call", SHIPPED)
+    AC.save_state(fake_mac.root / AC.STATE_NAME, AC.mark_bench(st, "measured", SHIPPED))
+    fake_mac.speeds.update({TURBO: 1 / 1.23, Q4: 1 / q4_rtf, SMALL: 1 / 0.3})
+    assert AC.resolve(None, st, True, lambda x: x in fake_mac.have, SHIPPED)["model"] == SMALL
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", SHIPPED, out=[].append) == 0
+    st = AC.load_state(fake_mac.root / AC.STATE_NAME)
+    assert fake_mac.downloads == [Q4]
+    assert st["pick"]["battery"] == battery_pick
+    assert AC.bench_due(st, lambda x: x in fake_mac.have, SHIPPED) is None
+
+
+@pytest.mark.parametrize("batt", [False, True])
+def test_shipped_slow_mac_with_nothing_faster_measured_tries_q4_first(batt):
+    k = "battery" if batt else "power"
+    # q4 and Small both unmeasured: q4 (as accurate) is what the benchmark measures next
+    assert AC.pick({TURBO: {k: 1 / 1.23}}, batt, SHIPPED) == Q4
+    # Small measured slower than Turbo: no use, q4 next
+    assert AC.pick({TURBO: {k: 1 / 1.23}, SMALL: {k: 1 / 1.5}}, batt, SHIPPED) == Q4
+    # over the bar but faster than speech, Small measured: q4 next, never the less accurate Small
+    over = 0.5 if batt else 0.8
+    assert AC.pick({TURBO: {k: 1 / over}, SMALL: {k: 1 / 0.2}}, batt, SHIPPED) == Q4
 
 
 def test_shipped_bench_where_q4_is_not_faster_keeps_turbo(fake_mac):
