@@ -637,6 +637,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         // the page is on screen: its places are switched as a click does, without a new page
         func place(_ tab: String) { NotificationCenter.default.post(name: .pnShotTab, object: tab) }
         shot("page", 1280, 860) { page("summary") }
+        // PB-379: the three-dot menu open (drawn inside the window: a panel is not part of the window's picture)
+        shot("page-menu", 1280, 860) { place("summary"); DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { NotificationCenter.default.post(name: .pnShotMenu, object: "call-more") } }
         shot("page-followup", 1280, 860) { place("followup") }
         shot("page-details", 1280, 860) { place("details") }
         shot("page-discussed", 1280, 860) { place("discussed") }

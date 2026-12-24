@@ -64,12 +64,9 @@ struct DayOrgPicker: View {
     var body: some View {
         let o = me.org(org)
         let name = o?.name ?? L("org.filter.all")
-        Menu {
-            Picker(L("org.head"), selection: Binding(get: { me.org(org) == nil ? "" : org }, set: { org = $0 })) {
-                Text(L("org.filter.all")).tag("")
-                ForEach(me.orgs) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.inline).labelsHidden()
+        DayMenu {
+            DayMenuPick(selection: Binding(get: { me.org(org) == nil ? "" : org }, set: { org = $0 }),
+                        options: [("", L("org.filter.all"))] + me.orgs.map { ($0.id, $0.name) })
         } label: {
             HStack(spacing: 4) {
                 Group {
@@ -95,7 +92,7 @@ struct DayConsoleMore: View {
     let go: () -> Void
 
     var body: some View {
-        Menu {
+        DayMenu {
             Button(L("console.tab")) { ConsoleSession.shared.showOrganization(); go() }
             if staff { Button(L("day.nav.platform")) { ConsoleSession.shared.showPlatform(); go() } }
         } label: { DayRailFace(symbol: "ellipsis", title: L("day.nav.more"), on: open) }
@@ -140,7 +137,7 @@ extension HomeView {
         let day = nav.path.isEmpty
         return VStack(spacing: low ? 3 : 6) {
             if let me = acct.me, me.showsOrgFilter { DayOrgPicker(me: me, org: $filterOrg) }
-            Menu {
+            DayMenu {
                 Button(L("home.callNow")) { newCallNow() }
                 Button(L("home.planCall")) { planCall() }
                 Divider()
@@ -196,7 +193,7 @@ extension HomeView {
     @ViewBuilder private var dayProblems: some View {
         let ps = problems
         if !ps.isEmpty {
-            Menu { ForEach(ps) { p in Button(p.text, action: p.run) } } label: {
+            DayMenu { ForEach(ps) { p in Button(p.text, action: p.run) } } label: {
                 HStack(spacing: 5) { HomeDot(color: PN.C.notready, size: 8); Text("\(ps.count)").font(t.homeText(13, .semibold)) }
                     .foregroundStyle(PN.C.notreadyText).frame(width: 44, height: 28)
                     .background(PN.C.notready.opacity(0.14), in: Capsule()).contentShape(Capsule())
@@ -460,7 +457,7 @@ struct DayBoard: View {
                     .buttonStyle(DayHeroButtonStyle()).disabled(a.secondBusy)
             }
             CallLanguageHost(event: r.event, model: r.model) { codes, hint, pick in DayLanguageButton(codes: codes, hint: hint, pick: pick) }
-            Menu { Button(L("home.hero.openPage")) { home.openCall(r) }; home.callMenuItems(r, st) } label: {
+            DayMenu { Button(L("home.hero.openPage")) { home.openCall(r) }; home.callMenuItems(r, st) } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: DayHeroButtonStyle.height, height: DayHeroButtonStyle.height)
                     .background(Color.white.opacity(0.17), in: RoundedRectangle(cornerRadius: t.radiusButton)).contentShape(Rectangle())

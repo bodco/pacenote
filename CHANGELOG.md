@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac, Daybook: menus in Daybook's own look.** The three dots, the filters and the chips open under their button with Daybook's colours, rows of at least 32 px, a tick for the chosen value, submenus and a scroll for long lists, instead of the system menu; Esc, a click outside, Up, Down, Home, End, Return and Space work, and the focus goes back to the button. The call page's three dots are grouped (notes, ask and series, open or copy, this call, then Delete call and Delete from server in red) and no longer offer Connect HubSpot when no CRM is connected. Right-click menus and the other styles are unchanged (PB-379).
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).

@@ -94,7 +94,7 @@ extension TeamCallPage {
         if let u = d.transcript { Button(L("day.team.transcript")) { drive(u, "open_drive_transcript") }.buttonStyle(DayHeroButtonStyle()).help(L("team.drive.transcript") + "\n" + L("team.drive.note")) }
         DayAccessButton(share: share)
         if !places(d).isEmpty || (!remotePicks.isEmpty && !remoteDown) {
-            Menu {
+            DayMenu {
                 ForEach(places(d), id: \.self) { k in Button(L("team.sec." + k)) { section = k } }
                 if !remotePicks.isEmpty && !remoteDown {
                     Section(L("day.team.files")) { ForEach(remotePicks) { p in Button(p.item.name) { remoteOpen(p) } } }

@@ -37,10 +37,8 @@ extension StatsScreen {
         HStack(spacing: 10) {
             DayBack()
             DayBarMenu(text: day.map { DayStrip.format($0, "EEEEdMMMM") } ?? (WeekStats.periods.first { $0.0 == period }?.1 ?? period), label: L("stats.period")) {
-                Picker(L("stats.period"), selection: Binding(get: { day == nil ? period : "" }, set: { period = $0; day = nil; allCalls = false })) {
-                    ForEach(WeekStats.periods, id: \.0) { p in Text(p.1).tag(p.0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
+                DayMenuPick(selection: Binding(get: { day == nil ? period : "" }, set: { period = $0; day = nil; allCalls = false }),
+                            options: WeekStats.periods.map { ($0.0, $0.1) })
             }
             dayScope
             Spacer(minLength: 0)

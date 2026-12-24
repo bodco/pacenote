@@ -2307,6 +2307,8 @@ numbers and the minutes by day. **A series** has the next call on top and what i
 project window and the first launch an explanation is behind the "?" next to a name; texts about money, privacy and consent stay
 on the page.
 
+**Menus in Daybook** (the three dots, filters, the project and kind chips) open under their button in Daybook's own look instead of the system menu: your ground and text colour, rows at least 32 px high, a soft hover, thin lines between groups and one soft shadow. A tick marks the chosen value, a row with an arrow opens a submenu, and a long list scrolls. They close on a choice, on Esc and on a click outside, and work with Up, Down, Home, End, Return and Space; the focus goes back to the button. The three dots of a call page are grouped: parts of the notes; ask and series; open or copy (Notion, link, Finder, transcript, Google Meet record); this call (project, sync, HubSpot update); and last, in red, Delete call and Delete from server. A Connect HubSpot row is not shown there when no CRM is connected. A right-click menu stays the system one.
+
 The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen

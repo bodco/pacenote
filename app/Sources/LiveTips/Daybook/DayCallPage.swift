@@ -333,7 +333,7 @@ extension CallPageView {
     }
 
     private var dayShare: some View {
-        Menu {
+        DayMenu {
             Button(L("day.page.share.copy")) { copyMeeting() }.disabled(page.meeting?.isEmpty ?? true)
             Button(L("day.page.share.file")) { exportOpen = true; tab = "summary"; dayTalk = false }
         } label: { Text(copied ? L("page.mn.copied") : L("day.page.share")) }
@@ -341,21 +341,15 @@ extension CallPageView {
     }
 
     private func dayMore(_ o: CallOutcome, _ proj: Project?) -> some View {
-        Menu {
-            ForEach(dayPlaces(o), id: \.0) { k, name in Button(name) { tab = k; dayTalk = false } }
-            Divider()
-            Button(L("page.ask")) { MemoryWindow.show(project: proj?.root ?? folderRoot) }
-            if let r = record, let n = nth { Button(L("day.page.nth", ["nth": n])) { SeriesWindow.show(record: r) } }
-            if record != nil { Button(L("page.seriesPick")) { if ModuleGate.allow("series") { seriesPicking = true } } }
-            Divider()
-            barMenu
+        DayMenu {
+            dayMoreItems(proj, places: dayPlaces(o))      // PB-379: grouped (CallPage.swift)
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
                 .frame(width: DayHeroButtonStyle.height, height: DayHeroButtonStyle.height)
                 .background(Color.white.opacity(0.17), in: RoundedRectangle(cornerRadius: t.radiusButton))
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .shot("call-more").menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help(L("day.page.more")).accessibilityLabel(L("day.page.more"))
         .background {
             Color.clear.popover(isPresented: $reassigning, arrowEdge: .bottom) { ReassignPickerView(file: file, done: { reassigning = false }) }
@@ -875,7 +869,7 @@ struct DayPlayerBar: View {
                 .buttonStyle(.plain).disabled(player.hold.on).opacity(player.hold.on ? 0.45 : 1)
                 .help(L(player.hold.on ? "day.page.held" : "day.page.video")).accessibilityLabel(L("day.page.video"))
             }
-            Menu {
+            DayMenu {
                 ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { r in
                     Toggle(Self.speed(r), isOn: Binding(get: { player.rate == r }, set: { _ in player.setRate(r) }))
                 }
@@ -907,7 +901,7 @@ extension TranscriptView {
                 if busy { PNSpinner(size: 16) }
                 let quiet = canEdit && !sp.voices        // the call keeps no voices: said by a dot and in the menu
                 if speakers.count > 1 || quiet {
-                    Menu {
+                    DayMenu {
                         if quiet { Text(L("transcript.spk.noVoicesShort")); Divider() }
                         Toggle(L("transcript.everyone"), isOn: Binding(get: { who == nil }, set: { _ in who = nil }))
                         ForEach(speakers, id: \.self) { k in Toggle(name(k), isOn: Binding(get: { who == k }, set: { who = $0 ? k : nil })) }
@@ -966,6 +960,7 @@ extension TranscriptView {
     @ViewBuilder private func dayName(_ l: CallSpeakers.Line) -> some View {
         let label = Text(sp.isMe(l) ? L("day.you") : sp.display(l)).font(t.homeText(14, .semibold)).foregroundStyle(PN.C.text).lineLimit(1)
         if canEdit, let s = sp.owner(l) {
+            // PB-379 NEEDS: speakerMenu (CallPage.swift) holds system submenus, so this one stays a system Menu until it has DayMenu ones
             Menu { speakerMenu(s) } label: { label.contentShape(Rectangle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help(L("transcript.spk.menuHelp"))
         } else { label }

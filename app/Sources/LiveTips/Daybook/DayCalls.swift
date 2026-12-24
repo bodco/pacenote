@@ -36,11 +36,7 @@ extension PastCallsView {
                     let projects = CallFilter.projects(in: history.visible)
                     if projects.count > 1 {
                         DayBarMenu(text: projects.first { $0.root == filterProject }.map(CallFilter.label) ?? L("proj.filter.all"), label: L("proj.filter.help")) {
-                            Picker("", selection: $filterProject) {
-                                Text(L("proj.filter.all")).tag("")
-                                ForEach(projects, id: \.root) { p in Text(CallFilter.label(p)).tag(p.root) }
-                            }
-                            .pickerStyle(.inline).labelsHidden()
+                            DayMenuPick(selection: $filterProject, options: [("", L("proj.filter.all"))] + projects.map { ($0.root, CallFilter.label($0)) })
                         }
                     }
                     Button(L("day.stats.open")) { HomeNav.shared.open(.stats) }.buttonStyle(DayQuietButtonStyle()).help(L("home.week.detailsTitle"))

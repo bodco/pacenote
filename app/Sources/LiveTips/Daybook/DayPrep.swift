@@ -145,7 +145,7 @@ struct DayChipMenu<Items: View>: View {
     let label: String
     @ViewBuilder let items: () -> Items
     var body: some View {
-        Menu { items() } label: { DayChipLabel(text: text, bad: bad, menu: true) }
+        DayMenu { items() } label: { DayChipLabel(text: text, bad: bad, menu: true) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help(label).accessibilityLabel(label + ": " + text + " " + bad)
     }
 }
@@ -275,7 +275,7 @@ struct DayPrepHero: View {
             }
             .buttonStyle(DayHeroButtonStyle()).disabled(ready.blocked || callStart.starting != nil).help(L("sheet.ui.startWithout"))
             DayLanguageButton(codes: model.startLanguages, hint: model.languageHint) { draft.setCallLanguages($0) }
-            Menu {
+            DayMenu {
                 if let j = job, !stopped {
                     Button(L("call.stop")) { j.stop() }
                     Button(L("sheet.ui.build.closeNotify")) { DayPrep.shared.hide() }

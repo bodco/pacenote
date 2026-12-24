@@ -47,7 +47,7 @@ struct DayBarMenu<Items: View>: View {
     @ViewBuilder let items: () -> Items
     @Environment(\.pnTheme) private var t
     var body: some View {
-        Menu { items() } label: {
+        DayMenu { items() } label: {
             HStack(spacing: 7) {
                 if symbol.isEmpty {
                     Text(text).font(t.homeText(15)).foregroundStyle(PN.C.text).lineLimit(1).truncationMode(.tail).frame(maxWidth: 240).fixedSize(horizontal: true, vertical: false)
@@ -147,15 +147,9 @@ extension TrackerScreen {
         let wss = Array(Set(rows.flatMap { $0.workspace.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }.filter { !$0.isEmpty })).sorted()
         let calls = Array(Set(rows.map(\.callTitle).filter { !$0.isEmpty })).sorted()
         if tab == "tasks" {
-            Picker(L("tracker.f.owner"), selection: $owner) {
-                Text(L("day.tasks.mine")).tag("me"); Text(L("day.tasks.others")).tag("others"); Text(L("day.tasks.all")).tag("anyone")
-            }
-            .pickerStyle(.inline).labelsHidden()
+            DayMenuPick(selection: $owner, options: [("me", L("day.tasks.mine")), ("others", L("day.tasks.others")), ("anyone", L("day.tasks.all"))])
         }
-        Picker(L("tracker.f.status"), selection: $status) {
-            Text(L("tracker.open")).tag("open"); Text(L("page.tasks.done")).tag("done"); Text(L("tracker.all")).tag("all")
-        }
-        .pickerStyle(.inline).labelsHidden()
+        DayMenuPick(selection: $status, options: [("open", L("tracker.open")), ("done", L("page.tasks.done")), ("all", L("tracker.all"))])
         Divider()
         choice(L("call.project"), projects, $project)
         choice(L("tracker.f.call"), calls, $call)
@@ -164,7 +158,7 @@ extension TrackerScreen {
 
     @ViewBuilder private func choice(_ name: String, _ values: [String], _ on: Binding<String>) -> some View {
         if !values.isEmpty {
-            Picker(name, selection: on) { Text(L("tracker.all")).tag(""); ForEach(values, id: \.self) { Text($0).tag($0) } }.pickerStyle(.menu)
+            DayMenu(name) { DayMenuPick(selection: on, options: [("", L("tracker.all"))] + values.map { ($0, $0) }) }
         }
     }
 
@@ -321,6 +315,7 @@ private struct DayTaskRow: View {
             Text(r.title).font(t.homeText(15)).foregroundStyle(r.done ? PN.C.text3 : PN.C.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if wide { source.frame(width: 210, alignment: .leading) }
             if r.kind == .task && screen.owner != "me" { quiet(who).frame(width: wide ? 110 : 90, alignment: .leading) }
+            // PB-379 NEEDS: rowMenu holds OrgItemMenu (OrgRegisterViews.swift), system submenus; stays a system Menu until it has DayMenu ones
             Menu { screen.rowMenu(r) } label: {
                 Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28, height: 28).contentShape(Rectangle())
             }
