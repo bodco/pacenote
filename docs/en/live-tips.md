@@ -2214,7 +2214,7 @@ as buckets (`asr_rtf`, `queue_peak`).
 Light, kept in `asr_model.json` > `load_mode`. The recorder decides once at the start of a call and the call keeps it.
 Light: no search by meaning over the call's lines during the call, and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. The voices stay live on the Mac in every mode (PB-378).
 Light chosen by hand also
-takes the lightest verified speech model on this Mac (one you chose yourself in Speech model stays). Automatic turns
+takes the lightest verified speech model on this Mac (one you chose yourself in Speech model stays); when none is downloaded, the card offers it. Automatic turns
 Light on, with the speech model it measured, when this Mac transcribed slower than the bar, on battery under 20%, when
 macOS reports a serious or critical thermal state, or under memory pressure; the tips window says so once, for 30 s
 ("Light mode is on: battery under 20%"). Automatic never switches to a lighter model by itself (owner rule: quality

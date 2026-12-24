@@ -621,3 +621,45 @@ items:
     title_uk: "Менше коротких зависань"
     body_en: "The app stays smoother during and after a call, also with the tips window open."
     body_uk: "Застосунок працює плавніше під час дзвінка і після нього, також із відкритим вікном підказок."
+  - id: two_panes
+    version: 0.36.1
+    title_en: "Tips and transcript side by side"
+    title_uk: "Підказки і транскрипт поруч"
+    body_en: "In a wide call window the tips stay on one side, and the transcript, topics and the rest on the other."
+    body_uk: "У широкому вікні дзвінка підказки лишаються з одного боку, а транскрипт, теми й решта з іншого."
+  - id: window_reads_background
+    version: 0.36.1
+    title_en: "No more freeze every ten minutes"
+    title_uk: "Вікно більше не завмирає кожні десять хвилин"
+    body_en: "With project memory on, Pacenote read the Notion copy in the way of your clicks. Now it reads in the background."
+    body_uk: "З увімкненою памʼяттю проєкту Pacenote читав копію Notion і не реагував на кліки. Тепер це відбувається у фоні."
+  - id: all_languages
+    version: 0.36.1
+    title_en: "Every language, everywhere"
+    title_uk: "Усі мови всюди"
+    body_en: "Brief, tips, notes and client languages offer the full list with search. The default is the language of the call."
+    body_uk: "Мови брифу, підказок, нотаток і клієнта мають повний список із пошуком. Типово це мова дзвінка."
+  - id: project_colour
+    version: 0.36.1
+    title_en: "Choose the colour of a project"
+    title_uk: "Оберіть колір проєкту"
+    body_en: "Settings > Projects > a project. Every mark of the project takes this colour."
+    body_uk: "Налаштування > Проєкти > проєкт. Усі позначки проєкту беруть цей колір."
+  - id: move_once
+    version: 0.36.1
+    title_en: "One question about moving your projects"
+    title_uk: "Одне питання про переїзд проєктів"
+    body_en: "The storage choice for all my projects shows one window with the total and moves everything in the background. Not now ends the asking."
+    body_uk: "Вибір сховища для всіх проєктів показує одне вікно з підсумком і переносить усе у фоні. «Не зараз» завершує запитання."
+  - id: notes_after_quit
+    version: 0.36.1
+    title_en: "Notes are written after a quit"
+    title_uk: "Нотатки пишуться і після виходу"
+    body_en: "If Pacenote quits right after a call, the notes are made at the next start."
+    body_uk: "Якщо Pacenote закрився одразу після дзвінка, нотатки зʼявляться після наступного запуску."
+  - id: load_mode
+    version: 0.36.1
+    title_en: "A lighter mode for a busy computer"
+    title_uk: "Легший режим для завантаженого компʼютера"
+    body_en: "Settings > Components > Load mode. When the transcript falls behind, the window says by how much."
+    body_uk: "Налаштування > Компоненти > Режим навантаження. Коли транскрипт відстає, вікно каже, на скільки."
