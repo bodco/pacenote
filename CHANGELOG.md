@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac and Windows: load mode Automatic, Full or Light, and "Transcript is N s behind".** Settings > Components > Load mode on the Mac (Settings > Load mode on Windows). Light skips line embedding during the call, names the voices after the call and transcribes longer phrases; on the Mac, Light chosen by hand also uses the lighter speech model. Automatic turns Light on at the start of a call when the computer transcribes slower than the bar, on battery under 20%, when it runs hot (Mac) or is short of memory, and the tips window says so once. When the transcript falls more than 10 s behind, the tips window and the Mac menu bar panel say by how much (PB-354).
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).

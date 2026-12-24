@@ -550,6 +550,15 @@ On battery the window checks things 5 times less often (the AI way, the calendar
 tray's status line while no call runs), and nothing is checked while the window is hidden or minimized; it catches up
 as soon as you open it. Calls themselves are never slowed.
 
+## Load mode
+
+Settings > Load mode: Automatic (the default), Full or Light. A call keeps the mode it started with. Light: no line
+embedding during the call, the voices are named after the call and longer phrases are transcribed at once; the speech
+model stays the same. Automatic turns Light on at the start of a call when this PC transcribed slower than the bar, on
+battery under 20% or when Windows reports a memory load of 90% or more, and the tips window says so once. Full:
+everything live. Pacenote writes the battery and memory readings to `state\power.json` in its data folder (numbers and
+fixed words only). When the transcript is more than 10 s behind, the tips window says "Transcript is N s behind".
+
 ## Settings
 
 The Search box on top of Settings (Ctrl+F) keeps only the cards with every word you type; Return goes to the first

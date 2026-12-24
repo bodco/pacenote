@@ -128,6 +128,39 @@ export function PrivacyCard({ t }: { t: T }) {
   );
 }
 
+/** PB-354 (rules/asr.yaml > load_mode): Settings > Load mode, Automatic / Full / Light, kept in
+ *  `<data>\asr_model.json` > load_mode by the shell (`pn_power` with `load`). The recorder applies it at the start of a
+ *  call; Windows keeps its one speech model in Light too (owner rule W3). */
+export const LOAD_MODES = ["auto", "full", "light"] as const;
+
+export function LoadModeCard({ t }: { t: T }) {
+  const [mode, setMode] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    optional<{ loadMode?: string | null }>("pn_power").then((r) => r.available && setMode(r.value?.loadMode ?? null), () => {});
+  }, []);
+  if (!mode) return null;
+  const set = (m: string) =>
+    optional<{ loadMode?: string | null }>("pn_power", { load: m }).then(
+      (r) => { if (r.available && r.value?.loadMode) { setMode(r.value.loadMode); setErr(null); } },
+      (e) => setErr(String(e)),
+    );
+  return (
+    <Card id="h-load" title={t("w15.load.title")}>
+      <p>
+        <label>
+          {t("w15.load.choice")}{" "}
+          <select value={mode} onChange={(e) => set(e.target.value)}>
+            {LOAD_MODES.map((m) => <option key={m} value={m}>{t(`w15.load.${m}`)}</option>)}
+          </select>
+        </label>
+      </p>
+      <p className="muted">{t("w15.load.hint")}</p>
+      {err && <p className="bad" role="alert">{t("w15.settings.notSaved", { what: err })}</p>}
+    </Card>
+  );
+}
+
 export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; onAppearance?: (mode: string) => void }) {
   const { view, available, error, save } = useSettings();
   const [names, setNames] = useState<string | null>(null);
@@ -233,6 +266,7 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         </p>
         <p className="muted">{t(`set.appearance.${s.appearanceStyle}Desc`)} {t("set.appearance.hint")}</p>
       </Card>
+      <LoadModeCard t={t} />
       <PrivacyCard t={t} />
       <HelpCard t={t} lang={lang} />
     </>
