@@ -32,6 +32,13 @@ func slowSpeechNoticePB343() {
     expect(SpeechModel.slowNotice(SpeechModel.parse(nil), onBattery: false) == nil, "PB-343: nothing measured, no notice")
     expect(SpeechModel.slowNotice(tooSlow, onBattery: true) == nil, "PB-343: the battery state has its own reason")
 
+    // the start banner: every call that starts shows it, a transcript-only one included; a blocked one does not
+    for v in [CallReadiness.Verdict.ready, .transcriptOnly("no_ai"), .transcriptOnly("account_tool"), .transcriptOnly("tips_missing")] {
+        expect(SpeechModel.bannerNotice(n, verdict: v) == n, "PB-343: the banner shows the notice before a call (\(v))")
+    }
+    expect(SpeechModel.bannerNotice(n, verdict: .blocked(["whisper"])) == nil, "PB-343: a blocked call shows only what blocks it")
+    expect(SpeechModel.bannerNotice(nil, verdict: .transcriptOnly("no_ai")) == nil, "PB-343: no notice, nothing shown")
+
     // either button writes the choice and the notice is gone
     let raw = file(reason: "no_offer", rtf: 1.4, model: turbo)
     for repo in [small, turbo] {

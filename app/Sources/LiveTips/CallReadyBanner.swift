@@ -42,6 +42,10 @@ struct CallReadyBanner: View {
 
     var body: some View {
         Group {
+            // PB-343: before every call that starts, a transcript-only one included (no AI is when speech matters most)
+            if let n = SpeechModel.bannerNotice(state.slow, verdict: state.verdict) {
+                SlowSpeechNotice(notice: n, setup: setup, duringCall: CallEngine.shared.isRunning) { state.refresh() }
+            }
             switch state.verdict {
             case .blocked(let missing):
                 card(icon: "exclamationmark.triangle.fill", tint: PN.C.onMe,
@@ -65,9 +69,6 @@ struct CallReadyBanner: View {
                     }
                 }
             case .ready:
-                if let n = state.slow {
-                    SlowSpeechNotice(notice: n, setup: setup, duringCall: false) { state.refresh() }     // PB-343
-                }
                 if !state.degraded.isEmpty {
                     HStack(spacing: 8) {
                         Text(L("ready.degraded", ["parts": names(state.degraded)])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -129,6 +130,7 @@ struct SlowSpeechNotice: View {
     }
 
     func answer(_ repo: String) {
+        guard !CallEngine.shared.isRunning else { return }     // a download and speed test never start during a call
         let path = (setup.appRoot as NSString).appendingPathComponent(SpeechModel.fileName)
         let data = SpeechModel.writing(choice: repo, into: FileManager.default.contents(atPath: path))
         try? data.write(to: URL(fileURLWithPath: path), options: .atomic)

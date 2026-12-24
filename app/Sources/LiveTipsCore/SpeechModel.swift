@@ -92,6 +92,13 @@ public enum SpeechModel {
 
     /// The asr_model.json of an app folder read for the notice (the call banner reads it off the main thread).
     public static func slowNotice(data: Data?, onBattery: Bool) -> SlowNotice? { slowNotice(parse(data), onBattery: onBattery) }
+
+    /// The notice the start banner shows for a readiness verdict: a call that starts (with tips or as a transcript only)
+    /// shows it, a blocked call shows only what blocks it.
+    public static func bannerNotice(_ n: SlowNotice?, verdict: CallReadiness.Verdict) -> SlowNotice? {
+        if case .blocked = verdict { return nil }
+        return n
+    }
     public static var defaultRepo: String { models[0].repo }
     public static let fileName = "asr_model.json"
     /// setup.sh check:whisper ends its OK line with this when the benchmark is due (asr_choice.MEASURE_MARK): the
