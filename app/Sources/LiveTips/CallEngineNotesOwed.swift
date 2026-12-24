@@ -15,10 +15,12 @@ extension CallEngine {
     // MARK: the mark
 
     /// The call ended and its notes are due (NotesOwed.due): the mark is written now, before the tail is finished and
-    /// before any after-call step, so a quit at any moment after End call leaves it. Small file, written at once.
+    /// before any after-call step, so a quit at any moment after End call leaves it. Small file, first on the ordered
+    /// save queue (never on the main thread); a quit waits for that queue (`BackgroundIO.flushSaves`).
     func oweNotes(file: String, continued: Bool, at: Date = Date()) {
         guard !file.isEmpty else { return }
-        NotesOwed.update(path: notesOwedPath) { $0.owe(file, at: at.timeIntervalSince1970, continued: continued) }
+        let path = notesOwedPath, end = at.timeIntervalSince1970
+        BackgroundIO.saveQueue.async { NotesOwed.update(path: path) { $0.owe(file, at: end, continued: continued) } }
         AppLog.app("notes: owed call=\(AppLog.stem(file))" + (continued ? " (continued)" : ""))
     }
 
@@ -49,11 +51,14 @@ extension CallEngine {
 
     /// The call's files moved (CallEngine.callMoved): the mark follows them, and so does the workspace hold.
     func owedNotesMoved(from old: String, to new: String) {
-        var had = false
-        NotesOwed.update(path: notesOwedPath) { s in had = s.calls[old] != nil; s.moved(from: old, to: new) }
-        guard had else { return }
-        workspaceReleaseNotesHold(file: old)
-        workspaceHoldNotes(file: new)
+        let path = notesOwedPath
+        BackgroundIO.saveQueue.async { [self] in
+            var had = false
+            NotesOwed.update(path: path) { s in had = s.calls[old] != nil; s.moved(from: old, to: new) }
+            guard had else { return }
+            workspaceReleaseNotesHold(file: old)
+            workspaceHoldNotes(file: new)
+        }
     }
 
     /// A status a dead recorder left live (the app and the recorder both ended during the call): the call ended
@@ -91,7 +96,8 @@ extension CallEngine {
 
     /// The call keys the workspace keeps while their notes are owed (read on the workspace queue).
     func workspaceHeldCalls(root: String) -> Set<String> {
-        NotesOwed.heldCalls(NotesOwed.load(path: notesOwedPath), root: root)
+        BackgroundIO.flushSaves()           // a mark on its way to the file counts too
+        return NotesOwed.heldCalls(NotesOwed.load(path: notesOwedPath), root: root)
     }
 
     // MARK: the next start
@@ -136,30 +142,48 @@ extension CallEngine {
         case .wait:
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { self.owedPump() } }
         case .drop(let f, let why):
-            NotesOwed.update(path: notesOwedPath) { o in o.calls[f] = nil }
-            AppLog.app("notes: owed mark removed at launch (\(why.rawValue)) call=\(AppLog.stem(f))")
-            if why != .gone { workspaceReleaseNotesHold(file: f) } else { releaseGoneHold(file: f) }
-            owedPump()
+            let path = notesOwedPath
+            BackgroundIO.saveQueue.async { [self] in
+                NotesOwed.update(path: path) { o in o.calls[f] = nil }
+                AppLog.app("notes: owed mark removed at launch (\(why.rawValue)) call=\(AppLog.stem(f))")
+                if why != .gone { workspaceReleaseNotesHold(file: f) } else { releaseGoneHold(file: f) }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.owedPump() } }       // reads the file after the change
+            }
         case .write(let f, let rewrite):
             Self.owedTried.insert(f)
-            let s = NotesOwed.update(path: notesOwedPath) { o in o.calls[f]?.tries += 1; return }     // counted before it starts
-            AppLog.app("notes: writing owed notes at launch (try \(s.calls[f]?.tries ?? 0) of \(NotesOwed.maxTries)) call=\(AppLog.stem(f))")
-            let after: @MainActor (Bool) -> Void = { [weak self] ok in
-                AppLog.app("notes: owed notes \(ok ? "written" : "failed, tried again at the next start") call=\(AppLog.stem(f))")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { self?.owedPump() } }
+            let path = notesOwedPath
+            BackgroundIO.saveQueue.async { [self] in
+                let s = NotesOwed.update(path: path) { o in o.calls[f]?.tries += 1; return }     // counted before it starts
+                AppLog.app("notes: writing owed notes at launch (try \(s.calls[f]?.tries ?? 0) of \(NotesOwed.maxTries)) call=\(AppLog.stem(f))")
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.writeOwed(f, rewrite: rewrite) } }
             }
-            if rewrite {
-                // a continued call (part 1 notes on disk): the whole call's notes, then its Notion page's notes section
-                rewriteCallNotes(file: f, syncNotion: false) { [weak self] err, _ in
-                    if err == nil { self?.fillNotionNotes(file: f) }
-                    after(err == nil)
-                }
-            } else {
-                let cfg = PyTool.project(of: f).project?.config ?? ""
-                let started = writeCallNotes(file: f, config: config, hasConfig: !cfg.isEmpty && FileManager.default.fileExists(atPath: cfg),
-                                             projectConfig: cfg) { ok in after(ok) }
-                if !started { after(false) }
+        }
+    }
+
+    @MainActor private func writeOwed(_ f: String, rewrite: Bool) {
+        // a call started, or the notes began, while the try was counted: the next round decides again
+        if isRunning || isFinalizing || CallStartState.shared.starting != nil || Self.notesInWork.contains(CallNotes.path(f)) {
+            Self.owedTried.remove(f)
+            let path = notesOwedPath
+            BackgroundIO.saveQueue.async { NotesOwed.update(path: path) { o in if let n = o.calls[f]?.tries, n > 0 { o.calls[f]?.tries = n - 1 } } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { self.owedPump() } }
+            return
+        }
+        let after: @MainActor (Bool) -> Void = { [weak self] ok in
+            AppLog.app("notes: owed notes \(ok ? "written" : "failed, tried again at the next start") call=\(AppLog.stem(f))")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { self?.owedPump() } }
+        }
+        if rewrite {
+            // a continued call (part 1 notes on disk): the whole call's notes, then its Notion page's notes section
+            rewriteCallNotes(file: f, syncNotion: false) { [weak self] err, _ in
+                if err == nil { self?.fillNotionNotes(file: f) }
+                after(err == nil)
             }
+        } else {
+            let cfg = PyTool.project(of: f).project?.config ?? ""
+            let started = writeCallNotes(file: f, config: config, hasConfig: !cfg.isEmpty && FileManager.default.fileExists(atPath: cfg),
+                                         projectConfig: cfg) { ok in after(ok) }
+            if !started { after(false) }
         }
     }
 

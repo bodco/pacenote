@@ -148,7 +148,9 @@ func notesOwedHoldThroughCore() {
     // a real file at the hold path is never made a hold
     try? fm.createDirectory(atPath: (md as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     fm.createFile(atPath: md, contents: Data("x\n".utf8))
-    fm.createFile(atPath: NotesOwed.holdPath(transcript: md), contents: Data("x\n".utf8))
+    let real = NotesOwed.holdPath(transcript: md)           // in the call's .work folder, which the wipe removed
+    try? fm.createDirectory(atPath: (real as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    fm.createFile(atPath: real, contents: Data("x\n".utf8))
     expect(WorkspaceService.holdForNotes(transcript: md, root: root, bridge: bridge).error == "hold path exists",
            "PB-377: a hold path that is a real file is refused")
 }
@@ -169,6 +171,8 @@ func notesOwedWiring() {
            "PB-377: M2 holds the call in afterCall, the app-start wipe and the upload pass")
     expect(eng.contains("owedNotesMoved(from: old, to: new)") && eng.contains("self.oweNotesOfDeadStatus(dead)"),
            "PB-377: a moved call and a call that lost its recorder keep their mark")
+    expect(eng.components(separatedBy: "BackgroundIO.flushSaves()").count >= 3 && owed.contains("BackgroundIO.flushSaves()"),
+           "PB-377: the workspace reads the marks after the save queue wrote them, so a call is never wiped in between")
     expect(page.contains("NotesOwed.failed(") && page.contains("page.mn.owedFailed"), "PB-377: the call page says when the tries failed")
     let i18n = intcRepo.appendingPathComponent("app/Resources/i18n")
     for l in ["en", "uk"] {

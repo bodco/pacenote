@@ -2200,6 +2200,7 @@ extension CallEngine {
             if DeadCall.leavesNoTrace(transcript: file) { AppLog.app("workspace: after call register skipped, nothing was recorded"); return }
             DispatchQueue.main.async { MainActor.assumeIsolated { WorkspacePending.shared.ended(key, at: ended) } }    // D7 counts from here
             // PB-377: a call whose notes are owed is held, never wiped, until they are written
+            BackgroundIO.flushSaves()           // PB-377: the mark is written on the save queue, before this read
             let owed = NotesOwed.load(path: self.notesOwedPath).calls[file] != nil
             guard let r = WorkspaceService.afterCall(transcript: file, root: root, bridge: bridge, notesOwed: owed) else { return }
             self.workspaceNote("after call register", r.registered)
@@ -2216,6 +2217,7 @@ extension CallEngine {
         Self.workspaceQueue.async {
             // PB-377: the calls whose notes are owed (a quit during the tail may have left no hold yet) are held first
             // and kept by the app-start wipe
+            BackgroundIO.flushSaves()           // PB-377: the mark is written on the save queue, before this read
             let owed = NotesOwed.load(path: self.notesOwedPath)
             for f in owed.calls.keys.sorted() where WorkspaceService.callKey(transcript: f, root: root) != nil && FileManager.default.fileExists(atPath: f) {
                 self.workspaceNote("notes hold", WorkspaceService.holdForNotes(transcript: f, root: root, bridge: bridge))
