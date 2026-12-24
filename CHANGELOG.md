@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed on Mac: the notes of a call are written after a quit.** When Pacenote quit or crashed after End call and before the call's notes were written, nothing wrote them later. Now the end of the call leaves a mark, and the next start writes the owed notes once the transcript is complete, one call at a time, never during a live call, with the project's AI permission and After the call way at that time; a failure is tried again at the next start, at most 3 times, and then the call page says so with Make meeting notes. Continued calls and calls that lost their recorder are covered too, and a call kept on the Pacenote server alone stays on the Mac until its notes are written and uploaded. Calls that ended before this version are not touched (PB-377).
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).

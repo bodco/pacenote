@@ -2170,6 +2170,7 @@
  "page.mn.unclear": "Unclear",
  "page.mn.none": "This call has no meeting notes yet: it was held before Pacenote 0.9.5.2. Pacenote can make them from the call's notes and transcript.",
  "page.mn.noneNoNotes": "This call has no notes yet. Pacenote can write its full notes and the meeting notes from the transcript.",
+ "page.mn.owedFailed": "Pacenote tried to write these notes {n} times after the app closed and could not. Make them now.",
  "page.mn.make": "Make meeting notes",
  "page.mn.making": "Writing the notes",
  "page.mn.cost": "One request, about $0.05 to $0.10, on the After the call way (Settings > AI)",

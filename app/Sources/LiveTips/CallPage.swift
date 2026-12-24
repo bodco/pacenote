@@ -39,6 +39,8 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var topics: [CallNotes.Topic] = []
     @Published private(set) var nextCall: [String] = []
     @Published private(set) var hasNotesFile = false
+    /// PB-377: the notes were tried NotesOwed.maxTries times after the app closed and are still missing (read off the main thread).
+    @Published private(set) var notesOwedFailed = false
     /// PB-122-int-G (BUG H): the transcript file is there (read off the main thread); false while an M2 call's files are wiped.
     @Published private(set) var transcriptOnDisk = true
     @Published private(set) var notesStale = false
@@ -94,6 +96,7 @@ final class CallPageModel: ObservableObject {
             AppLog.app(SwitchTiming.line(ms: SwitchTiming.ms(changed: changed, appeared: appeared, shown: appeared), cached: true))
         }
         let logFirst = timed && !loaded
+        let owedPath = CallEngine.shared.notesOwedPath
         BackgroundIO.workQueue.async { [weak self] in
             let outcome = CallOutcome.read(transcript: path) ?? CallOutcome()
             let agenda = StartCallModel.agenda(transcript: path)
@@ -103,6 +106,8 @@ final class CallPageModel: ObservableObject {
             let topics = CallNotes.topics(path)
             let nextCall = CallNotes.nextCall(path)
             let hasNotesFile = FileManager.default.fileExists(atPath: CallNotes.path(path))
+            let notesTime = (try? FileManager.default.attributesOfItem(atPath: CallNotes.path(path)))?[.modificationDate] as? Date
+            let owedFailed = NotesOwed.failed(NotesOwed.load(path: owedPath), file: path, notesWritten: notesTime)
             let notesStale = NotesRewrite.stale(path)
             let stem = path.hasSuffix(".md") ? String(path.dropLast(3)) : path
             let salesPath = CallLayout.sidecar(stem, ".sales.json")
@@ -135,6 +140,7 @@ final class CallPageModel: ObservableObject {
                     self.topics = topics
                     self.nextCall = nextCall
                     self.hasNotesFile = hasNotesFile
+                    self.notesOwedFailed = owedFailed
                     self.transcriptOnDisk = onDisk
                     // PB-122-int-G (BUG D): the page has the call's files (opened from the server): keep what Home rows say
                     if onDisk, CallSyncService.shared.onServer(path) {
@@ -938,6 +944,10 @@ struct CallPageView: View {
                 Text(t.cased(L("page.mn.noneTitle"))).font(t.homeDisplay(34, t.heroWeight)).tracking(t.dTrack * 34).foregroundStyle(PN.C.text)
                 Text(L(hasNotes ? "page.mn.none" : "page.mn.noneNoNotes")).font(t.homeText(17)).foregroundStyle(PN.C.text2)
                     .frame(maxWidth: 560, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                if page.notesOwedFailed {       // PB-377: the tries after the app closed did not write them
+                    Text(L("page.mn.owedFailed", ["n": "\(NotesOwed.maxTries)"])).font(t.homeText(15)).foregroundStyle(PN.C.notreadyText)
+                        .frame(maxWidth: 560, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 14) {
                     Button(making ? L("page.mn.making") : L("page.mn.make")) { makeMeeting() }
                         .buttonStyle(PNHeroButtonStyle()).disabled(making)

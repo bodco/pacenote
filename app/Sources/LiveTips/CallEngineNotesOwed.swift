@@ -1,0 +1,175 @@
+import Foundation
+import LiveTipsCore
+
+/// PB-377: notes owed after a quit or a crash. The rules are pure values in LiveTipsCore (NotesOwed.swift); this file
+/// writes the mark at the end of a call, removes it when the notes are written (or no longer due), keeps an M2 or M3
+/// call on this Mac while its notes are owed, and writes the owed notes once at the next start.
+extension CallEngine {
+    var notesOwedPath: String { NotesOwed.path(appRoot: appRoot) }
+
+    /// PB-377: the launch writer runs once per app run (closeDeadCallAtLaunch is called twice at launch).
+    private static let owedLaunch = LockedSet()
+    /// The calls this app run already attempted (each one at most once per start). Main thread only.
+    @MainActor private static var owedTried = Set<String>()
+
+    // MARK: the mark
+
+    /// The call ended and its notes are due (NotesOwed.due): the mark is written now, before the tail is finished and
+    /// before any after-call step, so a quit at any moment after End call leaves it. Small file, written at once.
+    func oweNotes(file: String, continued: Bool, at: Date = Date()) {
+        guard !file.isEmpty else { return }
+        NotesOwed.update(path: notesOwedPath) { $0.owe(file, at: at.timeIntervalSince1970, continued: continued) }
+        AppLog.app("notes: owed call=\(AppLog.stem(file))" + (continued ? " (continued)" : ""))
+    }
+
+    /// Whether a call that ends now owes its notes, from the project's permission and the After the call way now.
+    func notesDue(saved: Bool, apiAllowed: Bool, lines: Int, tailRunning: Bool) -> Bool {
+        let c = config
+        return NotesOwed.due(saved: saved, aiAllowed: apiAllowed,
+                             routeOK: AIRoute.canRun(job: "after", config: c) && !c.engine.sidecarPython.isEmpty && !c.engine.sidecarDir.isEmpty,
+                             lines: lines, tailRunning: tailRunning)
+    }
+
+    /// The notes of `file` may be written (or are not due, `notDue`): the mark goes when the notes file is newer than
+    /// the call's end (or always with `notDue`), and the call's workspace hold goes with it. Off the main thread.
+    func settleOwedNotes(file: String, notDue: Bool = false) {
+        let path = notesOwedPath, notes = CallNotes.path(file)
+        BackgroundIO.saveQueue.async { [self] in
+            var removed = false
+            NotesOwed.update(path: path) { s in
+                guard let m = s.calls[file] else { return }
+                let t = (try? FileManager.default.attributesOfItem(atPath: notes))?[.modificationDate] as? Date
+                if notDue || NotesOwed.settled(m, notesWritten: t) { s.calls[file] = nil; removed = true }
+            }
+            guard removed else { return }
+            AppLog.app("notes: no longer owed (\(notDue ? "not due" : "written")) call=\(AppLog.stem(file))")
+            workspaceReleaseNotesHold(file: file)
+        }
+    }
+
+    /// The call's files moved (CallEngine.callMoved): the mark follows them, and so does the workspace hold.
+    func owedNotesMoved(from old: String, to new: String) {
+        var had = false
+        NotesOwed.update(path: notesOwedPath) { s in had = s.calls[old] != nil; s.moved(from: old, to: new) }
+        guard had else { return }
+        workspaceReleaseNotesHold(file: old)
+        workspaceHoldNotes(file: new)
+    }
+
+    /// A status a dead recorder left live (the app and the recorder both ended during the call): the call ended
+    /// now. Its notes are owed when the project allows the AI and the recorder wrote lines.
+    func oweNotesOfDeadStatus(_ st: EngineStatus) {
+        guard let file = st.file, !file.isEmpty, FileManager.default.fileExists(atPath: file) else { return }
+        let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+        guard notesDue(saved: true, apiAllowed: api, lines: st.lines, tailRunning: false) else { return }
+        oweNotes(file: file, continued: st.resumedN != nil)
+        workspaceHoldNotes(file: file)
+    }
+
+    // MARK: the workspace hold (M2, M3)
+
+    func workspaceHoldNotes(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        guard WorkspaceService.callKey(transcript: file, root: root) != nil else { return }
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async { self.workspaceNote("notes hold", WorkspaceService.holdForNotes(transcript: file, root: root, bridge: bridge)) }
+    }
+
+    func workspaceReleaseNotesHold(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path)
+        guard WorkspaceService.callKey(transcript: file, root: root) != nil else { return }
+        let bridge = workspaceBridge(c)
+        Self.workspaceQueue.async {
+            self.workspaceNote("notes hold released", WorkspaceService.releaseNotesHold(transcript: file, root: root, bridge: bridge))
+        }
+        workspaceRegister(file: file)           // the notes are registered pending and a pass uploads them, then wipes the call
+    }
+
+    /// The call keys the workspace keeps while their notes are owed (read on the workspace queue).
+    func workspaceHeldCalls(root: String) -> Set<String> {
+        NotesOwed.heldCalls(NotesOwed.load(path: notesOwedPath), root: root)
+    }
+
+    // MARK: the next start
+
+    /// Once per app run, after the dead call's status is closed and a left tail's finisher started: the owed notes are
+    /// written one call at a time, each once per start, never during a live call, with the route and the permission of
+    /// the project now. A call whose tail is still finished, or whose continued-call rebuild is pending, waits for it.
+    @MainActor func writeOwedNotesAtLaunch() {
+        guard !Self.owedLaunch.contains("started") else { return }
+        Self.owedLaunch.insert("started")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { self.owedPump() } }
+    }
+
+    @MainActor private func owedPump() {
+        let path = notesOwedPath, root = appRoot, c = config
+        let live = isRunning || isFinalizing || CallStartState.shared.starting != nil
+        let tried = Self.owedTried
+        let rebuilds = Set(loadRebuilds().keys)
+        let projects = ProjectRegistryStore.shared.registry.projects, support = AppPaths.support.path
+        let routeOK = AIRoute.canRun(job: "after", config: c) && !c.engine.sidecarPython.isEmpty && !c.engine.sidecarDir.isEmpty
+        BackgroundIO.workQueue.async { [self] in
+            let owed = NotesOwed.load(path: path)
+            let next = NotesOwed.next(owed, live: live, tried: tried) { f in
+                let fm = FileManager.default
+                let notes = CallNotes.path(f)
+                let dir = (CallLayout.liveFolder(of: f) as NSString).deletingLastPathComponent
+                let project = WorkspaceService.project(ofDir: dir, projects: projects, support: support)
+                return NotesOwed.Facts(exists: fm.fileExists(atPath: f),
+                                       notesWritten: (try? fm.attributesOfItem(atPath: notes))?[.modificationDate] as? Date,
+                                       busy: CallTail.finishing(appRoot: root, file: f) || Self.tailsRunning.contains(f)
+                                           || rebuilds.contains(f) || Self.notesInWork.contains(notes),
+                                       aiAllowed: project?.apiAllowed ?? true, routeOK: routeOK)
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.owedStep(next) } }
+        }
+    }
+
+    @MainActor private func owedStep(_ next: NotesOwed.Next) {
+        switch next {
+        case .none:
+            return
+        case .wait:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { MainActor.assumeIsolated { self.owedPump() } }
+        case .drop(let f, let why):
+            NotesOwed.update(path: notesOwedPath) { o in o.calls[f] = nil }
+            AppLog.app("notes: owed mark removed at launch (\(why.rawValue)) call=\(AppLog.stem(f))")
+            if why != .gone { workspaceReleaseNotesHold(file: f) } else { releaseGoneHold(file: f) }
+            owedPump()
+        case .write(let f, let rewrite):
+            Self.owedTried.insert(f)
+            let s = NotesOwed.update(path: notesOwedPath) { o in o.calls[f]?.tries += 1; return }     // counted before it starts
+            AppLog.app("notes: writing owed notes at launch (try \(s.calls[f]?.tries ?? 0) of \(NotesOwed.maxTries)) call=\(AppLog.stem(f))")
+            let after: @MainActor (Bool) -> Void = { [weak self] ok in
+                AppLog.app("notes: owed notes \(ok ? "written" : "failed, tried again at the next start") call=\(AppLog.stem(f))")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { self?.owedPump() } }
+            }
+            if rewrite {
+                // a continued call (part 1 notes on disk): the whole call's notes, then its Notion page's notes section
+                rewriteCallNotes(file: f, syncNotion: false) { [weak self] err, _ in
+                    if err == nil { self?.fillNotionNotes(file: f) }
+                    after(err == nil)
+                }
+            } else {
+                let cfg = PyTool.project(of: f).project?.config ?? ""
+                let started = writeCallNotes(file: f, config: config, hasConfig: !cfg.isEmpty && FileManager.default.fileExists(atPath: cfg),
+                                             projectConfig: cfg) { ok in after(ok) }
+                if !started { after(false) }
+            }
+        }
+    }
+
+    /// A deleted call's hold entry goes too (its transcript path is gone, so no file is touched).
+    private func releaseGoneHold(file: String) {
+        let c = config
+        guard SX3Flag.on(c) else { return }
+        let root = WorkspaceService.root(support: AppPaths.support.path), bridge = workspaceBridge(c)
+        Self.workspaceQueue.async {
+            self.workspaceNote("notes hold released", WorkspaceService.releaseNotesHold(transcript: file, root: root, bridge: bridge))
+        }
+    }
+}
