@@ -760,13 +760,17 @@ fn pn_call_start(
         let _ = std::fs::remove_file(data.join("state").join("resumable-call.json"));
         // G8 (M2): a project kept on the server alone records into its temporary workspace folder; its own folder
         // stays the project root for the tips, the series and the preparation (project_root)
-        let place = match sheet::current_slug(&data) {
-            Some(s) if m2::needs_place(&data, &s) => m2::place(&core.python, &core.root, &data, &s)?,
+        let slug = sheet::current_slug(&data);
+        let place = match &slug {
+            Some(s) if m2::needs_place(&data, s) => m2::place(&core.python, &core.root, &data, s)?,
             Some(_) => None,
             None => None,
         };
         let mut req = call::start_request(&args, place.as_deref().unwrap_or(&project))?;
         if place.is_some() {
+            // QA live (0.36.1): the transcript's header names the project, not its workspace folder (the project's id),
+            // as the Mac's request does with its slug
+            req["slug"] = serde_json::json!(slug.clone().unwrap_or_default());
             req["project_root"] = serde_json::json!(project.display().to_string());
         }
         // PB-121: Tip frequency off starts the call with the Tips switch off (CallEngine.start)
