@@ -486,6 +486,7 @@
   "storagePrefsWin.notSaved": "Saved on this PC. Pacenote sends it to the Pacenote server at the next start.",
   "storagePrefsWin.nothing": "All your projects are already kept this way.",
   "storagePrefsWin.request": "{project} is kept as {mode} on the Pacenote server: it was changed on another computer.",
+  "storageWin.keptOnServer": "This call is kept on the Pacenote server alone, and deleting it or moving it to another project is not on Windows yet. To delete it, choose Pacenote server and a copy on this PC under Where this project is kept (Settings > Projects): Pacenote brings the project's calls back to this PC, and then Delete everywhere takes this call off the server and this PC.",
   "callpageWin.m2ReadOnly": "This call is kept on the Pacenote server and opened from there: you can read it here, but changes to it are not on Windows yet.",
   "google.meet.on": "Reads the Google Meet record of a call with a Meet link: participants, and Meet's transcript when it was on.",
   "google.meet.off": "The Google Meet record of a call is not read yet.",

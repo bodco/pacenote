@@ -39,7 +39,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   Delete everywhere deleted only the newest version of each file, so the replaced archive of the call's text and older
   versions stayed on the server for 30 days. Now it deletes every version the server lists for the call, checks that
   nothing of the call is left before it removes the files here, and keeps everything when the server's list cannot be
-  read. The lock file of a call's recording is no longer uploaded.
+  read. The lock file of a call's recording is no longer uploaded. A call of a project on the Pacenote server alone
+  that is still on this PC gets the same delete, and a call whose files already left this PC says how to delete it:
+  keep the project on Pacenote server and a copy on this PC, then choose Delete everywhere.
 - **Fixed on Windows: the storage choice shows one option per line (G8).** In Where this project is kept and the
   first-run choice the three options ran together in one paragraph with lines across the text.
 - **Windows: What the server keeps (G8).** Settings > Projects > Where this project is kept has What the server keeps

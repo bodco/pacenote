@@ -8,6 +8,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { T } from "./i18n";
 
+/** G8 (M2): the shell's refusal of Delete or Change project for a call whose files left this PC (calls.rs
+ * KEPT_ON_SERVER) in the window's language, with the way out; any other error as it came. */
+export const KEPT_ON_SERVER = "This call is kept on the Pacenote server:";
+export function refusalText(t: T, e: unknown): string {
+  const s = String(e);
+  return s.startsWith(KEPT_ON_SERVER) ? t("storageWin.keptOnServer") : s;
+}
+
 export type Mode = "local" | "server" | "server_copy";
 const MODES: Mode[] = ["local", "server", "server_copy"];
 const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3" };

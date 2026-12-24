@@ -574,7 +574,9 @@ describe("the call page", () => {
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
     fireEvent.click(screen.getByText("Delete call..."));
     fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
+    // G8 (M2, sweep): a call still here in a project on the server alone takes the server's delete, never the plain one
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "copy_delete" }));
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
   });
 
   it("W15 (C11): a call on the Pacenote server loses its copy first, and a refused server step deletes nothing", async () => {
@@ -612,6 +614,13 @@ describe("the call page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete everywhere" }));
     await screen.findByRole("heading", { name: "Start a call" });
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+  });
+
+  it("G8 (M2): the refusal for a call whose files left this PC names the way to delete it", async () => {
+    answers.pn_call_delete = () => { throw "This call is kept on the Pacenote server: to delete or move it on Windows, first keep the project on Pacenote server and a copy on this PC, then choose Delete everywhere"; };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    expect(await screen.findByText(/To delete it, choose Pacenote server and a copy on this PC under Where this project is kept/)).toBeTruthy();
   });
 
   it("W15 (C11): the call's own Notion page goes to Notion's trash before the files, and a refusal deletes nothing", async () => {

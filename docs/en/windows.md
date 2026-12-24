@@ -447,7 +447,11 @@ most 60 minutes after the call), and so does a call whose quality rating is not 
 transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
-Windows. Deleting or moving such a call and changing it here are not on Windows yet.
+Windows, and deleting such a call, moving it to another project and changing it here are not on Windows yet. To delete
+it, choose Pacenote server and a copy on this PC under Where this project is kept: Pacenote brings the project's calls
+back to this PC, and then Delete everywhere on the call's page takes it off the server and this PC. A call of such a
+project that is still on this PC (for example right after the move) is deleted as in a copy: Delete everywhere takes
+every version of its files off the server first.
 
 Not uploaded, in the same place, lists the folders and files of the project that stay on this PC: they are never
 uploaded, never searched on the server and never seen by your team. It starts with Pacenote's defaults (`.git/`,

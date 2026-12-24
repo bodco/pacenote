@@ -8,6 +8,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import type { Followup } from "./history";
 import { optional } from "./optional";
+import { refusalText } from "./storage";
 import "./w15.css";
 
 export type Draft = { title: string; sections: string[]; text: string; notes: boolean };
@@ -153,15 +154,17 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
       (r) => r.available && r.value && (r.value.call || (r.value.extras ?? []).length > 0) && setHs(r.value),
       () => {},
     );
-    optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
+    optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(refusalText(t, e)));
     optional<{ status?: { kind?: string } }>("pn_call_sync", { id, op: "status" }).then(
       (r) => { if (r.available && serverCopy(r.value?.status?.kind)) setServer(true); },
       () => {},
     );
   }, [id]);
   // G8 (M3): in a copy on this PC the core deletes the call's objects on the server and its entries in the copy first,
-  // or the copy brings the files back from the server; a refusal keeps every file here
-  const copy = sel?.mode === "server_copy";
+  // or the copy brings the files back from the server; a refusal keeps every file here. G8 (M2): a call of a project on
+  // the server alone that is still in the project folder takes the same step, so its objects without a call id (the
+  // .work archive) never stay behind under the Delete everywhere button
+  const copy = needsChoice(sel?.mode);
   const local = () => invoke<{ state?: string; ok?: boolean; error?: string; stage?: string }>("pn_call_delete", { id, op: copy ? "copy_delete" : "delete" }).then(
     (r) => {
       if (copy && r?.ok !== true && r?.stage === "files") {

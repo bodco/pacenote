@@ -23,7 +23,8 @@ the mirror check; M2: the workspace upload; then the graph of the new calls), `b
 G8: `mirror {trigger}` (M3: one pass of the copy, the folder watcher's and the app start's, under the same pauses as the
 upload after a call), and the local ops `exclusions {action, ...}`, `copy`, `own_keep {rel}`, `notice_dismiss {file}`
 (`sx3_local`: the project's exclusion list, sent with every worker op, and the copy's removed list and notices).
-G8 (M3): `delete_call {file}`, the local step of Delete everywhere in a copy on this PC (see `delete_call`).
+G8 (M3): `delete_call {file}`, the local step of Delete everywhere in a copy on this PC (see `delete_call`); also for a call
+still in the folder of a project on the server alone (M2), whose files were not removed yet.
 G8 QA: `server_objects {calls}`, a read-only look at what the server keeps of the project (see `server_objects`).
 """
 from __future__ import annotations
@@ -541,7 +542,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     if op == "export":
         return export(api, api_url, p, sid, me, str(args.get("dest") or ""))
     if op == "delete_call":
-        if cur != "server_copy":
+        if cur not in ("server_copy", "server"):              # M2: a call still in the project folder (moved, not wiped)
             return {"ok": False, "error": "not_m3", "mode": cur}
         return delete_call(api, data, p, sid, Path(str(args.get("file") or "")), uid=str((me or {}).get("user_id") or ""))
     return {"ok": False, "error": "unknown op"}
