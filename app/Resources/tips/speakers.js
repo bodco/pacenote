@@ -17,7 +17,9 @@
   }
   function block(S, t, esc) {
     const list = listOf(S);
-    if (!list.length) return '';
+    // PB-378: while the recorder holds the voices (a busy computer), the bar stays with one plain line why
+    const wait = !!S.speakersWait && t.spkWait ? `<p class="meta spk-wait">${esc(t.spkWait)}</p>` : '';
+    if (!list.length && !wait) return '';
     const names = new Set(), chips = [];
     for (const [sid, sp] of list) {
       if (sp.name && names.has(sp.name)) continue;          // merged speakers show once
@@ -50,9 +52,10 @@
     const toName = list.filter(([, sp]) => !sp.name).length;
     const count = t.spkCount ? t.spkCount({ n: chips.length, u: toName }) : (toName ? `${chips.length}, ${toName} ${t.toName}` : `${chips.length}`);
     const label = collapsed ? (t.spkShow || t.speakersH) : (t.spkHide || t.speakersH);
-    const head = `<button class="spks-h" type="button" data-act="spk-collapse" aria-expanded="${!collapsed}" aria-label="${esc(label)}" title="${esc(label)}"><b>${esc(t.speakersH)}</b><span class="spk-count${toName ? ' todo' : ''}">\u00b7 ${esc(count)}</span><span class="spk-chev" aria-hidden="true">${CHEVRON}</span></button>`;
-    if (collapsed) return `<div class="spkbar collapsed">${head}</div>`;
-    return `<div class="spkbar${open && voice ? ' open' : ''}">${head}<div class="spk-chips">${chips.join('')}</div>${card}</div>`;
+    const countEl = chips.length ? `<span class="spk-count${toName ? ' todo' : ''}">\u00b7 ${esc(count)}</span>` : '';
+    const head = `<button class="spks-h" type="button" data-act="spk-collapse" aria-expanded="${!collapsed}" aria-label="${esc(label)}" title="${esc(label)}"><b>${esc(t.speakersH)}</b>${countEl}<span class="spk-chev" aria-hidden="true">${CHEVRON}</span></button>`;
+    if (collapsed) return `<div class="spkbar collapsed">${head}${wait}</div>`;
+    return `<div class="spkbar${open && voice ? ' open' : ''}">${head}${wait}${chips.length ? `<div class="spk-chips">${chips.join('')}</div>` : ''}${card}</div>`;
   }
   // SF Symbols' chevron.down, drawn in SVG (the window is a web view): 18 px, in a 32 px hit area (tips.css .spk-chev)
   const CHEVRON = '<svg viewBox="0 0 20 20" width="18" height="18" focusable="false"><path d="M4.5 7.25 10 12.75l5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';

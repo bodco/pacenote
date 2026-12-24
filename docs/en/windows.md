@@ -417,7 +417,10 @@ model, with one label for the other side.
 When transcription on this PC needs more than 0.3 s per second of speech (usual for the Small model on a CPU), voices are not told
 apart during the call, so transcription keeps the processor: after End call, once the end of the call is
 transcribed (the voice prints take at most 25 s after End call), the other side's lines get their speakers before the
-notes; a voice the library knows is named by itself, the others on the call page (PB-355).
+notes; a voice the library knows is named by itself, the others on the call page (PB-355). When transcription gets
+faster again during the call (the last minute of speech at 0.25 s or under), the voices come back and the waiting
+lines get their speakers in order; while they wait, the Speakers bar says why and "Who said this?" offers the invited
+people (PB-378).
 
 ## Local AI
 

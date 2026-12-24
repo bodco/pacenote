@@ -104,11 +104,45 @@ lang_check:
 # seconds of audio in all); their prints are computed while the tail is transcribed and then until after_call_s after
 # End call, and the lines are tagged before named.md is written. Never measured: live, as before. Mirrored in recorder/src/transcriber.py (VOICE_RULES); spikes/m0/tests/test_voices_after_call_pb355.py
 # keeps the two in step.
+# PB-378 (owner, 24.12): on the Mac the voices are always named live, as in 0.35.1; the postponing above and the
+# window below apply only on Windows (transcriber.voices_may_wait). The asr_model.json guard (call_measure) is shared.
+# PB-378: the call's own measure is a sliding window, not the total since the start (on 24.12 a Mac busy with builds
+# measured 0.60 in the first 85 s of a call and the voices stayed off for the whole call, while the model was busy only
+# 10 to 18 percent of the time after that). The window holds the latest window_s seconds of speech; the decodes of the
+# first warmup_s seconds of speech after the model load are left out. The new lines are held once slow_hold_s seconds
+# of slow decodes (each over live_max_rtf) came while the window stayed over live_max_rtf (a short spike that ended no
+# longer counts); the live voices start again after fast_hold_s of decodes at live_on_rtf or under while the window
+# stays there (stricter, because live voice prints add work), and the held lines are then tagged in order,
+# one line per step, catch_up_gap_s apart, only while no segment waits for the speech model. At most max_switches per
+# call; a switch to live only while one back is still allowed, so a flapping computer ends held. Lengths chosen from
+# the 24.12 numbers (PB-355's own data was not at hand): a transient slow start of about 85 s (about 70 s of speech)
+# never holds the voices (15 + 60 + 30 s of speech are needed), a slow computer still holds them about 2 minutes in.
 speakers:
   live_max_rtf: 0.3
   after_call_s: 25
   keep_max_s: 1800
   after_call_threads: 4
+  window_s: 60
+  warmup_s: 15
+  slow_hold_s: 30
+  live_on_rtf: 0.25
+  fast_hold_s: 60
+  max_switches: 4
+  catch_up_gap_s: 0.2
+# PB-378: a call stores its measured speed in asr_model.json (PB-263) only when the computer was not loaded by other
+# programs: the 1-minute load average per core is sampled every sample_s during the call, and when more than
+# max_busy_share of the samples are over max_load_per_core (more work waiting than cores, for example a build; a
+# short call loaded only at its start counts too) the figure is not stored. The bar is higher than the index's
+# load_per_core 0.6 (rules/index.yaml), which only makes background work step aside; the recorder's own work is part
+# of the load. A loaded call keeps the stored value; the next call on a free computer replaces it, and since it
+# starts from the stored value and measures itself (the window above), a bad stored value heals by itself. The model
+# choice (asr_choice pick, PB-342 slower_than_speech_rtf) reads the same value, so the guard protects it too. Windows
+# has no load average: there the measure is stored as before. Mirrored in recorder/src/transcriber.py (MEASURE_RULES);
+# tools/tests/test_voices_come_back_pb378.py keeps the two in step.
+call_measure:
+  max_load_per_core: 1.0
+  max_busy_share: 0.25
+  sample_s: 10
 # W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
 # CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
 # shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py

@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed: speakers are named during the call again.** On the Mac voices are always named live, as in 0.35.1. On Windows a call that started slow (for example while the computer was busy with other work) used to keep the voices off for the whole call. Now the speed is checked over the last minute of speech (without the first decodes after the model loads), voices wait only after a slow stretch that holds, and they come back after a calm minute: the lines held meanwhile get their speakers in order, a little at a time, without slowing transcription (at most 4 switches per call). A call on a busy computer no longer saves its speed for the next call or the model choice. While voices wait, the Speakers bar says why, Who said this offers the invited people at once, and a name you gave a line by hand stays (Mac and Windows, PB-378).
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).

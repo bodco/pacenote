@@ -908,6 +908,8 @@
       next: this.next,
       speakers: Object.assign({ me: { name: this.tr('me'), side: 'team' }, other: { name: this.tr('them'), side: '' } }, this.speakers),
       rosterSide: this.rosterSide || {}, roster: this.roster || [], knownNames: this.known || [], knownSrc: this.knownSrc || {},
+      // PB-378: the recorder holds the voices (a busy computer): the Speakers bar stays and says why
+      speakersWait: s.speakers_after_call === true && st !== 'stopped' && st !== 'stopping',
       transcript: this.transcript.slice(-400),
       brief: this.brief, briefText: this.briefText,
       verbatim: (this.verbatim || []).map((v) => Object.assign({}, v)),
