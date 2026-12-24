@@ -5561,7 +5561,7 @@ def speaker_model_path(cfg: dict) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
-def load_embedder(cfg: dict) -> tuple["SpeakerEmbedder | None", str]:
+def load_embedder(cfg: dict, threads: int = 1) -> tuple["SpeakerEmbedder | None", str]:
     """(embedder, "") or (None, reason). Never raises: speakers are optional."""
     if cfg.get("speakers_enabled", True) in (False, "false", "off", "0", 0):
         return None, "disabled in config.json (speakers_enabled)"
@@ -5573,7 +5573,7 @@ def load_embedder(cfg: dict) -> tuple["SpeakerEmbedder | None", str]:
     if not model.exists():
         return None, f"model missing: {model} ; run bin/install-voices.sh"
     try:
-        return SpeakerEmbedder(model), ""
+        return SpeakerEmbedder(model, threads), ""
     except Exception as e:  # noqa: BLE001
         return None, f"speaker model failed to load ({e!r})"
 
@@ -5640,6 +5640,129 @@ class EmbedWorker(threading.Thread):
         with self.cond:
             self.stopped = True
             self.cond.notify_all()
+
+
+# PB-355 (rules/asr.yaml > speakers, research P-17): mirrored here, a test keeps the two in step.
+VOICE_RULES: dict = {"live_max_rtf": 0.3, "after_call_s": 25, "keep_max_s": 1800, "after_call_threads": 4}
+
+
+def stored_rtf(cfg: dict, root: Path | None = None) -> float | None:
+    """PB-355: the measured RTF of this call's model in this power state (asr_model.json); None when never measured."""
+    try:
+        st = ASR.load_state((root or ROOT) / ASR.STATE_NAME)
+        s = ASR._speed(st.get("measured") or {}, str(cfg.get("model") or ""), bool(cfg.get("on_battery")))
+    except Exception:  # noqa: BLE001
+        return None
+    return 1.0 / s if s and s > 0 else None
+
+
+def voices_live(rtf: float | None, rules: dict | None = None) -> bool:
+    """PB-355: voice prints during the call only with headroom (RTF at most live_max_rtf). Never measured: live."""
+    return rtf is None or float(rtf) <= float((rules or VOICE_RULES)["live_max_rtf"]) + 1e-9
+
+
+class AfterCallVoices:
+    """PB-355: on a computer without headroom no voice print is computed during the call. The other side's lines are
+    held in memory in their order (times, the middle of the audio, the text for the speaker's quotes; nothing is
+    written), their prints are computed from End call on (longest lines first, so most of the speech is covered) while
+    the tail is transcribed and then until after_call_s after End call, and every held line is tagged in order through
+    observe_late, before named.md; a known voice is named by itself, no card opens. A line whose print did not fit
+    the budget is tagged like a short line (the speaker just before it, or none)."""
+
+    def __init__(self, deferred: bool, rules: dict | None = None, clock=time.monotonic):
+        self.r = rules or VOICE_RULES
+        self.deferred = bool(deferred)
+        self.clock = clock
+        self.items: list[dict] = []
+        self.kept_s = 0.0
+        self.lock = threading.Lock()
+        self.closed = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.deadline: float | None = None
+        self.embedded = 0
+
+    def check(self, meter: dict) -> bool:
+        """This call's own measure once it holds first_run call_min_audio_s: over the bar, the rest is held (one way).
+        From End call on the choice stays (the tail's lines follow the call's)."""
+        if not self.deferred and self.deadline is None:
+            audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+            if audio >= float(ASR.RULES["first_run"]["call_min_audio_s"]) and not voices_live(dec / audio, self.r):
+                self.deferred = True
+                log(f"speakers: transcription at {dec / audio:.2f} x real time, voices are named after the call")
+        return self.deferred
+
+    def hold(self, t_hms: str, t_start: float, t_end: float, audio, dur: float, text: str) -> None:
+        a = None
+        if audio is not None:
+            a = np.asarray(audio, dtype=np.float32)
+            n = int(SpeakerEmbedder.MAX_S * SR)       # the same middle that embed() takes
+            if len(a) > n:
+                k = (len(a) - n) // 2
+                a = a[k:k + n]
+            a = a.astype(np.float16)
+        with self.lock:
+            self.items.append({"t": t_hms, "t0": t_start, "t1": t_end, "audio": a, "dur": float(dur), "text": text,
+                               "emb": None})
+            if a is not None:
+                self.kept_s += len(a) / SR
+            while self.kept_s > float(self.r["keep_max_s"]):      # bounded memory: the shortest lines lose theirs
+                held = [x for x in self.items if x["audio"] is not None]
+                x = min(held, key=lambda x: x["dur"])
+                self.kept_s -= len(x["audio"]) / SR
+                x["audio"] = None
+
+    def _next(self) -> tuple[dict, np.ndarray] | None:
+        with self.lock:
+            todo = [x for x in self.items if x["audio"] is not None and x["emb"] is None]
+            if not todo:
+                return None
+            x = max(todo, key=lambda x: x["dur"])
+            return x, x["audio"]
+
+    def start(self, embed_fn) -> None:
+        """At End call: the choice is final; when held, the prints are computed in the background while the tail adds
+        lines, and once it is done (finish) until after_call_s after End call."""
+        self.deadline = self.clock() + float(self.r["after_call_s"])
+        if not self.deferred or embed_fn is None:
+            return
+
+        def run() -> None:
+            while not (self.closed.is_set() and self.clock() >= self.deadline):
+                nxt = self._next()
+                if nxt is None:
+                    if self.closed.is_set():
+                        return
+                    self.closed.wait(0.05)
+                    continue
+                x, audio = nxt
+                try:
+                    x["emb"] = embed_fn(audio.astype(np.float32))
+                    self.embedded += 1
+                except Exception as e:  # noqa: BLE001
+                    log(f"speakers: after-call voice print failed ({e!r})")
+                with self.lock:
+                    x["audio"] = None          # done (or failed): never tried again, the memory goes
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def finish(self, tracker) -> int:
+        """After the tail: wait for the prints (at most until the budget ends), then tag the held lines in order.
+        -> lines tagged."""
+        self.closed.set()
+        if self.thread is not None:
+            self.thread.join(max(0.0, (self.deadline or 0) - self.clock()) + 1.0)
+        with self.lock:
+            items = sorted(self.items, key=lambda x: x["t0"])
+            self.items = []
+            self.kept_s = 0.0
+        tagged = 0
+        for x in items:
+            sid = tracker.observe_late(x["t"], x["t0"], x["t1"], x["emb"], x["dur"], x["text"])
+            if sid:
+                tracker.name_known(sid)
+                tagged += 1
+        log(f"speakers: after the call {self.embedded} voice print(s), {tagged} of {len(items)} line(s) tagged")
+        return tagged
 
 
 def prune_embeddings(embs: list, max_n: int = 20) -> list:
@@ -6440,6 +6563,17 @@ class SpeakerTracker:
             return
         with self.lock:
             self._maybe_ask(self.resolve(sid))
+
+    def name_known(self, sid: str | None) -> None:
+        """PB-355: after the call nobody answers a card, so no ask opens; a known voice is still named by itself (the
+        voice library with the participants or the series roster, or the invite hint), as during the call."""
+        if not sid:
+            return
+        with self.lock:
+            s = self.resolve(sid)
+            c = self.clusters.get(s or "")
+            if c and not c["name"] and s not in self.skipped and c["seconds"] >= self._f("speaker_auto_s"):
+                self._auto_name(s) or self._invite_hint(s)
 
     # ---- merges
     def _merge(self, src: str | None, dst: str | None) -> bool:
@@ -7882,8 +8016,10 @@ def main() -> int:
               f"- Мікрофон: {header_mic(cfg['mic_device'], 'uk')}\n\n")
     # Speakers (v37): the model loads in the background; until it is ready lines have no [Sx] tag.
     flags = {"tips_paused": False, "tips_off": call_type == "transcript" or tips_freq_off(cfg)}   # rules/meeting.yaml > tips
-    spk: dict = {"worker": None, "ready": False}
+    spk: dict = {"worker": None, "ready": False, "embed": None}
     tracker: SpeakerTracker | None = None
+    # PB-355 (rules/asr.yaml > speakers): without headroom the voices are named after the call, not during it
+    voices = AfterCallVoices(not voices_live(stored_rtf(cfg)))
     if status["speakers"] == "loading":
         lib = VoiceLibrary(ROOT / str(cfg.get("voices_dir") or "voices") / "voices.json",
                            project=cfg.get("slug") or "", team_names=cfg.get("people_team") or [],
@@ -7899,14 +8035,20 @@ def main() -> int:
                                   f"{cfg.get('slug') or ''}|{series}" if series else "")
 
         def load_speakers() -> None:
-            emb, reason = load_embedder(cfg)
+            after = voices.deferred       # PB-355: nothing runs during the call, the prints after it may use more cores
+            emb, reason = load_embedder(cfg, max(1, min(int(VOICE_RULES["after_call_threads"]),
+                                                        (os.cpu_count() or 2) // 2)) if after else 1)
             if emb is None:
                 status.update(speakers="off", speakers_reason=reason)
                 log(f"speakers: off ({reason})")
                 return
-            w = EmbedWorker(emb.embed, int(cfg.get("speaker_queue") or 8))
-            w.start()
-            spk["worker"] = w
+            spk["embed"] = emb.embed
+            if after:
+                log("speakers: no headroom (measured speed), voices are named after the call")
+            else:
+                w = EmbedWorker(emb.embed, int(cfg.get("speaker_queue") or 8))
+                w.start()
+                spk["worker"] = w
             spk["ready"] = True
             status.update(speakers="on", speakers_reason=None)
             log(f"speakers: on ({emb.path.name}, library: {len(lib.people)} people)")
@@ -8129,8 +8271,8 @@ def main() -> int:
 
     def process(seg: Segment) -> None:
         job = None
-        if (seg.channel == "them" and spk["worker"] is not None
-                and seg.speech_s >= float(cfg.get("speaker_min_s", 1.0))):
+        voiced = seg.speech_s >= float(cfg.get("speaker_min_s", 1.0))
+        if seg.channel == "them" and spk["worker"] is not None and voiced and not voices.deferred:
             job = spk["worker"].submit(seg.audio)   # runs in parallel with the ASR below
         maybe_glossary()
         t_asr0 = time.time()
@@ -8138,6 +8280,7 @@ def main() -> int:
         t_asr1 = time.time()
         # PB-263: this call's measured speed (seconds only, no text); a merged chunk counts per phrase it holds
         meter_add(asr_meter, getattr(seg, "phrases_s", seg.duration), t_asr1 - t_asr0, asr_meter["parts"])
+        voices.check(asr_meter)                         # PB-355: this call's own speed, once it is measured
         if res is None:
             # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
             # nothing was written" shows in the log; the first one and every 10th are logged
@@ -8155,7 +8298,10 @@ def main() -> int:
         if seg.channel == "them" and tracker is not None and spk["ready"]:
             try:
                 wait_s = float(cfg.get("speaker_wait_s", 0) or 0)
-                if job is not None and not job.done.is_set() and wait_s <= 0:
+                if job is None and voices.deferred:     # PB-355: tagged after End call, in this order
+                    voices.hold(hhmmss(seg.t_start), seg.t_start, seg.t_end, seg.audio if voiced else None,
+                                seg.duration, text)
+                elif job is not None and not job.done.is_set() and wait_s <= 0:
                     late_job = job          # do not hold the line: tag it when the embedding is ready
                 else:
                     emb = job.wait(wait_s) if job else None
@@ -8758,6 +8904,7 @@ def main() -> int:
                 w = spk["worker"]
                 status["speaker_embed"] = {"done": w.done_n, "dropped": w.dropped,
                                            "ms": round(sorted(w.ms)[len(w.ms) // 2]) if w.ms else None}
+            status["speakers_after_call"] = voices.deferred       # PB-355: numbers only, the names come after End call
             if sem_live is not None:
                 status.update(sem_live.status_fields())
             speaker_status()
@@ -8782,6 +8929,7 @@ def main() -> int:
     status["lines"] = writer.lines
     spool, tail_items = tail_begin(STATE, CONTROL, out, segq, inflight, status, put_status, cfg, os.getpid())
     slot["free"] = True
+    voices.start(spk["embed"])               # PB-355: the choice is final; held lines get prints alongside the tail
     wt.join()                                # the segment in hand first, so the rows stay in order
 
     def tail_release() -> None:
@@ -8840,6 +8988,11 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         log(f"transcript edits failed ({e!r})")
     if tracker is not None and spk["ready"]:
+        try:
+            if voices.deferred:
+                voices.finish(tracker)       # PB-355: the held lines get their speakers before named.md
+        except Exception as e:  # noqa: BLE001
+            log(f"speakers: after-call tagging failed ({e!r})")
         try:
             named = tracker.finalize(out, cfg["them_label"])
             if named:

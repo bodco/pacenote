@@ -414,6 +414,11 @@ splits the other side into speakers by voice and the tips window lets you name t
 voice library in `voices\voices.json`, which stays on this PC and later only suggests names. Calls work without the
 model, with one label for the other side.
 
+When transcription on this PC needs more than 0.3 s per second of speech (usual for the Small model on a CPU), voices are not told
+apart during the call, so transcription keeps the processor: after End call, once the end of the call is
+transcribed (the voice prints take at most 25 s after End call), the other side's lines get their speakers before the
+notes; a voice the library knows is named by itself, the others on the call page (PB-355).
+
 ## Local AI
 
 Settings > Local AI shows what runs on this PC: the meaning search model (bge-m3 on ONNX Runtime, on the CPU; a GPU
