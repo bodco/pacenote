@@ -2,6 +2,8 @@
 StorageFirstRun, StorageSettings, StorageServerSync and StorageServerSyncService rules)."""
 import json
 
+import pytest
+
 from livetips_m0 import call_sync as CS
 from livetips_m0 import projects
 from livetips_m0 import storage_prefs as SP
@@ -174,3 +176,27 @@ def test_an_empty_project_does_not_become_server_alone_while_this_pc_does_not_of
     assert SP.reconcile(x, tmp_path, lambda s: "p-a") == {a: "ask"}
     assert projects.Registry(tmp_path).by_slug(a).get("storage_mode") is None
     assert SP.load(tmp_path)["requests"] == {a: "server"}
+
+
+@pytest.mark.parametrize("mode", ["server_copy", "server"])
+def test_a_project_the_wizard_made_in_a_server_mode_sends_its_mode_and_is_never_asked(tmp_path, mode):
+    # review of 18e09be9 (the Mac's projectCreated): it starts as agreed in M1, so reconcile pushes, never asks
+    home = tmp_path / "home"
+    home.mkdir()
+    SP.save(tmp_path, {"default": mode, "confirmed": True})
+    slug = projects.create(tmp_path, {"name": "Acme"}, str(home))["created"]
+    x = Api({("GET", "/v1/projects/p-a/storage"): (200, {"mode": "m1"}), ("PUT", "/v1/projects/p-a/storage"): (200, {})})
+    assert SP.reconcile(x, tmp_path, lambda s: "p-a", account="u-1") == {slug: "push"}
+    assert ("PUT", "/v1/projects/p-a/storage", {"mode": SP.WIRE[mode]}) in x.sent
+    st = SP.load(tmp_path)
+    assert st["synced"][SP.scope_key("u-1", slug)] == mode and not st.get("requests") and "created" not in st
+
+
+def test_a_new_projects_mode_offline_is_sent_at_the_next_start(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    SP.save(tmp_path, {"default": "server_copy", "confirmed": True})
+    slug = projects.create(tmp_path, {"name": "Acme"}, str(home))["created"]
+    assert SP.reconcile(Api(down=True), tmp_path, lambda s: "p-a", account="u-1") == {}
+    x = Api({("GET", "/v1/projects/p-a/storage"): (200, {"mode": "m1"}), ("PUT", "/v1/projects/p-a/storage"): (200, {})})
+    assert SP.reconcile(x, tmp_path, lambda s: "p-a", account="u-1") == {slug: "push"}

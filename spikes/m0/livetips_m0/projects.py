@@ -317,6 +317,7 @@ def create(support, req: dict, home=None) -> dict:
         mode = storage_prefs.new_project_mode(Path(support))
         if mode in ("server", "server_copy"):
             p["storage_mode"] = mode
+            storage_prefs.created(Path(support), p["slug"])
     p["about"] = str(req.get("about") or "").strip()[:ABOUT_MAX]
     p["client"] = str(req.get("client") or "").strip()[:200]
     p["goal"] = str(req.get("goal") or "").strip()[:ABOUT_MAX]

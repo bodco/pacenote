@@ -34,9 +34,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   opened from the server says how to delete it, and opening a call gives a rebuilt list its real title.
 - **Fixed on Windows: a move between storage modes never strands a call, and says why it cannot start.** A project
   kept on the Pacenote server alone could be moved to the server with a copy while a call still waited on this PC to
-  be uploaded (closed before its upload); that call then never reached the server or the project's folder. Such a move
-  now waits until the call is sent and says so, and a call already left behind this way is sent at the next start and
-  then put into the project's folder. One waiting call no longer blocks the moves of every other project, and a move
+  be uploaded (closed before its upload, or killed during the call); that call then never reached the server or the
+  project's folder. Such a move now waits until the call is finished and sent and says so, and a call already left
+  behind this way, notes written later included, is sent at the next start and then put into the project's folder. A
+  project the wizard makes in a server mode tells the server its mode instead of asking you to review a move. One waiting call no longer blocks the moves of every other project, and a move
   that cannot start or stops says why (calls waiting here, the server's backup copy not made yet, the server not
   answering) instead of one sentence for all.
 - **Fixed on Windows: a new project starts where Settings > Storage says new projects are kept**, as on the Mac (a

@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { ProjectLangFields, ProjectLanguages } from "./calllangview";
 import { projectsCall, useProjects, type Projects } from "./sheet";
+import { reconcileNow } from "./storageprefs";
 
 const STEPS = ["name", "folder", "card", "sources"] as const;
 
@@ -38,7 +39,10 @@ export function ProjectWizard({ c, onDone, onCancel }: { c: Ctx; onDone: (slug: 
     projectsCall("create", { ...d, name }).then((r) => {
       setBusy(false);
       if (r.error) setErr(t(r.error, r.values ?? {}));
-      else onDone(r.created ?? r.current);
+      else {
+        void reconcileNow();
+        onDone(r.created ?? r.current);
+      }
     }, (e) => { setBusy(false); setErr(String(e)); });
   };
   const id = STEPS[step];

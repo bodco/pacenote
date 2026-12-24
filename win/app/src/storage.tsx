@@ -24,7 +24,7 @@ type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; b
 const WHY: Record<string, string> = {
   pending_here: "storageWin.why.pendingHere", pending_unknown: "storageWin.why.unknown", org_policy_unknown: "storageWin.why.unknown",
   other_mac_pending: "storageWin.why.otherPc", server_unreadable: "storageWin.why.serverUnreadable", busy: "storageWin.why.busy",
-  org_forbids_m1: "storage.orgNoLocal", no_backup_copy: "storageWin.why.backup",
+  org_forbids_m1: "storage.orgNoLocal", no_backup_copy: "storageWin.why.backup", call_unfinished: "storageWin.why.unfinished",
 };
 
 export function switchWhy(t: (k: string, v?: Record<string, string | number>) => string, codes: string[]): string {

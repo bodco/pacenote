@@ -156,11 +156,12 @@ def _changed(ws: Workspace, r: str, e: dict) -> bool:
         (e.get("mtime_ns") is not None and e["mtime_ns"] != st.st_mtime_ns)
 
 
-def register(data, md, now: Optional[float] = None) -> dict:
+def register(data, md, now: Optional[float] = None, any_mode: bool = False) -> dict:
     """Every file of the call is pending (only paths the manifest does not know yet; a confirmed or downloaded file
-    rewritten since is pending again). The call is added to the index. {ok, call, added, reclaimed} or {ok False}."""
+    rewritten since is pending again). The call is added to the index. {ok, call, added, reclaimed} or {ok False}.
+    `any_mode`: a project that has left M2 still registers what is left in its workspace (review of 18e09be9)."""
     p = of_path(data, md)
-    if not is_m2(p):
+    if p is None or (not any_mode and not is_m2(p)):
         return {"ok": True, "skipped": "not_m2"}
     root = ws_root(data)
     call = rel(root, md)
@@ -226,6 +227,42 @@ def known(data, active=(), now: Optional[float] = None) -> dict:
         except (ManifestError, ValueError, OSError):
             errors.append("manifest")
     return {"ok": not errors, "added": added, "reclaimed": reclaimed, **({"errors": errors} if errors else {})}
+
+
+def register_project(data, p: dict, active=(), now: Optional[float] = None) -> dict:
+    """Review of 18e09be9: every transcript in this project's workspace is registered with its files, whatever the
+    project's mode is now (a call never registered because the app was killed in it; notes written after a switch).
+    A call that still records (`active`) waits. The answer is shaped as `known`'s."""
+    act = {_norm(a) for a in active}
+    added, reclaimed, errors = [], [], []
+    for md in transcripts(project_dir(data, p)):
+        if _norm(md) in act:
+            continue
+        r = register(data, md, now=now, any_mode=True)
+        if not r.get("ok"):
+            errors.append(r.get("error"))
+            continue
+        added += r.get("added", [])
+        reclaimed += r.get("reclaimed", [])
+    return {"ok": not errors, "added": added, "reclaimed": reclaimed, **({"errors": errors} if errors else {})}
+
+
+def unfinished(data, p: dict, active=()) -> Optional[str]:
+    """Review of 18e09be9: `call_unfinished` while a call in this project's workspace is not done on this PC (it may
+    still be continued or records, its transcript is being finished, its notes or its rating are not written): its
+    files are still to come, so the project does not leave M2 yet. None when nothing holds."""
+    root = ws_root(data)
+    hold = hold_of(data, active)
+    for md in transcripts(project_dir(data, p)):
+        call = rel(root, md)
+        if call is None or hold(call):
+            return "call_unfinished"
+    return None
+
+
+def has_calls(data, p: dict) -> bool:
+    """A transcript in this project's workspace, registered or not."""
+    return bool(transcripts(project_dir(data, p)))
 
 
 def confirmed_calls(entries: dict, prefix: str) -> list:

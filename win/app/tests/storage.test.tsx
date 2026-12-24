@@ -149,6 +149,11 @@ describe("where a project is kept", () => {
     render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
     fireEvent.click(screen.getAllByRole("radio")[0]!);
     expect((await screen.findByRole("alert")).textContent).toContain("could not tell whether files of this project still wait");
+    cleanup();
+    blockers = ["call_unfinished", "pending_here"];                     // review of 18e09be9: a call not done here yet
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
+    expect((await screen.findByRole("alert")).textContent).toContain("a call of this project is not finished on this PC yet");
     expect(calls("switch")).toEqual([]);
   });
 

@@ -270,11 +270,22 @@ def known_to_server(p: dict, synced: dict) -> bool:
         p.get("serverSync") or p.get("orgProjectID") or mode_of(p.get("storage_mode")) in ("server", "server_copy") or p.get("slug") in synced)
 
 
+def created(data: Path, slug: str) -> None:
+    """Review of 18e09be9 (the Mac's projectCreated): the wizard made a project in M2 or M3; it starts as agreed in M1,
+    for the account signed in at the next reconcile, so that reconcile sends the new mode (push) instead of asking
+    whether to review a move the server never made."""
+    st = load(data)
+    st["created"] = sorted(set(st.get("created") or []) | {slug})
+    save(data, st)
+
+
 def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[str], bool] = lambda s: False,
               account: str = "") -> dict:
     from . import projects
     st = load(data)
     synced: Dict[str, str] = migrate(dict(st.get("synced") or {}), account)
+    for s in st.get("created") or []:
+        synced.setdefault(scope_key(account, str(s)), "local")
     requests: Dict[str, str] = migrate(dict(st.get("requests") or {}), account)
     mine = for_account(synced, account)
     out: Dict[str, str] = {}
@@ -332,6 +343,7 @@ def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[
             out[slug] = "ask"
     st = load(data)
     st.update(synced=synced, requests=requests)
+    st.pop("created", None)                                     # remembered in `synced` for this account now
     save(data, st)
     return out
 

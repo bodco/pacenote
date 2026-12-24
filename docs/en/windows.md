@@ -454,7 +454,7 @@ most 60 minutes after the call), and so does a call whose quality rating is not 
 transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. A call whose notes a quit left
 unwritten stays too, until its notes are written and uploaded: Pacenote writes them at the next start, and its page says
 why it waits and offers Make meeting notes and Send without notes (after 30 days it leaves without notes). While a call
-still waits here to be uploaded, the project cannot move to another mode: the check says so, and you can move it once
+still waits here to be uploaded or is not finished yet (its notes or its rating are still to be written), the project cannot move to another mode: the check says so, and you can move it once
 the call is sent. A call left waiting by an earlier version is sent at the next start and then put into the project's
 folder. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
