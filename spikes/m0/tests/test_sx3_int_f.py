@@ -40,6 +40,7 @@ WORK = [FOLDER + "/.work/" + APPSTEM + s for s in (".tips.jsonl", ".clean.md", "
                                                     ".outlang.json", ".prompts.json")]
 LOCK = FOLDER + "/.work/" + APPSTEM + ".prompts.json.lock"
 VOICES = FOLDER + "/.work/" + APPSTEM + ".voices.json"
+QUALITY = FOLDER + "/.work/" + APPSTEM + ".quality.json"   # PB-367: a call is wiped only once this is confirmed
 
 
 def _session(tmp_path, fake=None):
@@ -156,6 +157,7 @@ def test_one_m2_call_end_to_end_register_upload_confirm_wipe(tmp_path):
     ws = Workspace(wsroot)
     cid = fake.add_call(PID)
     _m2_call(wsdir, cid)
+    _write(wsdir, QUALITY, b'{"local": {}}')                          # PB-367: the quality run after the call
     key = "orbit/" + TRANSCRIPT                                        # WorkspaceService.callKey: the transcript's path
     first = register(ws, wsroot, wsdir / TRANSCRIPT, key)
     assert "orbit/" + LOCK not in first and "orbit/" + VOICES not in first
@@ -174,7 +176,7 @@ def test_one_m2_call_end_to_end_register_upload_confirm_wipe(tmp_path):
         assert all(o["call_id"] == cid for o in by_kind[kind]), kind
     assert len(by_kind["work_archive"]) == 1 and by_kind["work_archive"][0]["call_id"] is None
     members = AR.unpack(fake_plain(fake, s, by_kind["work_archive"][0]["object_id"], tmp_path))
-    assert set(members) == {n.rsplit("/", 1)[-1] for n in WORK + [SYNC]}  # .app.clean.md is in it (BUG B)
+    assert set(members) == {n.rsplit("/", 1)[-1] for n in WORK + [SYNC, QUALITY]}  # .app.clean.md is in it (BUG B)
 
 
 def fake_plain(fake, s, oid, tmp_path):
@@ -189,6 +191,7 @@ def test_a_call_not_synced_yet_stays_pending_with_no_request_then_goes(tmp_path)
     wsdir = wsroot / "orbit"
     ws = Workspace(wsroot)
     _m2_call(wsdir)                                                    # the call sync has not run yet
+    _write(wsdir, QUALITY, b'{"local": {}}')                          # PB-367: the quality run after the call
     _write(wsdir, NOTES, b"# Notes\n")
     key = "orbit/" + TRANSCRIPT
     register(ws, wsroot, wsdir / TRANSCRIPT, key)

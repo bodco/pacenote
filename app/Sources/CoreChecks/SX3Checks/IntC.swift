@@ -73,7 +73,10 @@ func sx3IntCVoicePrintCall(_ bridge: WorkspaceService.Bridge) {
     // the worker confirmed the other files: the same manifest with them confirmed
     var doc: [String: Any] = ["version": 1]
     var ents: [String: Any] = [:]
-    for f in files {
+    // PB-367: a recorded call is wiped only once its quality file is confirmed too
+    let quality = (dir as NSString).appendingPathComponent(".work/sync.app.quality.json")
+    fm.createFile(atPath: quality, contents: Data("{\"local\": {}}\n".utf8))
+    for f in files + [quality] {
         let rel = WorkspaceService.relative(f, root: root) ?? f
         let size = ((try? fm.attributesOfItem(atPath: f))?[.size] as? NSNumber)?.intValue ?? 0
         ents[rel] = ["state": "confirmed", "hmac_plain": "h", "object_id": "o-1", "call": key, "prepared_at": Date().timeIntervalSince1970,
@@ -85,7 +88,7 @@ func sx3IntCVoicePrintCall(_ bridge: WorkspaceService.Bridge) {
     expect(known.error == nil && WorkspaceService.confirmedCalls(known.entries) == [key] && WorkspaceService.waiting(known.entries).files == 0,
            "SX3 IntC: with its other files confirmed the call is fully confirmed and nothing waits")
     _ = WorkspaceService.wipeCall(key, root: root, bridge: bridge)
-    expect(!fm.fileExists(atPath: md) && !fm.fileExists(atPath: tips), "SX3 IntC: the confirmed call is wiped")
+    expect(!fm.fileExists(atPath: md) && !fm.fileExists(atPath: tips) && !fm.fileExists(atPath: quality), "SX3 IntC: the confirmed call is wiped")
     expect(voices.allSatisfy { fm.fileExists(atPath: $0) }, "SX3 IntC: the voice prints stay on the Mac")
 }
 
@@ -247,9 +250,10 @@ func sx3IntCWipeOnlyConfirmed(_ bridge: WorkspaceService.Bridge) {
     defer { try? fm.removeItem(at: support) }
     let root = WorkspaceService.root(support: support.path)
     let a = "orbit/live/2026-12-16-a/a.app.md", a2 = "orbit/video/a.recording.m4a"
+    let aq = "orbit/live/2026-12-16-a/.work/a.app.quality.json"        // PB-367: the call's quality file, confirmed too
     let b = "orbit/live/2026-12-16-b/b.app.md", b2 = "orbit/live/2026-12-16-b/b.app.notes.md", prep = "orbit/prep/next.md"
     var sizes: [String: Int] = [:]
-    for rel in [a, a2, b, b2, prep] {
+    for rel in [a, a2, aq, b, b2, prep] {
         let f = (root as NSString).appendingPathComponent(rel)
         try? fm.createDirectory(atPath: (f as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         let d = Data("text of \(rel)\n".utf8)
@@ -260,7 +264,8 @@ func sx3IntCWipeOnlyConfirmed(_ bridge: WorkspaceService.Bridge) {
         ["state": state, "hmac_plain": state == "pending" ? NSNull() : "h" as Any, "object_id": NSNull(), "call": c,
          "prepared_at": Date().timeIntervalSince1970, "updated_at": Date().timeIntervalSince1970, "rev": 1, "size": sizes[rel] ?? 0, "mtime_ns": NSNull()]
     }
-    let doc: [String: Any] = ["version": 1, "entries": [a: entry("confirmed", a, a), a2: entry("confirmed", a, a2), b: entry("confirmed", b, b),
+    let doc: [String: Any] = ["version": 1, "entries": [a: entry("confirmed", a, a), a2: entry("confirmed", a, a2), aq: entry("confirmed", a, aq),
+                                                        b: entry("confirmed", b, b),
                                                         b2: entry("pending", b, b2), prep: entry("downloaded", "next", prep)]]
     try? JSONSerialization.data(withJSONObject: doc).write(to: URL(fileURLWithPath: (root as NSString).appendingPathComponent("manifest.json")))
     let known = WorkspaceService.entries(root: root, bridge: bridge)
@@ -268,7 +273,7 @@ func sx3IntCWipeOnlyConfirmed(_ bridge: WorkspaceService.Bridge) {
     expect(known.error == nil && calls == [a], "SX3 IntC: only the fully confirmed call is a wipe candidate (\(calls))")
     for c in calls { _ = WorkspaceService.wipeCall(c, root: root, bridge: bridge) }
     let abs = { (rel: String) in (root as NSString).appendingPathComponent(rel) }
-    expect(!fm.fileExists(atPath: abs(a)) && !fm.fileExists(atPath: abs(a2)), "SX3 IntC: the confirmed call is wiped")
+    expect(!fm.fileExists(atPath: abs(a)) && !fm.fileExists(atPath: abs(a2)) && !fm.fileExists(atPath: abs(aq)), "SX3 IntC: the confirmed call is wiped")
     expect(fm.fileExists(atPath: abs(b)) && fm.fileExists(atPath: abs(b2)) && fm.fileExists(atPath: abs(prep)),
            "SX3 IntC: a call with a waiting file and prepared material stay")
     let w = WorkspaceService.waiting(WorkspaceService.entries(root: root, bridge: bridge).entries)

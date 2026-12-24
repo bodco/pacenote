@@ -593,12 +593,14 @@ class ProjectHost:
             if not self.workspace.parent.is_dir():
                 return []
             ws, prefix = self._workspace(self.workspace)
+            ws.forget_gone_calls(prefix)                       # PB-367: a deleted call never holds back the switch to M1
             return sorted(r for r, e in ws.entries().items()
                           if r.startswith(prefix + "/") and isinstance(e, dict) and e.get("state") == PENDING
                           and not never_sent(r))
         root = self.session.workspace_root
         if not (root / "manifest.json").exists():
             return []
+        Workspace(root).forget_gone_calls()
         anything = [r for r, e in Workspace(root).entries().items()
                     if isinstance(e, dict) and e.get("state") == PENDING and not never_sent(r)]
         return None if anything else []
@@ -630,8 +632,13 @@ class ProjectHost:
         tr = self.transfer(side, "uploads")
         confirmed_now: List[str] = []
         stopped: Optional[str] = None
+        if Path(wsdir).parent.is_dir():
+            ws.forget_gone_calls(prefix)                       # PB-367: a deleted or moved call leaves no entry
         ents = ws.entries() if Path(wsdir).parent.is_dir() else {}
         mine = {r: e for r, e in ents.items() if r.startswith(prefix + "/") and isinstance(e, dict)}
+        # PB-367: a call whose transcript was registered and is gone (deleted or moved, a file of it left behind): what
+        # is left of it is never sent; it stays on the disk with its entry, held like a missing file
+        left_behind = ws.left_behind_calls(mine)
         names = {r[len(prefix) + 1:] for r in mine}
         now = time.time()
 
@@ -669,7 +676,7 @@ class ProjectHost:
             if os.path.islink(path):
                 note(rel, "link")
                 continue
-            if not path.is_file():
+            if not path.is_file() or e.get("call") in left_behind:
                 note(rel, "missing")                           # the entry stays: a writer may be about to write it
                 continue
             work = is_work_path(prel)
@@ -697,7 +704,7 @@ class ProjectHost:
             if halt():
                 break
             prel = rel[len(prefix) + 1:]
-            out = self._upload_ws_file(ws, tr, side, rel, prel, names)
+            out = self._upload_ws_file(ws, tr, side, rel, prel, names, server_oid=mine[rel].get("object_id"))
             if out is not None and out.state == CONFIRMED:
                 confirmed_now.append(rel)
             elif out is not None and out.reason in STOP_REASONS:
@@ -787,7 +794,23 @@ class ProjectHost:
             return None
         return h
 
-    def _upload_ws_file(self, ws: Workspace, tr: Transfer, side, rel: str, prel: str, names) -> Optional[UploadOutcome]:
+    def _server_call_id(self, object_id: Optional[str]) -> Optional[str]:
+        """PB-367: the call id the server keeps for the object this workspace file came from (a call opened from the
+        server has no sync record on this Mac: it is inside the call's archive). None when unknown or not a call id."""
+        if not isinstance(object_id, str) or not _SAFE_ID.match(object_id):
+            return None
+        try:
+            meta = self.session.api.get_object(object_id)
+        except (A.ApiError, A.NetworkError):
+            return None
+        cid = meta.get("call_id") if isinstance(meta, dict) else None
+        return cid.lower() if isinstance(cid, str) and _UUID.match(cid) else None
+
+    def _upload_ws_file(self, ws: Workspace, tr: Transfer, side, rel: str, prel: str, names,
+                        server_oid: Optional[str] = None) -> Optional[UploadOutcome]:
+        """PB-367: `server_oid` is the object the workspace entry names (a server copy that was edited, or a file this
+        Mac confirmed before): without a record in `uploads.json` the edit goes as its new revision (`replaces`), and a
+        call kind takes the call id from that object when the call's sync record is not on this Mac."""
         path = ws.root / rel
         if os.path.islink(path) or not path.is_file():
             return None
@@ -803,6 +826,8 @@ class ProjectHost:
         call_id = None
         if c.kind in CALL_KINDS:
             call_id = server_call_id(ws.root / rel[:len(rel) - len(prel) - 1], prel)
+            if call_id is None and server_oid:
+                call_id = self._server_call_id(server_oid)
             if call_id is None:                                # no hash, no request: the next pass looks again
                 if e.get("last_reason") != CALL_NOT_SYNCED:
                     side.update(rel, last_reason=CALL_NOT_SYNCED)
@@ -811,6 +836,8 @@ class ProjectHost:
         if h is None:
             return None
         replaces = e.get("object_id") if e.get("state") == CONFIRMED else e.get("replaces")
+        if not replaces and isinstance(server_oid, str) and _SAFE_ID.match(server_oid):
+            replaces = server_oid                              # PB-367: an edited server copy is its new revision
         spec = UploadSpec(manifest_key=rel, source=path, project_id=self.project_id, kind=c.kind,
                           dedup_key=self.session.dedup_key, rel_path=prel, origin=c.origin, replaces=replaces,
                           call_id=call_id)

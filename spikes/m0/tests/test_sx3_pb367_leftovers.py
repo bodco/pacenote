@@ -1,0 +1,232 @@
+"""PB-367: projects kept only on the server (M2) left things behind.
+
+1. A waiting call that was deleted, or moved to another project, kept its pending entries in the workspace manifest for
+   good: they held back the switch to M1 (`pending_here`) and a file of it left on the disk could still go up.
+2. An edit to a call opened from the server (a restored copy, RemoteOpen) never went up: the call's sync record is inside
+   the call's archive, so the edited transcript waited as `call_not_synced` for ever. It now goes as the object's new
+   revision, with the call id the server keeps for it.
+3. The call's files were wiped as soon as they were confirmed, while the quality run (it starts in the background after
+   the call and reads the transcript) had not written `<stem>.quality.json` yet. A recorded call is now wiped only once
+   its quality file is confirmed too, and that file goes last.
+
+Synthetic data only: the names Mike and Emily, no real address, key or token. Nothing here removes a file the test did
+not make in its own temporary folder."""
+import json
+import shutil
+import uuid
+
+from test_sx3_int_f import (FOLDER, NOTES, PID, REC_META, RECORDING, STEM, TRANSCRIPT, _inits, _m2_call, _session,
+                            _write, register)
+from livetips_m0.sx3 import host as H
+from livetips_m0.sx3 import workspace as W
+from livetips_m0.sx3.workspace import Workspace
+
+QUALITY = FOLDER + "/.work/" + STEM + ".app.quality.json"
+HOLD = FOLDER + "/" + STEM + ".app.notes-owed"
+
+
+def _rig(tmp_path):
+    fake, s = _session(tmp_path)
+    wsroot = tmp_path / "support" / "workspace"
+    return fake, s, Workspace(wsroot), wsroot, wsroot / "orbit"
+
+
+def _remove_call(wsdir):
+    """What the app's delete does to the call's files (it moves them to the Trash): the test's own copies go."""
+    shutil.rmtree(wsdir / FOLDER)
+    for rel in (RECORDING, REC_META):
+        (wsdir / rel).unlink()
+
+
+# ---------------------------------------------------------------- 1. a deleted or moved waiting call
+
+
+def test_quality_rel_names_only_a_recorded_calls_transcript():
+    assert W.quality_rel("orbit/" + TRANSCRIPT) == "orbit/" + QUALITY
+    assert W.quality_rel("orbit/live/" + STEM + ".md") == "orbit/live/" + STEM + ".quality.json"
+    # the names the Swift CoreChecks (IntC, NotesOwed) give the quality file of their calls
+    assert W.quality_rel("orbit/live/2026-12-16-a/a.app.md") == "orbit/live/2026-12-16-a/.work/a.app.quality.json"
+    assert W.quality_rel("orbit/live/2026-12-20-sync/sync.app.md") == "orbit/live/2026-12-20-sync/.work/sync.app.quality.json"
+    for key in ("open/s1/orbit/" + TRANSCRIPT, ".open/c1/notes.md", "c1", None, "orbit/" + NOTES + "/x", "orbit/a.md",
+                "/orbit/" + TRANSCRIPT, "orbit/live/../a.md"):
+        assert W.quality_rel(key) is None, key
+
+
+def test_a_deleted_waiting_call_leaves_no_entries_and_nothing_goes_up(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    _m2_call(wsdir)                                                    # no sync record yet: the call waits
+    _write(wsdir, NOTES, b"# Weekly sync\n- Emily sends the plan\n")
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    ws.mark_pending("orbit/" + HOLD, call=key)                         # PB-377: its notes were owed
+    assert s.project(PID).upload_pending(wsdir)["files"] > 0
+    n = len(_inits(fake))
+    _remove_call(wsdir)
+    r = s.project(PID).upload_pending(wsdir)
+    assert ws.entries() == {}, ws.entries()                            # nothing of the call is left in the manifest
+    assert r["files"] == 0 and r["waiting"] == 0 and r["not_synced"] == 0, r
+    assert len(_inits(fake)) == n                                      # and nothing of it was sent
+    p = s.project(PID)
+    p.workspace = wsdir
+    assert p.pending_here() == []                                      # the switch to M1 is not held back by it
+
+
+def test_the_apps_refresh_forgets_a_deleted_call(tmp_path):
+    """The app's refresh before every pass (WorkspaceService `refresh` calls `clear_stale_holds`) drops it as well, so
+    no upload pass for the project is needed."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    _m2_call(wsdir)
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    ws.mark_pending("orbit/Budget/plan.csv")                           # not a call: registered, its bytes not written yet
+    _remove_call(wsdir)
+    ws.clear_stale_holds()
+    assert list(ws.entries()) == ["orbit/Budget/plan.csv"]            # only the call's entries went
+
+
+def test_a_call_moved_to_another_project_leaves_no_entries_and_its_files_stay_where_they_went(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    _m2_call(wsdir)
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    other = wsroot / "atlas"
+    (other / "live").mkdir(parents=True)
+    shutil.move(str(wsdir / FOLDER), str(other / FOLDER))
+    (other / "video").mkdir()
+    for rel in (RECORDING, REC_META):
+        shutil.move(str(wsdir / rel), str(other / rel))
+    s.project(PID).upload_pending(wsdir)
+    assert not [k for k in ws.entries() if k.startswith("orbit/")]
+    assert (other / TRANSCRIPT).is_file() and (other / RECORDING).is_file()
+    assert _inits(fake) == []
+
+
+def test_a_call_with_a_file_still_on_the_disk_keeps_every_entry_and_what_is_left_is_not_sent(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    cid = fake.add_call(PID)
+    _m2_call(wsdir, cid)
+    _write(wsdir, NOTES, b"# Notes\n")
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    (wsdir / TRANSCRIPT).unlink()                                      # the transcript went, the notes did not
+    r = s.project(PID).upload_pending(wsdir)
+    assert "orbit/" + NOTES in ws.entries() and (wsdir / NOTES).is_file()   # never dropped while its file is there
+    assert W.held_reason(ws.entries()["orbit/" + NOTES]) == "missing"
+    assert _inits(fake) == [] and r["waiting"] == 0, r                 # what is left of a gone call is not sent
+    assert ws.clear_stale_holds() == []                                # the app's refresh does not let it wait again
+    assert not W.is_waiting(ws.entries()["orbit/" + NOTES])
+    r = s.project(PID).upload_pending(wsdir)
+    assert _inits(fake) == [] and r["waiting"] == 0 and (wsdir / NOTES).is_file(), r
+
+
+def test_a_call_that_is_there_is_never_forgotten(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    _m2_call(wsdir)
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    ws.mark_pending("orbit/" + HOLD, call=key)                         # a pending entry with no bytes: the call is there
+    before = set(ws.entries())
+    assert ws.forget_gone_calls() == [] and set(ws.entries()) == before
+
+
+# ---------------------------------------------------------------- 2. an edit to a call opened from the server
+
+
+def test_an_edit_to_a_call_opened_from_the_server_goes_up_as_its_new_revision(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    cid = fake.add_call(PID)
+    oid = str(uuid.uuid4())
+    body = b"[00:00:01] Mike (en): hello\n"
+    fake.seed_confirmed(oid, b"sealed", bytes(32), PID, kind="transcript_app", rel_path=TRANSCRIPT, call_id=cid)
+    rel = "orbit/" + TRANSCRIPT
+    session_key = "open/s1/" + rel                                     # RemoteOpen: one key per opened file
+    assert ws.add_downloaded(rel, body, "h-server", oid, call=session_key)
+    _write(wsdir, TRANSCRIPT, body + b"[00:00:09] Emily (en): one more line\n")   # the person edits it
+    assert ws.wipe_call(session_key)["reclaimed"] == [rel]             # the page closes: the edit is kept, pending
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["confirmed"] == 1 and r["not_synced"] == 0 and r["files"] == 0, r["items"]
+    new =[o for o in fake.objects.values() if o["state"] == "confirmed" and o["object_id"] != oid]
+    assert len(new) == 1 and new[0]["replaces"] == oid and new[0]["call_id"] == cid, new
+    assert fake.current[(PID, cid, "transcript_app", TRANSCRIPT)] == new[0]["object_id"]
+    assert rel not in ws.entries()                                     # confirmed, then wiped with its page's key
+
+
+def test_an_edit_whose_object_names_no_call_stays_and_is_shown_as_not_synced(tmp_path):
+    """The server cannot name the call (no answer, no call id): the edit is never dropped, it stays on this Mac and the
+    person sees it among the files not synced (the banner says the files stay on this Mac)."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    rel = "orbit/" + TRANSCRIPT
+    assert ws.add_downloaded(rel, b"x\n", "h", str(uuid.uuid4()), call="open/s1/" + rel)   # not on the server
+    _write(wsdir, TRANSCRIPT, b"x\n[00:00:02] Mike (en): edited\n")
+    ws.wipe_call("open/s1/" + rel)
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["not_synced"] == 1 and ws.entries()[rel]["state"] == "pending", r
+    assert (wsdir / TRANSCRIPT).is_file() and _inits(fake) == []
+
+
+# ---------------------------------------------------------------- 3. the quality file first
+
+
+def _confirmed_call(ws, wsdir, key, rels):
+    for rel in rels:
+        _write(wsdir, rel, ("bytes of " + rel.rsplit("/", 1)[-1] + "\n").encode())
+        ws.mark_pending("orbit/" + rel, call=key)
+        ws.write_bytes("orbit/" + rel, (wsdir / rel).read_bytes())
+        h = ws.entries()["orbit/" + rel]["hmac_plain"]
+        assert ws.confirm("orbit/" + rel, h, "obj-" + str(abs(hash(rel)) % 10 ** 8))
+
+
+def test_a_confirmed_call_is_not_wiped_before_its_quality_file_is_confirmed(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES])
+    rep = ws.wipe_call(key)
+    assert rep["wiped"] == [] and rep["blocked"] == ["orbit/" + QUALITY], rep
+    assert ws.wipe_app_start()["wiped"] == [] and ws.wipe_expired(now=4e9)["wiped"] == []
+    assert (wsdir / TRANSCRIPT).is_file() and (wsdir / NOTES).is_file()
+    ws.mark_pending("orbit/" + QUALITY, call=key)                      # written, not confirmed yet
+    _write(wsdir, QUALITY, b'{"local": {}}')
+    assert ws.wipe_call(key)["wiped"] == [] and (wsdir / TRANSCRIPT).is_file()
+    _confirmed_call(ws, wsdir, key, [QUALITY])
+    rep = ws.wipe_call(key)
+    assert sorted(rep["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, NOTES, QUALITY)) and ws.entries() == {}
+    assert rep["wiped"][-1] == "orbit/" + QUALITY                      # the quality file goes last
+
+
+def test_the_app_start_wipe_keeps_the_quality_file_while_a_file_of_its_call_stays(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES, QUALITY])
+    _write(wsdir, NOTES, b"# Notes, changed by another app\n")         # changed behind the manifest: it stays, pending
+    rep = ws.wipe_app_start()
+    assert rep["reclaimed"] == ["orbit/" + NOTES] and "orbit/" + QUALITY in rep["blocked"], rep
+    assert (wsdir / QUALITY).is_file() and ws.entries()["orbit/" + QUALITY]["state"] == "confirmed"
+
+
+def test_server_copies_are_not_held_by_the_quality_rule(tmp_path):
+    """Prepared material and a restored call are only server copies: they never wait for a quality file."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT                                        # the upcoming call's key
+    assert ws.add_downloaded("orbit/" + FOLDER + "/brief.md", b"# Brief\n", "h", "obj-1", call=key, now=1.0)
+    assert ws.wipe_app_start()["wiped"] == ["orbit/" + FOLDER + "/brief.md"]
+    rel = "orbit/" + NOTES
+    assert ws.add_downloaded(rel, b"# Notes\n", "h", "obj-2", call="open/s1/" + rel)
+    _write(wsdir, NOTES, b"# Notes, edited\n")
+    ws.mark_pending(rel, call=key)                                     # the app's register takes the edit for the call
+    ws.write_bytes(rel, (wsdir / NOTES).read_bytes())
+    assert ws.confirm(rel, ws.entries()[rel]["hmac_plain"], "obj-3")
+    assert ws.wipe_call(key)["wiped"] == [rel]
+
+
+def test_one_m2_call_with_its_quality_file_is_wiped_after_one_pass(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    cid = fake.add_call(PID)
+    _m2_call(wsdir, cid)
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["files"] == 0 and r["wiped_calls"] == 0 and (wsdir / TRANSCRIPT).is_file(), r   # no quality file yet
+    _write(wsdir, QUALITY, json.dumps({"local": {"tips": 3}}).encode())   # the quality run wrote it
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["wiped_calls"] == 1 and ws.entries() == {} and not (wsdir / TRANSCRIPT).exists(), r

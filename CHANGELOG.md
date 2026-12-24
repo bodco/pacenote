@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- Projects kept on the Pacenote server: a deleted or moved call that was still waiting leaves nothing behind and is never uploaded later, an edit to an old call opened from the server goes up as a new version (or shows as not synced and stays on this Mac), and a call's files leave this Mac only after its quality file is confirmed on the server too.
+
 ## 0.36.1 (2026-12-24)
 
 - **Mac: the window no longer freezes every 10 minutes with project memory on.** The app read every page of each project's Notion copy on the main thread at each 10 minute check, at launch and before each memory update: 0.4 to 2.9 s without a reaction to clicks. The read is in the background now.

@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 
-from test_sx3_int_f import (FOLDER, NOTES, PID, SYNC, TRANSCRIPT, VOICES, WORK, _inits, _m2_call, _session,
+from test_sx3_int_f import (FOLDER, NOTES, PID, QUALITY, SYNC, TRANSCRIPT, VOICES, WORK, _inits, _m2_call, _session,
                             _sync_record, _write, register)
 from livetips_m0.sx3 import host as H
 from livetips_m0.sx3 import workspace as W
@@ -107,6 +107,7 @@ def test_a_call_not_synced_is_not_waiting_and_goes_as_soon_as_its_call_is_synced
     fake, s, ws, wsroot, wsdir = _rig(tmp_path)
     _m2_call(wsdir)
     _write(wsdir, NOTES, b"# Notes\n")
+    _write(wsdir, QUALITY, b'{"local": {}}')                          # PB-367: the quality run after the call
     key = "orbit/" + TRANSCRIPT
     register(ws, wsroot, wsdir / TRANSCRIPT, key)
     r = s.project(PID).upload_pending(wsdir)

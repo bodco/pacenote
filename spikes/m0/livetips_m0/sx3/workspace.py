@@ -43,6 +43,15 @@ Rules that keep a pending file safe:
 - Data writes keep their temp file in the reserved folder `<root>/.sx3-tmp/` under a random name, never next to the
   data. The app-start wipe empties that folder under the lock, so a killed write leaves nothing behind for long, and
   no file next to the data is ever removed because of its name.
+- PB-367: a recorded call (its key is its transcript's path, `<project>/live/.../<stem>.md`) is wiped only once its
+  `<stem>.quality.json` is in the manifest as `confirmed` (`quality_rel`): the quality run starts in the background after
+  the call and reads the transcript, so a wipe before it would leave its file with no copy on the server. Every wipe
+  (`wipe_call`, `wipe_expired`, `wipe_app_start`) keeps such a call whole, and the quality file of a call goes last. A
+  call of only server copies (prepared material, a restored call: entries made by `add_downloaded`, marked `from_server`)
+  is not held by this rule.
+- PB-367: `forget_gone_calls` drops the entries of a recorded call that is no longer on the disk at all (deleted, or
+  moved to another project): its transcript and every file it listed are gone, so nothing of it is uploaded later and
+  it no longer counts as waiting. It never removes a file, and a call with any file still on the disk keeps every entry.
 """
 from __future__ import annotations
 
@@ -54,7 +63,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from .. import filelock
+from .. import call_layout, filelock
 
 MANIFEST_VERSION = 1
 MANIFEST_NAME = "manifest.json"
@@ -78,6 +87,36 @@ UPLOAD_NOTE = "upload"
 NOT_SENT_REASONS = frozenset(("never_sent", "no_call_folder", "link", "missing", "not_in_archive"))
 RETRY_FIRST = 300.0
 RETRY_MAX = 3600.0
+
+
+QUALITY_SUFFIX = ".quality.json"
+FROM_SERVER = "from_server"     # PB-367: set by add_downloaded; kept when the copy turns pending after an edit
+
+
+def quality_rel(call):
+    """PB-367: the workspace path of a recorded call's quality file, or None when `call` is not a call's transcript
+    path (`<project>/live/<file>.md` or `<project>/live/<folder>/<file>.md`; a RemoteOpen key `open/...` is not one)."""
+    if not isinstance(call, str) or not call.endswith(".md") or "\\" in call or call.startswith("/"):
+        return None
+    parts = call.split("/")
+    if len(parts) not in (3, 4) or parts[1] != "live" or any(p in ("", ".", "..") for p in parts):
+        return None
+    return call_layout.sidecar_of(call, QUALITY_SUFFIX).as_posix()
+
+
+def _recorded(entries: dict, call) -> bool:
+    """A call this Mac recorded: one of its entries is pending or confirmed and was not a server copy."""
+    return any(isinstance(e, dict) and e.get("call") == call and e.get("state") in (PENDING, CONFIRMED)
+               and not e.get(FROM_SERVER) for e in entries.values())
+
+
+def quality_held(entries: dict, call) -> bool:
+    """PB-367: True while a recorded call has no confirmed quality file: none of its files may be wiped yet."""
+    q = quality_rel(call)
+    if q is None or not _recorded(entries, call):
+        return False
+    e = entries.get(q)
+    return not (isinstance(e, dict) and e.get("state") == CONFIRMED)
 
 
 def upload_note(e) -> dict:
@@ -341,12 +380,18 @@ class Workspace:
     def clear_stale_holds(self) -> list:
         """PB-332: a pending file held as `missing` or `link` whose regular file is there now waits again (the recorder
         marks a path pending before its bytes exist, so a pass in between held it). Runs in the app's `refresh` before it
-        picks the projects to ask for. Returns the paths it cleared; never touches a file."""
+        picks the projects to ask for. Returns the paths it cleared; never touches a file.
+        PB-367: it first forgets the calls that are gone from the disk (`forget_gone_calls`), so the app's refresh before
+        every pass drops a deleted or moved call's entries."""
+        self.forget_gone_calls()
         cleared = []
         with self._txn() as doc:
+            left = self.left_behind_calls(doc["entries"])
             for rel, e in doc["entries"].items():
                 if not (isinstance(e, dict) and e.get("state") == PENDING and held_reason(e) in ("missing", "link")):
                     continue
+                if e.get("call") in left:
+                    continue                                   # PB-367: what is left of a gone call stays held
                 try:
                     p = self._abs(rel)
                 except ValueError:
@@ -357,6 +402,52 @@ class Workspace:
             if cleared:
                 self._save(doc)
         return sorted(cleared)
+
+    def _on_disk(self, rel: str) -> bool:
+        """The path is there (a link counts). An unsafe path counts as there: fail closed, its entry is kept."""
+        try:
+            return os.path.lexists(self._abs(rel))
+        except (ValueError, OSError):
+            return True
+
+    def gone_calls(self, entries: dict) -> set:
+        """PB-367: the recorded calls (transcript keys) of `entries` that are gone from the disk: their transcript is not
+        there and no entry of the call has its file there. A call with an entry in a state this app does not know is
+        never one."""
+        group: dict = {}
+        for rel, e in entries.items():
+            if isinstance(e, dict) and quality_rel(e.get("call")) is not None:
+                group.setdefault(e["call"], []).append((rel, e))
+        out = set()
+        for call, items in group.items():
+            if any(e.get("state") not in STATES for _, e in items):
+                continue
+            if self._on_disk(call) or any(self._on_disk(rel) for rel, _ in items):
+                continue
+            out.add(call)
+        return out
+
+    def left_behind_calls(self, entries: dict) -> set:
+        """PB-367: the recorded calls whose registered transcript is gone while a file of the call is still on the disk
+        (a delete or a move that left a file behind, or a move under way). What is left is never sent: the upload pass
+        holds it as `missing` and the refresh does not let it wait again. Its entries and its files stay."""
+        return {c for c in {e.get("call") for e in entries.values() if isinstance(e, dict)}
+                if quality_rel(c) is not None and isinstance(entries.get(c), dict) and entries[c].get("call") == c
+                and not self._on_disk(c)}
+
+    def forget_gone_calls(self, prefix: str | None = None) -> list:
+        """PB-367: a waiting call that was deleted, or moved to another project, leaves no entry behind: the entries of
+        every call in `gone_calls` (inside `prefix/` when given) are dropped, so nothing of it is uploaded later and it is
+        not counted as waiting. No file is touched: every one of them is already gone. Returns the dropped paths."""
+        with self._txn() as doc:
+            ents = doc["entries"]
+            gone = {c for c in self.gone_calls(ents) if prefix is None or c.startswith(prefix + "/")}
+            dropped = sorted(r for r, e in ents.items() if isinstance(e, dict) and e.get("call") in gone)
+            for r in dropped:
+                del ents[r]
+            if dropped:
+                self._save(doc)
+        return dropped
 
     def note_upload(self, rel: str, kind=None, call_id=None, reason=None, retry_at=None, tries=None) -> bool:
         """PB-332: record what the upload pass learned about a pending file (see UPLOAD_NOTE). Only the codes and ids
@@ -404,7 +495,7 @@ class Workspace:
             ents[rel] = {"state": DOWNLOADED, "hmac_plain": hmac_plain, "object_id": object_id, "call": call,
                          "prepared_at": now,                  # a fresh download starts a fresh window
                          "updated_at": now, "rev": int((cur or {}).get("rev") or 0) + 1 if isinstance(cur, dict) else 1,
-                         "size": None, "mtime_ns": None}
+                         "size": None, "mtime_ns": None, FROM_SERVER: True}
             self._save(doc)                                   # the entry first: a crash never leaves an untracked file
             if isinstance(data, (bytes, bytearray)):
                 _atomic_write(path, bytes(data), self._tmp_dir)
@@ -421,10 +512,22 @@ class Workspace:
         """Wipe every wipeable entry for which `want(rel, entry)` is true. Runs inside the caller's transaction."""
         ents = doc["entries"]
         changed = False
+        # PB-367: a recorded call with no confirmed quality file keeps every file; a call's quality file goes last, and
+        # only when nothing else of its call is left (a failed unlink never leaves a call without it)
+        calls = {e.get("call") for e in ents.values() if isinstance(e, dict) and e.get("call")}
+        held = {c for c in calls if quality_held(ents, c)}
+        last = {quality_rel(c): c for c in calls if c not in held and quality_rel(c) is not None and _recorded(ents, c)}
+        first = [r for r in sorted(ents) if r not in last]
         try:
-            for rel in sorted(ents):
-                e = ents[rel]
+            for rel in first + sorted(r for r in last if r in ents):
+                e = ents.get(rel)
                 if not isinstance(e, dict) or e.get("state") not in WIPEABLE or not want(rel, e):
+                    continue
+                if e.get("call") in held:
+                    report["blocked"].append(rel)
+                    continue
+                if rel in last and any(isinstance(o, dict) and o.get("call") == last[rel] for k, o in ents.items() if k != rel):
+                    report["blocked"].append(rel)
                     continue
                 if any(not (isinstance(ents[t], dict) and ents[t].get("state") in WIPEABLE) for t in self._twins(ents, rel)):
                     report["blocked"].append(rel)
@@ -490,6 +593,9 @@ class Workspace:
             blocked = sorted(r for r, e in mine.items() if e.get("state") not in WIPEABLE)
             if blocked:
                 report["blocked"] = blocked
+                return report
+            if quality_held(doc["entries"], call):              # PB-367: the quality file is not written or not confirmed
+                report["blocked"] = [quality_rel(call)]
                 return report
             # a pass before any unlink: a file changed behind the manifest becomes pending and blocks the whole call
             for r in sorted(mine):
