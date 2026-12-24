@@ -189,6 +189,27 @@ fn finish_left_tails(bundled: Option<PathBuf>) {
     }
 }
 
+/// QA live (0.36.1 e9f7b76d): at start, after the tails, the notes of a call of a project on the server alone whose app
+/// stopped after the transcript and before the notes (`m2::notes_left`; the core holds such a call on this PC until
+/// then, at most a day). Nothing without a Claude key or Claude Code, or while a call runs; a failure posts the usual
+/// Retry notice, and the next pass uploads the notes and removes the call.
+fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
+    let Ok(core) = sidecar::probe_here(bundled) else { return };
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    let python = setup::venv_python(&data);
+    if !python.exists() {
+        return;
+    }
+    let ident = line::current().credential_target.clone();
+    for md in m2::notes_left(&data, std::time::SystemTime::now()) {
+        if app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
+            return;
+        }
+        tips::log_window(&data, &format!("launch: writing the notes a quit left: {}", md.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        write_notes(app, &python, &core.root, &data, &ident, md);
+    }
+}
+
 fn window_lang() -> String {
     UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
 }
@@ -3976,7 +3997,11 @@ pub fn run() {
             // W15 (G7): app_launch now, then this week's calls and a send after 60 s and every hour (AnalyticsTracker)
             std::thread::spawn(move || analytics_loop(ahandle));
             // W15 (A22, A25): a dead call's status closed, a quit's tail finished (CallEngine.finishLeftTails)
-            std::thread::spawn(move || finish_left_tails(tails_core));
+            let lhandle = app.handle().clone();
+            std::thread::spawn(move || {
+                finish_left_tails(tails_core.clone());
+                write_left_notes(&lhandle, tails_core); // QA live (0.36.1): notes a quit left unwritten (G8, M2)
+            });
             // W15 (C4): the quality judge's leftovers from before
             judge_leftovers(app.handle().clone());
             // PB-257: the owner's night pass from 01:05

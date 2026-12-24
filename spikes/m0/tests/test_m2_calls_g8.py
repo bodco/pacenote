@@ -121,7 +121,7 @@ def test_open_brings_the_text_back_as_downloaded(gone):
     assert r["ok"] and not r["down"]
     p = (data / "workspace" / ".open").joinpath(*r["path"].replace("\\", "/").split("/.open/")[1].split("/"))
     assert p.read_bytes().startswith(b"# Live transcript: Weekly sync")
-    assert (p.parent / (T.STEM + ".notes.md")).read_bytes() == b"# Notes\n"       # the page's notes are next to it
+    assert (p.parent / (T.STEM + ".app.notes.md")).read_bytes() == b"# Notes\n"       # the page's notes are next to it
     assert not any(n.endswith(".mp4") for n in (x.name for x in p.parent.iterdir()))  # the recording is not fetched
     e = T.entries(data)
     assert all(v["state"] == "downloaded" for k, v in e.items() if k.startswith(".open/"))

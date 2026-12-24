@@ -41,7 +41,7 @@ def record(data, fake, synced=True):
     """What the recorder and the after-call steps leave in the workspace folder of the call."""
     ws = W.ws_root(data)
     files = {MD: b"# Live transcript: Weekly sync\n[00:00:01] Mike (en): hello\n",
-             CALL + "/" + STEM + ".notes.md": b"# Notes\n",
+             CALL + "/" + STEM + ".app.notes.md": b"# Notes\n",
              CALL + "/.work/" + STEM + ".tips.jsonl": b"{}\n",
              CALL + "/.work/" + STEM + ".voices.json": b'{"v": [1]}',
              "orbit/video/" + STEM + ".recording.mp4": b"\x00video" * 10}
@@ -194,7 +194,7 @@ def test_an_edit_after_the_upload_is_never_lost(tmp_path):
     data, fake, s = setup(tmp_path)
     md = record(data, fake)
     W.register(data, md)
-    notes = W.ws_root(data) / CALL / (STEM + ".notes.md")
+    notes = W.ws_root(data) / CALL / (STEM + ".app.notes.md")
     s.project(PID).upload_pending(W.project_dir(data, {"slug": "orbit"}))      # what the worker does, minus its wipe
     # the worker wiped the confirmed call already; record it again and edit a file the same size, same mtime
     md = record(data, fake)
@@ -208,7 +208,7 @@ def test_an_edit_after_the_upload_is_never_lost(tmp_path):
     os.utime(notes, ns=(st.st_atime_ns, st.st_mtime_ns))
     r = W.wipe_confirmed(data, {"slug": "orbit"}, verify(s))
     assert r["wiped"] == [] and notes.read_bytes() == b"# NOTES\n" and md.exists()
-    assert entries(data)[CALL + "/" + STEM + ".notes.md"]["state"] == "pending"
+    assert entries(data)[CALL + "/" + STEM + ".app.notes.md"]["state"] == "pending"
 
 
 def test_a_call_still_active_is_not_removed(tmp_path):

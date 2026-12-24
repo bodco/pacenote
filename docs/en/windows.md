@@ -445,7 +445,9 @@ folder. After the call Pacenote uploads the call's files, and the server checks 
 A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
 continue stays (its files are uploaded at once, and it leaves when Continue call is no longer offered, at
 most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too, and a call whose
-transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. A call whose notes a quit left
+unwritten stays too: Pacenote writes them at the next start and then uploads them (with a Claude key or Claude Code; after
+a day the call leaves without notes). Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
 Windows, and deleting such a call, moving it to another project and changing it here are not on Windows yet. To delete

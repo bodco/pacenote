@@ -236,9 +236,61 @@ pub fn waiting_projects(data: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// QA live (0.36.1 e9f7b76d): the core keeps a workspace call without notes on this PC at most this long
+/// (`workspace_m2.NOTES_HOLD_S`), and the shell writes its notes at start within the same time.
+pub const NOTES_HOLD: Duration = Duration::from_secs(24 * 3600);
+
+/// The workspace calls whose app stopped after the transcript and before the notes: a transcript (`<stem>.app.md` in a
+/// call folder) with text, no notes (`tips::find_notes`) and written less than NOTES_HOLD ago, oldest first. The same
+/// rule as `workspace_m2.notes_pending`, which holds such a call here meanwhile.
+pub fn notes_left(data: &Path, now: std::time::SystemTime) -> Vec<PathBuf> {
+    let mut out: Vec<(std::time::SystemTime, PathBuf)> = vec![];
+    for live in live_folders(data) {
+        let Ok(calls) = std::fs::read_dir(&live) else { continue };
+        for call in calls.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()) {
+            let Ok(files) = std::fs::read_dir(&call) else { continue };
+            for f in files.filter_map(|e| e.ok()).map(|e| e.path()) {
+                let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if !name.ends_with(".app.md") || crate::tips::find_notes(&f).is_some() {
+                    continue;
+                }
+                let Ok(m) = f.metadata() else { continue };
+                let Ok(t) = m.modified() else { continue };
+                if m.len() == 0 || now.duration_since(t).map(|d| d > NOTES_HOLD).unwrap_or(false) {
+                    continue;
+                }
+                out.push((t, f));
+            }
+        }
+    }
+    out.sort();
+    out.into_iter().map(|(_, f)| f).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_call_without_notes_is_found_and_others_are_not() {
+        let d = std::env::temp_dir().join(format!("pn-notes-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let call = d.join("workspace").join("orbit").join("live").join("2026-12-24-release-call");
+        std::fs::create_dir_all(call.join(".work")).unwrap();
+        let bare = call.join("2026-12-24-1000-release-call.app.md");
+        std::fs::write(&bare, "[10:00:01] Mike (en): ship it, Emily\n").unwrap();
+        let done = call.join("2026-12-24-1100-review.app.md");
+        std::fs::write(&done, "[11:00:01] Emily (en): ok\n").unwrap();
+        std::fs::write(call.join(".work").join("2026-12-24-1100-review.app.notes.md"), "## Notes\n").unwrap();
+        std::fs::write(call.join("2026-12-24-1200-empty.app.md"), "").unwrap();
+        let opened = d.join("workspace").join(".open").join("x").join("live").join("c");
+        std::fs::create_dir_all(&opened).unwrap();
+        std::fs::write(opened.join("2026-12-20-0900-opened.app.md"), "text\n").unwrap();     // an opened copy: never
+        let now = std::time::SystemTime::now();
+        assert_eq!(notes_left(&d, now), vec![bare.clone()]);
+        assert!(notes_left(&d, now + NOTES_HOLD + Duration::from_secs(60)).is_empty());     // past the hold: left as is
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_project_on_the_server_alone_records_in_its_workspace_folder() {

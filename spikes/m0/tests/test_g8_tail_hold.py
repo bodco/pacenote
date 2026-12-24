@@ -36,13 +36,14 @@ def setup(tmp_path, record):
     live.mkdir(parents=True)
     md = live / "2026-12-23-1000-weekly.app.md"
     md.write_text("# Live transcript: Weekly\n", encoding="utf-8")
+    (live / "2026-12-23-1000-weekly.app.notes.md").write_text("## Notes\n", encoding="utf-8")   # notes written (test_g8_notes_hold)
     (tmp_path / "state" / "tails" / "k.json").write_text(record if isinstance(record, str) else json.dumps(dict(record, file=str(md))),
                                                           encoding="utf-8")
     assert W.known(tmp_path)["ok"]
     ws = Workspace(W.ws_root(tmp_path))
-    rel = W.rel(W.ws_root(tmp_path), md)
-    ws.stamp(rel, "h")
-    assert ws.confirm(rel, "h", "obj", verified_at="2026-12-23T11:00:00Z")
+    for rel in list(ws.entries()):                                      # the transcript and its notes
+        ws.stamp(rel, "h")
+        assert ws.confirm(rel, "h", "obj-" + rel[-12:], verified_at="2026-12-23T11:00:00Z")
     return p, md
 
 

@@ -24,6 +24,11 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
   tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
   projects are kept got none of what the window sent, so they always failed ("Could not open the call").
+- **Fixed on Windows: a call kept on the Pacenote server alone keeps its notes after a quit (G8, M2).** When Pacenote
+  was stopped after a call's transcript and before its notes, the call was uploaded and removed from this PC without
+  notes, and on Windows it could not get them afterwards. Such a call now stays on this PC while its notes are missing,
+  at most a day, and Pacenote writes them at the next start. The page of a call opened from the server says how to
+  delete it.
 - **Windows: Pacenote server alone, as on the Mac (G8, M2).** Where this project is kept, the first-run choice and the
   default for new projects offer Pacenote server alone, and a new account is suggested it. Its calls record into a
   temporary folder and leave this PC only after a verified upload; a call whose transcript a quit or a crash left

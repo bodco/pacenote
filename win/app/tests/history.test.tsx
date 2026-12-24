@@ -441,6 +441,8 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_m2_open")?.args).toEqual({ id: ROW.id });
     // read only there: the lists show without edits, no Delete, Change project or rewrite
     expect(screen.getByTestId("m2-readonly").textContent).toContain("read it here");
+    // QA live (0.36.1): Delete is hidden here, so the note names the way to delete it
+    expect(screen.getByTestId("m2-readonly").textContent).toContain("Pacenote server and a copy on this PC");
     expect(await screen.findByTestId("lists-readonly")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Delete call..." })).toBeNull();
     expect(calls.some((c) => c.cmd === "pn_call_sync")).toBe(false);
