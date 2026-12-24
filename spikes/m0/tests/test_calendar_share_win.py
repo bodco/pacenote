@@ -2,6 +2,7 @@
 TeamCalendar.swift and TeamCalendarSync.swift. Fake HTTP only: nothing reaches a server."""
 import datetime as dt
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -19,17 +20,46 @@ ME = {"user": {"id": "u-me", "email": "mike@example.com"}, "organizations": [
 CAL = "g:mike@example.com|primary"
 
 
+# PB-384: the server's event_key pattern, as pacenote-server's openapi.yaml states it (pwa.py EVENT_KEY, migrations 0053, 0064)
+SERVER_EVENT_KEY = re.compile(r"^[0-9a-f]{64}$")
+# PB-384: one test vector shared with the Mac's CoreChecks (phoneCalendarPB384): a Mac and a PC of one account make one key
+VECTOR = ("user-mike-1", "uid-a", dt.datetime(2027, 1, 15, 8, 0, tzinfo=UTC),
+          "f1c7b4032cfd4bcbaffea7cb96ed30058f1025c39c1f6a1f5d9f3a2483b21241")
+
+
+# PB-384: the fields of the server's EventIn (pwa.py, extra fields forbidden); the first two are required
+SERVER_EVENT_FIELDS = {"event_key", "title", "starts_at", "ends_at", "attendee_count", "link", "project_id"}
+
+
+def bad_event_key(path, body):
+    """The fake server refuses what the real one refuses (422): a key off the pattern in the set or in a sheet path,
+    a field EventIn does not have or a missing one, or one event_key twice in the set."""
+    if not path.startswith("/v1/me/events"):
+        return False
+    if path != "/v1/me/events":
+        return not SERVER_EVENT_KEY.match(path.split("/")[4])
+    evs = (body or {}).get("events", [])
+    keys = [e.get("event_key") for e in evs]
+    return (not all(isinstance(k, str) and SERVER_EVENT_KEY.match(k) for k in keys) or len(set(keys)) != len(keys)
+            or not all(set(e) <= SERVER_EVENT_FIELDS and {"event_key", "title", "starts_at", "ends_at"} <= set(e) for e in evs))
+
+
 class Fake:
     def __init__(self, routes):
         self.routes, self.seen = routes, []
 
     def __call__(self, method, url, body, headers):
         path = "/" + url.split("://", 1)[1].split("/", 1)[1]
-        self.seen.append((method, path, json.loads(body) if body else None))
+        b = json.loads(body) if body else None
+        self.seen.append((method, path, b))
         if path == "/v1/auth/refresh":
             return 200, json.dumps({"access_token": "a2", "refresh_token": "r2", "expires_in": 900}).encode(), {}
         for pre, ans in self.routes.items():
-            if path.startswith(pre) and (len(ans) == 2 or ans[2] == method):
+            # a route is its path (with a query) or, ending in "/", everything under it: "/v1/me" is not "/v1/me/events"
+            if path.startswith(pre) and (pre.endswith("/") or path[len(pre):len(pre) + 1] in ("", "?")) \
+                    and (len(ans) == 2 or ans[2] == method):
+                if ans[0] < 300 and bad_event_key(path, b):
+                    return 422, json.dumps({"detail": "event_key"}).encode(), {}
                 return ans[0], json.dumps(ans[1]).encode(), {}
         return 404, b"{}", {}
 
@@ -173,7 +203,7 @@ PROJECT = {"name": "Northwind", "slug": "northwind", "serverSync": True}
 
 
 def phone_routes(extra=None):
-    r = {"/v1/me": (200, ME_P), "/v1/projects": (201, {"id": "srv-p1"}), "/v1/m/events/": (200, {}), "/v1/m/events": (200, {})}
+    r = {"/v1/me": (200, ME_P), "/v1/projects": (201, {"id": "srv-p1"}), "/v1/me/events/": (200, {}), "/v1/me/events": (200, {})}
     r.update(extra or {})
     return r
 
@@ -199,8 +229,51 @@ def test_the_phone_is_off_until_turned_on_and_its_ticks_are_apart(tmp_path):
 def test_the_event_key_is_opaque_and_stable_per_occurrence():
     s = dt.datetime(2026, 12, 21, 13, tzinfo=UTC)
     k = CSH.event_key("u-me", "u1", s)
-    assert k == CSH.event_key("u-me", "u1", s) and len(k) == 32 and "u1" not in k
+    assert k == CSH.event_key("u-me", "u1", s) and "u1" not in k
     assert k != CSH.event_key("u-me", "u1", s + dt.timedelta(days=7)) and k != CSH.event_key("u-2", "u1", s)
+
+
+def test_the_event_key_is_the_whole_sha256_the_server_takes_and_the_mac_makes():
+    # PB-384: the server takes only 64 lowercase hex characters (a 32 character key got 422 for every set)
+    user, src, start, want = VECTOR
+    k = CSH.event_key(user, src, start)
+    assert SERVER_EVENT_KEY.match(k) and len(k) == 64
+    assert k == want                                              # the same vector as the Mac's CoreChecks
+    assert CSH.event_key(user, src, start.astimezone(dt.timezone(dt.timedelta(hours=2)))) == want   # any time zone
+
+
+def test_the_paths_are_the_servers_and_a_set_held_after_a_refusal_goes_again(tmp_path):
+    # PB-384: the Mac and the PC upload to /v1/me/events (the phone reads /v1/m/...); a set refused (422) while the key
+    # was short is held by its hash only, so the set with the right key goes at once
+    assert CSH.EVENTS_PATH == "/v1/me/events" and CSH.sheet_path("k") == "/v1/me/events/k/sheet"
+    run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
+    p = tmp_path / "calendar-share.json"
+    st = json.loads(p.read_text(encoding="utf-8"))
+    CSH.phone_state(st, "mike@example.com")["hold"] = CSH.hold_after(422, {}, "mike@example.com", "old-short-key-set",
+                                                                      NOW.timestamp())
+    p.write_text(json.dumps(st), encoding="utf-8", newline="")
+    out, f = run({"op": "sync", "events": [row()]}, phone_routes(), tmp_path)
+    assert out["phone"] == "events sent" and [x[1] for x in f.seen if x[0] == "PUT"] == ["/v1/me/events"]
+
+
+def test_the_fake_server_refuses_a_short_key_like_the_real_one():
+    assert bad_event_key("/v1/me/events", {"events": [{"event_key": "ab" * 16}]})
+    assert bad_event_key("/v1/me/events/" + "ab" * 16 + "/sheet", None)
+    good = {"event_key": VECTOR[3], "title": "Pricing", "starts_at": "2027-01-15T08:00:00Z", "ends_at": "2027-01-15T09:00:00Z"}
+    assert not bad_event_key("/v1/me/events", {"events": [good]})
+    assert bad_event_key("/v1/me/events", {"events": [dict(good, start="x")]})                 # a field EventIn forbids
+    assert bad_event_key("/v1/me/events", {"events": [good, good]})                            # one key twice
+
+
+def test_an_uploaded_event_has_the_servers_field_names():
+    # PB-384: the server's EventIn takes starts_at, ends_at and attendee_count (extra fields are refused)
+    e = CSH.phone_event(dict(row(), start=dt.datetime(2026, 12, 21, 13, tzinfo=UTC), end=dt.datetime(2026, 12, 21, 14, tzinfo=UTC),
+                             attendees=2, project_id="srv-p1"), "u-me")
+    assert set(e) == set(CSH.PHONE_FIELDS) == SERVER_EVENT_FIELDS
+    assert e["starts_at"] == "2026-12-21T13:00:00Z" and e["ends_at"] == "2026-12-21T14:00:00Z" and e["attendee_count"] == 2
+    two = [dict(row(), start=dt.datetime(2026, 12, 21, 13, tzinfo=UTC), end=dt.datetime(2026, 12, 21, 14, tzinfo=UTC), attendees=2,
+                calendar=c) for c in ("primary", "team")]
+    assert len(CSH.phone_body(two, "u-me")["events"]) == 1          # one event in two calendars: one key, sent once
 
 
 def test_ticked_events_go_with_the_project_and_the_upcoming_sheet(tmp_path):
@@ -213,10 +286,10 @@ def test_ticked_events_go_with_the_project_and_the_upcoming_sheet(tmp_path):
     puts = [(p, b) for m, p, b in f.seen if m == "PUT"]
     (p1, events), (p2, sheet) = puts
     k = CSH.event_key("u-me", "u1", dt.datetime(2026, 12, 21, 13, tzinfo=UTC))
-    assert p1 == "/v1/m/events" and [e["title"] for e in events["events"]] == ["Pricing"]        # Far is outside 36 hours
+    assert p1 == "/v1/me/events" and [e["title"] for e in events["events"]] == ["Pricing"]        # Far is outside 36 hours
     assert set(events["events"][0]) == set(CSH.PHONE_FIELDS) and events["events"][0]["project_id"] == "srv-p1"
     assert events["events"][0]["event_key"] == k and events["events"][0]["link"] == "https://zoom.us/j/123"
-    assert p2 == f"/v1/m/events/{k}/sheet" and "sheet" in sheet
+    assert p2 == f"/v1/me/events/{k}/sheet" and "sheet" in sheet
     out, f = run({"op": "sync", "events": [row()], "project": dict(PROJECT, root=str(root))}, phone_routes(), tmp_path)
     assert out["phone"] == "none" and not [s for s in f.seen if s[0] == "PUT"]
 

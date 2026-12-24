@@ -1,8 +1,23 @@
 import Foundation
 import LiveTipsCore
 
-/// PB-29 P1 (Mac side): the phone calendar upload. A fake server stands in for PB-29-P1-SRV; the paths are the app's
-/// assumption (PhoneCalendar.Contract) and are matched with the server at the integration.
+/// PB-384: the fake servers refuse what the real one refuses (422 for the whole request): an event_key off the server's
+/// pattern (openapi.yaml `^[0-9a-f]{64}$`), in the set or in a sheet path; a field the server's EventIn does not have
+/// (pwa.py, extra fields forbidden) or a required one missing; one event_key twice in the set.
+let phoneServerEventFields: Set<String> = ["event_key", "title", "starts_at", "ends_at", "attendee_count", "link", "project_id"]
+func phoneServerRefusesKey(_ s: PhoneCalendar.Step) -> Bool {
+    switch s.kind {
+    case .sheet(let k), .dropSheet(let k): return !PhoneCalendar.Contract.validKey(k)
+    case .events:
+        let evs = (((try? JSONSerialization.jsonObject(with: s.body)) as? [String: Any])?["events"] as? [[String: Any]]) ?? []
+        let keys = evs.map { $0["event_key"] as? String ?? "" }
+        return !keys.allSatisfy(PhoneCalendar.Contract.validKey) || Set(keys).count != keys.count
+            || !evs.allSatisfy { Set($0.keys).isSubset(of: phoneServerEventFields) && Set(["event_key", "title", "starts_at", "ends_at"]).isSubset(of: Set($0.keys)) }
+    }
+}
+
+/// PB-29 P1 (Mac side): the phone calendar upload. A fake server stands in for the server's /v1/me/events routes
+/// (PhoneCalendar.Contract, PB-384: the paths and the key as pacenote-server's openapi.yaml states them).
 func phoneCalendarPB29() {
     typealias P = PhoneCalendar
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -41,8 +56,17 @@ func phoneCalendarPB29() {
     let rows = P.select(all, on: true, ticked: [work], now: t0)
     let obj = (try? JSONSerialization.jsonObject(with: P.body(rows, userID: uid))) as? [String: Any]
     let evs = (obj?["events"] as? [[String: Any]]) ?? []
-    expect(evs.count == 2 && evs.allSatisfy { Set($0.keys).isSubset(of: P.fields) && TeamCalendar.fields.isSubset(of: Set($0.keys)) && $0["event_key"] != nil },
+    expect(evs.count == 2 && evs.allSatisfy { Set($0.keys).isSubset(of: P.fields) && P.fields.subtracting(["project_id"]).isSubset(of: Set($0.keys)) },
            "PB-29: only the five team fields plus event_key (and project_id)")
+    let orbitRow = evs.first { $0["title"] as? String == "Orbit weekly" } ?? [:]
+    let callEvent = TeamCalendar.event(call.source)
+    expect(P.fields == phoneServerEventFields && orbitRow["starts_at"] as? String == callEvent["start"] as? String
+           && orbitRow["ends_at"] as? String == callEvent["end"] as? String && orbitRow["attendee_count"] as? Int == 2
+           && evs.allSatisfy { $0["start"] == nil && $0["end"] == nil && $0["attendees"] == nil },
+           "PB-384: the fields go under the server's EventIn names (starts_at, ends_at, attendee_count)")
+    let twice = [call, P.Item(source: call.source, sourceKey: call.sourceKey, projectID: call.projectID)]
+    expect(((((try? JSONSerialization.jsonObject(with: P.body(twice, userID: uid))) as? [String: Any])?["events"] as? [Any]) ?? []).count == 1,
+           "PB-384: one event twice (two ticked calendars) goes once: the server refuses a key twice")
     let byTitle = Dictionary(uniqueKeysWithValues: evs.map { ($0["title"] as? String ?? "", $0) })
     expect(byTitle["Orbit weekly"]?["project_id"] as? String == "srv-p1" && byTitle["Just ended"]?["project_id"] == nil,
            "PB-29: project_id only when the project syncs (none otherwise)")
@@ -55,7 +79,7 @@ func phoneCalendarPB29() {
 
     // the event key: stable, per occurrence, per account, says nothing
     let k1 = P.eventKey(userID: uid, sourceKey: "uid-a", start: t0)
-    expect(k1 == P.eventKey(userID: uid, sourceKey: "uid-a", start: t0) && k1.count == 32, "PB-29: the same event keeps its key")
+    expect(k1 == P.eventKey(userID: uid, sourceKey: "uid-a", start: t0) && k1.count == 64, "PB-29: the same event keeps its key")
     expect(k1 != P.eventKey(userID: uid, sourceKey: "uid-a", start: t0.addingTimeInterval(7 * 86400)), "PB-29: a recurring event has a key per occurrence")
     expect(k1 != P.eventKey(userID: "user-emily-1", sourceKey: "uid-a", start: t0), "PB-29: another account gets another key")
 
@@ -78,6 +102,7 @@ func phoneCalendarPB29() {
         var dropStatus: Int?                        // another answer for the sheet revocations
         func put(_ s: P.Step) -> Int {
             log.append((s.path, s.body)); methods.append(s.method)
+            if phoneServerRefusesKey(s) { return 422 }
             if case .sheet = s.kind, let c = sheetStatus { return c }
             if case .dropSheet = s.kind, let c = dropStatus { return c }
             return status
@@ -301,9 +326,17 @@ func phoneCalendarPB384() {
            "PB-384: day 2 to day 7 go (a Google calendar too), day 8 and older than 3 hours do not")
     expect(titles([d2, d5, d7], on: false).isEmpty && titles([d2, d5, d7], ticked: []).isEmpty, "PB-384: switch off or nothing ticked: nothing goes")
 
-    // the event key is the same as before (PB-29): the same bytes for the same event, whatever the window
-    expect(P.eventKey(userID: uid, sourceKey: "uid-a", start: t0) == "f1c7b4032cfd4bcbaffea7cb96ed3005", "PB-384: event_key is unchanged")
-    expect(P.key(d5, userID: uid) == P.eventKey(userID: uid, sourceKey: "uid-Day 5 Google", start: day(5)), "PB-384: an event 5 days ahead keeps the PB-29 key")
+    // the event key: the whole SHA-256, the only form the server takes, the same vector as the PC's
+    // test_calendar_share_win.py (VECTOR), so a Mac and a PC of one account make one key
+    let vector = P.eventKey(userID: uid, sourceKey: "uid-a", start: t0)
+    expect(vector == "f1c7b4032cfd4bcbaffea7cb96ed30058f1025c39c1f6a1f5d9f3a2483b21241", "PB-384: event_key is the shared test vector")
+    expect(P.Contract.eventKeyPattern == "^[0-9a-f]{64}$" && P.Contract.validKey(vector) && vector.count == 64,
+           "PB-384: event_key matches the server's pattern as openapi.yaml states it")
+    expect(!P.Contract.validKey(String(vector.prefix(32))) && !P.Contract.validKey(vector.uppercased()) && !P.Contract.validKey(vector + "0"),
+           "PB-384: a short, upper case or long key is not the server's")
+    expect(P.key(d5, userID: uid) == P.eventKey(userID: uid, sourceKey: "uid-Day 5 Google", start: day(5)), "PB-384: an event 5 days ahead keeps its key")
+    expect(P.Contract.eventsPath == "/v1/me/events" && P.Contract.sheetPath(eventKey: vector) == "/v1/me/events/" + vector + "/sheet",
+           "PB-384: the Mac uploads to the server's /v1/me/events routes (the phone reads /v1/m)")
 
     // at most 300 events, the nearest first; the same 300 every time, so the set is not sent again for nothing
     expect(P.maxEvents == 300, "PB-384: the server takes at most 300 events")
@@ -323,7 +356,10 @@ func phoneCalendarPB384() {
     final class Fake {
         var methods: [String] = [], paths: [String] = []
         var bodies: [Data] = []
-        func put(_ s: P.Step) -> Int { methods.append(s.method); paths.append(s.path); bodies.append(s.body); return 200 }
+        func put(_ s: P.Step) -> Int {
+            methods.append(s.method); paths.append(s.path); bodies.append(s.body)
+            return phoneServerRefusesKey(s) ? 422 : 200
+        }
     }
     func run(_ inp: P.Input, _ st: P.State, _ f: Fake) -> P.State {
         var out = st
@@ -342,6 +378,15 @@ func phoneCalendarPB384() {
     var st = run(input(rows: [d2, far], sheets: [fk: sheet]), P.State(), f)
     expect(f.paths == [P.Contract.eventsPath, P.Contract.sheetPath(eventKey: fk)] && st.sheets.keys.sorted() == [fk],
            "PB-384: an event 5 days ahead goes with its prepared sheet")
+    // a set and a sheet refused (422) while the key was short are held by their hash only: with the right key they go at once
+    let tt = t0.timeIntervalSince1970
+    let heldBefore = P.State(hold: TeamCalendar.hold(after: 422, account: me, hash: "set-with-short-keys", now: tt - 60),
+                             sheetHold: TeamCalendar.hold(after: 422, account: me, hash: "sheet-under-short-key", now: tt - 60))
+    let again = Fake()
+    let sa = run(input(rows: [d2, far], sheets: [fk: sheet]), heldBefore, again)
+    expect(heldBefore.hold != nil && again.paths == [P.Contract.eventsPath, P.Contract.sheetPath(eventKey: fk)] && sa.sent != nil
+           && sa.hold == nil && sa.sheetHold == nil && sa.sheets.keys.sorted() == [fk],
+           "PB-384: a set and a sheet held after the short key's 422 are sent again once the key is right")
 
     // a failed or unfinished read: nothing goes and nothing is removed, not the set, not the sheet
     let n = f.paths.count

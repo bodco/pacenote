@@ -9,11 +9,15 @@ import Foundation
 /// the event key, when a request is made at all and what a refusal does. The contract with the server is in `Contract`.
 public enum PhoneCalendar {
 
-    /// The server contract as the app assumes it (spec 4.8, 4.9, 5.1; names of the paths are the app's, to be matched
-    /// with PB-29-P1-SRV at the integration). A server without them answers 404, 405 or 501: nothing is shown, no error.
+    /// The server contract (spec 4.8, 4.9, 5.1; pacenote-server openapi.yaml, PB-384: the Mac's upload routes are under
+    /// /v1/me, the phone reads /v1/m). A server without them answers 404, 405 or 501: nothing is shown, no error.
     public enum Contract {
-        public static let eventsPath = "/v1/m/events"                                  // PUT {"events": [...]} replaces the set
-        public static func sheetPath(eventKey: String) -> String { "/v1/m/events/" + eventKey + "/sheet" }   // PUT the sheet, DELETE revokes it
+        public static let eventsPath = "/v1/me/events"                                 // PUT {"events": [...]} replaces the set
+        public static func sheetPath(eventKey: String) -> String { "/v1/me/events/" + eventKey + "/sheet" }   // PUT the sheet, DELETE revokes it
+        /// The only event_key the server takes (openapi.yaml `eventKey`, pwa.py EVENT_KEY, the checks of migrations 0053
+        /// and 0064). Anything else is 422 for the whole set.
+        public static let eventKeyPattern = "^[0-9a-f]{64}$"
+        public static func validKey(_ k: String) -> Bool { k.range(of: eventKeyPattern, options: .regularExpression) != nil }
     }
 
     // MARK: the setting (per Pacenote account, off until the person turns it on)
@@ -116,29 +120,37 @@ public enum PhoneCalendar {
 
     // MARK: what leaves the Mac
 
-    /// The only fields of an uploaded event: the five of the team calendar plus the two keys of spec 4.9.
-    public static let fields: Set<String> = TeamCalendar.fields.union(["event_key", "project_id"])
+    /// The only fields of an uploaded event: the five of the team calendar plus the two keys of spec 4.9, under the names of
+    /// the server's EventIn (PB-384: PUT /v1/me/events refuses any other field with 422).
+    public static let fields: Set<String> = ["event_key", "title", "starts_at", "ends_at", "attendee_count", "link", "project_id"]
+    /// PB-384: the server's name of each team calendar field.
+    static let serverName = ["title": "title", "start": "starts_at", "end": "ends_at", "attendees": "attendee_count", "link": "link"]
 
     /// An opaque, stable key: the same event keeps it between uploads and on every Mac of the account, and it says
-    /// nothing about the event. One per occurrence (the start is in it).
+    /// nothing about the event. One per occurrence (the start is in it). PB-384: the whole SHA-256, 64 lowercase hex
+    /// characters (`Contract.eventKeyPattern`), the same as the PC's calendar_share.event_key for the same account.
     public static func eventKey(userID: String, sourceKey: String, start: Date) -> String {
         let s = "pn-event|" + userID + "|" + sourceKey + "|" + TeamCalendar.iso.string(from: start)
-        return SHA256.hash(data: Data(s.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     public static func key(_ i: Item, userID: String) -> String { eventKey(userID: userID, sourceKey: i.sourceKey, start: i.source.start) }
 
     public static func event(_ i: Item, userID: String) -> [String: Any] {
-        var o = TeamCalendar.event(i.source)
+        var o: [String: Any] = [:]
+        for (k, v) in TeamCalendar.event(i.source) { if let n = serverName[k] { o[n] = v } }
         o["event_key"] = key(i, userID: userID)
         if let p = i.projectID, !p.isEmpty { o["project_id"] = p }
         return o
     }
 
-    /// The body of `PUT Contract.eventsPath`: the whole set, sorted, so the same events make the same bytes.
+    /// The body of `PUT Contract.eventsPath`: the whole set, sorted, so the same events make the same bytes. PB-384: one
+    /// event per event_key (the server refuses a set with a key twice), so one event in two ticked calendars goes once.
     public static func body(_ rows: [Item], userID: String) -> Data {
+        var seen = Set<String>()
         let evs = rows.map { (key($0, userID: userID), $0) }
             .sorted { ($0.1.source.start, $0.1.source.title, $0.0) < ($1.1.source.start, $1.1.source.title, $1.0) }
+            .filter { seen.insert($0.0).inserted }
             .map { event($0.1, userID: userID) }
         return (try? JSONSerialization.data(withJSONObject: ["events": evs], options: [.sortedKeys])) ?? Data()
     }
