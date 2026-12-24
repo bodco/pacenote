@@ -29,6 +29,6 @@ describe("Daybook two panes in the Windows shell", () => {
   });
 
   it("has no long dash in the page files", () => {
-    for (const text of [js, css]) expect(text.includes("—")).toBe(false);
+    for (const text of [js, css]) expect(text.includes("\u2014")).toBe(false);
   });
 });
