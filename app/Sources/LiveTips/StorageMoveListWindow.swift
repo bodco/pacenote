@@ -186,7 +186,6 @@ enum StorageMoveListWindow {
         w.title = L("storage.moveList.window")
         w.isReleasedWhenClosed = false
         w.tabbingMode = .disallowed
-        w.level = .floating
         window = w
         // the title bar is Not now too
         observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in

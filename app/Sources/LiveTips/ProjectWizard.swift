@@ -440,6 +440,7 @@ struct ProjectCardSection: View {
                 }
             }
             TextField(L("proj.card.name"), text: field(\.name))
+            ProjectColourRow(key: "project:" + slug)      // PB-373: the colour of this project's calls, in sight at the top
             TextField(L("wiz.card.about"), text: field(\.about), axis: .vertical).lineLimit(1...5)
             TextField(L("wiz.card.client"), text: field(\.client))
             TextField(L("wiz.card.goal"), text: field(\.goal))
