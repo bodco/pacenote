@@ -312,9 +312,10 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await key('ArrowUp'); await key('ArrowUp'); assert.strictEqual(await b.evaluate('document.activeElement.id'), 'langDone');
       await key('Escape');
     });
-    await test('the list of languages is the one of the Mac app (Languages.swift)', async () => {
+    await test('the list of languages is the one of the Mac app (CallLanguage.all, PB-381)', async () => {
       const page = fs.readFileSync(path.join(TIPS, 'tips.js'), 'utf8').match(/const LANG_ALL = \('([^']+)'\)/)[1].split('|');
-      const swift = Array.from(fs.readFileSync(path.join(__dirname, '../Sources/LiveTips/Languages.swift'), 'utf8').matchAll(/\("([a-z]{2,3})", "([^"]+)"\)/g), (m) => m[1] + ' ' + m[2]);
+      const core = fs.readFileSync(path.join(__dirname, '../Sources/LiveTipsCore/CallLanguage.swift'), 'utf8');
+      const swift = Array.from(core.slice(core.indexOf('public static let all'), core.indexOf('public static let names')).matchAll(/\("([a-z]{2,3})", "([^"]+)"\)/g), (m) => m[1] + ' ' + m[2]);
       assert.deepStrictEqual(page, swift);
     });
     const line = () => b.evaluate(`(() => { const e = document.getElementById('langLine'); return e && !e.hidden ? e.querySelector('.st').textContent : ''; })()`);

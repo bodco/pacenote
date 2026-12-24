@@ -335,12 +335,14 @@ fn sidecar_base(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> 
     c
 }
 
-/// The tips language of the call (CallEngine.tipsLang): the person's language when it is uk or en, else the window's.
-pub fn tips_lang(req: &Value, ui: &str) -> String {
-    match req.get("me_lang").and_then(|v| v.as_str()) {
-        Some(l @ ("uk" | "en")) => l.to_string(),
-        _ => if ui == "uk" { "uk".into() } else { "en".into() },
-    }
+/// The tips language of the call (CallEngine.tipsLang, PB-381): the person's language, else the call's first language,
+/// any language of the list; English when the call names none. The window's language (`_ui`) is never an input.
+pub fn tips_lang(req: &Value, _ui: &str) -> String {
+    let code = |v: Option<&Value>| v.and_then(|v| v.as_str()).map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| (2..=3).contains(&s.len()) && s.chars().all(|c| c.is_ascii_lowercase()));
+    code(req.get("me_lang"))
+        .or_else(|| code(req.get("langs").and_then(|l| l.as_array()).and_then(|l| l.first())))
+        .unwrap_or_else(|| "en".into())
 }
 
 pub struct EngineFiles<'a> {
@@ -732,7 +734,10 @@ mod tests {
         assert_eq!(s["sales"]["method"], "bant");
         assert!(sidecar_config(&json!({"sales": {"enabled": false}}), &json!({}), Path::new("C:/d"), "en").get("sales").is_none());
         assert_eq!(tips_lang(&json!({"me_lang": "uk"}), "en"), "uk");
-        assert_eq!(tips_lang(&json!({"me_lang": "de"}), "uk"), "uk");
+        // PB-381: any language of the call, never the window's
+        assert_eq!(tips_lang(&json!({"me_lang": "de"}), "uk"), "de");
+        assert_eq!(tips_lang(&json!({"langs": ["pl", "en"]}), "uk"), "pl");
+        assert_eq!(tips_lang(&json!({}), "uk"), "en");
         // PB-250: the call's type reaches the engine (call_mode.resolve), an empty one does not
         let k = sidecar_config(&json!({"call_kind": "pm_standup", "audience": ""}), &json!({}), Path::new("C:/d"), "en");
         assert_eq!((k["call_kind"].as_str(), k.get("audience")), (Some("pm_standup"), None));

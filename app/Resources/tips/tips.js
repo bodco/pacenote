@@ -1467,7 +1467,8 @@
     put($('langList'), rows);
     let tipsHtml = '';
     if (l.langs.length >= 2) {
-      const tl = S.tipsLang, tips = l.langs.filter((c) => c === 'uk' || c === 'en'), curTips = (S.ui.tipsPending && Date.now() - S.ui.tipsPending.at < 4000 ? S.ui.tipsPending.l : (tl && tl.current)) || l.main;
+      // PB-381 (owner 24.12): the switch lists every language of the call (up to 3), not only uk and en
+      const tl = S.tipsLang, tips = l.langs.slice(0, 3), curTips = (S.ui.tipsPending && Date.now() - S.ui.tipsPending.at < 4000 ? S.ui.tipsPending.l : (tl && tl.current)) || l.main;
       if (tips.length >= 2) tipsHtml = `<div class="tipsin" role="radiogroup" aria-label="${esc(t.tipsIn)}"><span>${esc(t.tipsIn)}</span>` + tips.map((c) => `<button type="button" role="radio" aria-checked="${curTips === c}" data-act="tips-lang-set" data-l="${c}">${c.toUpperCase()}</button>`).join('') + '</div>';
     }
     put($('langTips'), tipsHtml);
@@ -1492,7 +1493,7 @@
       S.ui.langQueued = v; render(); const b = $('langBtn'); if (b && !b.hidden) b.focus(); return;
     }
     const same = sameLangs(langs, cl.langs) && main === cl.main && !S.ui.langPending;
-    if (same && langs.length === 1 && (main === 'uk' || main === 'en') && tipsConfirmed() !== main && !S.ui.tipsPending) {   // reselecting the current language retries a tips switch that failed
+    if (same && langs.length === 1 && main && tipsConfirmed() !== main && !S.ui.tipsPending) {   // reselecting the current language retries a tips switch that failed
       S.ui.comboWait = { names: langNames(langs), tips: main, at: Date.now() };
       tipsLangSet(main);
     }
@@ -1501,7 +1502,7 @@
       S.ui.comboWait = null;   // a superseded switch must not toast when its late tips ack arrives
       post('setting', { key: 'call_lang', value: v });
       // tips follow the main language of a one-language call; a mixed call keeps its tips language
-      if (langs.length === 1 && (main === 'uk' || main === 'en') && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
+      if (langs.length === 1 && main && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
       setTimeout(render, 4100);
     }
     render(); const b = $('langBtn'); if (b && !b.hidden) b.focus();

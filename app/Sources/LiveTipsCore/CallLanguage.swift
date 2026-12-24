@@ -13,17 +13,62 @@ public enum CallLanguage {
     public static let artifacts = ["notes", "meeting_notes", "followup", "notion", "sheet"]
     public static let suffix = ".outlang.json"
 
-    public static let names: [String: String] = ["uk": "Ukrainian", "en": "English", "pl": "Polish", "de": "German", "es": "Spanish",
-        "fr": "French", "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "cs": "Czech", "sk": "Slovak", "hu": "Hungarian"]
+    /// PB-381: every language the speech model knows, with its English name (Languages.all in the app is this list; the
+    /// same list is in call_language.NAMES and win/app/src/calllang.ts, tests/test_all_languages_pb381.py compares them).
+    /// Content may be asked in any of them; the name is what a model is told.
+    public static let all: [(code: String, name: String)] = [
+        ("af", "Afrikaans"), ("sq", "Albanian"), ("am", "Amharic"), ("ar", "Arabic"), ("hy", "Armenian"), ("as", "Assamese"),
+        ("az", "Azerbaijani"), ("ba", "Bashkir"), ("eu", "Basque"), ("be", "Belarusian"), ("bn", "Bengali"), ("bs", "Bosnian"),
+        ("br", "Breton"), ("bg", "Bulgarian"), ("my", "Burmese"), ("yue", "Cantonese"), ("ca", "Catalan"), ("zh", "Chinese"),
+        ("hr", "Croatian"), ("cs", "Czech"), ("da", "Danish"), ("nl", "Dutch"), ("en", "English"), ("et", "Estonian"),
+        ("fo", "Faroese"), ("fi", "Finnish"), ("fr", "French"), ("gl", "Galician"), ("ka", "Georgian"), ("de", "German"),
+        ("el", "Greek"), ("gu", "Gujarati"), ("ht", "Haitian Creole"), ("ha", "Hausa"), ("haw", "Hawaiian"), ("he", "Hebrew"),
+        ("hi", "Hindi"), ("hu", "Hungarian"), ("is", "Icelandic"), ("id", "Indonesian"), ("it", "Italian"), ("ja", "Japanese"),
+        ("jw", "Javanese"), ("kn", "Kannada"), ("kk", "Kazakh"), ("km", "Khmer"), ("ko", "Korean"), ("lo", "Lao"),
+        ("la", "Latin"), ("lv", "Latvian"), ("ln", "Lingala"), ("lt", "Lithuanian"), ("lb", "Luxembourgish"), ("mk", "Macedonian"),
+        ("mg", "Malagasy"), ("ms", "Malay"), ("ml", "Malayalam"), ("mt", "Maltese"), ("mi", "Maori"), ("mr", "Marathi"),
+        ("mn", "Mongolian"), ("ne", "Nepali"), ("no", "Norwegian"), ("nn", "Norwegian Nynorsk"), ("oc", "Occitan"), ("ps", "Pashto"),
+        ("fa", "Persian"), ("pl", "Polish"), ("pt", "Portuguese"), ("pa", "Punjabi"), ("ro", "Romanian"), ("ru", "Russian"),
+        ("sa", "Sanskrit"), ("sr", "Serbian"), ("sn", "Shona"), ("sd", "Sindhi"), ("si", "Sinhala"), ("sk", "Slovak"),
+        ("sl", "Slovenian"), ("so", "Somali"), ("es", "Spanish"), ("su", "Sundanese"), ("sw", "Swahili"), ("sv", "Swedish"),
+        ("tl", "Tagalog"), ("tg", "Tajik"), ("ta", "Tamil"), ("tt", "Tatar"), ("te", "Telugu"), ("th", "Thai"),
+        ("bo", "Tibetan"), ("tr", "Turkish"), ("tk", "Turkmen"), ("uk", "Ukrainian"), ("ur", "Urdu"), ("uz", "Uzbek"),
+        ("vi", "Vietnamese"), ("cy", "Welsh"), ("yi", "Yiddish"), ("yo", "Yoruba"),
+    ]
+    public static let names: [String: String] = Dictionary(uniqueKeysWithValues: all.map { ($0.code, $0.name) })
+    /// The list's codes of three letters ("yue", "haw"); "ukr" and "mix" stay no language.
+    static let longCodes = Set(all.map(\.code).filter { $0.count == 3 })
     static let clientHints: [(String, String)] = [("ukrain", "uk"), ("україн", "uk"), ("english", "en"), ("англій", "en"),
         ("spanish", "es"), ("español", "es"), ("german", "de"), ("deutsch", "de"), ("french", "fr"), ("polish", "pl"), ("polsk", "pl")]
 
-    /// "uk", "UK", "uk-UA", "uk_UA" -> "uk"; "", "auto", "ukr", "Ukrainian", nil -> nil.
+    /// "uk", "UK", "uk-UA", "uk_UA" -> "uk"; "yue" (a code of the list) -> "yue"; "", "auto", "ukr", "Ukrainian", nil -> nil.
     public static func normalize(_ code: String?) -> String? {
         guard let raw = code else { return nil }
         let c = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "_", with: "-")
             .split(separator: "-", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        if longCodes.contains(c) { return c }
         return c.count == 2 && c.unicodeScalars.allSatisfy({ $0.value >= 97 && $0.value <= 122 }) ? c : nil
+    }
+
+    /// PB-381 (owner 24.12): the tips language of a call: the person's language, else the call's first language, else
+    /// `settings` (the transcription language of Settings), else English; any language of the list, not only uk or en.
+    public static func tipsLanguage(meLang: String?, langs: [String], settings: String? = nil) -> String {
+        normalize(meLang) ?? codes(langs).first ?? normalize(settings) ?? defaultCode
+    }
+
+    /// PB-381: the languages the tips window may switch between: every language of a call with two or three of them
+    /// (none for a one-language call).
+    public static func tipsLanguages(_ langs: [String]) -> [String] {
+        let out = Array(codes(langs).prefix(maxLanguages))
+        return out.count >= 2 ? out : []
+    }
+
+    /// PB-381: the order of a one-language choice (the brief, the project and client language): the call's languages,
+    /// then the person's recent ones, then every other language of the list; each once, codes outside the list dropped.
+    public static func singleChoiceOrder(call: [String], recent: [String]) -> (top: [String], rest: [String]) {
+        var top: [String] = []
+        for c in codes(call) + codes(recent) where names[c] != nil && !top.contains(c) { top.append(c) }
+        return (top, all.map(\.code).filter { !top.contains($0) })
     }
 
     /// The name given to a model ("Ukrainian"); a code without a name is written as the code.

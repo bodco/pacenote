@@ -103,15 +103,16 @@ final class SheetDraft: ObservableObject {
     @Published var candidateNote = ""
     @Published var goal = ""
     @Published var special = ""
-    /// PB-32 (FB2, D56): the PM's choice for this call, only for a call with two or three languages; never remembered.
+    /// PB-32 (FB2, D56): the PM's choice for this call; never remembered. PB-381 (owner 24.12): any language of the list,
+    /// offered for every call, kept for this call when the call's languages change.
     @Published var outputLanguage: String?
     /// The language the Sheet is written in: the choice, else the call language (not the interface language, not the series).
     var language: String { PrepRunner.outputLanguage(callLanguages, explicit: outputLanguage) }
     var callLanguages: [String] { CallLanguage.toggleLanguages(nil, startLangs: model.language.split(separator: "+").map(String.init), afterCall: false) }
-    /// The call's languages picked in the preparation; a brief language that is no longer among them goes back to the main one.
+    /// The call's languages picked in the preparation. PB-381: a brief language picked by hand stays (the default follows
+    /// the call's first language while nothing is picked).
     func setCallLanguages(_ codes: [String]) {
         model.pickLanguages(codes)
-        if let o = outputLanguage, !callLanguages.contains(o) { outputLanguage = nil }
         objectWillChange.send()
     }
     var isMultiLanguage: Bool { CallLanguage.isMulti(callLanguages) }

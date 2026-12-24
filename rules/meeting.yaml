@@ -23,15 +23,16 @@ timers:
   checkpoints: [two_thirds, five_minutes_left]
 tips_language:
   # 0.8.5 (owner): tips, cards and labels in the meeting's main language. PB-32 (D56, owner answer 3A): the interface
-  # language is never an input and there is no switch for a one-language call; a mixed call (two or more of uk/en in
-  # Start call) keeps the window's switch (setting tips_lang), which cycles through the call's languages.
+  # language is never an input and there is no switch for a one-language call; a mixed call (PB-381: two or three
+  # languages of the list in Start call, any of them, not only uk/en) keeps the window's switch (setting tips_lang),
+  # which cycles through the call's languages. Fixed labels exist in en and uk only and fall back to English.
   # The phrase to say follows answer_lang as before. PB-106: the engine names it on every tip request (the call's
   # Output language, else the other side's language of the moment, else most of the last 20 lines) and drops a phrase in the wrong script before display
   # (livetips_m0/say_lang.py); a phrase to a teammate of our side in the tips language is kept as "→ Name: ...".
   # The gist, detail and note stay in the tips language: wholly the other language or two in a line does not show
   # (a red card, a question to the PM and an asked answer get the engine's own gist instead).
-  default: the call's main language (me_lang)
-  switch: setting tips_lang = uk | en, shown only for a mixed call
+  default: the call's main language (me_lang, else the call's first language)
+  switch: setting tips_lang = any language code of the call (PB-381), shown only for a mixed call
 tips:
   # 0.8.5 (owner): a Tips switch in Call settings, before Proactive tips, for any call
   setting: tips = on | off (status field "tips")

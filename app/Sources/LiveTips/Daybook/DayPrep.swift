@@ -668,12 +668,9 @@ struct DayMeetingPane: View {
                             DayProjectItems(draft: draft)
                         }
                     }
-                    if draft.isMultiLanguage {      // PB-32: only for a call with 2 or 3 languages
-                        field(L("sheet.ui.s1.language")) {
-                            DayChipMenu(text: language(draft.language), label: L("sheet.ui.s1.language")) {
-                                ForEach(draft.callLanguages, id: \.self) { c in Button(language(c)) { draft.outputLanguage = c } }
-                            }
-                        }
+                    // PB-381 (owner 24.12): always shown, every language of the list; the default is the call's first language
+                    field(L("sheet.ui.s1.language")) {
+                        LanguageOneButton(code: draft.language, call: draft.callLanguages, label: L("sheet.ui.s1.language")) { draft.outputLanguage = $0 }
                     }
                     field(L("sheet.ui.s1.remind")) {
                         DayChipMenu(text: remind(draft.remind), label: L("sheet.ui.s1.remind")) {
@@ -715,7 +712,6 @@ struct DayMeetingPane: View {
         VStack(alignment: .leading, spacing: 6) { Text(name).font(t.homeText(13)).foregroundStyle(PN.C.text2); v() }
     }
 
-    private func language(_ c: String) -> String { c == "uk" ? L("sheet.ui.lang.uk") : c == "en" ? L("sheet.ui.lang.en") : CallLanguage.name(c) }
 
     private func remind(_ n: Int) -> String {
         n == 0 ? L("sheet.ui.remind.off") : n == 30 ? L("sheet.ui.remind.30") : n == 60 ? L("sheet.ui.remind.60") : L("sheet.ui.remind.n", ["n": "\(n)"])

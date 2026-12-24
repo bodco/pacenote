@@ -826,18 +826,12 @@ struct SheetMeetingStep: View {
                         .accessibilityLabel(L("lang.callLanguage"))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // PB-32 (FB2, D56): the Sheet is in the call language; the control exists only for a call with 2 or 3 languages
-                if draft.isMultiLanguage {
-                    labeled(L("sheet.ui.s1.language")) {
-                        PrepMenuField(value: outLangName(draft.language)) {
-                            ForEach(draft.callLanguages, id: \.self) { c in
-                                Button(outLangName(c)) { draft.outputLanguage = c }
-                            }
-                        }
-                        .accessibilityLabel(L("sheet.ui.s1.language"))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // PB-32 (FB2, D56): the Sheet is in the call language. PB-381 (owner 24.12): the control is always there and
+                // offers every language of the list, the call's languages first
+                labeled(L("sheet.ui.s1.language")) {
+                    LanguageOneButton(code: draft.language, call: draft.callLanguages, label: L("sheet.ui.s1.language")) { draft.outputLanguage = $0 }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 labeled(L("sheet.ui.s1.remind")) {
                     PrepMenuField(value: remindName(draft.remind)) {
                         ForEach([30, 60, 0] + ([0, 30, 60].contains(draft.remind) ? [] : [draft.remind]), id: \.self) { n in
@@ -849,10 +843,6 @@ struct SheetMeetingStep: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-    }
-
-    private func outLangName(_ code: String) -> String {
-        code == "uk" ? L("sheet.ui.lang.uk") : code == "en" ? L("sheet.ui.lang.en") : CallLanguage.name(code)
     }
 
     private func remindName(_ n: Int) -> String {
