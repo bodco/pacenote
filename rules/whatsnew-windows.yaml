@@ -59,7 +59,7 @@ items:
     body_en: "Pacenote no longer signs you out by itself when several of its parts use your account at once."
     body_uk: "Pacenote більше не завершує ваш сеанс сам, коли акаунтом одночасно користуються кілька частин застосунку."
   - id: win_phone_changes
-    version: 0.36.0
+    version: 0.36.1
     title_en: "Changes from your phone come to this computer"
     title_uk: "Зміни з телефона приходять на цей комп'ютер"
     body_en: "Tick or edit a task, a decision or a risk on the phone, or add a note after a call: it shows in On you, the Tracker and the call's page. Refresh in the Tracker brings it at once."

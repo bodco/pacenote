@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+## 0.36.1 (2026-12-24)
+
 - **The last minutes of a call are no longer lost after a quit.** When Pacenote quit or crashed before the end of a
   call was transcribed, the next start threw that audio away if the transcript was not where it had been: a call moved to
   another project, a project folder on a drive that was offline, or a transcript that could not be written. Now the call
