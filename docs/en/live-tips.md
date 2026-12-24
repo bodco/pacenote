@@ -5481,6 +5481,16 @@ the question to the provider of the route that answers. The window comes up once
 - **Let apps use my AI routes.** The main switch, off by default. Turning it on also tells the Pacenote server, which
   relays nothing for a person whose switch is off. If your organization turned the feature off, the switch says so and
   stays off. Turning it off stops the next ask at once.
+- **The link to the server.** While the switch is on, you are signed in and the Mac is awake, Pacenote keeps one
+  connection to the Pacenote server for your apps' asks (a separate background process, never the one of your call).
+  Turning the switch off, signing out, another account, sleep and quitting close it within 5 seconds; waking up opens
+  it again, and if it drops it comes back after a short pause that grows up to a minute. One line under the switch
+  says whether it is connected. It starts after you make your first app token, and when it would first need the
+  Keychain during a call it waits for the call to end, so no Keychain prompt comes up in a call. If the server ends it
+  (the switch is off there, or another copy of Pacenote on this Mac took over), it stays off until you turn the switch
+  off and on. Keys and the sign-in token reach that process only through a private pipe from the app, never a file.
+  For now only your Claude key can be used by apps (with "Apps may use my API keys" on); OpenAI and Gemini keys are
+  not offered to apps yet.
 - **Your plan accounts.** One switch each for your Claude account (Claude Code) and your ChatGPT account (Codex), both off
   by default. A plan route runs on this Mac through the official command line tool you signed in to. Pacenote never reads,
   copies or sends that sign-in. Apps use your plan limits only for asks you make from your own apps with a token you made,

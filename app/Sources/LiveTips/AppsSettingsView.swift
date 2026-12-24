@@ -71,11 +71,13 @@ struct AppsSettingsSection: View {
         var asks: [AppsSettings.AskRow] = []
         var allowedByOrg = true
         var keyLimits: [String: Double] = [:]      // provider: monthly USD
+        var linkStatus: AppsLink.Status = .connected    // PB-385: the link line, fixed for the appshots
     }
 
     private let preview: Preview?
     @ObservedObject private var acct = PacenoteAccount.shared
     @ObservedObject private var store = AppsSettingsStore.shared
+    @ObservedObject private var link = AppsLinkService.shared
 
     @State private var showExplain = false
     @State private var allowedByOrg = true
@@ -134,6 +136,11 @@ struct AppsSettingsSection: View {
                 .disabled(!allowedByOrg || busy)
             Text(L(allowedByOrg ? "apps.switch.note" : "apps.switch.org")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 .fixedSize(horizontal: false, vertical: true)
+            if st.enabled && allowedByOrg {
+                // PB-385: one line, whether this Mac's link to the server is up
+                let t = (preview?.linkStatus ?? link.status).text
+                Text(L(t.key, t.args)).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
             if !switchNote.isEmpty {
                 Label(switchNote, systemImage: "exclamationmark.triangle.fill").font(PN.Font.caption).foregroundStyle(PN.C.pending)
             }

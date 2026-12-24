@@ -257,6 +257,14 @@ public struct SecretStore {
         }
     }
 
+    /// PB-385: the value only when it is in memory already (`warm` reads it at launch): never a Keychain read, so never a
+    /// prompt. nil when it is not there or not loaded.
+    public func cached(_ key: Key) -> String? {
+        if Self.demo { return nil }
+        Self.lock.lock(); defer { Self.lock.unlock() }
+        return Self.cache[ck(key)]
+    }
+
     public func get(_ key: Key) -> String? {
         // Screenshot mode (demo data) never touches the Keychain: no prompt, and no real key on a picture.
         if Self.demo { return nil }
