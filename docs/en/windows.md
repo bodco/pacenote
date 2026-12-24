@@ -37,7 +37,8 @@ per platform is in [docs/parity.md](../parity.md).
    is refused while a call, a speed test or a preparation runs. The shell commands behind it are `pn_engine_info`
    (also a fingerprint of the package list and the downloaded models) and `pn_engine_remove`.
 4. The speed test says in plain words whether this computer keeps up with live speech (calls stay on Small on Windows;
-   if it does not keep up, the transcript lags and nothing is lost).
+   if it does not keep up, it says so plainly: the accurate model stays because Windows has no lighter live one, the
+   transcript may fall behind and says how far, and nothing is lost).
 5. The microphone step checks that Windows lets Pacenote use the microphone and opens Windows privacy settings when it
    does not. While the step is open it shows, live, whether Windows lets apps use the microphone, so turning access on
    in privacy settings shows at once. A build without this check says "Not available in this build" and goes on.

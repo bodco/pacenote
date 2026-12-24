@@ -35,7 +35,7 @@ public enum SpeechModel {
 
     /// PB-271: why the recorder picked what it picked for one power state (asr_model.json > why).
     public struct Why: Equatable {
-        /// not_measured, keeps_up, faster, no_offer (asr_choice.why)
+        /// not_measured, keeps_up, faster, no_offer, too_slow (asr_choice.why)
         public var reason: String
         public var rtf: Double?
         public var maxRtf: Double
@@ -54,8 +54,49 @@ public enum SpeechModel {
         switch w.reason {
         case "faster": return ("cmp.speech.why.faster", v)
         case "no_offer": return ("cmp.speech.why.noOffer", v)
+        case "too_slow": return ("cmp.speech.why.tooSlow", v)     // PB-343: never "keeps up" for the PB-342 fallback
         default: return ("cmp.speech.why.keepsUp", v)
         }
+    }
+
+    /// PB-343: the plain notice in Settings > Components and before a call when this Mac's speech is over the bar.
+    public struct SlowNotice: Equatable {
+        public var key: String
+        public var values: [String: String]
+        /// the light model the button switches to (PB-342's rule), and the accurate one the other button keeps
+        public var light: String
+        public var keep: String
+    }
+
+    /// The light model of PB-342's rule: the fastest measured verified model that is not the default, else the lightest
+    /// listed (the list is most accurate first). nil when there is none.
+    public static func lightRepo(_ s: State, onBattery: Bool) -> String? {
+        let cand = listed.map(\.repo).filter { $0 != defaultRepo }
+        let measured = cand.compactMap { r in speed(s, repo: r, onBattery: onBattery).map { (r, $0) } }
+        return measured.max { $0.1 < $1.1 }?.0 ?? cand.last
+    }
+
+    /// The notice for this power state, or nil: nothing was measured, the speed is within the bar, the person already
+    /// chose a model (either button writes the choice, so the notice is remembered as answered), or no light model exists.
+    public static func slowNotice(_ s: State, onBattery: Bool) -> SlowNotice? {
+        guard s.choice == "auto", let w = onBattery ? s.whyBattery : s.whyPower, let rtf = w.rtf,
+              w.reason == "too_slow" || w.reason == "no_offer" else { return nil }
+        let light = (w.reason == "too_slow" && w.model != defaultRepo) ? w.model : lightRepo(s, onBattery: onBattery)
+        guard let light else { return nil }
+        let v = ["default": label(defaultRepo), "rtf": String(format: "%.2f", rtf), "max": String(format: "%.1f", w.maxRtf),
+                 "light": label(light)]
+        let key = w.reason == "too_slow" ? "cmp.speech.slow.body.using" : (rtf > 1.0 ? "cmp.speech.slow.body.behind" : "cmp.speech.slow.body.over")
+        return SlowNotice(key: key, values: v, light: light, keep: defaultRepo)
+    }
+
+    /// The asr_model.json of an app folder read for the notice (the call banner reads it off the main thread).
+    public static func slowNotice(data: Data?, onBattery: Bool) -> SlowNotice? { slowNotice(parse(data), onBattery: onBattery) }
+
+    /// The notice the start banner shows for a readiness verdict: a call that starts (with tips or as a transcript only)
+    /// shows it, a blocked call shows only what blocks it.
+    public static func bannerNotice(_ n: SlowNotice?, verdict: CallReadiness.Verdict) -> SlowNotice? {
+        if case .blocked = verdict { return nil }
+        return n
     }
     public static var defaultRepo: String { models[0].repo }
     public static let fileName = "asr_model.json"
