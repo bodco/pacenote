@@ -240,3 +240,13 @@ def test_the_window_switch_and_the_engine_take_any_code():
     for fn in (live._tips_lang, Engine._tips_code):
         src = inspect.getsource(fn)
         assert '("uk", "en")' not in src and "('uk', 'en')" not in src, fn.__name__
+
+
+def test_live_translation_names_every_language():
+    import importlib.util
+    from livetips_m0.call_language import NAMES
+    p = Path(__file__).resolve().parents[3] / "recorder" / "src" / "translate.py"
+    spec = importlib.util.spec_from_file_location("lt_translate_pb381", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.LANG_NAMES == NAMES and "Czech" in mod.prompt_for("cs", "uk")

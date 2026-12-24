@@ -463,6 +463,12 @@ pub fn notes(python: &Path, core: &Path, data: &Path, md: &Path, key: Option<&st
     Ok(c)
 }
 
+/// PB-377 (NotesOwed.busyExit, callnotes.BUSY_EXIT): this run found another one writing the same call's notes; it asked
+/// no AI and wrote nothing. Not a failure: the other run ends with its own `pn://call-notes`.
+pub fn notes_busy(code: Option<i32>) -> bool {
+    code == Some(75)
+}
+
 /// The call's local numbers after the call (CallEngine.runQuality on the Mac): `python -m livetips_m0.quality --write`,
 /// <stem>.quality.json next to the call. Files in, numbers out: no key and nothing sent. `said` (W15, B16): the
 /// built-in bge-m3 server answers on 127.0.0.1, so the core checks which tips the person said (the Mac's --said).
@@ -688,6 +694,14 @@ mod tests {
 
     fn envs(c: &Command) -> std::collections::HashMap<String, Option<String>> {
         c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect()
+    }
+
+    #[test]
+    fn another_run_writing_the_notes_is_not_a_failure() {
+        assert!(notes_busy(Some(75)));
+        assert!(!notes_busy(Some(0)) && !notes_busy(Some(1)) && !notes_busy(None));
+        let core = include_str!("../../../../spikes/m0/livetips_m0/callnotes.py");
+        assert!(core.contains("BUSY_EXIT = 75 "));
     }
 
     #[test]

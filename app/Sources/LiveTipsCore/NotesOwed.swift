@@ -92,6 +92,36 @@ public struct NotesOwed: Equatable {
         calls[new] = m
     }
 
+    // MARK: the notes run of a call (one at a time, across app restarts)
+
+    /// The exit status of a notes run that found another one writing the same call's notes (callnotes.BUSY_EXIT): it
+    /// asked no AI and wrote nothing. Not a failure and not a try.
+    public static let busyExit: Int32 = 75
+
+    /// The lock a notes run holds from its start to its end (callnotes.run_lock_path): one file per call, named by the
+    /// call's tag. The run outlives an app that quit, and the lock goes with its process.
+    public static func runLockPath(appRoot: String, file: String) -> String {
+        let dir = ((appRoot as NSString).appendingPathComponent("state") as NSString).appendingPathComponent("notes-running")
+        return (dir as NSString).appendingPathComponent(CallTag.of(file) + ".lock")
+    }
+
+    /// A notes run of this call is alive now, also one started before the app was restarted. Never on the main thread.
+    public static func writerRunning(appRoot: String, file: String) -> Bool {
+        let fd = open(runLockPath(appRoot: appRoot, file: file), O_RDWR | O_CLOEXEC)
+        guard fd >= 0 else { return false }                 // no run ever took it
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) != 0 else { flock(fd, LOCK_UN); return false }
+        return errno == EWOULDBLOCK
+    }
+
+    /// The transcript lines ("[10:00:01] Mike (en): ...") of a call; nil when the file cannot be read.
+    public static func transcriptLines(_ path: String) -> Int? {
+        guard let d = FileManager.default.contents(atPath: path) else { return nil }
+        return String(decoding: d, as: UTF8.self).split(whereSeparator: \.isNewline).filter {
+            $0.range(of: #"^\[\d\d:\d\d:\d\d\] "#, options: .regularExpression) != nil
+        }.count
+    }
+
     // MARK: the rules
 
     /// The notes on disk were written at or after the call's end (a continued call's part 1 notes are older).
@@ -117,7 +147,11 @@ public struct NotesOwed: Equatable {
         public var busy: Bool
         public var aiAllowed: Bool
         public var routeOK: Bool
-        public init(exists: Bool, notesWritten: Date? = nil, busy: Bool = false, aiAllowed: Bool = true, routeOK: Bool = true, reachable: Bool = true) {
+        /// The transcript's lines (nil: not read). A mark written while a tail ran may belong to a call with none.
+        public var lines: Int?
+        public init(exists: Bool, notesWritten: Date? = nil, busy: Bool = false, aiAllowed: Bool = true, routeOK: Bool = true, reachable: Bool = true,
+                    lines: Int? = nil) {
+            self.lines = lines
             self.exists = exists; self.reachable = reachable; self.notesWritten = notesWritten; self.busy = busy; self.aiAllowed = aiAllowed; self.routeOK = routeOK
         }
     }
@@ -145,8 +179,16 @@ public struct NotesOwed: Equatable {
                 if x.reachable { return .drop(f, .gone) }
                 continue                                   // the folder is not there now: the mark stays for the next start
             }
-            if settled(m, notesWritten: x.notesWritten) { return .drop(f, .written) }
+            if settled(m, notesWritten: x.notesWritten) {
+                // the run that wrote them still checks them and registers the tasks: the mark (and the workspace hold)
+                // goes when it ends, as after a run of this app
+                if x.busy { waits = true; continue }
+                return .drop(f, .written)
+            }
             if !x.aiAllowed { return .drop(f, .notDue) }
+            // the finished transcript has no line: nothing for the notes (DeadCall.skipsNotes). Not while a tail or a call
+            // may still bring lines.
+            if let n = x.lines, DeadCall.skipsNotes(lines: n), !x.busy, !live { return .drop(f, .notDue) }
             if !x.routeOK { continue }                     // no After the call way right now: the mark stays
             if tried.contains(f) || m.tries >= maxTries { continue }
             if x.busy || live { waits = true; continue }
