@@ -9,6 +9,7 @@ import type { Choice } from "./choice";
 import type { UpEvent } from "./calendar";
 import { problemOf, type CallEvent, type CallRow, type Ctx, type MeetingPrefs, type NotesState, type Overview, type Problem, type Update } from "./ctx";
 import { loadFlow } from "./flow";
+import { usePageTimer } from "./pagetimer";
 import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
 import type { AiWay } from "./account";
@@ -67,6 +68,17 @@ export function App() {
   const [quality, setQuality] = useState<Quality | null>(null);
   const [notes, setNotes] = useState<NotesState | null>(null);
   const [now, setNow] = useState(Date.now());
+  // PB-356 (P-22): the clock is a page timer: it does not tick while the window is hidden, and a status that arrives
+  // meanwhile waits in a ref (the shell sends one a second) so nothing re-renders the app until the window is seen again.
+  const pendingCall = useRef<CallView | null>(null);
+  usePageTimer(() => setNow(Date.now()), 1000);
+  useEffect(() => {
+    const seen = () => {
+      if (!document.hidden && pendingCall.current) { setCall(pendingCall.current); pendingCall.current = null; }
+    };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [recent, setRecent] = useState<CallRow[]>([]);
   const [version, setVersion] = useState<string | null>(null);
@@ -166,16 +178,18 @@ export function App() {
         setCall(v);
       }
     }, () => {});
-    const tick = setInterval(() => setNow(Date.now()), 1000);
     const subs = [
       listen<CallView>("pn://call-status", (e) => {
-        setInCall(true);
+        // PB-356: the shell sends a status a second; setting the same in-call flag again can still commit the app
+        if (!inCallRef.current) setInCall(true);
         inCallRef.current = true;
-        setCall(e.payload);
+        if (document.hidden) pendingCall.current = e.payload;
+        else setCall(e.payload);
       }),
       listen<{ ok: boolean; file: string; error: string | null; finishing?: boolean }>("pn://call-done", (e) => {
         setInCall(false);
         inCallRef.current = false;
+        pendingCall.current = null;
         setFinishing(!!e.payload.finishing);
         setEnding(false);
         setCall(null);
@@ -225,7 +239,6 @@ export function App() {
     ];
     return () => {
       subs.forEach((s) => s.then((f) => f()));
-      clearInterval(tick);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

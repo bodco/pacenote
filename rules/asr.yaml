@@ -108,6 +108,13 @@ windows:
       label: Small
       size_bytes: 484000000
       ref_wer: {en: 0.7, uk: 5.7}      # W2 spike, recorded-file bench per phrase, CPU int8 greedy
+  # PB-356 (P-22): CPU threads of the speech model in a call: physical cores minus reserve_cores, between min_threads
+  # and max_threads. Measured 24.12 (8-core PC, small int8, uk+en): 2 threads fell behind (36 s lag), 6 used more CPU
+  # than the library default of 4; 3 and 4 kept up. Mirrored in recorder/src/whisper_fw.py (CALL_THREADS).
+  call_threads:
+    reserve_cores: 2
+    min_threads: 3
+    max_threads: 4
   # A recording transcribed from a file has no real time to keep up with: the heavier model (like model_large on the Mac).
   file_model:
     repo: Systran/faster-whisper-medium
