@@ -187,16 +187,17 @@ extension CallEngine {
             }
         case .write(let f, let rewrite):
             Self.owedTried.insert(f)
-            let path = notesOwedPath
+            let path = notesOwedPath, cfg = PyTool.project(of: f).project?.config ?? ""
             BackgroundIO.saveQueue.async { [self] in
                 let s = NotesOwed.update(path: path) { o in o.calls[f]?.tries += 1; return }     // counted before it starts
                 AppLog.app("notes: writing owed notes at launch (try \(s.calls[f]?.tries ?? 0) of \(NotesOwed.maxTries)) call=\(AppLog.stem(f))")
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.writeOwed(f, rewrite: rewrite) } }
+                let hasConfig = !cfg.isEmpty && FileManager.default.fileExists(atPath: cfg)      // looked up off the main thread (PB-164)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.writeOwed(f, rewrite: rewrite, config: cfg, hasConfig: hasConfig) } }
             }
         }
     }
 
-    @MainActor private func writeOwed(_ f: String, rewrite: Bool) {
+    @MainActor private func writeOwed(_ f: String, rewrite: Bool, config cfg: String, hasConfig: Bool) {
         // a call started, or the notes began, while the try was counted: the next round decides again
         if isRunning || isFinalizing || CallStartState.shared.starting != nil || Self.notesInWork.contains(CallNotes.path(f)) {
             owedPutBack(f)
@@ -213,8 +214,7 @@ extension CallEngine {
                 after(err == nil)
             }, busy: { [weak self] in self?.owedPutBack(f) })
         } else {
-            let cfg = PyTool.project(of: f).project?.config ?? ""
-            let started = writeCallNotes(file: f, config: config, hasConfig: !cfg.isEmpty && FileManager.default.fileExists(atPath: cfg),
+            let started = writeCallNotes(file: f, config: config, hasConfig: hasConfig,
                                          projectConfig: cfg, done: { ok in after(ok) }, busy: { [weak self] in self?.owedPutBack(f) })
             if !started { after(false) }
         }
