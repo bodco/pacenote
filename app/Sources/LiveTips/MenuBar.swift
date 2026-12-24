@@ -44,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false      // 0.8.7 (A1): "Prefer tabs" never glues the windows together
         _ = PNFonts.once                                    // redesign block 1: Barlow, Inter Tight, JetBrains Mono, IBM Plex Mono (Resources/Fonts)
         MainThreadWatch.start()                             // PB-99: a main-thread stall over 250 ms is a line in logs/app.log
+        if !SheetShots.active {                             // 0.36.2: the performance log outside a call too, and one line per call
+            PerfSampler.shared.setMainThread(pthread_mach_thread_np(pthread_self()))
+            PerfSampler.shared.runInBackground(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) },
+                                               calls: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.callsFileName) })
+        }
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
@@ -811,6 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PerfSampler.shared.flush(end: "quit")          // a call cut by the quit still leaves its line in perf-calls.jsonl
         CallRecorder.shared.stopAndWait()              // 0.9.5: a recording is saved before the app quits
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { EvidenceService.shared.endForQuit() }   // PB-382: no memory pass outlives the app (an update installs on quit too)
