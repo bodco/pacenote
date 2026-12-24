@@ -318,6 +318,45 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
+type Owed = { owed?: boolean; tries?: number; last_error?: string | null; stopped?: boolean; waits?: boolean };
+
+/** Owed notes (QA live, 0.36.1; the Mac's CallPage.noNotes): a call without notes whose files are here offers Make
+ * meeting notes (the Mac's words). A call of a project on the server alone that stays on this PC for its notes says
+ * so, and the person can send it without notes. `made` when the notes are there. */
+export function MakeNotes({ c, id, made }: { c: Ctx; id: string; made: () => void }) {
+  const { t } = c;
+  const [owed, setOwed] = useState<Owed | null>(null);
+  const [running, setRunning] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    optional<Owed>("pn_notes_owed", { id, op: "status" }).then((r) => r.available && setOwed(r.value), () => {});
+    const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
+      if (e.payload.ok) { setRunning(false); made(); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
+    });
+    return () => { sub.then((f) => f()); };
+  }, [id]);
+  const start = () => {
+    setRunning(true);
+    setErr(null);
+    invoke("pn_notes_make", { id }).catch((e) => { setRunning(false); setErr(String(e)); });
+  };
+  const decline = () => {
+    invoke("pn_notes_owed", { id, op: "declined" }).then(() => { setSent(true); setOwed(null); }, (e) => setErr(String(e)));
+  };
+  return (
+    <div className="note" data-testid="make-notes" aria-live="polite">
+      <p>{t(running ? "page.mn.making" : "page.mn.noneNoNotes")}</p>
+      {owed?.waits && !sent && <p data-testid="notes-wait">{t("notesWin.waits")}</p>}
+      {sent && <p className="muted">{t("notesWin.sent")}</p>}
+      {!running && <><button className="primary" onClick={start}>{t("page.mn.make")}</button>{" "}
+        {owed?.waits && !sent && <button onClick={decline}>{t("notesWin.sendWithout")}</button>}</>}
+      {!running && <p className="muted">{t("page.mn.costFull")}</p>}
+      {(err || owed?.last_error) && <p className="err">{err ?? t("notesWin.lastTry", { why: owed?.last_error ?? "" })}</p>}
+    </div>
+  );
+}
+
 /** Revise the follow-up draft by an instruction in plain words ("shorter", "more formal", "add the date"). */
 export function ReviseBox({ c, id, draft, written, done }: { c: Ctx; id: string; draft: Followup; written?: Followup | null; done: (d: Followup) => void }) {
   const { t } = c;

@@ -129,6 +129,20 @@ def test_open_brings_the_text_back_as_downloaded(gone):
     assert md.name in removed(data) and not md.exists()
 
 
+def test_a_rebuilt_row_gets_its_title_when_the_call_is_opened(gone):
+    data, fake, md = gone
+    idx = data / "state" / "m2-calls.json"
+    doc = json.loads(idx.read_text(encoding="utf-8"))
+    for row in doc["calls"].values():
+        row["title"] = ""                                             # as the rebuild adds it (QA live: "m2 call 1")
+    idx.write_text(json.dumps(doc), encoding="utf-8")
+    r = M.step(Api(fake), {"op": "open", "args": {"slug": "orbit", "id": md.name, "session": "own"}}, "https://api", data=data,
+               fetch=fetch_of(fake))
+    assert r["ok"]
+    rows = json.loads(idx.read_text(encoding="utf-8"))["calls"].values()
+    assert [x["title"] for x in rows if x["id"] == md.name] == ["Weekly sync"]
+
+
 def test_open_without_network_or_refused_leaves_nothing(gone):
     data, fake, md = gone
     for api in (Api(fake, down=True), Api(fake, status=503)):

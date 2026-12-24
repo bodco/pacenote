@@ -6,6 +6,7 @@ pub mod agent;
 pub mod ai;
 pub mod aijobs;
 pub mod analysis;
+pub mod notesowed;
 pub mod audio;
 pub mod browser;
 pub mod datafolder;
@@ -189,10 +190,11 @@ fn finish_left_tails(bundled: Option<PathBuf>) {
     }
 }
 
-/// QA live (0.36.1 e9f7b76d): at start, after the tails, the notes of a call of a project on the server alone whose app
-/// stopped after the transcript and before the notes (`m2::notes_left`; the core holds such a call on this PC until
-/// then, at most a day). Nothing without a Claude key or Claude Code, or while a call runs; a failure posts the usual
-/// Retry notice, and the next pass uploads the notes and removes the call.
+/// Owed notes (QA live, 0.36.1): at start, after the tails, the notes a stopped run owes (`notes_owed due`), oldest
+/// first, one at a time, never during a call; a call whose Continue offer is open is looked at again once it ends. A
+/// failed try is noted (`tried`; after three starts the page's button is the way). Then, as Rewrite notes does, the
+/// call's server copy, and for a project on the server alone the pass that uploads the notes and removes the call.
+/// Not resumed here: the Notion page, the tasks, the call analysis and the Meet record of that call.
 fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
     let Ok(core) = sidecar::probe_here(bundled) else { return };
     let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
@@ -201,12 +203,37 @@ fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
         return;
     }
     let ident = line::current().credential_target.clone();
-    for md in m2::notes_left(&data, std::time::SystemTime::now()) {
-        if app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
-            return;
+    let version = app.package_info().version.to_string();
+    for _ in 0..2 {
+        let due = match notesowed::run(&python, &core.root, &data, "due", None, &[]) {
+            Ok(v) => v,
+            Err(e) => {
+                tips::log_window(&data, &format!("owed notes: {e}"));
+                return;
+            }
+        };
+        let running = || app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let (write, wait) = notesowed::plan(&due, running(), now);
+        for md in write {
+            if running() {
+                return;
+            }
+            tips::log_window(&data, &format!("launch: writing the notes a stopped run owes: {}", md.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            if !notes_expected(&ident) {
+                let _ = notesowed::run(&python, &core.root, &data, "tried", Some(&md), &[("error", "no_ai")]);
+                continue;
+            }
+            if write_notes(app, &python, &core.root, &data, &ident, md.clone()) {
+                after_owed(app, &core, &data, &md, &version);
+            } else {
+                let _ = notesowed::run(&python, &core.root, &data, "tried", Some(&md), &[("error", "notes_failed")]);
+            }
         }
-        tips::log_window(&data, &format!("launch: writing the notes a quit left: {}", md.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-        write_notes(app, &python, &core.root, &data, &ident, md);
+        match wait {
+            Some(d) => std::thread::sleep(d),
+            None => return,
+        }
     }
 }
 
@@ -793,6 +820,7 @@ fn pn_call_start(
     let core_root = core.root.clone();
     let identifier = l.credential_target.clone();
     let identifier2 = l.credential_target.clone();
+    let notes_expected = notes_expected(&l.credential_target); // owed notes: only when the call gets notes at all
     let sync_version = app.package_info().version.to_string();
     let call_began = std::time::Instant::now();
     std::thread::spawn(move || {
@@ -804,6 +832,7 @@ fn pn_call_start(
         live.meeting_lock = meeting_lock;
         live.event_end_ms = args.event_end_ms;
         let mut tick = 0u64;
+        let mut marked = false;
         // W15 (A22, PB-262): the recorder saved the call and finishes its tail in the background; the call ends for the
         // window now and the slot is free for the next call, the after-call work waits for the recorder's exit
         let mut tail: Option<Child> = None;
@@ -814,6 +843,17 @@ fn pn_call_start(
             if let Some(s) = status {
                 let v = call::view(&s);
                 if last.as_ref() != Some(&v) {
+                    // owed notes (QA live, 0.36.1): marked as soon as the transcript is known, so a quit after Stop, in
+                    // the tail or during the notes, or a killed process, still gets its notes at the next start
+                    if notes_expected && !marked && !v.file.is_empty() {
+                        marked = true;
+                        let (py, root, d, f) = (python.clone(), core_root.clone(), data.clone(), PathBuf::from(&v.file));
+                        std::thread::spawn(move || {
+                            if let Err(e) = notesowed::run(&py, &root, &d, "mark", Some(&f), &[]) {
+                                tips::log_window(&d, &format!("owed notes: not marked: {e}"));
+                            }
+                        });
+                    }
                     let _ = app.emit("pn://call-status", v.clone());
                     last = Some(v);
                 }
@@ -1644,8 +1684,11 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         _ => return tips::find_notes(&md).is_some(),
     };
     if !rewrite && tips::find_notes(&md).is_some() {
+        clear_owed(python, core, data, &md);
         return true;
     }
+    // owed notes: one writer per call (the after-call step, the start, Try again and the page's button never write twice)
+    let Some(_writing) = Writing::begin(&md) else { return tips::find_notes(&md).is_some() };
     let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
     let _work = pull::NotesWork::begin(&md);
     let ev = evidence::notes_args(python, core, data, &md); // B16: the notes compare with the project memory
@@ -1668,8 +1711,44 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         let t = notices::texts(&ui_lang());
         notices::post(app, t.notes_failed, notices::Level::Error, Some((notices::Act::RetryNotes(md.display().to_string()), t.try_again.into())));
     }
+    if ok {
+        clear_owed(python, core, data, &md);
+    }
     let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
     ok
+}
+
+/// A Claude key or Claude Code: the notes step can run (write_notes_as asks the same).
+fn notes_expected(identifier: &str) -> bool {
+    matches!(secret::get(&secret::target(identifier)), Ok(Some(_))) || tips::find_claude_cli(std::env::var_os("PATH")).is_some()
+}
+
+fn clear_owed(python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, md: &std::path::Path) {
+    if let Err(e) = notesowed::run(python, core, data, "clear", Some(md), &[("why", "notes")]) {
+        tips::log_window(data, &format!("owed notes: mark not cleared: {e}"));
+    }
+}
+
+static WRITING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The notes of this call are being written; a second writer gets None.
+struct Writing(PathBuf);
+
+impl Writing {
+    fn begin(md: &std::path::Path) -> Option<Self> {
+        let mut w = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        if w.iter().any(|p| p == md) {
+            return None;
+        }
+        w.push(md.to_path_buf());
+        Some(Writing(md.to_path_buf()))
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        WRITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != &self.0);
+    }
 }
 
 /// The tips panel: on top, out of the taskbar, hidden from screen capture (WDA_EXCLUDEFROMCAPTURE, as the Mac panel's
@@ -3293,6 +3372,60 @@ fn pn_notes_rewrite(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> 
     Ok(())
 }
 
+/// Owed notes (QA live, 0.36.1; the Mac's CallPage makeMeetingNotes): Make meeting notes for a call without notes
+/// whose files are here; the end comes as `pn://call-notes`. Then the call's server copy, and for a project on the
+/// server alone the pass that uploads the notes and lets the call leave.
+#[tauri::command]
+fn pn_notes_make(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<(), String> {
+    let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
+    if calls::notes_read_only(&md) {
+        return Err(calls::READ_ONLY_NOTES.into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let ident = line::current().credential_target;
+    aijobs::key_or_code(&ident)?;
+    let version = app.package_info().version.to_string();
+    std::thread::spawn(move || {
+        if write_notes(&app, &core.python, &core.root, &data, &ident, md.clone()) {
+            after_owed(&app, &core, &data, &md, &version);
+        }
+    });
+    Ok(())
+}
+
+/// Owed notes: `status` for the call page (owed, tries, last error, and `waits`: a call of a project on the server
+/// alone that stays on this PC for them), `declined`: Send without notes (the mark goes and the call may leave).
+#[tauri::command]
+async fn pn_notes_owed(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
+    if op != "status" && op != "declined" {
+        return Err("Unknown step".into());
+    }
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    let version = app.package_info().version.to_string();
+    off_main(move || {
+        if op == "declined" {
+            let v = notesowed::run(&core.python, &core.root, &data, "clear", Some(&md), &[("why", "declined")])?;
+            after_owed(&app, &core, &data, &md, &version);
+            return Ok(v);
+        }
+        let mut v = notesowed::run(&core.python, &core.root, &data, "status", Some(&md), &[])?;
+        v["waits"] = serde_json::json!(m2::in_workspace(&data, &md) && v["owed"] == true);
+        Ok(v)
+    })
+    .await
+}
+
+/// After owed notes were written or declined: the call's server copy, and for a workspace call its project's pass.
+fn after_owed(app: &AppHandle, core: &sidecar::Core, data: &std::path::Path, md: &std::path::Path, version: &str) {
+    pull::send_later(app, core, data, md, call_slug(core, data, md));
+    if m2::in_workspace(data, md) {
+        if let Some(slug) = m2::slug_of(&core.python, &core.root, data, md) {
+            m2::keep_uploading(core.python.clone(), core.root.clone(), data.to_path_buf(), version.to_string(), slug, |_| {});
+        }
+    }
+}
+
 /// W10: opens a new email in the default mail app with the draft (a mailto link the shell builds). Returns whether
 /// the body fits in the link; when not, the window has copied it and says to paste it.
 #[tauri::command]
@@ -3951,7 +4084,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

@@ -14,7 +14,7 @@ import { noAi } from "./account";
 import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
-import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
+import { DeletePanel, ExportPanel, MakeNotes, ReviseBox, RewriteBar } from "./w15callpage";
 import { MovePanel } from "./callmove";
 import { usePulled } from "./pulled";
 import { ServerSyncRow, type OnServer } from "./callsync";
@@ -192,6 +192,7 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
+  const [made, setMade] = useState(false); // owed notes: Make meeting notes wrote them on this page
   const [server, setServer] = useState<OnServer>(null);
   const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
@@ -248,7 +249,8 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
             {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
             {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
               onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
-            {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody key={`notes${pulls}`} c={c} id={id} />}
+            {row && !row.hasNotes && !made ? (readOnly ? <p className="muted">{t("notes.empty")}</p> : <MakeNotes c={c} id={id} made={() => setMade(true)} />)
+              : <NotesBody key={`notes${pulls}${made ? "m" : ""}`} c={c} id={id} />}
             {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
           </>
         )}

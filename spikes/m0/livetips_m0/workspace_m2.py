@@ -274,25 +274,11 @@ def app_start(data, verify: Optional[Callable], active=(), recording=None) -> di
 
 JUDGE_FINAL = ("done", "partial", "failed", "expired", "not_eligible")   # quality_judge.FINAL_STATES
 JUDGE_HOLD_S = 48 * 3600.0
-# QA live (0.36.1 e9f7b76d): a call whose app stopped before the notes stays here while they are missing, at most this
-# long after the transcript's last write (the shell writes them at start; no AI or notes that keep failing hold nothing
-# for good, and the call then leaves without notes as before)
-NOTES_HOLD_S = 24 * 3600.0
-
-
-def notes_pending(md: Path, now: Optional[float] = None) -> bool:
-    """The call has a transcript with text but no notes yet (`<stem>.notes.md` beside it or in `.work/`, the shell's
-    tips::find_notes), written less than NOTES_HOLD_S ago."""
-    md = Path(md)
-    stem = md.name[:-3] if md.name.endswith(".md") else md.stem
-    try:
-        st = md.stat()
-    except OSError:
-        return False
-    if st.st_size == 0 or (time.time() if now is None else now) - st.st_mtime > NOTES_HOLD_S:
-        return False
-    want = stem + ".notes.md"
-    return not ((md.parent / want).exists() or (md.parent / ".work" / want).exists())
+def notes_pending(data, md: Path, now: Optional[float] = None) -> bool:
+    """The call's notes are owed (`notes_owed`: its run stopped between the transcript and the notes): it stays on this
+    PC until they are written and uploaded, the person sends it without notes, or the mark gets too old."""
+    from . import notes_owed
+    return notes_owed.owed(data, md, now)
 
 
 
@@ -320,7 +306,8 @@ def judge_pending(md: Path, now: Optional[float] = None) -> bool:
 
 def held_calls(data, slug: Optional[str], active=()) -> int:
     """How many calls of the project wait on this PC only for their Continue offer (`active`) or for the rest of their
-    transcript (a tail record, `finishing_names`) or for its notes (`notes_pending`): every file confirmed, so `waiting` counts none, yet the wipe is held.
+    transcript (a tail record, `finishing_names`) or for its notes (`notes_pending`): every file confirmed, so
+    `waiting` counts none, yet the wipe is held.
     The app asks again for them, and the pass after the offer ends or the transcript is finished uploads what changed
     and removes them (QA of 7736983c: nothing else would ask before the next call or app start)."""
     root = ws_root(data)
@@ -336,7 +323,7 @@ def held_calls(data, slug: Optional[str], active=()) -> int:
     tails = finishing_names(data)
     return len({e["call"] for r, e in ents.items() if isinstance(e, dict) and isinstance(e.get("call"), str)
                 and r.startswith(pre) and (e["call"] in act or tails is None or e["call"].rsplit("/", 1)[-1] in tails
-                                           or notes_pending(root / e["call"]))})
+                                           or notes_pending(data, root / e["call"]))})
 
 
 def finishing_names(data) -> Optional[set]:
@@ -373,7 +360,7 @@ def hold_of(data, active=()) -> Callable[[str], bool]:
         if call in act or tails is None or call.rsplit("/", 1)[-1] in tails:
             return True
         try:
-            return judge_pending(root / call) or notes_pending(root / call)
+            return judge_pending(root / call) or notes_pending(data, root / call)
         except (OSError, ValueError):
             return True
     return hold
