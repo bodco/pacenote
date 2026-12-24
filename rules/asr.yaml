@@ -80,6 +80,17 @@ backlog:
   # line embedding wait until the queue is back at resume_secondary_at. Both moments are logged.
   pause_secondary_over: 20
   resume_secondary_at: 2
+# PB-355 (research P-17): speaker voices only with headroom. With a measured RTF over live_max_rtf (asr_model.json for
+# the call's model and power state at the start, or this call's own measure once it holds first_run call_min_audio_s)
+# no voice print is computed during the call: the other side's lines are kept (the middle of each, at most keep_max_s
+# seconds of audio in all); their prints are computed while the tail is transcribed and then until after_call_s after
+# End call, and the lines are tagged before named.md is written. Never measured: live, as before. Mirrored in recorder/src/transcriber.py (VOICE_RULES); spikes/m0/tests/test_voices_after_call_pb355.py
+# keeps the two in step.
+speakers:
+  live_max_rtf: 0.3
+  after_call_s: 25
+  keep_max_s: 1800
+  after_call_threads: 4
 # W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
 # CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
 # shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py

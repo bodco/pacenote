@@ -755,6 +755,15 @@ apart on the Mac (sherpa-onnx with a WeSpeaker voice model) and you name them.
 - **Clusters.** Every phrase of 1 s or more gets a voice print in a separate thread. Phrases
   join the closest speaker, a new voice opens `Speaker 1`, `Speaker 2`, ... Lines are tagged
   in the transcript (`Співрозмовник [S2] (es): ...`).
+- **Voices after the call on a busy computer** (PB-355, `rules/asr.yaml` > `speakers`). Voice prints run during the
+  call only while the speech model has headroom: a measured real-time factor of at most 0.3 (`asr_model.json` for
+  the call's model and power state, or this call's own measure after 60 s of speech). Above it the other side's
+  lines are kept in memory untagged, and after End call they get their speakers before `named.md` and the notes:
+  the voice prints run while the end of the call is transcribed and then until 25 s after End call, longest lines
+  first (a line left over takes the speaker just before it). During such a call there is no "Now speaking" line and
+  no "Who is speaking?" card; a voice the library knows is still named by itself, the others on the call page. A computer never measured works as before. If the recorder quits
+  before the end of the call is transcribed, that call gets no speakers. On Windows the Small model on a CPU is
+  usually over 0.3, so most Windows calls name their voices after the call.
 - **"Who is speaking?"** After ~8 s of speech of a new voice, a card asks for a name, with
   the last quote and its time. The suggestions come from your local voice library (people
   you named on earlier calls, with a match dot) and from the project people (full names from
