@@ -313,7 +313,7 @@ struct LanguageMenu: View {
     @State private var more = false
 
     var body: some View {
-        Menu {
+        AppMenu(name: L("lang.callLanguage"), arrow: true) {
             ForEach(Languages.suggested(including: codes), id: \.self) { c in
                 Toggle(Languages.name(c), isOn: Binding(get: { codes.contains(c) }, set: { _ in
                     codes = Languages.toggle(c, in: codes); Languages.remember(codes) }))
@@ -424,7 +424,7 @@ struct CallLanguageRow: View {
 
     var body: some View {
         CallLanguageHost(event: ahead.event, model: ahead.model) { codes, hint, pick in
-            Menu { items(codes, pick) } label: { label(codes) }
+            AppMenu(name: L("lang.callLanguage")) { items(codes, pick) } label: { label(codes) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help(hint).accessibilityLabel(L("lang.callLanguage") + ": " + codes.map(Languages.name).joined(separator: ", "))
                 .onAppear { top = Languages.suggested(including: codes) }
@@ -443,7 +443,7 @@ struct CallLanguageRow: View {
     @ViewBuilder private func items(_ codes: [String], _ pick: @escaping ([String]) -> Void) -> some View {
         ForEach(top, id: \.self) { c in tick(c, codes, pick) }
         Divider()
-        Menu(L("lang.other")) {
+        AppSubMenu(L("lang.other")) {
             ForEach(Languages.all.map(\.code).filter { !top.contains($0) }, id: \.self) { c in tick(c, codes, pick) }
         }
     }

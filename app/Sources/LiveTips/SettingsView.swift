@@ -860,7 +860,7 @@ struct KeyRow: View {
                         status
                         Text(model.masks[key] ?? "").font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3)
                             .onAppear { model.refreshMask(key) }      // 0.8.7.1: read when shown, not at app start
-                        Menu {
+                        AppMenu {
                             Button(L("keys.replace")) { replacing = true }
                             Button(L("keys.test")) { model.test(key) }
                             Divider()
@@ -1319,7 +1319,7 @@ struct SettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: PN.r(7)).stroke(Color.secondary.opacity(0.2))) }
                         .frame(maxWidth: t.style == .daybook ? 260 : nil)
                     Spacer()
-                    Menu(L("home.finish.add")) {
+                    AppMenu(L("home.finish.add")) {
                         Button(L("proj.add.new")) { showWizard = true }          // 0.17.0 (5.2): the wizard
                         if !model.registry.projects.contains(where: { $0.sample }) {
                             Button(L("proj.add.sample")) { if let s = SampleProjectMaker.make(model) { model.projectDetail = s } }
@@ -1415,7 +1415,7 @@ struct SettingsView: View {
                         Text(w.name)
                         DiskValue(key: w.root, empty: false, read: SettingsModel.workspaceHasNotion) { has in if has { Text("Notion").font(PN.Font.caption).padding(.horizontal, 5).background(Capsule().fill(Color.secondary.opacity(0.15))) } }
                         Spacer()
-                        Menu {
+                        AppMenu {
                             // 0.8.7 (F7): where this workspace's calls go
                             Text(L("set.calls") + (w.root as NSString).lastPathComponent)
                             Divider()
@@ -1782,7 +1782,7 @@ struct HowItWorksView: View {
                     Image(systemName: "arrow.down").foregroundStyle(PN.C.text3)
                     HStack(alignment: .top, spacing: 10) {
                         box(L("how.5"), L("how.6"), PN.C.turn)
-                        box(L("how.7"), L("how.8"), .blue)
+                        box(L("how.7"), L("how.8"), PN.C.accent)
                     }
                     Image(systemName: "arrow.down").foregroundStyle(PN.C.text3)
                     box(L("how.9"), L("how.10"), PN.C.onMe)

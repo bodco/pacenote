@@ -404,11 +404,15 @@ struct SheetQuickView: View {
     private var projectRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(L("sheet.ui.s1.project")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3).frame(width: Self.quickLabelW, alignment: .leading)
-            Picker("", selection: Binding(get: { m.target }, set: { m.target = $0; m.applyProjectDefaults(); draft.note = ""; draft.objectWillChange.send() })) {
-                if m.target.isEmpty { Text(L("call.chooseProject")).tag("") }
-                ForEach(m.registry.workspaces, id: \.name) { w in Text(w.name).tag("workspace:" + w.name) }
-                ForEach(m.registry.projects.filter { $0.status != "archived" }, id: \.slug) { p in Text(p.name).tag("project:" + p.slug) }
-            }.labelsHidden().fixedSize()
+            let pick = Binding<String>(get: { m.target }, set: { m.target = $0; m.applyProjectDefaults(); draft.note = ""; draft.objectWillChange.send() })
+            let options: [(String, String)] = (m.target.isEmpty ? [("", L("call.chooseProject"))] : [])
+                + m.registry.workspaces.map { w in ("workspace:" + w.name, w.name) }
+                + m.registry.projects.filter { $0.status != "archived" }.map { p in ("project:" + p.slug, p.name) }
+            AppPicker(L("sheet.ui.s1.project"), selection: pick, options: options) {
+                Picker("", selection: pick) {
+                    ForEach(options, id: \.0) { o in Text(o.1).tag(o.0) }
+                }.labelsHidden().fixedSize()
+            }
             Spacer()
             if m.target.isEmpty {
                 Label(L("sheet.ui.needsYou"), systemImage: "exclamationmark.triangle.fill")
@@ -426,13 +430,23 @@ struct SheetQuickView: View {
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(L("sheet.ui.row.preset")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3).frame(width: Self.quickLabelW, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
-                Picker(L("sheet.ui.row.preset"), selection: Binding(get: { draft.presetID }, set: { draft.pickPreset($0) })) {
-                    if draft.preset == nil { Text(draft.presetID).tag(draft.presetID) }      // a preset of mine deleted since
-                    ForEach(shared) { p in Text(p.name).tag(p.id) }
-                    if !mine.isEmpty {
-                        Section(L("sheet.ui.s1.myPresets")) { ForEach(mine) { p in Text(p.name).tag(p.id) } }
+                let pick = Binding<String>(get: { draft.presetID }, set: { draft.pickPreset($0) })
+                if th.style == .daybook {
+                    DayChipMenu(text: draft.preset?.name ?? draft.presetID, label: L("sheet.ui.row.preset")) {
+                        DayMenuPick(selection: pick, options: shared.map { ($0.id, $0.name) })
+                        if !mine.isEmpty {
+                            Section(L("sheet.ui.s1.myPresets")) { DayMenuPick(selection: pick, options: mine.map { ($0.id, $0.name) }) }
+                        }
                     }
-                }.labelsHidden().fixedSize()
+                } else {
+                    Picker(L("sheet.ui.row.preset"), selection: pick) {
+                        if draft.preset == nil { Text(draft.presetID).tag(draft.presetID) }      // a preset of mine deleted since
+                        ForEach(shared) { p in Text(p.name).tag(p.id) }
+                        if !mine.isEmpty {
+                            Section(L("sheet.ui.s1.myPresets")) { ForEach(mine) { p in Text(p.name).tag(p.id) } }
+                        }
+                    }.labelsHidden().fixedSize()
+                }
                 if !blocks.isEmpty { Text(blocks).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 0)
@@ -1170,7 +1184,7 @@ struct SheetBlocksStep: View {
             ForEach(customs.library.blocks) { d in
                 HStack(spacing: 0) {
                     addRow(title: d.title, note: Self.customLine(d.settings)) { addCustom(d) }
-                    Menu {
+                    AppMenu(name: L("sheet.ui.custom.more", ["title": d.title])) {
                         Button(L("sheet.ui.custom.duplicate")) { customs.duplicate(d.id) }
                         Button(L("sheet.ui.custom.delete"), role: .destructive) { deletingCustom = d }
                     } label: { Image(systemName: "ellipsis").foregroundStyle(PN.C.text2).frame(width: 28, height: 28) }
@@ -1890,7 +1904,7 @@ struct SheetDraftSourceRow: View {
     private var daysMenu: some View {
         let def = SheetPrefs.shared.folderDays
         let now = source.days ?? def
-        return Menu {
+        return AppMenu(name: L("ea.s3.days", ["n": "\(now)"])) {
             Button(L("ea.s3.daysDefault", ["n": "\(def)"])) { source.days = nil; draft.checkSources() }
             // 0.25 (review): a remembered custom value stays on the list
             ForEach(Array(Set([3, 7, 14, 30] + (source.days.map { [$0] } ?? []))).filter { $0 != def }.sorted(), id: \.self) { n in
@@ -2151,15 +2165,28 @@ struct SheetSizeStep: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 PrepFieldLabel(text: L("sheet.ui.s4.runsOn"))
-                Picker("", selection: $draft.route) {
-                    ForEach(SheetRoutes.all, id: \.self) { r in
-                        // PB-97: a rejected key says so and cannot be chosen
-                        let rej = AIRoute.rejected()
-                        Text(AIRoute.name(r) + (rej[r] != nil ? AIRoute.rejectedNote(r, rej) : SheetRoutes.ready(r) ? "" : " · " + L("sheet.ui.route.out"))).tag(r)
-                            .selectionDisabled(rej[r] != nil)
+                Group {
+                    if th.style == .daybook {
+                        DayChipMenu(text: AIRoute.name(draft.route), label: L("sheet.ui.s4.runsOn")) {
+                            ForEach(SheetRoutes.all, id: \.self) { r in
+                                let rej = AIRoute.rejected()
+                                let state: String = rej[r] != nil ? AIRoute.rejectedNote(r, rej) : SheetRoutes.ready(r) ? "" : " · " + L("sheet.ui.route.out")
+                                Toggle(AIRoute.name(r) + state, isOn: Binding(get: { draft.route == r }, set: { _ in draft.route = r }))
+                                    .disabled(rej[r] != nil)
+                            }
+                        }
+                    } else {
+                        Picker("", selection: $draft.route) {
+                            ForEach(SheetRoutes.all, id: \.self) { r in
+                                // PB-97: a rejected key says so and cannot be chosen
+                                let rej = AIRoute.rejected()
+                                Text(AIRoute.name(r) + (rej[r] != nil ? AIRoute.rejectedNote(r, rej) : SheetRoutes.ready(r) ? "" : " · " + L("sheet.ui.route.out"))).tag(r)
+                                    .selectionDisabled(rej[r] != nil)
+                            }
+                        }
+                        .labelsHidden().fixedSize()
                     }
                 }
-                .labelsHidden().fixedSize()
                 .onChange(of: draft.route) { draft.checkSize() }
                 Text(L("sheet.ui.s4.default")).font(th.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }

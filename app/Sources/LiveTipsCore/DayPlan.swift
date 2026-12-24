@@ -160,7 +160,8 @@ public enum DayPlan {
 }
 
 /// The colour of a project on the Day screen. Every project gets a colour once and keeps it: a project added later never
-/// recolours the others. PB-373 (owner 2026-12-24): the PM can choose the colour of a project; a choice is kept apart from the
+/// recolours the others. One exception: when the PM gives a project the automatic colour of another one, that other one
+/// moves to a free colour, if there is one. PB-373 (owner 2026-12-24): the PM can choose the colour of a project; a choice is kept apart from the
 /// automatic ones and nothing but the PM changes it. Slots 4 and 6 (the second blue and the second green) are never given
 /// automatically and never offered; an old file may still hold them until it is folded.
 public struct ProjectColours: Codable, Equatable {
@@ -209,14 +210,25 @@ public struct ProjectColours: Codable, Equatable {
     /// is ignored.
     public mutating func set(_ project: String, to slot: Int?) {
         guard !project.isEmpty else { return }
-        guard let slot else { chosen[project] = nil; assign([project]); return }
-        if Self.automatic.contains(slot) { chosen[project] = slot }
+        guard let slot else { chosen[project] = nil; slots[project] = nil; assign([project]); return }
+        guard Self.automatic.contains(slot) else { return }
+        chosen[project] = slot
+        for k in slots.keys.sorted() where k != project && chosen[k] == nil && slots[k] == slot {
+            let used = Set(Set(slots.keys).union(chosen.keys).compactMap { self.slot($0) })
+            guard let free = Self.automatic.first(where: { !used.contains($0) }) else { break }
+            slots[k] = free
+        }
     }
 
     /// One key per project (PB-373): the project's key as the colours keep it. "project:<slug>" for a project of the registry
-    /// (found by its name or its slug), "workspace:<name>", else "name:<folded name>"; nil for no project.
+    /// (found by its name or its slug), "workspace:<name>", else "name:<folded name>"; nil for no project. What is written
+    /// exactly wins (slug, project, workspace), then a project or a workspace without case, spaces and dashes; so a
+    /// workspace "Orbit" is not taken for a project "orbit-", and a known name costs no folding.
     public static func key(_ raw: String, projects: [(slug: String, name: String)], workspaces: [String]) -> String? {
-        key(ofProjectKey: ProjectKey.key(raw, projects: projects, workspaces: workspaces))
+        if projects.contains(where: { $0.slug == raw }) { return key(ofProjectKey: raw) }
+        if let p = projects.first(where: { $0.name == raw }) { return key(ofProjectKey: p.slug) }
+        if workspaces.contains(raw) { return "workspace:" + raw }
+        return key(ofProjectKey: ProjectKey.key(raw, projects: projects, workspaces: workspaces))
     }
 
     /// The same for a key of ProjectKey (a slug, "workspace:<name>" or "other:<folded name>"; "" = no project).

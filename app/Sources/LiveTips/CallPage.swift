@@ -1954,7 +1954,7 @@ struct TranscriptView: View {
             }
             let others = sp.speakers.filter { $0.id != sid }
             if !others.isEmpty {
-                Menu(L("tr.samePerson")) {
+                AppSubMenu(L("tr.samePerson")) {
                     ForEach(others) { o in Button(o.display) { apply(.merge(sid, into: o.id)) } }
                 }
             }
@@ -1965,7 +1965,7 @@ struct TranscriptView: View {
             } else {
                 Button(L("transcript.spk.noVoicesShort")) {}.disabled(true)
             }
-            Menu(L("transcript.spk.side")) {
+            AppSubMenu(L("transcript.spk.side")) {
                 Toggle(L("transcript.spk.team"), isOn: Binding(get: { s.side == "team" }, set: { if $0 { apply(.side(sid, "team")) } }))
                 Toggle(L("transcript.spk.client"), isOn: Binding(get: { s.side == "client" }, set: { if $0 { apply(.side(sid, "client")) } }))
             }
@@ -1976,7 +1976,7 @@ struct TranscriptView: View {
     @ViewBuilder func lineMenu(_ l: CallSpeakers.Line) -> some View {
         if canEdit {
             let cur = sp.owner(l)
-            Menu(L("transcript.spk.saidBy")) {
+            AppSubMenu(L("transcript.spk.saidBy")) {
                 ForEach(sp.speakers.filter { $0.id != cur }) { s in Button(s.display) { apply(.lineTo(l.t, sid: s.id)) } }
                 let named = Set(sp.speakers.compactMap { $0.name?.lowercased() })
                 let people = team.filter { !named.contains($0.lowercased()) }

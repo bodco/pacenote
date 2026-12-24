@@ -2284,7 +2284,7 @@ stays there on every screen. With more than one organization its square on top c
 shows every call. A low window puts Console and Platform behind More. Next to it is the week
 (Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
 its project's colour, given once and kept (you can choose it in Settings > Projects > the project > Colour: blue, green,
-terracotta, plum, mustard or brown, or Automatic; the choice shows at once for past and coming calls); a call without a project is grey. A tick means the brief is ready or the call is
+terracotta, plum, mustard or brown, or Automatic; the choice shows at once for past and coming calls, and another project that had this colour automatically moves to a free one); a call without a project is grey. A tick means the brief is ready or the call is
 recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when
 the pointer rests on a call. The arrows open other weeks, and a click on a call opens it on the right:
 
@@ -2348,7 +2348,7 @@ numbers and the minutes by day. **A series** has the next call on top and what i
 project window and the first launch an explanation is behind the "?" next to a name; texts about money, privacy and consent stay
 on the page.
 
-**Menus in Daybook** (the three dots, filters, the project and kind chips) open under their button in Daybook's own look instead of the system menu: your ground and text colour, rows at least 32 px high, a soft hover, thin lines between groups and one soft shadow. A tick marks the chosen value, a row with an arrow opens a submenu, and a long list scrolls. They close on a choice, on Esc and on a click outside, and work with Up, Down, Home, End, Return and Space; the focus goes back to the button. The three dots of a call page are grouped: parts of the notes; ask and series; open or copy (Notion, link, Finder, transcript, Google Meet record); this call (project, sync, HubSpot update); and last, in red, Delete call and Delete from server. A Connect HubSpot row is not shown there when no CRM is connected. A right-click menu stays the system one.
+**Menus in Daybook** (the three dots, filters, the project and kind chips) open under their button in Daybook's own look instead of the system menu: your ground and text colour, rows at least 32 px high, a soft hover, thin lines between groups and one soft shadow. A tick marks the chosen value, a row with an arrow opens a submenu, and a long list scrolls. They close on a choice, on Esc, on a click outside and when another window takes the keyboard, and work with Up, Down, Home, End, Tab, Return, Space and VoiceOver; a submenu also opens when the pointer rests on its row, and a long title wraps; the focus goes back to the button. The three dots of a call page are grouped: parts of the notes; ask and series; open or copy (Notion, link, Finder, transcript, Google Meet record); this call (project, sync, HubSpot update); and last, in red, Delete call and Delete from server. A Connect HubSpot row is not shown there when no CRM is connected. The menus of a call's speakers, of a task, of the preparation, of the Meeting Sheet, of the menu bar panel and of the buttons in Settings look the same way. A right-click menu stays the system one, and so do the plain lists in the forms of Settings.
 
 The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 

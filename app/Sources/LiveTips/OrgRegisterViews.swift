@@ -203,19 +203,21 @@ struct OrgItemMenu: View {
     var body: some View {
         if let i = row.orgItem {
             if i.canEdit {
-                Menu(L("orgreg.status")) {
+                AppSubMenu(L("orgreg.status")) {
                     ForEach(OrgRegister.statuses(i.kind), id: \.self) { s in
-                        Button((s == i.status ? "✓ " : "") + L("orgreg.st." + i.kind.rawValue + "." + s)) {
+                        let name = L("orgreg.st." + i.kind.rawValue + "." + s)
+                        AppMenuTick(name, on: s == i.status) {
                             Task { await store.change(i, orgProject: row.orgProject, .init(status: s)) }
-                        }
+                        } old: { Text((s == i.status ? "✓ " : "") + name) }
                     }
                 }
                 if i.kind == .task {
-                    Menu(L("orgreg.owner")) {
+                    AppSubMenu(L("orgreg.owner")) {
                         ForEach(store.members(row.orgProject)) { m in
-                            Button((m.id == i.ownerUserID ? "✓ " : "") + (m.id == store.me ? L("series.me") : (m.name.isEmpty ? "?" : m.name))) {
+                            let name = m.id == store.me ? L("series.me") : (m.name.isEmpty ? "?" : m.name)
+                            AppMenuTick(name, on: m.id == i.ownerUserID) {
                                 Task { await store.change(i, orgProject: row.orgProject, .init(owner: m.id)) }
-                            }
+                            } old: { Text((m.id == i.ownerUserID ? "✓ " : "") + name) }
                         }
                         Divider()
                         Button(L("orgreg.owner.none")) { Task { await store.change(i, orgProject: row.orgProject, .init(owner: "")) } }

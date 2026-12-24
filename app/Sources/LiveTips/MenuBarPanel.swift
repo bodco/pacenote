@@ -360,7 +360,7 @@ struct MenuBarPanel: View {
                 .accessibilityLabel(L("economy.title")).accessibilityValue(L(model.economy ? "economy.on" : "economy.off"))
             }
             Spacer()
-            Menu(L("menubar.helpAbout")) {
+            AppMenu(L("menubar.helpAbout")) {
                 Button(L("menubar.setup")) { model.run { $0.openSetup() } }
                 Button(L("menubar.welcomeTour")) { model.run { $0.openOnboarding() } }
                 Button(L("diag.menu")) { model.run { _ in Diagnostics.export() } }      // 0.24.1 (F7)
@@ -486,6 +486,11 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
         super.init()
         model.app = app
         model.close = { [weak self] in self?.close() }
+        // PB-379: a menu of this panel had the keyboard and it went elsewhere: the panel goes too, as without a menu
+        NotificationCenter.default.addObserver(forName: .pnDayMenuLeft, object: nil, queue: .main) { [weak self] n in
+            let from = n.object as? NSWindow
+            MainActor.assumeIsolated { if let self, let p = self.panel, from === p, !p.isKeyWindow { self.close() } }
+        }
     }
 
     var isOpen: Bool { panel?.isVisible == true }
@@ -535,7 +540,11 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
         p.setFrame(frame, display: true)
     }
 
-    func windowDidResignKey(_ notification: Notification) { close() }
+    /// PB-379: a Daybook menu of this panel takes the keyboard while it is open; the panel stays under it.
+    func windowDidResignKey(_ notification: Notification) {
+        if let p = panel, DayMenuController.holds(p) { return }
+        close()
+    }
 
     private func make() -> KeyPanel {
         let h = NSHostingView(rootView: MenuBarPanel(model: model))

@@ -310,8 +310,7 @@ private struct DayTaskRow: View {
             Text(r.title).font(t.homeText(15)).foregroundStyle(r.done ? PN.C.text3 : PN.C.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if wide { source.frame(width: 210, alignment: .leading) }
             if r.kind == .task && screen.owner != "me" { quiet(who).frame(width: wide ? 110 : 90, alignment: .leading) }
-            // PB-379 NEEDS: rowMenu holds OrgItemMenu (OrgRegisterViews.swift), system submenus; stays a system Menu until it has DayMenu ones
-            Menu { screen.rowMenu(r) } label: {
+            DayMenu { screen.rowMenu(r) } label: {
                 Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(PN.C.text2).frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()

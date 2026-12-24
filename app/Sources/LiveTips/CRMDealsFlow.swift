@@ -49,7 +49,7 @@ struct CRMDealSection: View {
             HStack(spacing: 6) {
                 Text(L("crm.deal.heading", ["deal": dealName.isEmpty ? L("crm.noDeal") : dealName])).font(PN.Font.caption.weight(.semibold))
                 if !model.open.isEmpty {
-                    Menu {
+                    AppMenu(name: L("crm.changeDeal")) {
                         ForEach(model.open) { d in Button(d.name) { setDeal(d.id, d.name) } }
                         Divider()
                         Button(L("crm.noDeal")) { setDeal("none", "") }

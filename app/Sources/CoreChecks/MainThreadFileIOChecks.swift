@@ -481,7 +481,7 @@ func mainThreadFileIOPB164() {
         let publish = pb333Section(readSource("BackgroundStores.swift"), from: "ActionTrail.span(\"live_status.publish\")",
                                    to: "completion?(cfg, reg, st, live, month)")
         let published = ["status", "isLive", "monthSpent", "engineProblems", "mirrorStatus", "mirrorMode",
-                         "mirrorNeedsAttention", "prepEstimateSeconds", "economyOn", "micMutedFile", "liveHasBrief",
+                         "mirrorNeedsAttention", "prepEstimateSeconds", "economyOn", "micMutedFile", "liveHasBrief", "liveSheetPath", "liveBriefPath",
                          "resumable", "resumableFileExists", "rebuilds", "restoredNotionCall", "briefExists"]
         for line in publish.split(separator: "\n") {
             for name in published where line.contains("self.\(name) = ") || (line.contains("self.\(name)[") && line.contains("] = ")) {
