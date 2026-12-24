@@ -1611,6 +1611,10 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         child.wait().map_err(|e| e.to_string())
     });
     let path = tips::find_notes(&md).map(|p| p.display().to_string());
+    if matches!(&r, Ok(s) if tips::notes_busy(s.code())) {
+        tips::log_window(data, "notes: another run writes this call's notes");
+        return path.is_some();
+    }
     let ok = matches!(&r, Ok(s) if s.success()) && path.is_some();
     let error = (!ok).then(|| match r {
         Err(e) => e,

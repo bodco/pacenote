@@ -337,10 +337,15 @@ extension CallEngine {
         switch step {
         case .normal: next()
         case .notesRewrite:
-            rewriteCallNotes(file: file, syncNotion: false) { err, _ in
+            rewriteCallNotes(file: file, syncNotion: false, done: { err, _ in
                 if let err { AppLog.app("continue: notes rewrite failed (part 1 notes stay) call=\(AppLog.stem(file)) \(err.prefix(120))") }
                 next()
-            }
+            }, busy: { [weak self] in
+                // PB-377: part 1's notes run outlived an app restart: the same step again once it is done
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                    MainActor.assumeIsolated { self?.runSteps(file: file, steps: steps, call: call, entry: entry) }
+                }
+            })
         case .pageFill(let page):
             fillNotionNotes(file: file, page: page, resumed: true) { [weak self] r in
                 guard let self else { return }

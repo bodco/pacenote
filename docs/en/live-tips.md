@@ -5462,6 +5462,9 @@ for a later start. A failed try is repeated at the next start, at most 3 times; 
 and **Make meeting notes** writes them. The same holds for a continued call and for a call whose recorder was
 lost. A call of a project kept on the Pacenote server alone stays on this Mac until its notes are written, and the
 notes then go to the server with the call. Calls that ended before this version are left as they are.
+A call has one notes run at a time, also across a restart: when a run from before the quit still writes them, the next
+start waits for it instead of asking the AI again, and **Make meeting notes** and Rewrite notes say that the notes are
+being written. A call with no line in its finished transcript gets no notes.
 
 1. The page carries the call's Meeting notes (14.1t): Summary, What happened, decisions, action items, open
    questions, risks and topics. Decisions, action items and risks are the call page's own lists, word for word (your

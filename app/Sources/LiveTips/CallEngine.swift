@@ -1047,9 +1047,10 @@ final class CallEngine {
     /// rules/notes.yaml: full notes of the call (<stem>.notes.md) after every call, with or without Notion, once per call; later
     /// preparations read them instead of the older transcripts. On the "After the call" way; Sonnet on Claude.
     /// 0.9.5.2: true when the notes are being written (the meeting page then waits for their Meeting notes).
-    /// PB-377: `done` (on the main thread) gets whether the notes file was written, when this run started them.
+    /// PB-377: `done` (on the main thread) gets whether the notes file was written, when this run started them; `busy`
+    /// is called instead when a run from before an app restart still writes them (NotesOwed.busyExit).
     @discardableResult func writeCallNotes(file: String, config c: AppConfig, hasConfig: Bool, projectConfig pc: String? = nil,
-                                           done: (@MainActor (Bool) -> Void)? = nil) -> Bool {
+                                           done: (@MainActor (Bool) -> Void)? = nil, busy: (@MainActor () -> Void)? = nil) -> Bool {
         let projectConfig = pc ?? self.projectConfig        // PB-130: a rebuild passes its snapshot's
         let notes = CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".notes.md")
         // 0.26.0 (review 2): Try again on a Notion notice must not start the same notes twice; the page waits for them.
@@ -1082,6 +1083,11 @@ final class CallEngine {
         let ran = AIRoute.effective(c).ai.after       // PB-145 stage 2: the route env(job: "after") starts the notes on
         p.terminationHandler = { proc in
             Self.notesInWork.remove(notes)
+            if proc.terminationReason == .exit, proc.terminationStatus == NotesOwed.busyExit {      // PB-377: not a failure
+                AppLog.app("notes: another run writes them call=\(AppLog.stem(file))")
+                DispatchQueue.main.async { MainActor.assumeIsolated { if let busy { busy() } else { CallEngine.shared.owedAfterOtherRun(file: file) } } }
+                return
+            }
             EvidenceService.notesWritten(file: file)          // PB-52 G2 (S5): a project memory pass after the notes
             let ok = proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: notes)
             if ok { CallEngine.shared.settleOwedNotes(file: file) }      // PB-377: the mark goes only now, with the file on disk
@@ -1243,6 +1249,8 @@ final class CallEngine {
         guard AIRoute.canRun(job: "after", config: c), !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
             done(L("page.mn.noRoute")); return
         }
+        let notes = CallNotes.path(file)          // PB-377: never beside the notes after the call or a rewrite
+        guard !Self.notesInWork.contains(notes) else { done(L("transcript.spk.rewriteBusy")); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         var args = ["-m", "livetips_m0.callnotes", "--md", file, "--model", "claude-sonnet-5-5", "--lang", "auto", "--meeting",
@@ -1262,7 +1270,9 @@ final class CallEngine {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/notes.log"))
-        p.terminationHandler = { _ in
+        p.terminationHandler = { proc in
+            Self.notesInWork.remove(notes)
+            let otherRun = proc.terminationReason == .exit && proc.terminationStatus == NotesOwed.busyExit
             let data = out.fileHandleForReading.readDataToEndOfFile()
             let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
             let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
@@ -1271,15 +1281,18 @@ final class CallEngine {
                     SpendDays.add(usd)
                     MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, usd) }
                 }
-                let err: String? = (d["ok"] as? Bool) == true ? nil : ((d["error"] as? String) ?? L("page.mn.failed"))
+                let err: String? = (d["ok"] as? Bool) == true ? nil
+                    : otherRun ? L("transcript.spk.rewriteBusy") : ((d["error"] as? String) ?? L("page.mn.failed"))
                 if err == nil { CallEngine.shared.settleOwedNotes(file: file) }      // PB-377: Make wrote the owed notes
                 MainActor.assumeIsolated {
                     if err == nil { CallEngine.shared.fillNotionNotes(file: file) }     // PB-127: the Notion page gets the new notes
+                    NotionAutoAdd.notesDone(file: file)          // decisions whose auto-add waited while Make held the notes
                     done(err)
                 }
             }
         }
-        do { try p.run() } catch { done(error.localizedDescription) }
+        Self.notesInWork.insert(notes)
+        do { try p.run() } catch { Self.notesInWork.remove(notes); done(error.localizedDescription) }
     }
 
     /// 0.26.2 (speakers on the call page, B3): Rewrite notes after the PM fixed the speakers. The full notes are written
@@ -1287,7 +1300,9 @@ final class CallEngine {
     /// items to the new names). The PM's edits on the call page live in the tips file and still win (CallLists). Then the
     /// call's Notion page gets its Decisions, Action items, Open questions and Risks again (CallPageSync), and the server
     /// copy the changed notes. `done` gets the error (nil when the notes are written) and the steps that failed (a meeting-notes failure keeps the notes). On the "After the call" way; the cost goes to SpendDays and the call's history.
-    @MainActor func rewriteCallNotes(file: String, syncNotion: Bool = true, done: @escaping @MainActor (String?, [String]) -> Void) {
+    /// PB-377: `busy` is called instead of `done` when a run from before an app restart still writes these notes.
+    @MainActor func rewriteCallNotes(file: String, syncNotion: Bool = true, done: @escaping @MainActor (String?, [String]) -> Void,
+                                     busy: (@MainActor () -> Void)? = nil) {
         let c = config
         guard AIRoute.canRun(job: "after", config: c), !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
             done(L("page.mn.noRoute"), []); return
@@ -1325,6 +1340,11 @@ final class CallEngine {
                     Self.notesRewriteProcs[file] = nil
                     // PB-127 (review): decisions whose auto-add waited while this rewrite held the notes go now
                     NotionAutoAdd.notesDone(file: file)
+                    if proc.terminationReason == .exit, proc.terminationStatus == NotesOwed.busyExit {      // PB-377: not a failure
+                        AppLog.app("notes: rewrite waits, another run writes them call=\(AppLog.stem(file))")
+                        if let busy { busy() } else { done(L("transcript.spk.rewriteBusy"), []) }
+                        return
+                    }
                     if let usd = d["cost_usd"] as? Double, usd > 0 {
                         SpendDays.add(usd)
                         CallHistory.shared.addCost(file: file, usd)
