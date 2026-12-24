@@ -397,7 +397,7 @@ a row without a change of its own.
 | PB-29 | spec only (`docs/specs/PB-29-pwa.md`), no code |
 | PB-56 | spec only (`docs/specs/PB-56-g7-server-graph.md`); its code came with the PB-122 graph tasks, row G9 |
 | PB-95 | developer tool: judge calibration (`livetips_m0/judge_calibration.py`, `spikes/m0/bench/g0/judge_golden.yaml`), core, runs as is |
-| PB-162 | AI routes through /v1: library code only (`livetips_m0/apps_*.py`, `ask_gate.py`, `ask_record.py`, `ask_spend.py`, `LiveTipsCore/AppsAsk.swift`, `AppsRoutes.swift`, `AppsCrypto.swift`), not wired to the app or the server yet; add a row when it is (the spec names a Windows client as a client app or a later executor) |
+| PB-162 | AI routes through /v1: library code only (`livetips_m0/apps_*.py`, `ask_gate.py`, `ask_record.py`, `ask_spend.py`, `LiveTipsCore/AppsAsk.swift`, `AppsRoutes.swift`, `AppsCrypto.swift`), not wired to the app or the server yet; add a row when it is (the spec names a Windows client as a client app or a later executor). T15 adds the core's link process `livetips_m0.apps_link` (`serve`, the pipe contract in `LiveTipsCore/AppsLink.swift`): portable Python, so a Windows executor could run it later, but the Mac supervisor that starts it is not built yet (T14, T16) and plan routes for apps stay Mac only (11.2) |
 | PB-180 | Volya button shadows, a visual fix in `Volya/VolyaComponents.swift`; row H13 covers the Volya components |
 | PB-183 | performance fix: commitments sorted off the main thread (`LiveTipsCore/Commitments.swift`, `Register.swift`), no change of behavior |
 | PB-196 | crash fix: removing a project whose folder is gone (`LiveTipsCore/Projects.swift`, Swift UI), row D12 covers projects |

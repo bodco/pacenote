@@ -101,12 +101,17 @@ class _Refused(Exception):
     pass
 
 
+class KeysUnavailable(Exception):
+    """T15: the app did not give a key (it did not answer); not a verdict on the request, so it is never the clear
+    request_unauthenticated. Raised through `admit` and `handle`; the server link sends nothing for it."""
+
+
 class Executor:
-    """The executor side of 8.3. `enc_private_key`: the executor's X25519 key (32 raw bytes) whose public half is in the
-    token string; `request_key_for(token_id)`: the request key of a token this executor made, or None (T14 keeps them
+    """The executor side of 8.3. `enc_private_key`: the executor's X25519 key (32 raw bytes, or a callable that gives them
+    per request, T15) whose public half is in the token string; `request_key_for(token_id)`: the request key of a token this executor made, or None (T14 keeps them
     in the Keychain; a revoked token has none); `record`: the AskRecord of this process; `rules`: apps_rules.load()."""
 
-    def __init__(self, executor_id: str, enc_private_key: bytes, request_key_for: Callable[[str], Optional[bytes]],
+    def __init__(self, executor_id: str, enc_private_key, request_key_for: Callable[[str], Optional[bytes]],
                  record, rules: dict, clock: Callable[[], float]):
         skew = rules["limits"]["ask_clock_skew_s"]
         if isinstance(skew, bool) or not isinstance(skew, int) or skew <= 0:
@@ -128,7 +133,8 @@ class Executor:
             key = self._key_for(env["token_id"])
             if not key:
                 raise _Refused()
-            plaintext = ac.open_sealed(_b64(env["sealed"]), self._sk, "ask", env["token_id"], env["executor_id"])
+            sk = self._sk() if callable(self._sk) else self._sk      # T15: the app gives the key per request
+            plaintext = ac.open_sealed(_b64(env["sealed"]), sk, "ask", env["token_id"], env["executor_id"])
             req = A.parse_request(json.loads(plaintext.decode("utf-8")))
             if (req["token_id"], req["executor_id"]) != (env["token_id"], env["executor_id"]):
                 raise _Refused()
@@ -141,6 +147,8 @@ class Executor:
             # answer could not be sealed
             ac.seal(b"", reply_key, "result", req["token_id"], req["executor_id"])
             return req
+        except KeysUnavailable:
+            raise
         except Exception:  # noqa: BLE001  any failure before the proof and the reply key stand is one answer
             raise _Refused()
 
@@ -150,22 +158,43 @@ class Executor:
         status = int(result["status"]) if "type" in result else 200
         return Reply(status, sealed=base64.b64encode(sealed).decode("ascii"))
 
-    def handle(self, envelope, go_for: Callable[[dict], Callable]) -> Reply:
-        """One request from the relay. `go_for(req)` gives the `go` of AskRecord.ask for a trusted request; it is
-        called only after every check of 8.3 passed."""
+    def admit(self, envelope):
+        """T15: the checks of 8.3 alone, so the server link takes a queue slot only for a trusted request.
+        (Reply, None) when the request is refused or answered without the record (the two clear 401s, a sealed
+        input_too_large); (None, req) when it may run (`answer`)."""
         try:
             req = self._trusted(envelope)
         except _Refused:
-            return Reply(401, clear=dict(UNAUTHENTICATED))
+            return Reply(401, clear=dict(UNAUTHENTICATED)), None
         now = self.clock()
         at = _epoch(req["issued_at"])
         if at is None or abs(now - at) > self.skew_s:
             return Reply(401, clear={"type": "request_expired", "title": "Request expired", "status": 401,
-                                     "executor_time": _utc(now)})
+                                     "executor_time": _utc(now)}), None
         too_large = apps_rules.check_input(req["messages"], self.rules)
         if too_large is not None:
-            return self._seal(req, too_large)
-        out = self.record.ask(req, go_for(req))
+            return self._seal(req, too_large), None
+        return None, req
+
+    def busy(self, req: dict) -> Reply:
+        """T15 (4.4, 6.2): executor_busy sealed to the trusted request (a full queue, a record that cannot be
+        written); the server sees only the outer 503."""
+        return self._seal(req, {"type": "executor_busy", "title": "Executor busy", "status": 503,
+                                "retry_after": self.rules["limits"]["busy_retry_after_s"]})
+
+    def answer(self, req: dict, go_for: Callable[[dict], Callable]) -> Reply:
+        """A trusted request (from `admit`) through the ask record. T15: whatever the record or the run raises is an
+        answer of 6.2, sealed: a run that raised after its `started` line is the ask_outcome_unknown its retries get
+        (5.6); a record that cannot be written or read (no call was made) is executor_busy."""
+        try:
+            out = self.record.ask(req, go_for(req))
+        except Exception:  # noqa: BLE001  never a raw error to the relay, never its text
+            try:
+                out = self.record.known(req)
+            except Exception:  # noqa: BLE001
+                out = None
+            if out is None:
+                return self.busy(req)
         if hasattr(out, "wait") and not isinstance(out, dict):        # ask_record.Pending: 202, sealed when done
 
             def waiter(timeout):
@@ -173,3 +202,9 @@ class Executor:
                 return None if done is None else self._seal(req, done)
             return Reply(202, waiter=waiter)
         return self._seal(req, out)
+
+    def handle(self, envelope, go_for: Callable[[dict], Callable]) -> Reply:
+        """One request from the relay. `go_for(req)` gives the `go` of AskRecord.ask for a trusted request; it is
+        called only after every check of 8.3 passed."""
+        reply, req = self.admit(envelope)
+        return reply if reply is not None else self.answer(req, go_for)
