@@ -45,7 +45,8 @@ describe("where a project is kept", () => {
       : new Promise((r) => { finish = r; }));
     const changed = vi.fn();
     render(<ProjectStorage t={t} slug="nw" mode="local" onChanged={changed} />);
-    expect((screen.getAllByRole("radio")[1] as HTMLInputElement).disabled).toBe(true);     // Pacenote server alone: later
+    expect((screen.getAllByRole("radio")[1] as HTMLInputElement).disabled).toBe(false);    // Pacenote server alone, as on the Mac
+    expect(screen.queryByText(t("storageWin.m2Later"))).toBeNull();
     fireEvent.click(screen.getAllByRole("radio")[2]!);
     expect(await screen.findByText("Check before moving")).toBeTruthy();
     expect(calls("plan")[0]!.args).toEqual({ to: "server_copy" });
@@ -122,5 +123,16 @@ describe("where a project is kept", () => {
     fireEvent.click(screen.getAllByRole("radio")[2]!);
     expect((await screen.findByRole("alert")).textContent).toBe(t("storageWin.orgModeUnknown"));
     expect(calls("start")).toEqual([]);
+  });
+
+  it("G8: a project moves to Pacenote server alone after its check, as on the Mac", async () => {
+    answer = (a) => a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m2", plan: { event: "dry_run", files: 2, bytes: 400 } }
+      : a.op === "start" ? { ok: true, mode: "server", answer: { state: "done" } } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    fireEvent.click(screen.getAllByRole("radio")[1]!);
+    expect(await screen.findByText("Check before moving")).toBeTruthy();
+    expect(calls("plan")[0]!.args).toEqual({ to: "server" });
+    fireEvent.click(screen.getByText("Move this project"));
+    await waitFor(() => expect(calls("start")[0]!.args).toEqual({ to: "server" }));
   });
 });

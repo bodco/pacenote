@@ -202,8 +202,7 @@ export function StorageDefaults({ t }: { t: T }) {
       {s.requests.map((r) => (
         <div key={r.slug} className="note" data-testid={`storage-request-${r.slug}`}>
           <p>{w("storage.wait.line", { project: r.name, mode: modeName(t, r.mode) })}</p>
-          {r.mode === "server" ? <p className="muted">{t("storageWin.m2Later")}</p>
-            : reviewing === r.slug ? <ProjectStorage t={t} slug={r.slug} mode={s.projects.find((p) => p.slug === r.slug)?.mode ?? "local"}
+          {reviewing === r.slug ? <ProjectStorage t={t} slug={r.slug} mode={s.projects.find((p) => p.slug === r.slug)?.mode ?? "local"}
                 review={r.mode} inCall={s.in_call} onChanged={() => { void reload(); }} />
             : <p><button className="primary" disabled={s.in_call} onClick={() => setReviewing(r.slug)}>{t("storage.wait.review")}</button></p>}
         </div>

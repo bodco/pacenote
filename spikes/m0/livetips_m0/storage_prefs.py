@@ -34,8 +34,9 @@ OPS = ("status", "confirm", "set_default", "reconcile", "dismiss")
 MODES = ("local", "server", "server_copy")
 WIRE = {"local": "m1", "server": "m2", "server_copy": "m3"}
 FROM_WIRE = {v: k for k, v in WIRE.items()}
-# Pacenote server alone needs a temporary workspace the Windows recorder does not have yet (parity G8)
-OFFERED = ("local", "server_copy")
+# The modes this PC offers (G8). Every mode, as on the Mac (Bohdan, 0.36.1); the M2 workspace is workspace_m2. Taking
+# one out again hides it in the window, and sx3_drive refuses a move to it (m2_later).
+OFFERED = MODES
 PREFS = "state/storage-prefs.json"
 
 

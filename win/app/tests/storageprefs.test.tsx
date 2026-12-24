@@ -93,9 +93,10 @@ describe("where projects are kept by default", () => {
     expect(screen.getByText("Waiting for you")).toBeTruthy();
     const nw = screen.getByTestId("storage-request-nw");
     expect(nw.textContent).toContain("Northwind: kept in Pacenote server and a copy on this PC on the server. Nothing moves on this PC until you review it.");
-    expect(screen.getByTestId("storage-request-acme").textContent).toContain(t("storageWin.m2Later"));
+    expect(screen.getByTestId("storage-request-acme").textContent).not.toContain(t("storageWin.m2Later"));
+    expect(screen.getByTestId("storage-request-acme").querySelectorAll("button")).toHaveLength(1);   // Review the move
     expect(nw.querySelectorAll("button")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Review the move" }));
+    fireEvent.click(nw.querySelector("button")!);
     await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === "pn_sx3" && (c[1] as Args).op === "plan"
       && (c[1] as Args).slug === "nw" && (c[1] as Args).args.to === "server_copy")).toBe(true));
     expect(ops("dismiss")).toEqual([]);

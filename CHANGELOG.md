@@ -24,11 +24,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
   tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
   projects are kept got none of what the window sent, so they always failed ("Could not open the call").
-- **Windows: Pacenote server alone stays unavailable for a move (G8, M2).** Neither Settings nor any other path moves a
-  project there yet. A project another computer already keeps on the Pacenote server alone stays so on this PC: its
-  calls record into the temporary folder and leave only after a verified upload. An empty project the server keeps
-  there waits under Waiting for you instead of switching by itself, and a call whose transcript a quit or a crash left
-  unfinished stays on this PC until Pacenote has finished it and uploaded the rest.
+- **Windows: Pacenote server alone, as on the Mac (G8, M2).** Where this project is kept, the first-run choice and the
+  default for new projects offer Pacenote server alone, and a new account is suggested it. Its calls record into a
+  temporary folder and leave this PC only after a verified upload; a call whose transcript a quit or a crash left
+  unfinished stays until Pacenote has finished it and uploaded the rest.
 - **Fixed on Windows: Home shows a call kept on the Pacenote server alone as one after its files left (G8, M2).** When
   a pass removed a call from this PC, Home kept the old row, and its page tried to open the files that were gone. Home
   now reads its calls again after every pass.

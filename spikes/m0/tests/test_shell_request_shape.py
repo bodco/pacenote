@@ -108,7 +108,7 @@ def test_storage_prefs_in_the_shells_shape(tmp_path, monkeypatch):
     monkeypatch.setattr(SP, "choose_default", lambda api, d, m: {"dirty": False})
     r = SP.step(None, shell("set_default", mode="server_copy"), data=tmp_path)
     assert r["ok"] and r["default"] == "server_copy"
-    assert SP.step(None, shell("set_default", mode="server"), data=tmp_path) == {"ok": False, "error": "bad_mode"}
+    assert SP.step(None, shell("set_default", mode="cloud"), data=tmp_path) == {"ok": False, "error": "bad_mode"}
 
 
 from test_m2_calls_g8 import gone  # noqa: E402,F401  the fixture
