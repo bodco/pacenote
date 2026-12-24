@@ -66,8 +66,8 @@ final class EvidenceService: ObservableObject {
         guard timer == nil else { return }
         ensureUIDs()
         for p in projects() {
-            refreshNotionRevoked(p)                       // Notion pages lost while the app was closed
-            resendPending(p, all: true)
+            // Notion pages lost while the app was closed, then the requests with the lists that hold them
+            refreshNotionRevoked(p) { [weak self] _, _ in self?.resendPending(p, all: true) }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("evidence")); defer { span.end() }
             MainActor.assumeIsolated { EvidenceService.shared.tick() }
@@ -218,15 +218,28 @@ final class EvidenceService: ObservableObject {
         // the main thread, no-op when Local AI does not use the built-in engine) so the pass gets its vectors
         LocalAIService.shared.ensureInBackground()
         writeTrackerSnapshot(p)
-        refreshNotionRevoked(p)                           // the pass carries the current revoked list
+        progress[next.uid] = 0
+        // the pass carries the current revoked list, read off the main thread first
+        refreshNotionRevoked(p) { [weak self] _, web in self?.startPass(next, p, t, webDirs: web) }
+    }
+
+    /// The second half of `drain`, once the mirror is read. A call that began meanwhile (or project memory turned off)
+    /// puts the pass back: the queue starts it when the call ends.
+    private func startPass(_ next: EvidenceQueue.Entry, _ p: Project, _ t: EvidenceCommand.Target, webDirs: [String]) {
+        guard on, !Self.callActiveNow, !IndexGentle.holdsMemory(IndexService.shared.holdReasons) else {
+            busy = false
+            running.remove(next.uid)
+            progress[next.uid] = nil
+            if on { queue.add(next.uid, next.trigger, running: running) }
+            return
+        }
         let c = config
         let passed = (hidden: hiddenCalls(p), revoked: loadRequests(next.uid).revoked)
-        let args = EvidenceCommand.pass(t, hidden: passed.hidden, revoked: passed.revoked, webDirs: webDirs(p),
+        let args = EvidenceCommand.pass(t, hidden: passed.hidden, revoked: passed.revoked, webDirs: webDirs,
                                         tracker: TrackerSnapshot.path(statePath: AIRoute.statePath, uid: next.uid))
         var env = AIRoute.env(job: AIChain.evidenceJob, config: c)
         if let d = try? JSONSerialization.data(withJSONObject: (c.evidencePrefs ?? EvidencePrefs()).limits),
            let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
-        progress[next.uid] = 0
         run(args, env: env, uid: next.uid, nice: true, line: { [weak self] l in
             if let v = (l["progress"] as? NSNumber)?.doubleValue { self?.progress[next.uid] = v }
         }) { [weak self] o in
@@ -329,27 +342,39 @@ final class EvidenceService: ObservableObject {
     func mirrorFinished() {
         guard on else { return }
         ensureUIDs()
-        for p in projects() where target(p) != nil && refreshNotionRevoked(p) {
-            stateRequest(p, .exclude(hidden: false, revoked: true))
+        for p in projects() where target(p) != nil {
+            refreshNotionRevoked(p) { [weak self] changed, _ in
+                if changed { self?.stateRequest(p, .exclude(hidden: false, revoked: true)) }
+            }
         }
     }
 
-    /// The project's revoked list after reading the mirror (its `lost` map and this project's `_notion/` files);
-    /// true when it changed. Local reads only. Also run before every pass and at launch, so a mirror the PM runs with
-    /// their own job is picked up too.
-    @discardableResult
-    private func refreshNotionRevoked(_ p: Project) -> Bool {
-        guard let uid = p.evidenceUid else { return false }
-        let notionDir = ((p.root as NSString).expandingTildeInPath as NSString).appendingPathComponent("_notion")
-        let ids = EvidenceLists.mirrorIDs(notionDir: notionDir)
-        let state = (NotionMirrorService.dir(workRoot: config.workRoot) as NSString).appendingPathComponent("state/state.json")
-        let lost = config.workRoot.isEmpty ? [] : EvidenceLists.mirrorLost(state: FileManager.default.contents(atPath: state))
-        var reqs = loadRequests(uid)
-        let next = EvidenceLists.notionRevoked(current: reqs.revoked, lost: lost, archived: ids.archived, live: ids.live)
-        guard next != reqs.revoked else { return false }
-        reqs.revoked = next
-        saveRequests(uid, reqs)
-        return true
+    /// One reader at a time, so an older reading of a mirror never lands after a newer one.
+    nonisolated private static let mirrorQueue = DispatchQueue(label: "pacenote.evidence.mirror", qos: .utility)
+
+    /// The project's revoked list after reading the mirror (its `lost` map and this project's `_notion/` files), then
+    /// `then(changed, webDirs)` on the main thread. Local reads only, but one per page of the mirror and one per
+    /// prepared sheet: on the main thread they froze the window for 0.4 to 2.9 s every 10 minutes, so they run on
+    /// `mirrorQueue`. Also run before every pass and at launch, so a mirror the PM runs with their own job is picked up.
+    private func refreshNotionRevoked(_ p: Project, then: @escaping @MainActor (_ changed: Bool, _ webDirs: [String]) -> Void) {
+        guard let uid = p.evidenceUid else { then(false, []); return }
+        let root = p.root, workRoot = config.workRoot, webBase = (SheetCLI.stateDir as NSString).appendingPathComponent("web")
+        let mirrorState = (NotionMirrorService.dir(workRoot: workRoot) as NSString).appendingPathComponent("state/state.json")
+        Self.mirrorQueue.async {
+            let ids = EvidenceLists.mirrorIDs(notionDir: ((root as NSString).expandingTildeInPath as NSString).appendingPathComponent("_notion"))
+            let lost = workRoot.isEmpty ? [] : EvidenceLists.mirrorLost(state: FileManager.default.contents(atPath: mirrorState))
+            let web = Self.webDirs(root: root, webBase: webBase)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let s = EvidenceService.shared
+                    var reqs = s.loadRequests(uid)
+                    let next = EvidenceLists.notionRevoked(current: reqs.revoked, lost: lost, archived: ids.archived, live: ids.live)
+                    let changed = next != reqs.revoked
+                    if changed { reqs.revoked = next; s.saveRequests(uid, reqs) }
+                    then(changed, web)
+                }
+            }
+        }
     }
 
     /// The supersede click: the override only after `decision_notion.py --supersede` returned ok (spec section 7.1).
@@ -684,15 +709,15 @@ final class EvidenceService: ObservableObject {
     }
 
     /// Stored page folders of this project's sheets outside its folder (`<sheet state>/web/<site>`).
-    private func webDirs(_ p: Project) -> [String] {
-        let live = (p.root as NSString).appendingPathComponent("live")
+    nonisolated private static func webDirs(root: String, webBase: String) -> [String] {
+        let live = (root as NSString).appendingPathComponent("live")
         var sources: [[String: Any]] = []
         for f in CallLayout.prepFiles(live: live, suffix: ".sheet.json") {
             guard let d = FileManager.default.contents(atPath: f), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
                   let s = o["sources"] as? [[String: Any]] else { continue }
             sources += s
         }
-        return EvidenceLists.webDirs(sources: sources, root: p.root, webBase: (SheetCLI.stateDir as NSString).appendingPathComponent("web"))
+        return EvidenceLists.webDirs(sources: sources, root: root, webBase: webBase)
     }
 
     /// The Tracker snapshot from the Notion and HubSpot items the app already holds (no new request: the Notion items

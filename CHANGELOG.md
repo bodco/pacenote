@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: the window no longer freezes every 10 minutes with project memory on.** The app read every page of each project's Notion copy on the main thread at each 10 minute check, at launch and before each memory update: 0.4 to 2.9 s without a reaction to clicks. The read is in the background now.
 - **Mac: the list of languages of a call is readable in Daybook.** Opened from the coloured head of a call, the names were white on a light ground; the lists for another project and another series had the same fault.
 - **Mac: Open the Meeting Sheet opens the sheet.** On the card of a running call the button opened Get ready again, also after the preparation was done; now it shows the ready sheet, and Prepare again stays in the menu bar.
 - **Mac and Windows: load mode Automatic, Full or Light, and "Transcript is N s behind".** Settings > Components > Load mode on the Mac (Settings > Load mode on Windows). Light skips line embedding during the call and transcribes longer phrases, and on Windows it names the voices after the call (on the Mac the voices stay live in every mode); on the Mac, Light chosen by hand also uses the lighter speech model. Automatic turns Light on at the start of a call when the computer transcribes slower than the bar, on battery under 20%, when it runs hot (Mac) or is short of memory, and the tips window says so once. When the transcript falls more than 10 s behind, the tips window and the Mac menu bar panel say by how much (PB-354).
