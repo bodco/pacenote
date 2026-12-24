@@ -201,14 +201,14 @@ def test_a_folder_that_is_there_but_lost_the_call_is_deleted(tmp_path):
 
 def test_a_call_moved_by_change_project_takes_its_mark_along(tmp_path):
     a, b = tmp_path / "orbit", tmp_path / "nova"
-    md = call(a / "live" / "2026-12-24-release", "2026-12-24-1000-release")
+    md = call(a / "live" / "2026-12-24-release", "2026-12-24-1000-Release")
     _register(tmp_path, a, b)
     N.mark(tmp_path, md)
     (b / "live").mkdir(parents=True)
     md.parent.rename(b / "live" / "2026-12-24-release")
     new = b / "live" / "2026-12-24-release" / md.name
     d = N.due(tmp_path)
-    assert d["cleared"] == [] and d["write"] == [os.path.normcase(os.path.abspath(new))]
+    assert d["cleared"] == [] and d["write"] == [os.path.abspath(new)]   # the real spelling: file names and ids come from it
     assert N.get(tmp_path, new) is not None and N.get(tmp_path, md) is None
 
 

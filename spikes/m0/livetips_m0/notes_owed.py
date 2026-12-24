@@ -168,16 +168,16 @@ def moved_to(data, file) -> Optional[str]:
     """The transcript at its new place after Change project: the same file name in a known project's live/ (or one of
     its call folders); None when not found or not unique (transcriber.tail_moved_to)."""
     name = Path(file).name
-    found = set()
+    found = {}                                        # by normalized path; the real spelling is kept (file names, ids)
     for r in _roots(data) or []:
         live = r / "live"
         try:
             for c in (live / name, *(d / name for d in live.iterdir() if d.is_dir())):
                 if c.is_file():
-                    found.add(_norm(c))
+                    found[_norm(c)] = str(c)
         except OSError:
             continue
-    return found.pop() if len(found) == 1 else None
+    return next(iter(found.values())) if len(found) == 1 else None
 
 
 def live(data, file) -> bool:
