@@ -267,7 +267,7 @@ extension HomeView {
             HStack(spacing: VH.gapRow) {
                 VButton(L("menubar.showTips"), kind: .primary, arrow: true) { app.showTips() }.keyboardShortcut(.defaultAction)
                 if !li.preparing {
-                    VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) { openLiveSheet() }
+                    VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) { li.hasBrief ? openReadySheet() : openLiveSheet() }
                 }
                 VButton(L("home.hero.endCall"), kind: .link, height: VM.buttonInline) { endCall() }
             }

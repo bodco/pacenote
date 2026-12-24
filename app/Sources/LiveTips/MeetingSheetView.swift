@@ -1174,7 +1174,7 @@ enum SheetViewWindow {
         let w = NSWindow(contentViewController: host)
         w.tabbingMode = .disallowed
         w.styleMask.insert(.resizable)
-        w.title = L("sheet.ui.window", ["title": m.effectiveTitle])
+        w.title = L("sheet.ui.tab.sheet") + ": " + m.effectiveTitle
         w.setContentSize(NSSize(width: 900, height: 780))
         w.isReleasedWhenClosed = false
         windows[path] = w

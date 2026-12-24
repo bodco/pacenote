@@ -553,7 +553,7 @@ struct DayBoard: View {
         }, actions: {
             DayButtons {
                 Button(L("menubar.showTips")) { home.app.showTips() }.buttonStyle(DayHeroButtonStyle(main: true)).keyboardShortcut(.defaultAction)
-                if !li.preparing { Button(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) { home.openLiveSheet() }.buttonStyle(DayHeroButtonStyle()) }
+                if !li.preparing { Button(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) { li.hasBrief ? home.openReadySheet() : home.openLiveSheet() }.buttonStyle(DayHeroButtonStyle()) }
                 Button(L("home.hero.endCall")) { home.endCall() }.buttonStyle(DayHeroButtonStyle())
             }
         })

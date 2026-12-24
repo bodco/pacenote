@@ -6,6 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Mac: the list of languages of a call is readable in Daybook.** Opened from the coloured head of a call, the names were white on a light ground; the lists for another project and another series had the same fault.
+- **Mac: Open the Meeting Sheet opens the sheet.** On the card of a running call the button opened Get ready again, also after the preparation was done; now it shows the ready sheet, and Prepare again stays in the menu bar.
 
 ## 0.36.0 (2026-12-24)
 

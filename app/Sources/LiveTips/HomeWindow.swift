@@ -889,7 +889,7 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 heroPrimary(L("menubar.showTips")) { app.showTips() }.keyboardShortcut(.defaultAction)
                 if !preparing {
-                    Button(hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) { openLiveSheet() }
+                    Button(hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) { hasBrief ? openReadySheet() : openLiveSheet() }
                     .buttonStyle(PNOutlineButtonStyle(height: 48)).fixedSize()
                 }
                 HomeLink(L("home.hero.endCall"), size: 15, color: PN.C.recText) { endCall() }
@@ -1379,6 +1379,9 @@ struct HomeView: View {
 
     /// The calls ahead split for the "later" list: today, tomorrow, and how many of today's are not ready (shared).
     // PB-77: the actions of the live card, one place for both layouts (a layout only says where the button is).
+    /// The ready Meeting Sheet of the running call, the button of its card once `hasBrief` is true.
+    func openReadySheet() { if let e = LivePrep.openReady() { note = e } }
+
     /// The Meeting Sheet in live mode (0.10.1, A4); 0.19.0 (S4) counts it.
     func openLiveSheet() {
         AnalyticsTracker.shared.action("prepare_again", scr: "home", o: AnalyticsTracker.shared.callOrg)

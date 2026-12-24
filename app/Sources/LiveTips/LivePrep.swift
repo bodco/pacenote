@@ -35,6 +35,15 @@ enum LivePrep {
         return m
     }
 
+    /// 24.12 (owner): "Open the Meeting Sheet" on the card of the running call opens what is ready: the call's sheet, or
+    /// its brief when only that exists. It used to open Get ready again. With nothing ready it prepares, as before.
+    static func openReady() -> String? {
+        guard let m = liveModel() else { return L("call.chooseProjectFirst") }
+        if let p = SheetFiles.path(for: m) ?? SheetFiles.findPath(for: m) { SheetViewWindow.show(path: p, model: m); return nil }
+        if let p = PrepDocWindow.path(for: m) { PrepDocWindow.show(path: p, title: m.effectiveTitle); return nil }
+        return openSheet()
+    }
+
     /// 0.10.1 (A4, roadmap п.8): Prepare again = Get ready. The Meeting Sheet window in live mode (Quick, its own
     /// window, no modal): goal, sources and preset can change; "Prepare again with the same setup" is its second action.
     static func openSheet() -> String? {
