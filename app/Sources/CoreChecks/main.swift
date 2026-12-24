@@ -7975,6 +7975,23 @@ func ollamaCleanupRechecksLatePartials() async throws {
 }
 try await ollamaCleanupRechecksLatePartials()
 
+/// PB-381 (owner 24.12): every place a content language is chosen offers the whole list. The tips language keeps pl and de
+/// (never a fixed pair), the tips switch lists every language of a mixed call, a one-language choice orders the call's
+/// languages, then the recent ones, then all; a code of three letters of the list is a language, "ukr" is not.
+func allLanguagesPB381() {
+    expect(CallLanguage.all.count == 100 && CallLanguage.names["pl"] == "Polish" && CallLanguage.names["ja"] == "Japanese", "pb381: the whole list")
+    expect(CallLanguage.tipsLanguage(meLang: "pl", langs: ["en"]) == "pl", "pb381: tips keep pl")
+    expect(CallLanguage.tipsLanguage(meLang: nil, langs: ["de", "en"]) == "de", "pb381: tips default to the call's first language")
+    expect(CallLanguage.tipsLanguage(meLang: "auto", langs: [], settings: nil) == "en", "pb381: no language: English")
+    expect(CallLanguage.tipsLanguages(["pl", "de"]) == ["pl", "de"], "pb381: the switch lists pl and de")
+    expect(CallLanguage.tipsLanguages(["pl"]).isEmpty, "pb381: a one-language call has no switch")
+    let o = CallLanguage.singleChoiceOrder(call: ["de", "en"], recent: ["pl", "en", "xx-bad"])
+    expect(o.top == ["de", "en", "pl"], "pb381: call, then recent, once each: \(o.top)")
+    expect(o.rest.count == 97 && !o.rest.contains("de") && o.rest.contains("uk"), "pb381: then every other language")
+    expect(CallLanguage.normalize("yue") == "yue" && CallLanguage.normalize("ukr") == nil, "pb381: three-letter codes of the list only")
+    expect(CallLanguage.name("ja") == "Japanese", "pb381: a model is told the name")
+}
+
 /// PB-32 S1 (FB2, D56, rules/output_language.yaml): the output language resolver gives the same answers as the Python one
 /// on the shared fixture table (Fixtures/output_language_cases.json); the per-call sidecar.
 func outputLanguageS1() {
@@ -8137,6 +8154,7 @@ func outputLanguageS1() {
     expect(!CallLanguage.followUpMayWrite(busy: true, hasDraft: false, replacingDraft: true), "outlang follow-up: never while one runs")
 }
 outputLanguageS1()
+allLanguagesPB381()
 
 /// PB-64 (round 7): the Notion page write takes Regenerate's launcher from the task (RegenerateLaunch.$scoped), as
 /// PyTool.run does: resolved when the run is asked for, then carried into the deferred launch after the token check.

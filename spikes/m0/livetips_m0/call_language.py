@@ -28,8 +28,31 @@ MAX_LANGUAGES = 3
 ARTIFACTS = ("notes", "meeting_notes", "followup", "notion", "sheet")
 SIDECAR_SUFFIX = ".outlang.json"
 
-NAMES = {"uk": "Ukrainian", "en": "English", "pl": "Polish", "de": "German", "es": "Spanish", "fr": "French",
-         "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "cs": "Czech", "sk": "Slovak", "hu": "Hungarian"}
+# PB-381: every language the speech model knows (app/Sources/LiveTips/Languages.swift, win/app/src/calllang.ts and
+# LiveTipsCore/CallLanguage.swift hold the same list; tests/test_all_languages_pb381.py compares them). Content may be
+# asked in any of them; the name is what a model is told.
+NAMES = {
+    "af": "Afrikaans", "sq": "Albanian", "am": "Amharic", "ar": "Arabic", "hy": "Armenian",
+    "as": "Assamese", "az": "Azerbaijani", "ba": "Bashkir", "eu": "Basque", "be": "Belarusian",
+    "bn": "Bengali", "bs": "Bosnian", "br": "Breton", "bg": "Bulgarian", "my": "Burmese",
+    "yue": "Cantonese", "ca": "Catalan", "zh": "Chinese", "hr": "Croatian", "cs": "Czech", "da": "Danish",
+    "nl": "Dutch", "en": "English", "et": "Estonian", "fo": "Faroese", "fi": "Finnish", "fr": "French",
+    "gl": "Galician", "ka": "Georgian", "de": "German", "el": "Greek", "gu": "Gujarati",
+    "ht": "Haitian Creole", "ha": "Hausa", "haw": "Hawaiian", "he": "Hebrew", "hi": "Hindi",
+    "hu": "Hungarian", "is": "Icelandic", "id": "Indonesian", "it": "Italian", "ja": "Japanese",
+    "jw": "Javanese", "kn": "Kannada", "kk": "Kazakh", "km": "Khmer", "ko": "Korean", "lo": "Lao",
+    "la": "Latin", "lv": "Latvian", "ln": "Lingala", "lt": "Lithuanian", "lb": "Luxembourgish",
+    "mk": "Macedonian", "mg": "Malagasy", "ms": "Malay", "ml": "Malayalam", "mt": "Maltese", "mi": "Maori",
+    "mr": "Marathi", "mn": "Mongolian", "ne": "Nepali", "no": "Norwegian", "nn": "Norwegian Nynorsk",
+    "oc": "Occitan", "ps": "Pashto", "fa": "Persian", "pl": "Polish", "pt": "Portuguese", "pa": "Punjabi",
+    "ro": "Romanian", "ru": "Russian", "sa": "Sanskrit", "sr": "Serbian", "sn": "Shona", "sd": "Sindhi",
+    "si": "Sinhala", "sk": "Slovak", "sl": "Slovenian", "so": "Somali", "es": "Spanish", "su": "Sundanese",
+    "sw": "Swahili", "sv": "Swedish", "tl": "Tagalog", "tg": "Tajik", "ta": "Tamil", "tt": "Tatar",
+    "te": "Telugu", "th": "Thai", "bo": "Tibetan", "tr": "Turkish", "tk": "Turkmen", "uk": "Ukrainian",
+    "ur": "Urdu", "uz": "Uzbek", "vi": "Vietnamese", "cy": "Welsh", "yi": "Yiddish", "yo": "Yoruba",
+}
+# The list's codes of three letters (a two-letter pattern alone would drop them; "ukr" and "mix" stay no language).
+_LONG_CODES = frozenset(c for c in NAMES if len(c) == 3)
 CLIENT_HINTS = (("ukrain", "uk"), ("україн", "uk"), ("english", "en"), ("англій", "en"), ("spanish", "es"),
                 ("español", "es"), ("german", "de"), ("deutsch", "de"), ("french", "fr"), ("polish", "pl"),
                 ("polsk", "pl"))
@@ -39,17 +62,24 @@ _HEADER = re.compile(r"^- (?:Languages|Мови):[^\n=]*=\s*([a-z]{2})", re.M)
 
 
 def normalize(code) -> Optional[str]:
-    """'uk', 'UK', 'uk-UA', 'uk_UA' -> 'uk'; '', 'auto', None, 'ukr', 'Ukrainian' -> None."""
+    """'uk', 'UK', 'uk-UA', 'uk_UA' -> 'uk'; 'yue' (a code of the list) -> 'yue';
+    '', 'auto', None, 'ukr', 'Ukrainian' -> None."""
     if not isinstance(code, str):
         return None
     c = code.strip().lower().replace("_", "-").split("-")[0]
-    return c if re.fullmatch(r"[a-z]{2}", c) else None
+    return c if re.fullmatch(r"[a-z]{2}", c) or c in _LONG_CODES else None
 
 
 def language_name(code) -> str:
     """The name given to a model ('Ukrainian'); a code without a name is written as the code."""
     c = normalize(code) or DEFAULT
     return NAMES.get(c, c)
+
+
+def prompt_name(code) -> str:
+    """PB-381: the language as a prompt names it, the name and the code ('Polish (pl)'), so the model writes in it."""
+    c = normalize(code) or DEFAULT
+    return "{} ({})".format(NAMES.get(c, c), c)
 
 
 def hint_from_client_language(text) -> Optional[str]:

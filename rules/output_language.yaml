@@ -12,7 +12,7 @@ order:                                 # the first one that gives a language win
   - default                            # en
 default: en
 never_read: the interface language (L10n.lang / uiLanguage)   # it decides menus, buttons and dates only
-code: two letters, lower case (ISO 639-1); "uk-UA" -> "uk"; "auto" and empty are not a language
+code: two letters, lower case (ISO 639-1), or a three-letter code of the names list (yue, haw; PB-381); "uk-UA" -> "uk"; "auto", "ukr" and empty are not a language
 spoken_min_share: 0.10                 # a language counts as spoken from 10% of the call (answer 1A); the toggle lists only those
 max_languages: 3                       # the toggle lists at most 3 (Start call allows 3)
 multi_language: two or more languages above spoken_min_share after the call; two or more chosen in Start call before it
@@ -52,16 +52,104 @@ client_language_hints:                 # free text of the project's client_langu
   french: fr
   polish: pl
   polsk: pl
-names:                                 # language name given to a model ("Write in Ukrainian"); any other code is written as its code
-  uk: Ukrainian
-  en: English
-  pl: Polish
-  de: German
-  es: Spanish
-  fr: French
-  it: Italian
-  pt: Portuguese
-  nl: Dutch
+names:                                 # PB-381: every language the speech model knows (the pickers' list), the name given to a model ("Write in Ukrainian"); a code without a name is written as the code
+  af: Afrikaans
+  sq: Albanian
+  am: Amharic
+  ar: Arabic
+  hy: Armenian
+  as: Assamese
+  az: Azerbaijani
+  ba: Bashkir
+  eu: Basque
+  be: Belarusian
+  bn: Bengali
+  bs: Bosnian
+  br: Breton
+  bg: Bulgarian
+  my: Burmese
+  yue: Cantonese
+  ca: Catalan
+  zh: Chinese
+  hr: Croatian
   cs: Czech
-  sk: Slovak
+  da: Danish
+  nl: Dutch
+  en: English
+  et: Estonian
+  fo: Faroese
+  fi: Finnish
+  fr: French
+  gl: Galician
+  ka: Georgian
+  de: German
+  el: Greek
+  gu: Gujarati
+  ht: Haitian Creole
+  ha: Hausa
+  haw: Hawaiian
+  he: Hebrew
+  hi: Hindi
   hu: Hungarian
+  is: Icelandic
+  id: Indonesian
+  it: Italian
+  ja: Japanese
+  jw: Javanese
+  kn: Kannada
+  kk: Kazakh
+  km: Khmer
+  ko: Korean
+  lo: Lao
+  la: Latin
+  lv: Latvian
+  ln: Lingala
+  lt: Lithuanian
+  lb: Luxembourgish
+  mk: Macedonian
+  mg: Malagasy
+  ms: Malay
+  ml: Malayalam
+  mt: Maltese
+  mi: Maori
+  mr: Marathi
+  mn: Mongolian
+  ne: Nepali
+  'no': Norwegian
+  nn: Norwegian Nynorsk
+  oc: Occitan
+  ps: Pashto
+  fa: Persian
+  pl: Polish
+  pt: Portuguese
+  pa: Punjabi
+  ro: Romanian
+  ru: Russian
+  sa: Sanskrit
+  sr: Serbian
+  sn: Shona
+  sd: Sindhi
+  si: Sinhala
+  sk: Slovak
+  sl: Slovenian
+  so: Somali
+  es: Spanish
+  su: Sundanese
+  sw: Swahili
+  sv: Swedish
+  tl: Tagalog
+  tg: Tajik
+  ta: Tamil
+  tt: Tatar
+  te: Telugu
+  th: Thai
+  bo: Tibetan
+  tr: Turkish
+  tk: Turkmen
+  uk: Ukrainian
+  ur: Urdu
+  uz: Uzbek
+  vi: Vietnamese
+  cy: Welsh
+  yi: Yiddish
+  yo: Yoruba

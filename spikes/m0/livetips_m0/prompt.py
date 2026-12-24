@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import List, Optional
 
+from . import call_language
 from . import prompt_additions as PA
 
 RULES_TEMPLATE = """You are Live Tips, a silent co-pilot for a project manager (PM) during a video call.
@@ -72,7 +73,7 @@ Facts marked unverified, "(verify)", "to confirm" or similar are never stated as
 Tip format (JSON, keys in this order, gist first):
 {{"gist": "<emoji + one plain sentence: who says or asks what and what it means for the PM, max {gist_words} words, in the tips language>", "level": "red|orange|info", "topic": "<2-5 words>", "new": "<what in this tip was not said aloud yet, max 8 words>", "detail": "<1-2 plain sentences in the tips language: the context the PM needs to answer (what exactly is asked, what the brief or facts say, what to avoid), max {detail_words} words; empty when the gist says it all>", "phrase": "<what the PM can say now, in the answer language, 1-3 natural spoken sentences: the answer first, then a reason or next step; English: simple words, max {phrase_words} words>", "items": ["<fact with number>"], "source": "<the document or call it comes from and its date, short, like 'Release plan · Nov 14'; empty when it comes only from what was said on this call>", "trigger": "<trigger id>", "fact_ids": ["<ids from the fact book used>"]}}
 Emoji: red = 🔴 (direct question: 🎯), orange = 🟠, info = 🟢.
-Tips language: {tips_lang}. Answer language (phrase and items): the language the PM is expected to speak right now; on a call in one language only ({langs}) always that language, never English templates.
+Tips language: {tips_lang_name}. Answer language (phrase and items): the language the PM is expected to speak right now; on a call in one language only ({langs}) always that language, never English templates.
 Return JSON only, gist first."""
 
 
@@ -236,7 +237,8 @@ class PromptBuilder:
     def __init__(self, rules, call_meta: dict, brief_path=None, facts_path=None, cards_path=None, extra_context: str = ""):
         self.rules = rules
         lim = rules.diet["limits"]
-        self.fmt = {"tips_lang": call_meta.get("tips_lang", "uk"), "gist_words": lim["gist_words_max"],
+        tips = call_language.normalize(call_meta.get("tips_lang")) or "uk"      # PB-381: any language of the list
+        self.fmt = {"tips_lang": tips, "tips_lang_name": call_language.prompt_name(tips), "gist_words": lim["gist_words_max"],
                     "phrase_words": lim["phrase_words_max_en"], "detail_words": lim.get("detail_words_max", lim.get("why_words_max", 35)), "langs": "+".join(call_meta.get("langs", [])) or "uk"}
         self.meta = dict(call_meta)
         self.say_lang = ""             # PB-106: the phrase language name the engine sets on every line ("English")

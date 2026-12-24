@@ -257,7 +257,7 @@ class SalesTracker:
         self.method = method if method in methods else self.rules.get("default_method", "general")
         self.spec = methods.get(self.method) or {"criteria": []}
         self.judge = "seller" if self.spec.get("judge") == "seller" else "client"     # S1
-        self.lang = "en" if lang == "en" else "uk"
+        self.lang = lang if lang in ("en", "uk") else "en"     # PB-381: fixed texts of another language fall back to English
         self.cards = cards or []
         self.planned_s = max(300.0, float(planned_s or 1800))
         self.deal: Dict[str, dict] = {c["key"]: {"criterion": c["key"], "state": "unknown", "what": "", "quote": "", "t": ""}

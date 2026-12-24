@@ -329,16 +329,19 @@ struct ProjectWizardView: View {
             .lineLimit(3...5).textFieldStyle(.roundedBorder)
         TextField(L("wiz.card.client"), text: $m.client, prompt: setPrompt(L("wiz.card.clientPrompt"))).textFieldStyle(.roundedBorder)
         TextField(L("wiz.card.goal"), text: $m.goal, prompt: setPrompt(L("wiz.card.goalPrompt"))).textFieldStyle(.roundedBorder)
-        HStack {
-            Picker(L("wiz.card.lang"), selection: $m.language) { langs }
-            Picker(L("wiz.card.clientLang"), selection: $m.clientLanguage) { Text(L("wiz.card.same")).tag(""); langs }
+        HStack(spacing: 16) {     // PB-381 (owner 24.12): every language of the list, not only English and Ukrainian
+            HStack(spacing: 6) {
+                Text(L("wiz.card.lang"))
+                LanguageOneButton(code: m.language, call: [], label: L("wiz.card.lang")) { m.language = $0 }
+            }
+            HStack(spacing: 6) {
+                Text(L("wiz.card.clientLang"))
+                LanguageOneButton(code: m.clientLanguage, call: m.language.isEmpty ? [] : [m.language], label: L("wiz.card.clientLang"),
+                                  empty: L("wiz.card.same")) { m.clientLanguage = $0 }
+            }
         }
         TextField(L("wiz.card.glossary"), text: $m.glossary, prompt: setPrompt(L("wiz.card.glossaryPrompt"))).textFieldStyle(.roundedBorder)
         caption(L("wiz.card.sub"))
-    }
-
-    @ViewBuilder var langs: some View {
-        Text("English").tag("en"); Text("Українська").tag("uk")
     }
 
     @ViewBuilder var sourcesStep: some View {

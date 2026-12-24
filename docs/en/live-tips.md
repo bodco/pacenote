@@ -580,7 +580,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   call's output language still follows the language mostly spoken. The picked languages become the default for the
   next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
   English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
-  "Tips in" (UK or EN, when the call has both); switching to one language also moves the tips to it, once the recorder confirms (the message
+  "Tips in" (every language of a mixed call, PB-381); switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). Below 760 px the strip has two rows.
 - **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
   (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
@@ -3453,9 +3453,11 @@ replaces the brief: every call type except Transcript is prepared this way, and 
 from the sheet. A brief made before 0.10.0 stays readable on its call's page, marked "Prepared before Meeting Sheet".
 
 **Language.** The sheet and the brief are written in the call language: the first language chosen in Start call, not
-the interface language. There is no language field for a one-language call. For a call with two or three languages,
-step 1 shows **Brief language** with those languages; the choice applies to this call only. **Call language** stands
-next to it for every call and changes the languages of the call itself.
+the interface language. Step 1 always shows **Brief language** (PB-381): a search over every language, the call's
+languages on top, then the ones you picked recently, then all. The choice applies to this call only and stays when you
+change the call's languages. **Call language** stands next to it and changes the languages of the call itself. The
+project wizard offers every language for the project and the client language too. Content (the brief, tips, notes,
+call analysis) can be in any of these languages; fixed labels that exist only in English and Ukrainian show in English.
 
 The upcoming call's page has the tabs **Setup**, **Meeting Sheet**, **Readiness**, **Sources**, **Versions**,
 **Tasks** and **Earlier**. The header shows the readiness pill and the buttons for the state: Get ready and Start

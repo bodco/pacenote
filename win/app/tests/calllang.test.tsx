@@ -55,8 +55,9 @@ const start = async () => {
 
 describe("the rules", () => {
   it("the list is the Mac's, and the core transcribes a file in every one of them", () => {
-    const swift = readFileSync(join(repo, "app", "Sources", "LiveTips", "Languages.swift"), "utf8");
-    const mac = [...swift.slice(swift.indexOf("static let all"), swift.indexOf("static func englishName")).matchAll(/\("(\w+)", "([^"]+)"\)/g)].map((m) => [m[1], m[2]]);
+    // PB-381: the Mac's list lives in LiveTipsCore (Languages.all is CallLanguage.all)
+    const swift = readFileSync(join(repo, "app", "Sources", "LiveTipsCore", "CallLanguage.swift"), "utf8");
+    const mac = [...swift.slice(swift.indexOf("public static let all"), swift.indexOf("public static let names")).matchAll(/\("(\w+)", "([^"]+)"\)/g)].map((m) => [m[1], m[2]]);
     expect(Object.entries(NAMES)).toEqual(mac);
     const py = readFileSync(join(repo, "spikes", "m0", "livetips_m0", "transcribe_file.py"), "utf8");
     expect(/KNOWN = set\("""([^"]+)"""/.exec(py)![1]!.split(/\s+/).sort()).toEqual([...CODES].sort());

@@ -40,6 +40,7 @@ from typing import List, Optional
 
 from . import call_analysis as CA
 from . import call_analysis_team as CAT
+from . import call_language
 from . import call_layout
 from . import filelock
 from .transcript import LINE_RE
@@ -259,6 +260,16 @@ def add_spend(state: Optional[Path], now: dt.datetime, usd: float) -> None:
 
 # ---------- the Sales method (CallAnalysisService.methodCriteria) ----------
 
+def output_lang(md, f: dict) -> str:
+    """PB-381: the language the analysis is written in: the call's output language when the person chose one
+    (rules/output_language.yaml, any language of the list), else the language most lines are in."""
+    try:
+        chosen = call_language.read_sidecar(md)["output_language"]
+    except (OSError, ValueError, KeyError, TypeError):
+        chosen = None
+    return chosen or f["lang"]
+
+
 def _methods(lang: str) -> List[dict]:
     from . import sales
     from .rules import Rules
@@ -407,13 +418,14 @@ def _run(md: Path, preset, state, ask, now, method_key, method, route, trigger, 
     f = facts(lines)
     if f["too_short"] or (trigger == "auto" and f["limits"]["reason"]):     # few own lines stop the automatic run only
         return {"ok": False, "code": "too_short", "limits": f["limits"]}
+    lang = output_lang(md, f)
     if p.get("method_criteria") and not method:
-        method_key, method = method_for(md, p, f["lang"] if f["lang"] in ("en", "uk") else "en")
-    its = CA.items(p, method_key, method, f["lang"])
+        method_key, method = method_for(md, p, lang if lang in ("en", "uk") else "en")     # fixed criteria texts
+    its = CA.items(p, method_key, method, lang)
     if its is None:
         return {"ok": False, "code": "no_method_criteria"}
     sent = window(lines)
-    pr = CA.prompt(p, its, sent, max_chars=MAX_CHARS + 1)
+    pr = CA.prompt(p, its, sent, max_chars=MAX_CHARS + 1, lang=lang)
     ask = ask or (lambda s, u: CA.ask_once(s, u, MODEL))
     criteria = [{"key": i["key"], "weight": i["weight"], "na_allowed": i["na_allowed"]} for i in its]
     vlines = [{"t": ln["t"], "text": ln["text"]} for ln in lines]
