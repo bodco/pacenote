@@ -13,7 +13,8 @@ vectors on power). Slower is fine; the PM must not feel it.
   Pacer(cfg, hold_path).go() -> bool        before every batch of an evidence pass: the pause, then stop on hold,
                                             battery or load; decided again on every call
   PassLimits(cfg, hold_path)                PB-347: one evidence pass's hold check, wall and CPU budget and its
-                                            start, progress and end lines (evidence.log)
+                                            start, progress and end lines (evidence.log); PB-382: attach(conn) and
+                                            watch() end any statement at a hold, the wall time or when the app is gone
 """
 from __future__ import annotations
 
@@ -361,6 +362,7 @@ class PassLimits:
         self._last_ckpt = self.t0
         self.units = 0
         self.reason = ""
+        self._watch_init()
 
     def held(self) -> bool:
         t = self.clock()
@@ -393,6 +395,8 @@ class PassLimits:
                     or (self.max_cpu > 0 and self.cpu_s() >= self.max_cpu))
 
     def stop(self) -> str:
+        if getattr(self, "parent_gone", False):
+            self.reason = "parent"          # PB-382: the app is gone; this wins over any earlier reason
         if not self.reason:
             if self.held():
                 self.reason = "hold"
@@ -437,15 +441,108 @@ class PassLimits:
             self.limits, self.conn, self.every = limits, conn, every
 
         def __enter__(self):
-            self.conn.set_progress_handler(lambda: 1 if self.limits.held() else 0, self.every)
+            self.conn.set_progress_handler(lambda: 1 if (self.limits.cut or self.limits.held()) else 0, self.every)
             return self
 
         def __exit__(self, *_exc):
-            self.conn.set_progress_handler(None, 0)
+            self.limits.restore(self.conn)      # PB-382: the pass-wide handler again (none outside a watched pass)
             return False
 
     def sql_guard(self, conn, every: Optional[int] = None) -> "PassLimits._Guard":
         return PassLimits._Guard(self, conn, int(every or self.sql_every))
+
+    # ---- PB-382: every statement of a pass ends at a hold, at the wall time and when the app that started it is gone
+
+    WATCH_STEPS = 10000                     # SQLite steps between two reads of the cut flag inside one statement
+
+    def attach(self, conn) -> None:
+        """The pass-wide progress handler on this connection: any statement of it ends (OperationalError
+        "interrupted") once the watcher set `cut`. It reads one attribute; the watcher thread does the file reads."""
+        if conn not in self.conns:
+            self.conns.append(conn)
+        self.restore(conn)
+
+    def detach(self) -> None:
+        """The handlers off again and the watcher stopped (the pass's own end writes must not be cut)."""
+        self._stop_watch.set()
+        for c in self.conns:
+            try:
+                c.set_progress_handler(None, 0)
+            except Exception:  # noqa: BLE001  a closed connection
+                pass
+        self.conns = []
+
+    def restore(self, conn) -> None:
+        if conn in self.conns:
+            conn.set_progress_handler(lambda: 1 if self.cut else 0, self.WATCH_STEPS)
+        else:
+            conn.set_progress_handler(None, 0)
+
+    def _watch_init(self) -> None:
+        import threading
+        self.conns: list = []
+        self.cut = ""                       # "hold", "budget" or "parent" once a statement must end
+        self.sql_hold = True                # False while the extraction runs (it waits a hold out between requests)
+        self.parent_gone = False
+        self.on_gone: list = []             # callables run once when the app is gone (the request child is ended)
+        self._stop_watch = threading.Event()
+        self._watch_t0 = time.monotonic()   # real time: a test's fake clock never moves the watcher
+
+    def cut_reason(self, real_wall: float) -> str:
+        """What ends a statement now: the app gone, the app's hold (unless sql_hold is off) or the wall time (at the
+        limit once a unit is done, so a pass still moves forward; at twice the limit always)."""
+        if self.parent_gone:
+            return "parent"
+        if self.sql_hold and hold_active(self.hold_path):
+            return "hold"
+        if self.max_wall > 0 and (real_wall >= 2 * self.max_wall or (real_wall >= self.max_wall and self.units >= 1)):
+            return "budget"
+        return ""
+
+    def watch(self, ppid: Optional[Callable[[], int]] = None, alive: Optional[Callable[[int], bool]] = None,
+              poll: float = 0.5, grace: float = 30.0, exit_fn: Callable[[int], None] = os._exit) -> None:
+        """A daemon thread, every `poll` seconds: the app that started this process is gone when the parent pid
+        changed or is no longer alive (getppid stays put on Windows). Then, and at a hold or the wall time, `cut` is
+        set and every attached connection is interrupted, again on every round until the pass ends (an interrupt
+        between two statements is lost; the progress handler catches the next one). The app gone also sets the
+        reason "parent", runs on_gone once and, when the pass has not ended `grace` seconds later (a request or a
+        wait outside SQLite), ends this process: SQLite rolls back what was not committed, the locks go with it."""
+        import threading
+        ppid = ppid or os.getppid
+        alive = alive or _pid_alive
+        start = ppid()
+
+        def gone() -> bool:
+            now = ppid()
+            return now != start or (start > 1 and not alive(start))
+
+        def run() -> None:
+            gone_at = None
+            while not self._stop_watch.wait(poll):
+                if not self.parent_gone and gone():
+                    self.parent_gone = True
+                    gone_at = time.monotonic()
+                    self.log("evidence pass: the app that started it is gone, ending the pass")
+                    for fn in list(self.on_gone):
+                        try:
+                            fn()
+                        except Exception:  # noqa: BLE001
+                            pass
+                why = self.cut or self.cut_reason(time.monotonic() - self._watch_t0)
+                if why:
+                    self.cut = why
+                    if not self.reason:
+                        self.reason = why
+                    for c in list(self.conns):
+                        try:
+                            c.interrupt()
+                        except Exception:  # noqa: BLE001
+                            pass
+                if gone_at is not None and time.monotonic() - gone_at >= grace:
+                    exit_fn(3)
+                    return
+
+        threading.Thread(target=run, name="evidence-pass-watch", daemon=True).start()
 
 
 def pass_limits(log: Optional[Callable[[str], None]] = None) -> PassLimits:

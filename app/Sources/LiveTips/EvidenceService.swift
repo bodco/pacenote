@@ -24,6 +24,11 @@ final class EvidenceService: ObservableObject {
     private var queue = EvidenceQueue()
     private var stateQueue = EvidenceStateQueue()
     private var busy = false
+    /// PB-382: every engine process running now, so the app ends them when it quits (an update installs on quit too).
+    private var procs: [Int32: Process] = [:]
+    /// PB-382: projects whose last pass found the store held by another update; their line says changes wait.
+    private var held: Set<String> = []
+    private var reaped = false
 
     /// The settings in memory (the Settings model keeps config.json and itself in step), so a folder event with the
     /// flag off costs no file read.
@@ -56,6 +61,7 @@ final class EvidenceService: ObservableObject {
     /// forget of every deleted call a project does not list yet, also when the flag comes back on in the same session.
     func startWorker() {
         guard on else { return }
+        reapOrphans()
         Self.resendForgotten()
         guard timer == nil else { return }
         ensureUIDs()
@@ -66,6 +72,25 @@ final class EvidenceService: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("evidence")); defer { span.end() }
             MainActor.assumeIsolated { EvidenceService.shared.tick() }
         }
+    }
+
+    /// PB-382: once per launch, the passes of this data folder an earlier run left running (parent gone) are ended by
+    /// the engine (TERM, KILL after 10 s, off the main thread); one app.log line when it ended any.
+    private func reapOrphans() {
+        guard !reaped, !SheetShots.active else { return }
+        reaped = true
+        run(EvidenceCommand.reap(config: AppPaths.config.path), env: [:], uid: "", nice: false) { o in
+            if let line = EvidenceOrphans.logLine(o) { AppLog.app(line) }
+        }
+    }
+
+    /// PB-382: the app quits (also to install an update): every engine process it started ends now (TERM; SQLite
+    /// keeps what was committed). Never waits: a pass also ends by itself once it sees its app gone.
+    func endForQuit() {
+        let running = procs.values.filter { $0.isRunning }
+        for p in running { p.terminate() }
+        if !running.isEmpty { AppLog.app("project memory: ended \(running.count) engine run(s) at quit") }
+        procs = [:]
     }
 
     nonisolated static var callActivePath: String { CallActive.path(statePath: AIRoute.statePath) }
@@ -151,14 +176,15 @@ final class EvidenceService: ObservableObject {
 
     /// PB-158: a folder change or a queued update waits.
     func waiting(_ uid: String) -> Bool {
-        queue.entries.contains { $0.uid == uid } || lastChange[uid].map { c in lastPass(uid).map { c > $0 } ?? true } == true
+        held.contains(uid) || queue.entries.contains { $0.uid == uid }
+            || lastChange[uid].map { c in lastPass(uid).map { c > $0 } ?? true } == true
     }
 
     /// PB-158: updated at least once, no update runs, the last did not fail and none waits (EvidenceText.upToDate).
     func upToDate(_ uid: String) -> Bool {
         EvidenceText.upToDate(lastPass: lastPass(uid), lastChange: lastChange[uid], running: running.contains(uid),
                               failed: failed.contains(uid))
-            && !queue.entries.contains { $0.uid == uid }
+            && !queue.entries.contains { $0.uid == uid } && !held.contains(uid)
     }
 
     private func tick() {
@@ -213,6 +239,9 @@ final class EvidenceService: ObservableObject {
             // the hourly idle pass counts from here, except when the engine was busy (its worker lock held, e.g. by the
             // skill): then nothing ran and the next idle check tries again
             if EvidenceSchedule.countsAsPass(o) { self.lastPassAt[next.uid] = Date() }
+            // PB-382: a store held by another update shows that changes wait; a pass that ended a leftover says so once
+            if EvidenceOrphans.held(o) { self.held.insert(next.uid) } else { self.held.remove(next.uid) }
+            if let line = EvidenceOrphans.logLine(o) { AppLog.app(line) }
             self.busy = false
             // A hide, unhide or revoke that landed between reading the lists here and the pass applying them was
             // overwritten by them: the lists that changed go again (spec section 13.1).
@@ -798,6 +827,8 @@ final class EvidenceService: ObservableObject {
         p.standardOutput = out
         p.standardError = FileHandle.forAppending(path: evidenceLog)
         do { try p.run() } catch { engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return }
+        let pid = p.processIdentifier
+        procs[pid] = p                                    // PB-382: ended at quit (endForQuit)
         // The output is read while the process runs, so a long one (a status with many request ids) never fills the
         // pipe and blocks the process. PB-158: each line goes to `onLine` as it comes (an update's progress); the last
         // line is the result.
@@ -825,6 +856,7 @@ final class EvidenceService: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let s = EvidenceService.shared
+                    s.procs[pid] = nil
                     if EvidenceEngine.niceMissedProgram(status: status, nice: nice) {
                         s.engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return
                     }

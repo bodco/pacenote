@@ -136,6 +136,18 @@ def _json(v: str):
     return json.loads(Path(v[1:]).read_text(encoding="utf-8") if v.startswith("@") else v)
 
 
+def _parent_watch(st: S.Store):
+    """PB-382: only the app-gone check of a pass (no hold and no wall time: the backfill keeps its own allowance)."""
+    from .. import gentle as GT
+    lim = GT.PassLimits(dict(GT.DEFAULTS, evidence_pass=dict(GT.DEFAULTS["evidence_pass"], max_wall_s=0, max_cpu_s=0)))
+    lim.sql_hold = False
+    lim.attach(st.conn)
+    st.progress_restore = lim.restore
+    lim.on_gone.append(W.cancel_requests)
+    lim.watch()
+    return lim
+
+
 def main(argv=None, transport=None) -> int:
     ap = argparse.ArgumentParser(prog="livetips_m0.evidence.backfill")
     ap.add_argument("--project-uid", required=True)
@@ -168,13 +180,17 @@ def main(argv=None, transport=None) -> int:
                 out = {"ok": True, "status": "busy", "queued": 0}
             else:
                 with S.held(wl), S.held(pl):
-                    IG.apply_pending(st)
-                    root = a.root or st.meta("root_hint") or ""
-                    if a.older:
-                        out = run_older(st, root, owners, uploader, settings, transport, confirmed=a.confirm, ids=ids)
-                    else:
-                        out = run_auto(st, root, owners, uploader, settings, transport)
-                    out["ok"] = True
+                    watch = _parent_watch(st)       # PB-382: it ends when the app that started it is gone
+                    try:
+                        IG.apply_pending(st)
+                        root = a.root or st.meta("root_hint") or ""
+                        if a.older:
+                            out = run_older(st, root, owners, uploader, settings, transport, confirmed=a.confirm, ids=ids)
+                        else:
+                            out = run_auto(st, root, owners, uploader, settings, transport)
+                        out["ok"] = True
+                    finally:
+                        watch.detach()
         out["today"] = W.day_use()
     except Exception as e:                          # one JSON line is the contract, whatever fails
         out = {"ok": False, "status": "failed", "error": "{}: {}".format(type(e).__name__, str(e)[:200])}

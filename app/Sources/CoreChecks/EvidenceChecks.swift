@@ -561,3 +561,22 @@ func evidenceAfterPB55() {
     let en = load("en"), uk = load("uk")
     expect(en["page.mn.changed"] == "What changed" && uk["page.mn.changed"] == "Що змінилося", "G5: the block title in both catalogs")
 }
+
+/// PB-382: the launch sweep's command, its app.log line and the held store.
+func evidenceOrphansPB382() {
+    let cfg = "/Users/mike/Library/Application Support/Pacenote Dev/config.json"
+    expect(EvidenceCommand.reap(config: cfg) == ["-m", "livetips_m0.evidence", "reap", "--config", cfg],
+           "PB-382: the sweep names this data folder's config.json, so another app's passes are never touched")
+    expect(EvidenceOrphans.logLine(["ok": true, "ended": 0]) == nil, "PB-382: nothing ended, no app.log line")
+    expect(EvidenceOrphans.logLine(["ok": true, "ended": 1, "killed": 0])
+           == "project memory: ended 1 memory update left running by an earlier run of the app", "PB-382: one line at launch")
+    expect(EvidenceOrphans.logLine(["status": "done", "reaped": 2])?.hasPrefix("project memory: ended 2 memory updates") == true,
+           "PB-382: a pass that ended leftovers before it ran says so once")
+    let line = EvidenceOrphans.logLine(["ended": 3, "pids": [501, 502, 503]]) ?? ""
+    expect(!line.contains("501") && !line.contains("/"), "PB-382: the line has counts only, no pid or path")
+    expect(EvidenceOrphans.held(["ok": false, "status": "busy", "why": "another pass is running"]),
+           "PB-382: a busy answer means the store is held by another update")
+    expect(!EvidenceOrphans.held(["ok": true, "status": "done"]) && !EvidenceOrphans.held(EvidenceEngine.missingOutput),
+           "PB-382: a pass that ran, or a missing engine, is not a held store")
+    expect(EvidenceSchedule.countsAsPass(["status": "orphan", "ok": true]), "PB-382: a pass ended by its app's quit still ran")
+}
