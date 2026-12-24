@@ -8024,7 +8024,7 @@ func outputLanguageS1() {
         let w = (c["artifacts"] as? [String: String]) ?? [:]
         expect(CallLanguage.staleArtifacts(w, outputLanguage: str(c["output"])) == list(c["expect"]), "outlang stale: \(c["artifacts"] ?? "")")
     }
-    expect(CallLanguage.name("uk") == "Ukrainian" && CallLanguage.name("sv") == "sv" && CallLanguage.name(nil) == "English", "outlang: names")
+    expect(CallLanguage.name("uk") == "Ukrainian" && CallLanguage.name("sv") == "Swedish" && CallLanguage.name("xx") == "xx" && CallLanguage.name(nil) == "English", "outlang: names")
     expect(!CallLanguage.isMulti(["uk"]) && CallLanguage.isMulti(["uk", "en"]), "outlang: one language shows no control")
 
     // the sidecar: absent = nothing chosen, round trip in .work/, a half-written file is nothing
