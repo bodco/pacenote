@@ -67,7 +67,7 @@ def test_the_shell_config_keeps_the_ledger_and_counts_in_spend_json(tmp_path):
     # the Windows shell's budget.ledger is state/spend.json; the usage ledger lies next to it
     led = tmp_path / "spend-ledger.jsonl"
     text = "\n".join(USAGE) + "\n"
-    led.write_text(text, encoding="utf-8")
+    led.write_bytes(text.encode("utf-8"))
     g = BudgetGuard(str(tmp_path / "spend.json"), 2.0, 5.0, 100.0)
     g.add(0.4)
     assert led.read_bytes() == text.encode("utf-8")
