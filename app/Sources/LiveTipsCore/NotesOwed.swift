@@ -49,7 +49,7 @@ public struct NotesOwed: Equatable {
         return out
     }
 
-    @discardableResult public func save(path: String) -> Bool {
+    @discardableResult public func saveMarks(path: String) -> Bool {
         let fm = FileManager.default
         if calls.isEmpty {
             if fm.fileExists(atPath: path) { return (try? fm.removeItem(atPath: path)) != nil }
@@ -70,7 +70,7 @@ public struct NotesOwed: Equatable {
         var s = load(path: path)
         let before = s
         change(&s)
-        if s != before { s.save(path: path) }
+        if s != before { s.saveMarks(path: path) }
         return s
     }
 

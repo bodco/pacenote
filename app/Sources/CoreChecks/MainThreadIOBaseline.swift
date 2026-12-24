@@ -86,8 +86,8 @@ enum MainThreadIOBaseline {
         "CallMigration.liveFolders", "CallNotes.meeting", "CallOutcome.readSituation", "CallPageEdit.appendLine",
         "CallPageEdit.lastSituation", "CallPageEdit.tipsFile", "CallQualityEvents.recentFiles",
         "CallQualityEvents.sendOnce", "CallRecorder.open", "CallRecorder.record", "CommitmentRegister.append",
-        "CommitmentRegister.readEvents", "CompanyPlaybook.manifest", "CompanyPlaybook.prune", "CompanyPlaybook.save",
-        "CompanyPlaybook.sync", "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DayModel.init", "DeckReader.exportWithKeynote",
+        "CommitmentRegister.readEvents",
+        "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DayModel.init", "DeckReader.exportWithKeynote",
         "DeckReader.read", "DeckReader.readPDF", "DiskSpace.free", "Economy.isOn", "EditLog.add", "EditLog.all",
         "EngineStatus.load", "EvidenceLists.mirrorIDs", "EvidenceLists.pageID", "EvidenceService.callEnded",
         "EvidenceService.callStarted", "EvidenceService.cleanCallActive", "EvidenceService.loadRequests",
@@ -132,7 +132,8 @@ enum MainThreadIOBaseline {
     /// 316 with PB-379: the Daybook call page's grouped three-dot menu (`CallPageView.dayMoreItems` and its rows) reads the
     /// same helpers as `barMenu` (the sync state of the call, the CRM link) while it is built, and `barMenu` stays for the
     /// other styles. No new file access: the sinks are the ones `barMenu` already reaches.
-    static let maxRoots = 316
+    /// 315 with 0.36.1: the Company playbook sync and clean-up run off the main thread (`CompanyPlaybookSync.syncAll`).
+    static let maxRoots = 315
 
     /// 2026-12-23: old code of Settings and the project wizard that the guard sees for the first time, because their
     /// Daybook bodies are in the `Daybook/` surface. Clicks: the usage preview, Show log, Add sample, Import configs, Scan,

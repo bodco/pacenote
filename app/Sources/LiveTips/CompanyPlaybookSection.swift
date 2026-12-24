@@ -29,15 +29,19 @@ final class CompanyPlaybookSync: ObservableObject {
             // PB-361: the folder is read and cleaned off the main thread (an upload pass after a delete also gets here)
             await Task.detached { CompanyPlaybook.prune(support: support, keep: Set(teams)) }.value
             for org in teams {
-                let r = await CompanyPlaybook.sync(org: org, support: support, get: { path, etag in
-                    let h = etag.map { ["If-None-Match": $0] } ?? [:]
-                    let (d, c, hs) = try await acct.apiWithHeaders("GET", path, headers: h)
-                    return (d, c, hs["etag"])
-                }, toText: { src, out in
-                    await withCheckedContinuation { c in
-                        SheetCLI.run("extract", args: ["--src", src, "--out", out]) { c.resume(returning: $0.code == 0 && ($0.json?["ok"] as? Bool) == true) }
-                    }
-                }, inCall: { await MainActor.run { CallEngine.shared.isRunning } })
+                // off the main thread as well: it reads and writes the copies; `stop()` still ends the request in flight
+                let work = Task.detached {
+                    await CompanyPlaybook.sync(org: org, support: support, get: { path, etag in
+                        let h = etag.map { ["If-None-Match": $0] } ?? [:]
+                        let (d, c, hs) = try await acct.apiWithHeaders("GET", path, headers: h)
+                        return (d, c, hs["etag"])
+                    }, toText: { src, out in
+                        await withCheckedContinuation { c in
+                            SheetCLI.run("extract", args: ["--src", src, "--out", out]) { c.resume(returning: $0.code == 0 && ($0.json?["ok"] as? Bool) == true) }
+                        }
+                    }, inCall: { await MainActor.run { CallEngine.shared.isRunning } })
+                }
+                let r = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
                 if r == .stoppedForCall { break }
             }
             // signed out while a download was in flight: nothing of it stays
