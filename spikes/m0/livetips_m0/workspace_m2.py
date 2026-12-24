@@ -53,6 +53,18 @@ def project_dir(data, p: dict) -> Path:
     return ws_root(data) / project_id(p)
 
 
+def has_entries(data, p: dict) -> bool:
+    """Files of this project are in the workspace (any state): a project that left M2 still has a call there to drain."""
+    root = ws_root(data)
+    if not (root / "manifest.json").exists():
+        return False
+    pre = project_id(p) + "/"
+    try:
+        return any(r.startswith(pre) for r in Workspace(root).entries())
+    except (ManifestError, OSError, ValueError):
+        return False
+
+
 def is_m2(p: Optional[dict]) -> bool:
     return isinstance(p, dict) and p.get("storage_mode") == "server"
 
@@ -428,10 +440,17 @@ def remember(data, p: dict, md, call: str) -> None:
     title = _title(Path(md)) or row.get("title") or ""
     new = {"slug": p.get("slug"), "id": Path(md).name, "title": title,
            "date": Path(md).name[:10] if Path(md).name[:10].count("-") == 2 else row.get("date", ""),
-           "removed": row.get("removed"), "call": _server_call(Path(md)) or row.get("call")}
+           "removed": row.get("removed"), "call": _server_call(Path(md)) or row.get("call"),
+           # QA live (0.36.1): Home said "Notes ready" for every call kept on the server alone; known while it is here
+           "notes": _has_notes(Path(md))}
     if new != row:
         doc["calls"][call] = new
         write_index(data, doc)
+
+
+def _has_notes(md: Path) -> bool:
+    from . import notes_owed
+    return notes_owed.has_notes(md)
 
 
 def _server_call(md: Path) -> Optional[str]:

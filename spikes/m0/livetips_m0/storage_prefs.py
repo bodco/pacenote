@@ -79,6 +79,14 @@ def trusted_default(cached: Optional[str], confirmed: bool) -> Optional[str]:
     return cached if confirmed else None
 
 
+def new_project_mode(data: Path) -> str:
+    """QA live (0.36.1): the mode a project the wizard makes starts in (the Mac's StorageWizardDefault.mode): the account
+    default when a person confirmed it or the server sent it, else this PC only. Offline: only the cache is read."""
+    st = load(data)
+    m = trusted_default(mode_of(st.get("default")), bool(st.get("confirmed")))
+    return m if m in OFFERED else "local"
+
+
 def default_to_push(cached: Optional[str], confirmed: bool, dirty: bool) -> Optional[str]:
     return trusted_default(cached, confirmed) if dirty else None
 

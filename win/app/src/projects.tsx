@@ -53,12 +53,13 @@ export function ProjectWizard({ c, onDone, onCancel }: { c: Ctx; onDone: (slug: 
       )}
       {id === "folder" && (
         <div>
-          <label className="check"><input type="radio" checked={d.folderMode === "new"} onChange={() => set("folderMode", "new")} />
+          {/* QA live (0.36.1): one choice per line, as Settings' storage choices */}
+          <label className="option"><input type="radio" checked={d.folderMode === "new"} onChange={() => set("folderMode", "new")} />
             {t("projects.wiz.folderNew", { path: parent ? `${parent}\\My workspace\\${name}` : name })}</label>
-          <label className="check"><input type="radio" checked={d.folderMode === "existing"} onChange={() => set("folderMode", "existing")} />
+          <label className="option"><input type="radio" checked={d.folderMode === "existing"} onChange={() => set("folderMode", "existing")} />
             {t("projects.wiz.folderExisting")}</label>
           {d.folderMode === "existing" && (
-            <input aria-label={t("projects.wiz.folderPath")} placeholder="C:\\Users\\Mike\\Documents\\Acme" value={d.existing} onChange={(e) => set("existing", e.target.value)} />
+            <input aria-label={t("projects.wiz.folderPath")} placeholder={"C:\\Users\\Mike\\Documents\\Acme"} value={d.existing} onChange={(e) => set("existing", e.target.value)} />
           )}
         </div>
       )}

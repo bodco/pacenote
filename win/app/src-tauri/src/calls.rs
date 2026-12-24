@@ -127,15 +127,16 @@ fn row(md: &Path) -> Option<CallRow> {
 }
 
 /// G8 (M2): the row of an own call kept on the server alone, from the index (no file to read). None for a name that
-/// is not a call's transcript.
-pub fn server_row(id: &str, title: &str) -> Option<CallRow> {
+/// is not a call's transcript. `notes` as the index knows it (QA live, 0.36.1); a row from before it says nothing,
+/// so it keeps the old answer until the call is opened.
+pub fn server_row(id: &str, title: &str, notes: Option<bool>) -> Option<CallRow> {
     if !plain_id(id) || !is_transcript(id) {
         return None;
     }
     let (date, time, slug) = parse_name(id)?;
     let title = title.trim();
     Some(CallRow { id: id.to_string(), title: if title.is_empty() { slug.replace('-', " ") } else { title.to_string() }, date, time,
-                   minutes: None, tips: None, has_notes: true, on_server: true })
+                   minutes: None, tips: None, has_notes: notes.unwrap_or(true), on_server: true })
 }
 
 /// The data folder, for the calls of the temporary workspace (G8, M2): set at start, after a data folder move.
@@ -343,11 +344,15 @@ mod tests {
         fs::write(waiting.join("2026-12-23-1000-weekly.app.md"), "# Live transcript: Weekly\n").unwrap();
         fs::write(opened.join("2026-12-20-0900-demo.app.md"), "# Live transcript: Demo\n").unwrap();
         let here = rows_in(&waiting.parent().unwrap());
-        let server = vec![server_row("2026-12-20-0900-demo.app.md", "Demo").unwrap(), server_row("2026-12-23-1000-weekly.app.md", "").unwrap()];
+        let server = vec![server_row("2026-12-20-0900-demo.app.md", "Demo", None).unwrap(), server_row("2026-12-23-1000-weekly.app.md", "", None).unwrap()];
         let rows = merged(here, server);
         assert_eq!(rows.iter().map(|r| (r.id.as_str(), r.on_server)).collect::<Vec<_>>(),
                    [("2026-12-23-1000-weekly.app.md", false), ("2026-12-20-0900-demo.app.md", true)]);
-        assert!(server_row("../x.md", "").is_none() && server_row("a.notes.md", "").is_none());
+        assert!(server_row("../x.md", "", None).is_none() && server_row("a.notes.md", "", None).is_none());
+        // QA live (0.36.1): Home's tag follows what the index knows of the notes; a row from before says nothing
+        assert!(!server_row("2026-12-24-1000-release.app.md", "", Some(false)).unwrap().has_notes);
+        assert!(server_row("2026-12-24-1000-release.app.md", "", Some(true)).unwrap().has_notes);
+        assert!(server_row("2026-12-24-1000-release.app.md", "", None).unwrap().has_notes);
         assert!(serde_json::to_value(&rows[0]).unwrap().get("onServer").is_none());
         assert_eq!(serde_json::to_value(&rows[1]).unwrap()["onServer"], true);
         set_data(&data);

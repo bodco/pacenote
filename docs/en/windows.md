@@ -428,7 +428,8 @@ suggested); until you choose, every project stays on this PC as before, and Not 
 start. With "Use this for all my projects" Pacenote names the projects that would move and moves them one by one only
 when you click Move now; a project whose organization keeps projects on the server stays as it is if you choose This PC
 only. Settings > Storage changes the default for new projects (it is kept on your Pacenote account, so another computer
-sees it; chosen without network, it is sent at the next start). Under Waiting for you it lists a project whose mode was
+sees it; chosen without network, it is sent at the next start). A project the New project wizard makes in a new folder starts in that mode;
+a folder you already have stays on this PC until you move it. Under Waiting for you it lists a project whose mode was
 changed on the server, with one button, Review the move: nothing moves on this PC until you confirm the check. This list
 and the mode this PC agreed with the server are kept per Pacenote account, so a second account never asks about the
 first one's projects. When an organization keeps a project in its own mode, the project's card says so and offers only
@@ -452,7 +453,10 @@ continue stays (its files are uploaded at once, and it leaves when Continue call
 most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too, and a call whose
 transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. A call whose notes a quit left
 unwritten stays too, until its notes are written and uploaded: Pacenote writes them at the next start, and its page says
-why it waits and offers Make meeting notes and Send without notes (after 30 days it leaves without notes). Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+why it waits and offers Make meeting notes and Send without notes (after 30 days it leaves without notes). While a call
+still waits here to be uploaded, the project cannot move to another mode: the check says so, and you can move it once
+the call is sent. A call left waiting by an earlier version is sent at the next start and then put into the project's
+folder. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
 Windows, and deleting such a call, moving it to another project and changing it here are not on Windows yet. To delete

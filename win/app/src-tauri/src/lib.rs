@@ -4200,7 +4200,8 @@ pub fn run() {
                             m2::changed();
                             for slug in m2::waiting_projects(&dd) {
                                 // the list of calls kept on the server alone is a cache: rebuilt from the server's
-                                let r = server::run(&py, &root, &dd, &line::current(), &v, "livetips_m0.m2_calls", "rebuild", &serde_json::json!({ "slug": slug }));
+                                // (only for such a project: one that left M2 lists its calls from its own folder)
+                                let r = if !m2::needs_place(&dd, &slug) { Ok(serde_json::json!({ "ok": true })) } else { server::run(&py, &root, &dd, &line::current(), &v, "livetips_m0.m2_calls", "rebuild", &serde_json::json!({ "slug": slug })) };
                                 match &r {
                                     Err(e) => tips::log_window(&dd, &format!("storage: calls of {slug}: {e}")),
                                     Ok(a) => {

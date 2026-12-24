@@ -207,8 +207,12 @@ def _title_from(data: Path, key: str, md: Path) -> None:
         doc = W.read_index(data)
         row = doc["calls"].get(key)
         title = W._title(md)
-        if row is not None and not row.get("title") and title:
-            row["title"] = title
+        if row is None:
+            return
+        notes = W._has_notes(md)                                      # the opened copy holds the notes when there are any
+        if (not row.get("title") and title) or row.get("notes") is not notes:
+            row["title"] = row.get("title") or title
+            row["notes"] = notes
             W.write_index(data, doc)
     except OSError:
         pass

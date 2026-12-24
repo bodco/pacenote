@@ -310,6 +310,13 @@ def create(support, req: dict, home=None) -> dict:
     except OSError:
         raise Refused("projects.err.make")
     p = reg.add(name, root)
+    if req.get("folderMode") != "existing":
+        # QA live (0.36.1): "New projects start in ..." (Settings > Storage): a folder the wizard made is empty, so it
+        # takes the default at once, as on the Mac (ProjectWizard: only a new folder; an existing one needs the move)
+        from . import storage_prefs
+        mode = storage_prefs.new_project_mode(Path(support))
+        if mode in ("server", "server_copy"):
+            p["storage_mode"] = mode
     p["about"] = str(req.get("about") or "").strip()[:ABOUT_MAX]
     p["client"] = str(req.get("client") or "").strip()[:200]
     p["goal"] = str(req.get("goal") or "").strip()[:ABOUT_MAX]

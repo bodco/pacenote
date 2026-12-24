@@ -50,7 +50,7 @@ from .workspace import CONFIRMED, ManifestError
 PROTOCOL = 1
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 WORK_OPS = ("start", "delete_plan", "delete_apply", "switch_plan", "switch", "upload_pending", "fetch", "mirror_check",
-            "mirror_sweep", "graph_upload", "graph_backfill")
+            "mirror_sweep", "graph_upload", "graph_backfill", "copy_catch_up")
 _PAUSE = {"call": {"call_active": True}, "metered": {"metered": True},
           "battery": {"battery_percent": 0, "on_battery": True}}
 
@@ -802,6 +802,17 @@ class Worker:
         res = ph.mirror(mode, events=self._mirror_events(op)).check()
         self._problem_check(op, res.status != "done" or bool(res.failed) or bool(res.own_failed))
         self._mirror_answer(op, res)
+
+    def op_copy_catch_up(self, op: dict) -> None:
+        """M3: the project's own server files the copy does not hold yet land in the folder (`Switcher.catch_up`)."""
+        ph = self._project_of(op)
+        if self._mode_of(ph, op) != M3:
+            self.emit("catch_up", id=op.get("id"), project=ph.project_id, status="refused", reason="not_m3", written=0, failed=0)
+            return
+        res = ph.switcher(M3).catch_up()
+        self._problem_check(op, res.status != "done")
+        self.emit("catch_up", id=op.get("id"), project=ph.project_id, status=res.status, reason=res.reason,
+                  written=len(res.written), failed=len(res.failed), conflicts=len(res.conflicts))
 
     def op_mirror_sweep(self, op: dict) -> None:
         ph = self._project_of(op)

@@ -521,3 +521,78 @@ def test_a_call_kept_only_by_its_continue_offer_asks_again(tmp_path, monkeypatch
     (data / "state" / "resumable-call.json").unlink()                       # the offer ended: the next pass wipes
     out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
     assert not md.exists() and out["waiting"]["held"] == 0
+
+
+# ---- QA live (0.36.1): a call a quit left in the workspace of a project that has left M2 since ---------------------
+
+def _late_setup(tmp_path, monkeypatch, answers):
+    import base64
+    from livetips_m0 import sx3_drive as D
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    W.register(data, md)                                               # waiting: the quit came before its upload
+    reg = __import__("livetips_m0.projects", fromlist=["Registry"]).Registry(data)
+    p = next(x for x in reg.projects if x["slug"] == "orbit")
+    p["storage_mode"] = "server_copy"                                  # then the project moved to the server with a copy
+    reg.save()
+    monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
+    seen = {}
+
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        seen["ops"], seen["hold"] = [o["op"] for o in ops], hold
+        if answers.get("confirm"):
+            ws = Workspace(W.ws_root(data))
+            for r in entries(data):
+                ws.stamp(r, s.hmac_file(W.ws_root(data) / r))
+                ws.confirm(r, ws.entries()[r]["hmac_plain"], "o-" + r, verified_at="2026-12-24T10:00:00Z")
+        return [answers.get(o["op"]) for o in ops]
+    monkeypatch.setattr(D, "drive", fake_drive)
+    return D, data, md, base64.b64encode(KEY).decode(), seen
+
+
+def _after(D, data, key):
+    return D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+
+
+def test_a_waiting_call_of_a_project_now_in_m3_is_sent_landed_and_only_then_removed(tmp_path, monkeypatch):
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {
+        "confirm": True, "upload_pending": {"event": "pending", "files": 0, "confirmed": 5},
+        "copy_catch_up": {"event": "catch_up", "status": "done", "written": 3},
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    out = _after(D, data, key)
+    assert seen["ops"][:3] == ["upload_pending", "copy_catch_up", "mirror_check"]
+    assert seen["hold"]("orbit/live/x/y.app.md") is True                 # the upload itself removes nothing
+    assert out["workspace"]["wiped"] == [MD] and not md.exists()
+
+
+@pytest.mark.parametrize("caught", [{"event": "catch_up", "status": "incomplete", "reason": "download_failed"},
+                                    {"event": "error", "code": "offline"}, None])
+def test_a_late_call_that_did_not_land_stays_in_the_workspace(tmp_path, monkeypatch, caught):
+    D, data, md, key, _ = _late_setup(tmp_path, monkeypatch, {
+        "confirm": True, "upload_pending": {"event": "pending", "files": 0, "confirmed": 5}, "copy_catch_up": caught,
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    out = _after(D, data, key)
+    assert "workspace" not in out and md.exists()
+
+
+def test_a_project_in_m3_with_nothing_in_the_workspace_runs_as_before(tmp_path, monkeypatch):
+    import shutil
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {"mirror_check": {"event": "mirror", "status": "done"}})
+    shutil.rmtree(W.ws_root(data))                                      # every call of it was sent before the move
+    _after(D, data, key)
+    assert "upload_pending" not in seen["ops"] and "copy_catch_up" not in seen["ops"]
+
+
+def test_the_index_knows_whether_a_call_has_its_notes(tmp_path):
+    # QA live (0.36.1): Home said "Notes ready" for a call kept on the server alone that had none
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    for n in (md.parent / (STEM + ".app.notes.md"), md.parent / ".work" / (STEM + ".app.notes.md")):
+        if n.exists():
+            n.unlink()
+    W.register(data, md)
+    assert W.read_index(data)["calls"][MD]["notes"] is False
+    (md.parent / ".work").mkdir(exist_ok=True)
+    (md.parent / ".work" / (STEM + ".app.notes.md")).write_text("## Notes\n", encoding="utf-8")
+    W.register(data, md)
+    assert W.read_index(data)["calls"][MD]["notes"] is True
