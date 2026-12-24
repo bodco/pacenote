@@ -166,9 +166,19 @@ def test_a_transcript_locked_in_the_middle_keeps_what_is_not_written(T, left, mo
     try:
         assert finish(T, state) == 0
         assert rec(spool)["state"] == "finishing" and rec(spool)["pid"] == 0
-        assert len(spool.pending()) >= 2                           # the segment in hand and the rest stay
+        assert len(spool.pending()) == 2                           # the segment in hand and the one after it
     finally:
         os.chmod(out, stat.S_IREAD | stat.S_IWRITE)
     monkeypatch.setattr(T, "asr_segment", real)
     assert finish(T, state) == 1
-    assert out.read_text("utf-8").count("(5.0s)") >= 3
+    assert out.read_text("utf-8").count("(5.0s)") == 4              # no row lost: a done segment has its row
+
+
+def test_a_project_root_written_another_way_is_still_the_project(T, left, tmp_path):
+    state, root, out, spool = left
+    (tmp_path / "projects.json").write_text(json.dumps({"projects": [
+        {"name": "proj", "slug": "proj", "root": str(root) + os.sep}, {"name": "x", "slug": "x", "root": str(root / ".." / "x")}]}),
+        encoding="utf-8")
+    away = tmp_path / "drive-offline"
+    shutil.move(str(root), str(away))
+    assert finish(T, state) == 0 and len(spool.pending()) == 4      # offline, not deleted

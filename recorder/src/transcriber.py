@@ -1432,8 +1432,9 @@ class TailWriteError(TailKeep):
     """The transcript cannot be written now (locked, read-only, its drive gone): no segment is dropped."""
 
 
-class TailGone(TailKeep):
-    """The call was deleted while its tail was finished: nothing is written, its audio goes."""
+class TailMissing(TailKeep):
+    """The transcript left in the middle of the finish (deleted, moved, its drive gone): nothing is written, and
+    `tail_where` decides what happens to the rest, as at the start."""
 
 
 class TailModelError(TailKeep):
@@ -1819,18 +1820,17 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
         out = Path(d["file"])
         spool = TailSpool(root, out, key=r.stem)
         paths = spool.pending()
-        if not out.exists():
-            moved = tail_moved_to(state_dir.parent, out)
-            if moved is not None:
-                log("tail: the transcript of a left tail was moved, finishing it there")
-                out = spool.out = moved
-            elif tail_folder_away(state_dir.parent, out):
-                log("tail: the project folder of a left tail is not reachable, its spool is kept for the next launch")
-                continue
-            else:
-                log("tail: the transcript of a left tail was deleted, its spool is dropped")
-                spool.finish()
-                continue
+        where, moved = tail_where(state_dir.parent, out)
+        if where == "moved":
+            log("tail: the transcript of a left tail was moved, finishing it there")
+            out = spool.out = moved
+        elif where == "away":
+            log("tail: the project folder of a left tail is not reachable, its spool is kept for the next launch")
+            continue
+        elif where == "deleted":
+            log("tail: the transcript of a left tail was deleted, its spool is dropped")
+            spool.finish()
+            continue
         cfg = dict(DEFAULTS)
         cfg.update(d.get("cfg") or {})
         UI["lang"] = "en" if str(cfg.get("ui_lang") or "").lower().startswith("en") else "uk"
@@ -1847,16 +1847,20 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
                     raise TailModelError(repr(e)) from e
             return holder["w"]
 
+        def keep(why: str) -> None:
+            """This call's spool stays for a later launch; the finisher goes on with the next call."""
+            log(f"tail: {why}, its spool is kept for the next launch")
+            spool.write(state="finishing", model=False, pid=0)
+
         try:
             if not os.access(out, os.W_OK):
                 raise PermissionError(str(out))
             writer = Writer(out, cfg, "")
         except OSError:
-            log("tail: the transcript of a left tail cannot be written now, its spool is kept for the next launch")
-            spool.write(state="finishing", model=False, pid=0)
-            break
+            keep("the transcript of a left tail cannot be written now")
+            continue                        # one locked transcript never holds the others
         seq = itertools.count(_last_seq(out) + 1)
-        gone = {"v": False}
+        stop = {"why": None}
         lang_share = LangShare(cfg["langs"], float(cfg.get("lang_warmup_s", 60.0)))
         last_lang = {"me": cfg["me_lang"] if cfg.get("me_lang") not in (None, "auto") else cfg["langs"][0],
                      "them": cfg["langs"][0]}
@@ -1869,13 +1873,16 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
                 return
             text, lang, tr_from = res
             last_lang[seg.channel] = lang
-            if not out.exists():            # deleted meanwhile: an append would bring the call back
-                gone["v"] = True
-                raise TailGone(str(out))
+            if not out.exists():            # gone meanwhile: an append would bring the call back
+                stop["why"] = "missing"
+                raise TailMissing(str(out))
             try:
+                # in the finisher a mic line is never held (no system speech clock): it is written here, so a
+                # segment marked done in the spool always has its row in the file
                 writer.add(Line(seg.channel, seg.t_start, lang, apply_dictionary(text, DICT_RULES),
                                 translated_from=tr_from, seq=next(seq)))
             except OSError as e:
+                stop["why"] = "write"
                 raise TailWriteError(repr(e)) from e
 
         def release():
@@ -1884,20 +1891,28 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
 
         items = [(p, TailSpool.load(p)) for p in paths]
         ok = TailRun(spool, handle, live, release, lambda: None, abort).run(items)
-        if gone["v"] or not out.exists():
+        if stop["why"] == "missing" or (ok and not out.exists()):
             release()
-            log("tail: the call was deleted while its tail was finished, its spool is dropped")
-            spool.finish()
+            if tail_where(state_dir.parent, out)[0] == "deleted":
+                log("tail: the call was deleted while its tail was finished, its spool is dropped")
+                spool.finish()
+            else:                           # moved or its drive went away: the next launch decides again
+                keep("the transcript left in the middle of the finish")
             continue
-        body = out.read_text(encoding="utf-8", errors="replace")
-        footer = "" if re.search(r"^--- (?:кінець запису|end of recording) ", body, re.M) else \
-            f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n"
+        if stop["why"] == "write":
+            release()
+            keep("the transcript could not be written in the middle of the finish")
+            continue
         try:
+            body = out.read_text(encoding="utf-8", errors="replace")
+            footer = "" if re.search(r"^--- (?:кінець запису|end of recording) ", body, re.M) else \
+                f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n"
             writer.close(footer if ok else "")
-        except OSError as e:            # locked or read-only since the last row: what is still spooled stays
-            log(f"tail: the transcript could not be closed ({e!r}), its spool is kept for the next launch")
-            ok = False
-        if not ok:
+        except OSError as e:                # locked, read-only or offline since the last row: the spool stays
+            release()
+            keep(f"the transcript could not be closed ({e!r})")
+            continue
+        if not ok:                          # a quit (abort) or a model that did not load: stop here
             spool.write(state="finishing", model=False, pid=0)
             break
         release()
@@ -1920,6 +1935,22 @@ def _tail_roots(data: Path):
     ws = data / "workspace"
     roots += sorted(d for d in ws.iterdir() if d.is_dir()) if ws.is_dir() else []
     return roots
+
+
+def tail_where(data: Path, out: Path):
+    """Where a left tail's transcript is: ("here", out), ("moved", the new path), ("away", None) while its project
+    folder is not reachable, or ("deleted", None). The finisher decides with it at the start and when the transcript
+    leaves in the middle of the finish."""
+    if out.exists():
+        return "here", out
+    moved = tail_moved_to(data, out)
+    if moved is not None:
+        return "moved", moved
+    return ("away", None) if tail_folder_away(data, out) else ("deleted", None)
+
+
+def _same_dir(a, b) -> bool:
+    return os.path.normcase(os.path.normpath(os.path.abspath(str(a)))) == os.path.normcase(os.path.normpath(os.path.abspath(str(b))))
 
 
 def tail_moved_to(data: Path, out: Path):
@@ -1945,7 +1976,7 @@ def tail_folder_away(data: Path, out: Path) -> bool:
     if root.exists():
         return False
     roots = _tail_roots(data)
-    return roots is None or any(os.path.normcase(str(r)) == os.path.normcase(str(root)) for r in roots)
+    return roots is None or any(_same_dir(r, root) for r in roots)
 
 
 def run_finish_tails(fake: bool = False) -> int:
