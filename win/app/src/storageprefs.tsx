@@ -23,6 +23,11 @@ function step<R>(op: string, args: Record<string, unknown> = {}): Promise<R> {
 }
 
 let reconciled = false;
+/** Review of 18e09be9 (the Mac's projectCreated): a project the wizard made in a server mode sends its mode now; the
+ * core skips it during a call, and offline the next start sends it. */
+export function reconcileNow(): Promise<unknown> {
+  return step("reconcile").catch(() => undefined);
+}
 /** Once a run of the app, the server's mode of each known project is read before the status (never during a call). */
 async function load(): Promise<Status> {
   if (!reconciled) {

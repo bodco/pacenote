@@ -99,6 +99,8 @@ describe("Settings > Pacenote account", () => {
     render(<AccountCard t={t} lang="en" />);
     const box = await screen.findByTestId("console");
     expect(box.textContent).toContain("Your organization's people, teams and projects.");
+    expect(box.textContent).toContain("Signed in with this PC."); // QA live (0.36.1): never "this Mac" on Windows
+    expect(box.textContent).not.toContain("Mac");
     fireEvent.click(screen.getByRole("button", { name: "Console" }));
     await waitFor(() => expect(sent).toContainEqual({ cmd: "pn_console_open", next: null }));
     expect(sent).toContainEqual({ cmd: "pn_analytics", op: "track", event: "action", props: { name: "open_console" }, scr: expect.any(String) }); // G7

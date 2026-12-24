@@ -58,7 +58,8 @@ WIRE = {"local": "m1", "server": "m2", "server_copy": "m3"}
 FROM_WIRE = {v: k for k, v in WIRE.items()}
 # the event that answers each worker op (an `error` with the op's id answers any of them)
 ANSWERS = {"start": ("dry_run", "state"), "switch": ("state",), "switch_plan": ("switch_plan",), "upload_pending": ("pending",),
-           "mirror_check": ("mirror",), "mirror_sweep": ("mirror",), "graph_upload": ("graph",), "graph_backfill": ("graph",)}
+           "mirror_check": ("mirror",), "mirror_sweep": ("mirror",), "graph_upload": ("graph",), "graph_backfill": ("graph",),
+           "copy_catch_up": ("catch_up",)}
 QUIET = ("progress", "graph_progress", "state", "needs_fetch", "restored", "log")
 
 
@@ -392,6 +393,10 @@ def org_storage(api: CS.Api, sid: str) -> dict:
     return out
 
 
+def why_paused(res: List[Optional[dict]]) -> Optional[str]:
+    return next((a.get("paused") for a in res if a and a.get("paused")), None)
+
+
 def org_allows(org: dict, cur: str, to: str) -> bool:
     """ProjectModeChoice.offered: with an organization mode set, a project moves only to that mode (or stays). Windows
     cannot set the organization's mode yet, so a person who may set it is held to it here too (the Mac sets it)."""
@@ -471,7 +476,11 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             a = run([bop("start", "plan", target=WIRE[to], dry_run=True)], None)[0]
             extra["unsynced_calls"] = unsynced_calls(data, p)    # G8: the confirm says these calls are sent too
         else:
-            a = run([bop("switch_plan", "plan", **{"from": WIRE[cur], "to": WIRE[to]})], None)[0]
+            why = leave_m2(data, p) if cur == "server" else None
+            # QA live (0.36.1): the project's own workspace folder, so only its own waiting files block its switch
+            a = run([bop("switch_plan", "plan", workspace=str(W.project_dir(data, p)), **{"from": WIRE[cur], "to": WIRE[to]})], None)[0]
+            if why and isinstance(a, dict) and a.get("event") != "error":
+                a = {**a, "blockers": [why] + [b for b in (a.get("blockers") or []) if b != why]}
         return {"ok": a is not None and a.get("event") != "error", "mode": cur, "kind": k, "plan": a, **extra}
     if op == "start":
         to = args.get("to")
@@ -487,13 +496,26 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         to = args.get("to")
         if kind_of(cur, to) in (None, "m1_to_m2", "m1_to_m3"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
-        a = run([bop("switch", "switch", plan_id=str(args.get("plan_id") or ""),
+        why = leave_m2(data, p) if cur == "server" else None
+        if why:
+            return {"ok": False, "error": why, "answer": {"state": "refused", "reason": why}, "mode": cur}
+        a = run([bop("switch", "switch", plan_id=str(args.get("plan_id") or ""), workspace=str(W.project_dir(data, p)),
                          **{"from": WIRE[cur], "to": WIRE[to]})])[0]
         return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
     if op in ("after_call", "graph", "backfill"):
         if cur == "local":
             return {"ok": True, "skipped": "local"}
         ops = []
+        late = op == "after_call" and cur != "server" and (W.has_entries(data, p) or W.has_calls(data, p))
+        if late:
+            # review of 18e09be9: what the manifest does not know yet (a call never registered, notes written after
+            # the switch) is registered first, so nothing of a call is removed around a file that was never sent
+            out_known = W.register_project(data, p, active=recording_calls(data))
+            # QA live (0.36.1): a call a quit left waiting in the workspace of a project that has left M2 since: it is
+            # sent (nothing wiped yet), landed in the copy, and only then removed from the workspace
+            ops.append(bop("upload_pending", "pending", workspace=str(W.project_dir(data, p))))
+            if cur == "server_copy":
+                ops.append(bop("copy_catch_up", "catch_up"))
         if op == "after_call" and cur == "server_copy":
             ops.append(bop("mirror_check", "mirror"))
         if op == "after_call" and cur == "server":
@@ -507,8 +529,17 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         if not any(o.get("uid") for o in ops) and op != "after_call":
             return {"ok": True, "skipped": "no_graph"}
         res = run(ops, conditions if op == "after_call" else None,
-                  W.hold_of(data, active_calls(data)) if op == "after_call" and cur == "server" else None)
+                  W.hold_of(data, active_calls(data)) if op == "after_call" and cur == "server"
+                  else (lambda call: True) if late else None)
         out = {"ok": all(a is not None and a.get("event") != "error" for a in res), "answers": res, "mode": cur}
+        if late:
+            up, caught = res[0], (res[1] if cur == "server_copy" else None)
+            verify = verify_of(key)
+            landed = caught is not None and caught.get("event") == "catch_up" and caught.get("status") == "done"
+            if not why_paused(res) and up and up.get("event") == "pending" and landed and verify is not None:
+                out["workspace"] = W.wipe_confirmed(data, p, verify, active=active_calls(data))
+            out["late"] = {"pending": up, "catch_up": caught, "known": out_known}
+            res = res[2 if cur == "server_copy" else 1:]
         if op == "after_call" and cur == "server_copy":
             out["copy"] = L.apply_pass(data, slug, res[0])
         why = next((a.get("paused") for a in res if a and a.get("paused")), None)
@@ -751,6 +782,16 @@ def _call_running(data: Path) -> bool:
         return bool(EA.call_active(Path(data) / "state" / "ai-state.json"))
     except Exception:
         return True                                         # unsure: the transcript waits, as during a call
+
+
+def leave_m2(data: Path, p: dict) -> Optional[str]:
+    """Review of 18e09be9: before a check or a switch away from M2, the project's workspace files the manifest does
+    not know yet are registered (so `pending_here` sees them), and a call there that is not done yet refuses it
+    (`workspace_m2.unfinished`). The reason, or None. A file that cannot be registered refuses as `pending_unknown`."""
+    r = W.register_project(data, p, active=recording_calls(data))
+    if not r.get("ok"):
+        return "pending_unknown"
+    return W.unfinished(data, p, active_calls(data))
 
 
 def recording_calls(data: Path) -> list:

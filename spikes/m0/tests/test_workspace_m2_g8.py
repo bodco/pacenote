@@ -521,3 +521,175 @@ def test_a_call_kept_only_by_its_continue_offer_asks_again(tmp_path, monkeypatch
     (data / "state" / "resumable-call.json").unlink()                       # the offer ended: the next pass wipes
     out = D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
     assert not md.exists() and out["waiting"]["held"] == 0
+
+
+# ---- QA live (0.36.1): a call a quit left in the workspace of a project that has left M2 since ---------------------
+
+def _late_setup(tmp_path, monkeypatch, answers, registered=True):
+    import base64
+    from livetips_m0 import sx3_drive as D
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    if registered:
+        W.register(data, md)                                           # waiting: the quit came before its upload
+    reg = __import__("livetips_m0.projects", fromlist=["Registry"]).Registry(data)
+    p = next(x for x in reg.projects if x["slug"] == "orbit")
+    p["storage_mode"] = "server_copy"                                  # then the project moved to the server with a copy
+    reg.save()
+    monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
+    seen = {}
+
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        seen["ops"], seen["hold"] = [o["op"] for o in ops], hold
+        if answers.get("confirm"):
+            ws = Workspace(W.ws_root(data))
+            for r in entries(data):
+                ws.stamp(r, s.hmac_file(W.ws_root(data) / r))
+                ws.confirm(r, ws.entries()[r]["hmac_plain"], "o-" + r, verified_at="2026-12-24T10:00:00Z")
+        return [answers.get(o["op"]) for o in ops]
+    monkeypatch.setattr(D, "drive", fake_drive)
+    return D, data, md, base64.b64encode(KEY).decode(), seen
+
+
+def _after(D, data, key):
+    return D.step(None, {"op": "after_call", "slug": "orbit", "dedup_key": key, "args": {}}, "https://api.invalid", data)
+
+
+def test_a_waiting_call_of_a_project_now_in_m3_is_sent_landed_and_only_then_removed(tmp_path, monkeypatch):
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {
+        "confirm": True, "upload_pending": {"event": "pending", "files": 0, "confirmed": 5},
+        "copy_catch_up": {"event": "catch_up", "status": "done", "written": 3},
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    out = _after(D, data, key)
+    assert seen["ops"][:3] == ["upload_pending", "copy_catch_up", "mirror_check"]
+    assert seen["hold"]("orbit/live/x/y.app.md") is True                 # the upload itself removes nothing
+    assert out["workspace"]["wiped"] == [MD] and not md.exists()
+
+
+@pytest.mark.parametrize("caught", [{"event": "catch_up", "status": "incomplete", "reason": "download_failed"},
+                                    {"event": "error", "code": "offline"}, None])
+def test_a_late_call_that_did_not_land_stays_in_the_workspace(tmp_path, monkeypatch, caught):
+    D, data, md, key, _ = _late_setup(tmp_path, monkeypatch, {
+        "confirm": True, "upload_pending": {"event": "pending", "files": 0, "confirmed": 5}, "copy_catch_up": caught,
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    out = _after(D, data, key)
+    assert "workspace" not in out and md.exists()
+
+
+def test_a_project_in_m3_with_nothing_in_the_workspace_runs_as_before(tmp_path, monkeypatch):
+    import shutil
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {"mirror_check": {"event": "mirror", "status": "done"}})
+    shutil.rmtree(W.ws_root(data))                                      # every call of it was sent before the move
+    _after(D, data, key)
+    assert "upload_pending" not in seen["ops"] and "copy_catch_up" not in seen["ops"]
+
+
+def test_the_index_knows_whether_a_call_has_its_notes(tmp_path):
+    # QA live (0.36.1): Home said "Notes ready" for a call kept on the server alone that had none
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    for n in (md.parent / (STEM + ".app.notes.md"), md.parent / ".work" / (STEM + ".app.notes.md")):
+        if n.exists():
+            n.unlink()
+    W.register(data, md)
+    assert W.read_index(data)["calls"][MD]["notes"] is False
+    (md.parent / ".work").mkdir(exist_ok=True)
+    (md.parent / ".work" / (STEM + ".app.notes.md")).write_text("## Notes\n", encoding="utf-8")
+    W.register(data, md)
+    assert W.read_index(data)["calls"][MD]["notes"] is True
+
+
+@pytest.mark.parametrize("up", [{"event": "error", "code": "offline"}, {"event": "pending", "files": 5, "confirmed": 0, "stopped": "offline"}, None])
+def test_a_late_call_whose_upload_failed_is_never_removed(tmp_path, monkeypatch, up):
+    # never a workspace file that the server has not confirmed: nothing is confirmed, so nothing goes
+    D, data, md, key, _ = _late_setup(tmp_path, monkeypatch, {
+        "upload_pending": up, "copy_catch_up": {"event": "catch_up", "status": "done", "written": 0},
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    out = _after(D, data, key)
+    assert md.exists() and not (out.get("workspace") or {}).get("wiped")
+    assert all(e["state"] != "confirmed" for e in Workspace(W.ws_root(data)).entries().values())
+
+
+def test_a_switch_check_counts_only_the_projects_own_waiting_files(tmp_path, monkeypatch):
+    # QA live (0.36.1): one call waiting in another project's workspace refused every move as pending_unknown
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {"switch_plan": {"event": "switch_plan", "blockers": []}})
+
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        seen["ops"] = ops
+        return [{"event": "switch_plan", "blockers": []}]
+    monkeypatch.setattr(D, "drive", fake_drive)
+    monkeypatch.setattr(D, "org_storage", lambda api, sid: {"org_mode": None, "unknown": False})
+    D.step(None, {"op": "plan", "slug": "orbit", "dedup_key": key, "args": {"to": "local"}}, "https://api.invalid", data)
+    assert seen["ops"][0]["op"] == "switch_plan"
+    assert seen["ops"][0]["workspace"] == str(W.project_dir(data, {"slug": "orbit"}))
+
+
+def _switch_setup(tmp_path, monkeypatch, registered=False):
+    import base64
+    from livetips_m0 import sx3_drive as D
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    if registered:
+        W.register(data, md)
+    reg = __import__("livetips_m0.projects", fromlist=["Registry"]).Registry(data)
+    p = next(x for x in reg.projects if x["slug"] == "orbit")
+    monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
+    monkeypatch.setattr(D, "org_storage", lambda api, sid: {"org_mode": None, "unknown": False})
+    seen = {"ops": []}
+
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        # the worker's own rule: a pending file of this project's workspace blocks the switch (pending_here)
+        seen["ops"] += [o["op"] for o in ops]
+        pend = [r for r, e in Workspace(W.ws_root(data)).entries().items() if r.startswith("orbit/") and e.get("state") == "pending"]
+        return [{"event": "switch_plan", "plan_id": "pl-1", "files": 0, "blockers": ["pending_here"] if pend else []}
+                if o["op"] == "switch_plan" else {"state": "done"} for o in ops]
+    monkeypatch.setattr(D, "drive", fake_drive)
+    return D, data, md, base64.b64encode(KEY).decode(), seen
+
+
+def test_a_call_never_registered_refuses_the_move_away_from_server_alone(tmp_path, monkeypatch):
+    # review of 18e09be9: Pacenote killed in the call, so the manifest knows nothing of it; the check registers first
+    D, data, md, key, seen = _switch_setup(tmp_path, monkeypatch)
+    assert not entries(data)
+    a = D.step(None, {"op": "plan", "slug": "orbit", "dedup_key": key, "args": {"to": "server_copy"}}, "https://api.invalid", data)
+    assert "pending_here" in a["plan"]["blockers"]
+    assert MD in entries(data)
+
+
+def test_a_call_that_owes_its_notes_refuses_the_check_and_the_switch(tmp_path, monkeypatch):
+    from livetips_m0 import notes_owed
+    D, data, md, key, seen = _switch_setup(tmp_path, monkeypatch, registered=True)
+    notes = md.parent / (STEM + ".app.notes.md")
+    notes.unlink()
+    notes_owed.mark(data, md)
+    a = D.step(None, {"op": "plan", "slug": "orbit", "dedup_key": key, "args": {"to": "server_copy"}}, "https://api.invalid", data)
+    assert a["plan"]["blockers"][0] == "call_unfinished"
+    seen["ops"].clear()
+    b = D.step(None, {"op": "switch", "slug": "orbit", "dedup_key": key, "args": {"to": "server_copy", "plan_id": "pl-1"}},
+               "https://api.invalid", data)
+    assert not b["ok"] and b["answer"]["reason"] == "call_unfinished" and "switch" not in seen["ops"]
+
+
+def test_a_never_registered_call_of_a_project_already_in_m3_is_registered_sent_landed_then_removed(tmp_path, monkeypatch):
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {
+        "confirm": True, "upload_pending": {"event": "pending", "files": 0, "confirmed": 5},
+        "copy_catch_up": {"event": "catch_up", "status": "done", "written": 3},
+        "mirror_check": {"event": "mirror", "status": "done"}}, registered=False)   # Pacenote killed in the call
+    out = _after(D, data, key)
+    assert seen["ops"][:2] == ["upload_pending", "copy_catch_up"]
+    assert MD in out["late"]["known"]["added"]
+    assert out["workspace"]["wiped"] == [MD] and not md.exists()
+
+
+def test_notes_written_after_the_switch_are_sent_and_landed_before_the_call_is_removed(tmp_path, monkeypatch):
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {
+        "confirm": True, "upload_pending": {"event": "pending", "files": 0, "confirmed": 6},
+        "copy_catch_up": {"event": "catch_up", "status": "done", "written": 4},
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    late = md.parent / ".work" / (STEM + ".app.links.json")
+    late.write_text("{}", encoding="utf-8")                              # written by the after-call work after the switch
+    rel = CALL + "/.work/" + late.name
+    assert rel not in entries(data)
+    out = _after(D, data, key)
+    assert rel in out["late"]["known"]["added"]
+    assert out["workspace"]["wiped"] == [MD] and not late.exists() and not md.exists()

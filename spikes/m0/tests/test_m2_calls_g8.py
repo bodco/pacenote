@@ -141,6 +141,7 @@ def test_a_rebuilt_row_gets_its_title_when_the_call_is_opened(gone):
     assert r["ok"]
     rows = json.loads(idx.read_text(encoding="utf-8"))["calls"].values()
     assert [x["title"] for x in rows if x["id"] == md.name] == ["Weekly sync"]
+    assert [x["notes"] for x in rows if x["id"] == md.name] == [True]      # QA live: Home's tag follows the notes
 
 
 def test_open_without_network_or_refused_leaves_nothing(gone):

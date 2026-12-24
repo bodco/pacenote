@@ -32,6 +32,18 @@ Pacenote. Earlier versions are described in the commit messages and in
   has. In a project on the Pacenote server alone such a call stays on this PC until its notes are written and
   uploaded; its page says so and offers Send without notes. After 30 days it leaves without notes. The page of a call
   opened from the server says how to delete it, and opening a call gives a rebuilt list its real title.
+- **Fixed on Windows: a move between storage modes never strands a call, and says why it cannot start.** A project
+  kept on the Pacenote server alone could be moved to the server with a copy while a call still waited on this PC to
+  be uploaded (closed before its upload, or killed during the call); that call then never reached the server or the
+  project's folder. Such a move now waits until the call is finished and sent and says so, and a call already left
+  behind this way, notes written later included, is sent at the next start and then put into the project's folder. A
+  project the wizard makes in a server mode tells the server its mode instead of asking you to review a move. One waiting call no longer blocks the moves of every other project, and a move
+  that cannot start or stops says why (calls waiting here, the server's backup copy not made yet, the server not
+  answering) instead of one sentence for all.
+- **Fixed on Windows: a new project starts where Settings > Storage says new projects are kept**, as on the Mac (a
+  folder the wizard makes; an existing folder still needs the move). Home no longer says "Notes ready" for a call
+  kept on the server alone that has no notes, the account card says "this PC", and the wizard's folder choices are
+  one per line with a plain example path.
 - **Windows: Pacenote server alone, as on the Mac (G8, M2).** Where this project is kept, the first-run choice and the
   default for new projects offer Pacenote server alone, and a new account is suggested it. Its calls record into a
   temporary folder and leave this PC only after a verified upload; a call whose transcript a quit or a crash left

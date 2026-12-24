@@ -138,6 +138,34 @@ describe("where a project is kept", () => {
     expect(calls("start")).toEqual([]);
   });
 
+  it("QA live (0.36.1): a refused check says why: calls still waiting here, or not knowable now", async () => {
+    let blockers = ["pending_here"];
+    answer = (a) => a.op === "plan" ? { ok: true, mode: "server_copy", kind: "to_m1", plan: { plan_id: "p", blockers } } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
+    expect((await screen.findByRole("alert")).textContent).toContain("calls of this project still wait on this PC");
+    cleanup();
+    blockers = ["pending_unknown"];
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
+    expect((await screen.findByRole("alert")).textContent).toContain("could not tell whether files of this project still wait");
+    cleanup();
+    blockers = ["call_unfinished", "pending_here"];                     // review of 18e09be9: a call not done here yet
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
+    expect((await screen.findByRole("alert")).textContent).toContain("a call of this project is not finished on this PC yet");
+    expect(calls("switch")).toEqual([]);
+  });
+
+  it("QA live (0.36.1): a switch that waits for the server's backup copy says so", async () => {
+    answer = (a) => a.op === "plan" ? { ok: true, mode: "server_copy", kind: "m3_to_m2", plan: { plan_id: "p", blockers: [], files: 3 } }
+      : a.op === "switch" ? { ok: false, mode: "server_copy", answer: { state: "waiting", reason: "no_backup_copy" } } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    fireEvent.click(screen.getAllByRole("radio")[1]!);
+    fireEvent.click(await screen.findByRole("button", { name: /Switch|Move|Change/ }));
+    expect(await screen.findByText(/waits for the Pacenote server's backup copy/)).toBeTruthy();
+  });
+
   it("G8: a project moves to Pacenote server alone after its check, as on the Mac", async () => {
     answer = (a) => a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m2", plan: { event: "dry_run", files: 2, bytes: 400 } }
       : a.op === "start" ? { ok: true, mode: "server", answer: { state: "done" } } : { ok: true };

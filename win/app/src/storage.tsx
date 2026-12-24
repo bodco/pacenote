@@ -20,6 +20,18 @@ export type Mode = "local" | "server" | "server_copy";
 const MODES: Mode[] = ["local", "server", "server_copy"];
 const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3" };
 type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; blockers?: string[]; code?: string; remove_files?: number; remove_bytes?: number };
+/** QA live (0.36.1): the reason a switch is refused or stops, in the window's words (the Mac shows one sentence for all). */
+const WHY: Record<string, string> = {
+  pending_here: "storageWin.why.pendingHere", pending_unknown: "storageWin.why.unknown", org_policy_unknown: "storageWin.why.unknown",
+  other_mac_pending: "storageWin.why.otherPc", server_unreadable: "storageWin.why.serverUnreadable", busy: "storageWin.why.busy",
+  org_forbids_m1: "storage.orgNoLocal", no_backup_copy: "storageWin.why.backup", call_unfinished: "storageWin.why.unfinished",
+};
+
+export function switchWhy(t: (k: string, v?: Record<string, string | number>) => string, codes: string[]): string {
+  const k = codes.map((c) => WHY[c]).find(Boolean);
+  return k ? t(k) : t("storage.switch.refused");
+}
+
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
   plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string } | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
@@ -155,7 +167,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.refused === "org_mode") { setStage({ at: "refused", text: orgLine || t("storage.switch.refused") }); return; }
       if (a.refused === "org_mode_unknown") { setStage({ at: "refused", text: t("storageWin.orgModeUnknown") }); return; }
       if (!a.ok || !a.plan || !a.kind) { setStage({ at: "refused", text: a.plan?.code ? t("storage.switch.refused") : problem(a) || t("storage.switch.refused") }); return; }
-      if ((a.plan.blockers ?? []).length > 0) { setStage({ at: "refused", text: t("storage.switch.refused") }); return; }
+      if ((a.plan.blockers ?? []).length > 0) { setStage({ at: "refused", text: switchWhy(t, a.plan.blockers ?? []) }); return; }
       setStage({ at: "confirm", to, kind: a.kind, plan: a.plan, unsynced: a.unsynced_calls ?? 0 });
     }, (e) => setStage({ at: "refused", text: String(e) }));
   };
@@ -170,6 +182,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         const left = move && a.calls_left?.length ? a.calls_left.map((c) => callLeftText(t, c)) : undefined;
         setStage({ at: "result", error: true, left, text: why === "checksum" ? t("storage.switch.checksumFailed")
+          : !move && why && WHY[why] ? switchWhy(t, [why])
           : left ? t("storage.migrate.failed", { reason: t("storageWin.migrate.callsLeft", { n: left.length }) })
           : move ? t("storage.migrate.failed", { reason: why }) : t("storage.switch.interrupted") });
       }

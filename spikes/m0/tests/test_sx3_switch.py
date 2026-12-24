@@ -352,6 +352,45 @@ def test_m2_to_m3_downloads_checks_marks_read_only_and_flips(tmp_path):
     no_strays(w)
 
 
+@pytest.mark.parametrize("pending, why", [(lambda: [".sx3-workspace/live/x.app.md"], "pending_here"), (lambda: None, "pending_unknown")])
+def test_m2_to_m3_is_refused_while_a_call_still_waits_here(tmp_path, pending, why):
+    # QA live (0.36.1): a call a quit left in the workspace has no server copy yet; after the flip no pass sent it
+    w = world(tmp_path)
+    s = switcher(w, pending_here=pending)
+    assert why in s.plan("M3").blockers
+    r = s.to_copy()
+    assert r.status == "refused" and r.reason == why and w.host.mode == "M2" and w.host.calls == []
+    no_strays(w)
+
+
+def test_m3_catch_up_lands_a_late_call_once_and_never_touches_known_files(tmp_path):
+    # QA live (0.36.1): a call sent only after the project moved to M3 lands in the copy, checked and read-only
+    w = world(tmp_path)
+    assert switcher(w).to_copy().status == "done"
+    before = {rel: (w.root / rel).read_bytes() for rel in pacenote_expected(w)}
+    late = b"# Live transcript: Release call 2\n[10:00:01] Mike (en): ship it, Emily\n"
+    w.store.add("live/2026-12-24-release-2/2026-12-24-1000-release-2.app.md", late)
+    w.store.downloads.clear()
+    r = switcher(w, mode="M3").catch_up()
+    p = w.root / "live" / "2026-12-24-release-2" / "2026-12-24-1000-release-2.app.md"
+    assert r.status == "done" and r.written == ["live/2026-12-24-release-2/2026-12-24-1000-release-2.app.md"]
+    assert p.read_bytes() == late and read_only(p) and w.host.mode == "M3"
+    assert w.store.downloads == ["live/2026-12-24-release-2/2026-12-24-1000-release-2.app.md"]   # nothing else again
+    state = M.MigrationManifest(w.tmp / "state" / "copy-p1.json").entries()
+    assert state[r.written[0]]["origin"] == "pacenote" and state[r.written[0]]["hmac_plain"] == hm(late)
+    assert {rel: (w.root / rel).read_bytes() for rel in before} == before
+    w.store.downloads.clear()
+    assert switcher(w, mode="M3").catch_up().written == [] and w.store.downloads == []
+    own_intact(w)
+    no_strays(w)
+
+
+def test_catch_up_is_only_for_m3(tmp_path):
+    w = world(tmp_path)
+    r = switcher(w).catch_up()
+    assert r.status == "refused" and r.reason == "not_m3"
+
+
 def test_m2_to_m3_adopts_a_file_that_is_already_there_and_never_downloads_it(tmp_path):
     w = world(tmp_path)
     switcher(w).to_copy()
