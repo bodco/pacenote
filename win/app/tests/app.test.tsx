@@ -255,8 +255,8 @@ describe("D9 and D10: meetings", () => {
   it("D9, the calendar half: a call that begins now is offered by its title and starts with its event, not opened again", async () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Start a call" });
-    const event = { key: "k1", id: "ev1", account: "mike@example.com", title: "Weekly sync with Emily", start: "2026-12-21T10:00:00Z",
-      end: "2026-12-21T10:30:00Z", link: "https://meet.google.com/abc", place: "now", people: [] };
+    const event = { key: "k1", id: "ev1", uid: "ev1-ical@google.com", account: "mike@example.com", title: "Weekly sync with Emily",
+      start: "2026-12-21T10:00:00Z", end: "2026-12-21T10:30:00Z", link: "https://meet.google.com/abc", place: "now", people: [] };
     emit("pn://meeting-suggest", { app: "Google Meet", event });
     const offer = await screen.findByTestId("meeting-offer");
     expect(within(offer).getByRole("heading").textContent).toBe("Start tips for Weekly sync with Emily?");
@@ -270,6 +270,7 @@ describe("D9 and D10: meetings", () => {
     // C9 behind the plan's gate (G3): the event's Meet link and start still reach the shell for the read after the call
     expect(args.meetLink).toBe("https://meet.google.com/abc");
     expect(args.eventStartMs).toBe(Date.parse("2026-12-21T10:00:00Z"));
+    expect(args.eventUid).toBe("ev1-ical@google.com");      // PB-388: the call's event key is made from it after the call
     expect(calls.some((c) => c.cmd === "pn_open_meeting")).toBe(false);
     expect(calls.find((c) => c.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1" });
   });

@@ -6,6 +6,8 @@ export type Place = "now" | "up_next" | "missed";
 export type UpEvent = {
   key: string;
   id: string;
+  /** PB-388: the calendar's uid of the event (iCalUID, else its id), the source of the phone calendar's key */
+  uid?: string;
   account: string;
   title: string;
   start: string;
