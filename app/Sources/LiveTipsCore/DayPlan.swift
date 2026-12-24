@@ -159,36 +159,109 @@ public enum DayPlan {
     }
 }
 
-/// The colour of a project on the Day screen. Every project gets a slot of the palette once and keeps it: a project
-/// added later never recolours the others.
+/// The colour of a project on the Day screen. Every project gets a colour once and keeps it: a project added later never
+/// recolours the others. PB-373 (owner 2026-12-24): the PM can choose the colour of a project; a choice is kept apart from the
+/// automatic ones and nothing but the PM changes it. Slots 4 and 6 (the second blue and the second green) are never given
+/// automatically and never offered; an old file may still hold them until it is folded.
 public struct ProjectColours: Codable, Equatable {
     public static let count = 8
+    /// The slots given automatically and offered, in this order: blue, green, terracotta, plum, mustard, brown. The same list
+    /// is PNProjectPalette.automatic (generated from design/themes/themes.daybook.js; a check compares them).
+    public static let automatic = [0, 1, 2, 3, 5, 7]
+    /// 2: one key per project, no automatic slot 4 or 6 (PB-373). A file without a version is 1.
+    public static let currentVersion = 2
+    /// The automatic colours, by project key.
     public private(set) var slots: [String: Int]
-    public init(slots: [String: Int] = [:]) { self.slots = slots.filter { (0..<Self.count).contains($0.value) } }
+    /// The PM's own choices, by project key.
+    public private(set) var chosen: [String: Int]
+    public private(set) var version: Int
+    public init(slots: [String: Int] = [:], chosen: [String: Int] = [:], version: Int = ProjectColours.currentVersion) {
+        self.slots = slots.filter { (0..<Self.count).contains($0.value) }
+        self.chosen = chosen.filter { (0..<Self.count).contains($0.value) }
+        self.version = version
+    }
 
-    /// The project's slot; nil for a call without a project (drawn in grey).
-    public func slot(_ project: String?) -> Int? { project.flatMap { slots[$0] } }
+    /// The project's slot (the PM's choice first); nil for a call without a project (drawn in grey).
+    public func slot(_ project: String?) -> Int? { project.flatMap { chosen[$0] ?? slots[$0] } }
 
-    /// Gives every new project the least used colour, the first of the palette when equal. True when something changed.
+    /// True when the PM chose this project's colour (false = Automatic).
+    public func isChosen(_ project: String?) -> Bool { project.map { chosen[$0] != nil } ?? false }
+
+    /// Gives every new project the least used automatic colour, the first of the order when equal. True when something changed.
     @discardableResult public mutating func assign(_ projects: [String]) -> Bool {
         var changed = false
-        for p in projects where !p.isEmpty && slots[p] == nil {
-            var used = [Int](repeating: 0, count: Self.count)
-            for s in slots.values { used[s] += 1 }
-            slots[p] = used.indices.min { (used[$0], $0) < (used[$1], $1) }
+        for p in projects where !p.isEmpty && slots[p] == nil && chosen[p] == nil {
+            slots[p] = leastUsed()
             changed = true
         }
         return changed
     }
 
-    /// The PM's own choice (a colour out of the palette is ignored).
-    public mutating func set(_ project: String, to slot: Int) {
-        if !project.isEmpty, (0..<Self.count).contains(slot) { slots[project] = slot }
+    private func leastUsed(excluding skip: Set<String> = []) -> Int {
+        var used: [Int: Int] = [:]
+        for k in Set(slots.keys).union(chosen.keys) where !skip.contains(k) {
+            if let s = chosen[k] ?? slots[k] { used[s, default: 0] += 1 }
+        }
+        return Self.automatic.min { (used[$0] ?? 0, $0) < (used[$1] ?? 0, $1) } ?? 0
     }
 
-    private enum CodingKeys: String, CodingKey { case slots }
+    /// The PM's own choice; nil = Automatic (the choice goes, the project takes a colour again). A colour that is not offered
+    /// is ignored.
+    public mutating func set(_ project: String, to slot: Int?) {
+        guard !project.isEmpty else { return }
+        guard let slot else { chosen[project] = nil; assign([project]); return }
+        if Self.automatic.contains(slot) { chosen[project] = slot }
+    }
+
+    /// One key per project (PB-373): the project's key as the colours keep it. "project:<slug>" for a project of the registry
+    /// (found by its name or its slug), "workspace:<name>", else "name:<folded name>"; nil for no project.
+    public static func key(_ raw: String, projects: [(slug: String, name: String)], workspaces: [String]) -> String? {
+        key(ofProjectKey: ProjectKey.key(raw, projects: projects, workspaces: workspaces))
+    }
+
+    /// The same for a key of ProjectKey (a slug, "workspace:<name>" or "other:<folded name>"; "" = no project).
+    public static func key(ofProjectKey k: String) -> String? {
+        if k.isEmpty { return nil }
+        if k.hasPrefix("workspace:") { return k }
+        if k.hasPrefix("other:") { return "name:" + String(k.dropFirst(6)) }
+        return "project:" + k
+    }
+
+    /// An old key as it is written now: "name:<name or slug>" of a project the registry knows becomes "project:<slug>".
+    public static func canonical(_ key: String, projects: [(slug: String, name: String)], workspaces: [String]) -> String {
+        guard key.hasPrefix("name:") else { return key }
+        return Self.key(String(key.dropFirst(5)), projects: projects, workspaces: workspaces) ?? key
+    }
+
+    /// Folds an old file once: keys that mean one project become one, a project on slot 4 or 6 takes a free automatic colour
+    /// (the freed colours are given out again). The PM's choices keep their colours. Done in sorted order, so it gives the same
+    /// answer every time, and again on the folded file it changes nothing (a key the registry does not know stays as it is, so
+    /// a registry that was not loaded yet loses nothing). True when something changed.
+    @discardableResult public mutating func fold(canonical canon: (String) -> String) -> Bool {
+        let before = self
+        func merge(_ m: [String: Int]) -> [String: Int] {
+            var out: [String: Int] = [:]
+            for k in m.keys.sorted() {
+                let c = canon(k)
+                if out[c] == nil || k == c { out[c] = m[k] }
+            }
+            return out
+        }
+        slots = merge(slots); chosen = merge(chosen)
+        for k in slots.keys where chosen[k] != nil { slots[k] = nil }
+        let freed = slots.filter { !Self.automatic.contains($0.value) }.keys.sorted()
+        for k in freed { slots[k] = nil }
+        for k in freed where chosen[k] == nil { slots[k] = leastUsed() }
+        version = Self.currentVersion
+        return self != before
+    }
+
+    private enum CodingKeys: String, CodingKey { case slots, chosen, version }
     public init(from d: Decoder) throws {
-        self.init(slots: try d.container(keyedBy: CodingKeys.self).decodeIfPresent([String: Int].self, forKey: .slots) ?? [:])
+        let c = try d.container(keyedBy: CodingKeys.self)
+        self.init(slots: try c.decodeIfPresent([String: Int].self, forKey: .slots) ?? [:],
+                  chosen: try c.decodeIfPresent([String: Int].self, forKey: .chosen) ?? [:],
+                  version: try c.decodeIfPresent(Int.self, forKey: .version) ?? 1)
     }
 }
 

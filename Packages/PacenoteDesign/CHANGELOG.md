@@ -4,6 +4,12 @@ The version is in `VERSION` (semantic versioning). A change of the theme source 
 with a new version here: `scripts/gen-theme.py` refuses to write a changed source under the old version
 (`themes.lock` records the version, the hash of the source and the hash of the generated JSON).
 
+## 1.3.0
+
+- `PNProjectPalette.automatic` (the slots given automatically and offered to the PM: blue, green, terracotta, plum, mustard, brown) and
+  `PNProjectPalette.names` (the name of each slot). The eight colours themselves do not change; the JSON changes only in its
+  `version` and `sourceSha256`.
+
 ## 1.2.1
 
 - Daybook: calmer colours. The accent and the blue, orange, plum and sky project colours are now about as saturated as

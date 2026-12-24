@@ -1400,6 +1400,7 @@ struct SettingsView: View {
                 let members = model.registry.projects.filter { w.projects.contains($0.slug) && projectMatches($0.slug) }
                 if projectFilter.isEmpty || !members.isEmpty {
                 Section {
+                    ProjectColourRow(key: "workspace:" + w.name)          // PB-373: the colour of this workspace's calls
                     // 0.8.8: the workspace's value in the Notion Workspace properties (as for a project, never an id)
                     if model.notionConnected, let wi = model.registry.workspaces.firstIndex(where: { $0.name == w.name }) {
                         LabeledContent(L("proj.inNotion")) {

@@ -48,6 +48,7 @@ final class DayModel: ObservableObject {
         if let d = try? Data(contentsOf: Self.choicesURL), let c = try? JSONDecoder().decode(DayPlan.Choices.self, from: d) { choices = c }
         if let d = try? Data(contentsOf: Self.coloursURL), let c = try? JSONDecoder().decode(ProjectColours.self, from: d) { colours = c }
         choices.prune(now: Date())
+        foldColours()
     }
 
     private func save<T: Encodable>(_ v: T, to url: URL) {
@@ -162,11 +163,39 @@ final class DayModel: ObservableObject {
     }
 
     /// The project a recording was filed under, as the key its colour belongs to; nil = no project.
-    static func projectKey(_ r: CallHistory.Record) -> String? {
-        let n = r.project, reg = ProjectRegistryStore.shared.registry
-        if n.isEmpty { return nil }
-        if let p = reg.projects.first(where: { $0.name == n }) { return "project:" + p.slug }
-        return (reg.workspaces.contains { $0.name == n } ? "workspace:" : "name:") + n
+    static func projectKey(_ r: CallHistory.Record) -> String? { colourKey(r.project) }
+
+    private static var registryNames: (projects: [(slug: String, name: String)], workspaces: [String]) {
+        let reg = ProjectRegistryStore.shared.registry
+        return (reg.projects.map { ($0.slug, $0.name) }, reg.workspaces.map(\.name))
+    }
+
+    /// PB-373: the one key a project's colour belongs to, whatever a call or a task holds: the project's name or its slug
+    /// (case, spaces and dashes do not matter). The same function serves DayTasks, DayStats and DayTeamStore.
+    static func colourKey(_ nameOrSlug: String) -> String? {
+        let r = registryNames
+        return ProjectColours.key(nameOrSlug, projects: r.projects, workspaces: r.workspaces)
+    }
+
+    /// The same for a key of ProjectKey (what the statistics group by).
+    static func colourKey(ofStatsKey k: String) -> String? { ProjectColours.key(ofProjectKey: k) }
+
+    /// An old file keeps its colours, with one key per project and no second blue or second green (PB-373).
+    /// Safe to repeat: a key the registry does not know yet stays as it is.
+    private func foldColours() {
+        let r = Self.registryNames
+        var c = colours
+        if c.fold(canonical: { ProjectColours.canonical($0, projects: r.projects, workspaces: r.workspaces) }) {
+            colours = c; save(c, to: Self.coloursURL)
+        }
+    }
+
+    /// The PM's colour for a project (nil = Automatic). Shown at once everywhere: every screen reads `colours`.
+    func setColour(_ key: String, to slot: Int?) {
+        var c = colours
+        c.set(key, to: slot)
+        guard c != colours else { return }
+        colours = c; save(c, to: Self.coloursURL)
     }
 
     /// The project of a call: what was recorded, what the PM set, the last call of the series, a project named in the
@@ -200,6 +229,7 @@ final class DayModel: ObservableObject {
 
     /// Gives new projects a colour; called when the rows change, never while a body is drawn.
     func colour(_ projects: [String]) {
+        foldColours()
         var c = colours
         if c.assign(projects) { colours = c; save(c, to: Self.coloursURL) }
     }

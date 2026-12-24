@@ -8,4 +8,7 @@
   // The colours of projects: f1..f8 the fill of a selected block (white text on it), l1..l8 and d1..d8 the tint and the
   // edge of a block in Light and Dark. A project keeps its number (ProjectColours, app/Sources/LiveTipsCore/DayPlan.swift).
   // The owner (2026-12-23): the green is the measure, no colour is louder than it; the accent is the first blue.
-  const DBP = { f1:'#4465AD', f2:'#0A7A62', f3:'#A85334', f4:'#844273', f5:'#237293', f6:'#7A5C00', f7:'#4B6B1A', f8:'#7A4A2E', l1:'#4465AD', l2:'#0A7A62', l3:'#BD6440', l4:'#9C5589', l5:'#3284A8', l6:'#9A7500', l7:'#5D8420', l8:'#8F5A3A', d1:'#8FA5E7', d2:'#3CC7A5', d3:'#EE9972', d4:'#DA93C8', d5:'#71BCDF', d6:'#E0B93A', d7:'#A4CC5C', d8:'#D3A182' };
+  const DBP = { f1:'#4465AD', f2:'#0A7A62', f3:'#A85334', f4:'#844273', f5:'#237293', f6:'#7A5C00', f7:'#4B6B1A', f8:'#7A4A2E', l1:'#4465AD', l2:'#0A7A62', l3:'#BD6440', l4:'#9C5589', l5:'#3284A8', l6:'#9A7500', l7:'#5D8420', l8:'#8F5A3A', d1:'#8FA5E7', d2:'#3CC7A5', d3:'#EE9972', d4:'#DA93C8', d5:'#71BCDF', d6:'#E0B93A', d7:'#A4CC5C', d8:'#D3A182',
+    // PB-373 (owner 2026-12-24): the PM picks the colour of a project. Offered and given automatically: slots 1,2,3,4,6,8 (blue, green,
+    // terracotta, plum, mustard, brown, in this order). Slots 5 (second blue) and 7 (second green) stay for old files only.
+    auto:'1,2,3,4,6,8', id1:'blue', id2:'green', id3:'terracotta', id4:'plum', id5:'teal', id6:'mustard', id7:'olive', id8:'brown' };

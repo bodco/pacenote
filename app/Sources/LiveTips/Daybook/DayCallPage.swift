@@ -310,9 +310,8 @@ extension CallPageView {
 
     private func dayHead(_ o: CallOutcome, _ proj: Project?) -> some View {
         let key = record.flatMap { DayModel.projectKey($0) }
-        let fill = DayInk.fill(DayModel.shared.colours.slot(key), t)
         let (kind, tag) = callTag(o)
-        return DayCallHead(fill: fill, when: dayWhen, title: Self.title(file), hint: proj?.name ?? record?.project ?? "", people: attendees,
+        return DayColoursWatch { DayCallHead(fill: DayInk.fill(DayModel.shared.colours.slot(key), t), when: dayWhen, title: Self.title(file), hint: proj?.name ?? record?.project ?? "", people: attendees,
                            warning: kind == .notReady ? tag : "", openWarning: { tab = "details"; dayTalk = false }) {
             Button(L("page.fu.review")) { tab = "followup"; dayTalk = false }
                 .buttonStyle(DayHeroButtonStyle(main: true)).help(L("day.page.followup.help"))
@@ -329,7 +328,7 @@ extension CallPageView {
                 }
                 dayMore(o, proj)
             }
-        }
+        } }
     }
 
     private var dayShare: some View {
