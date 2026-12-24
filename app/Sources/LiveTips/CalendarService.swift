@@ -113,6 +113,8 @@ final class CalendarService: ObservableObject {
 
     /// PB-209: why Home may be empty for a calendar reason (nil = nothing wrong with the connection). Never in screenshot demo.
     var emptyCause: CalendarEmpty.Cause? {
+        // PB-346: the calendar list now arrives from a background read; until the first one lands it is empty, which is not a problem
+        if access == .granted && !firstReadDone && demo == nil { return nil }
         let kinds: [CalendarEmpty.SourceKind] = calendars.map {
             switch $0.source.sourceType {
             case .local: return .local
@@ -172,15 +174,41 @@ final class CalendarService: ObservableObject {
     func refresh() {
         if let d = demo { events = d; access = .granted; return }
         updateAccess()
-        var ek: [CalEvent] = []
-        if access == .granted {
-            calendars = store.calendars(for: .event).sorted { ($0.source.title, $0.title) < ($1.source.title, $1.title) }
-            let use = calendars.filter { !excluded.contains($0.calendarIdentifier) }
+        refreshGeneration += 1
+        let gen = refreshGeneration
+        guard access == .granted else {
+            calendars = []
+            events = Self.dedup(Self.merge(ek: [], google: GoogleService.shared.events))
+            return
+        }
+        // PB-346: EventKit (the calendar list and the events with their attendees) is read on its own queue, never on the
+        // main thread (it asks the calendar daemon and took hundreds of ms with many calendars). The result is applied
+        // here; a read that finished after a newer refresh was started is dropped.
+        let store = self.store
+        let excl = excluded
+        Self.eventQueue.async {
+            let cals = store.calendars(for: .event).sorted { ($0.source.title, $0.title) < ($1.source.title, $1.title) }
+            let use = cals.filter { !excl.contains($0.calendarIdentifier) }
             let now = Date()
-            if !use.isEmpty { ek = fetch(from: now.addingTimeInterval(-3 * 3600), to: now.addingTimeInterval(36 * 3600), calendars: use) }
-        } else { calendars = [] }
-        events = Self.dedup(Self.merge(ek: ek, google: GoogleService.shared.events))
+            let ek = use.isEmpty ? [] : Self.fetch(store: store, from: now.addingTimeInterval(-3 * 3600), to: now.addingTimeInterval(36 * 3600), calendars: use)
+            let result = EventKitRead(calendars: cals, events: ek)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard gen == CalendarService.shared.refreshGeneration else { return }
+                    CalendarService.shared.firstReadDone = true
+                    CalendarService.shared.calendars = result.calendars
+                    CalendarService.shared.events = Self.dedup(Self.merge(ek: result.events, google: GoogleService.shared.events))
+                }
+            }
+        }
     }
+
+    /// PB-346: one serial queue for every EventKit read, so two refreshes never read the store at once.
+    nonisolated static let eventQueue = DispatchQueue(label: "pacenote.calendar.eventkit", qos: .utility)
+    private var refreshGeneration = 0
+    private var firstReadDone = false
+    /// What one off-main read hands back (EventKit objects are only read again on the main thread as plain values).
+    private struct EventKitRead: @unchecked Sendable { let calendars: [EKCalendar]; let events: [CalEvent] }
 
     /// 2026-11-17 (owner): Refresh by hand. A meeting added a minute ago may start in a few minutes and needs preparing,
     /// so nobody should have to wait for the automatic refresh (Mac calendars when macOS syncs them, Google accounts
@@ -200,6 +228,7 @@ final class CalendarService: ObservableObject {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             if access == .granted { store.refreshSourcesIfNecessary() }
             refresh()
+            try? await Task.sleep(nanoseconds: 1_000_000_000)      // PB-346: the read runs off the main thread; let it land before the count
             lastSync = Date()
             syncing = false
             UsageLog.log("calendar_refresh", ["from": place, "new": events.filter { !before.contains($0.id) }.count])
@@ -268,7 +297,12 @@ final class CalendarService: ObservableObject {
     }
     var isDemo: Bool { demo != nil }
 
+    /// The synchronous reads that return a value (the Day screen, PrepBench) keep reading here; the poll no longer does.
     private func fetch(from: Date, to: Date, calendars use: [EKCalendar]) -> [CalEvent] {
+        Self.fetch(store: store, from: from, to: to, calendars: use)
+    }
+
+    nonisolated private static func fetch(store: EKEventStore, from: Date, to: Date, calendars use: [EKCalendar]) -> [CalEvent] {
         let pred = store.predicateForEvents(withStart: from, end: to, calendars: use)
         var out: [CalEvent] = []
         for e in store.events(matching: pred) where !e.isAllDay {
@@ -312,7 +346,13 @@ final class CalendarService: ObservableObject {
     func meetCode(title: String, start: Date, end: Date) async -> String? {
         let from = start.addingTimeInterval(-1800), to = start.addingTimeInterval(1800)
         let use = calendars.filter { !excluded.contains($0.calendarIdentifier) }
-        let ek = access == .granted && !use.isEmpty ? fetch(from: from, to: to, calendars: use) : []
+        var ek: [CalEvent] = []
+        if access == .granted && !use.isEmpty {      // PB-346: off the main thread, like refresh()
+            let store = self.store
+            ek = await withCheckedContinuation { (c: CheckedContinuation<EventKitRead, Never>) in
+                Self.eventQueue.async { c.resume(returning: EventKitRead(calendars: [], events: Self.fetch(store: store, from: from, to: to, calendars: use))) }
+            }.events
+        }
         let all = Self.dedup(Self.merge(ek: ek, google: await GoogleService.shared.fetch(from: from, to: to)))
         return MeetPick.code(all.map { MeetPick.Event(title: $0.title, start: $0.start, end: $0.end, code: $0.meetCode) }, title: title, start: start, end: end)
     }
