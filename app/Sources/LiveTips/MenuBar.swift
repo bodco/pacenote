@@ -816,6 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PerfSampler.shared.flush(end: "quit")          // a call cut by the quit still leaves its line in perf-calls.jsonl
         CallRecorder.shared.stopAndWait()              // 0.9.5: a recording is saved before the app quits
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { EvidenceService.shared.endForQuit() }   // PB-382: no memory pass outlives the app (an update installs on quit too)

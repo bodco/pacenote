@@ -483,7 +483,7 @@ final class CallEngine {
         PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) },
                                  features: ["type": Analytics.callType(request["call_type"] as? String), "tips": Analytics.provider(route: tipsRoute),
                                             "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
-                                            "brief": CallBriefSignal.chosen(request), "recording": c.recording.auto,
+                                            "brief": CallBriefSignal.chosen(request), "auto_record": c.recording.auto,
                                             "resumed": resume != nil, "ready": startReady])
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
@@ -628,7 +628,7 @@ final class CallEngine {
             // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
             let refused = p.resume != nil && p.accepted == nil
             let prior = refused ? 0 : (p.resume?.lines ?? 0)
-            if refused { self.stopAt = nil } else {
+            if refused { self.stopAt = nil; PerfSampler.shared.cancel() } else {      // no call: the performance log is back outside a call
                 self.recorderEnded(file: st.file ?? self.lastFile, priorLines: prior, resumed: p.accepted ?? 0,
                                    priorSeconds: p.resume?.recordedSeconds)
             }

@@ -4931,9 +4931,16 @@ parts together use 15% of a core or more, plus one line an hour. Every line name
 also has the whole Mac's CPU and the part of it that is not Pacenote (so a slow call caused by the meeting app or the
 browser is told apart from one caused by Pacenote; no other program is ever named), the GPU's load in percent, the
 app's main thread alone, and per part the disk traffic, the wakeups and the energy. A call starts with one line of what
-was on (call type, AI route, recording, as code words and yes or no) and ends with one line in logs/perf-calls.jsonl:
-the call's averages and peaks per part, the worst thermal state and memory pressure, and how the speech model kept up.
-That file stays for thousands of calls, while perf.jsonl holds about a day of call time. `tools/perf_report.py <export>`
+was on (call type, AI route, whether calls are recorded automatically, as code words and yes or no) and ends with one
+line in logs/perf-calls.jsonl: the call's averages and peaks per part, the worst thermal state and memory pressure, how
+the speech model kept up and how the call ended (`end`: ended, or quit when the app was quit during the call; a crash
+or a forced quit leaves no line, and a call under half a second has none). A Continue the recorder refused is no call:
+perf.jsonl gets a `call_cancel` line and perf-calls.jsonl nothing. What Pacenote starts that is none of its own parts
+(an AI command line tool such as Claude Code and what it runs) is counted as the part `helpers`, never by name, so it
+does not read as load from outside Pacenote. A part that starts between two readings is counted from its start; one
+that starts and ends between two readings (a minute apart outside a call) is not seen.
+That file stays for thousands of calls, while perf.jsonl holds about a day of call time. Each of the two files is kept
+as the live file and 5 older copies of 2 MB, so at most about 12 MB each. `tools/perf_report.py <export>`
 turns an export (the folder or the zip) into one report: the Mac, a table of calls, each call in detail, what ran right
 after calls and outside them, the speech model's work and the main thread's stalls.
 Copy diagnostics is one click away in Settings > About and Settings > Components, next to Retry on every failed component, on the System check screen, in Help and in the menu bar panel; after a click it says what was copied and that it can be pasted into the bug report. It puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.

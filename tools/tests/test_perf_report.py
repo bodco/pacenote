@@ -66,6 +66,27 @@ def test_lines_of_an_older_build_without_a_phase_are_a_call():
     assert len(calls) == 1 and len(calls[0]["rows"]) == 2 and not after and not idle
 
 
+def test_an_older_export_is_split_into_calls_where_the_lines_pause():
+    def row(at):
+        return {"at": at, "roles": {"app": {"cpu_pct": 5.0, "mem_mb": 1}}}
+    old = [row("2026-12-20T10:00:00Z"), row("2026-12-20T10:00:05Z"), row("2026-12-20T10:00:10Z"),
+           row("2026-12-20T14:30:00Z"), row("2026-12-20T14:30:05Z")]
+    calls, _, _ = perf_report.split_calls(old)
+    assert [len(c["rows"]) for c in calls] == [3, 2]
+
+
+def test_a_cancelled_call_is_no_call():
+    def row(at, phase):
+        return {"at": at, "phase": phase, "roles": {"app": {"cpu_pct": 5.0, "mem_mb": 1}}}
+    rows = [{"at": "2026-12-25T10:00:00Z", "event": "call_start", "features": {"resumed": True}},
+            row("2026-12-25T10:00:05Z", "call"), {"at": "2026-12-25T10:00:07Z", "event": "call_cancel"},
+            row("2026-12-25T10:01:07Z", "idle"),
+            {"at": "2026-12-25T11:00:00Z", "event": "call_start", "features": {"type": "general"}},
+            row("2026-12-25T11:00:05Z", "call")]
+    calls, after, idle = perf_report.split_calls(rows)
+    assert len(calls) == 1 and calls[0]["features"] == {"type": "general"} and len(idle) == 1 and not after
+
+
 def test_role_average_counts_a_missing_role_as_zero():
     rows = perf_report.json_lines([line("call", 10.0, 100.0), line("call", 30.0)])
     s = perf_report.role_stats(rows)

@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import zipfile
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 MAX_BYTES = 60_000_000
@@ -107,22 +108,46 @@ def role_stats(rows):
     return out
 
 
+CALL_GAP = 60.0        # seconds between two call lines of a build without call_start lines: a longer pause is another call
+
+
+def _seconds(at):
+    """An ISO time of a line as seconds; None when it is not one."""
+    try:
+        return datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def split_calls(perf):
-    """perf.jsonl rows -> (calls, after, idle): each call is {"features", "rows"}; a call starts at its call_start line
-    (or at the first call line of an older build that wrote none)."""
+    """perf.jsonl rows -> (calls, after, idle): each call is {"features", "rows"}; a call starts at its call_start line.
+    Lines of an older build (no call_start, no phase) are split where the 5 s lines pause for over a minute. A call
+    closed by a call_cancel line (a Continue the recorder refused) is no call."""
     calls, after, idle = [], [], []
     current = None
+    last = None
     for r in perf:
         if r.get("event") == "call_start":
-            current = {"features": r.get("features") or {}, "rows": [], "at": r.get("at", "")}
+            current = {"features": r.get("features") or {}, "rows": [], "at": r.get("at", ""), "started": True}
             calls.append(current)
+            last = None
+            continue
+        if r.get("event") == "call_cancel":
+            if current is not None and current in calls:
+                calls.remove(current)
+            current = None
+            continue
+        if r.get("event"):
             continue
         phase = r.get("phase", "call")             # PB-344 lines have no phase: they were written in calls only
         if phase == "call":
-            if current is None:
+            now = _seconds(r.get("at"))
+            gap = now is not None and last is not None and now - last > CALL_GAP
+            if current is None or (gap and not current.get("started")):
                 current = {"features": {}, "rows": [], "at": r.get("at", "")}
                 calls.append(current)
             current["rows"].append(r)
+            last = now
         else:
             current = None
             (after if phase == "after_call" else idle).append(r)

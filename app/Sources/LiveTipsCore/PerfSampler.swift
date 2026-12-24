@@ -84,6 +84,22 @@ public enum PerfRole {
         return nil
     }
 
+    /// A process Pacenote started that has no role of its own (an AI command line tool and what it runs, a converter):
+    /// any descendant of the app or of one of its parts. Its name is never read; without this role its load would be
+    /// counted as "not Pacenote". Not in `names`: the order of those is shared with the Windows shell.
+    public static let helpers = "helpers"
+
+    /// Whether `pid` descends from a process that has a role. `parent`: pid to parent pid; `hasRole`: of the pids seen.
+    public static func descends(_ pid: Int32, parent: [Int32: Int32], hasRole: (Int32) -> Bool) -> Bool {
+        var p = parent[pid] ?? 0
+        for _ in 0..<16 {
+            if p <= 1 { return false }
+            if hasRole(p) { return true }
+            p = parent[p] ?? 0
+        }
+        return false
+    }
+
     /// Whether the program is worth reading the arguments of (an interpreter, a shell, or one of our helpers).
     public static func isCandidate(path: String) -> Bool {
         let b = (path as NSString).lastPathComponent.lowercased()
@@ -241,7 +257,7 @@ public struct PerfCallTotal {
     var sys = 0.0, sysN = 0, other = 0.0, otherMax = 0.0
     var gpu = 0, gpuN = 0, gpuMax = 0
     var main = 0.0, mainN = 0, mainMax = 0.0
-    var thermal = 0, pressure = 0, swapMax = 0, battery = 0
+    var thermal = -1, pressure = -1, swapMax = 0, battery = 0      // -1: never known
     var lowPower = false
     let features: String
     let began: TimeInterval
@@ -266,8 +282,8 @@ public struct PerfCallTotal {
         if let v = r.otherCpuPct { other += v; otherMax = max(otherMax, v) }
         if let v = r.gpuPct { gpu += v; gpuN += 1; gpuMax = max(gpuMax, v) }
         if let v = r.mainCpuPct { main += v; mainN += 1; mainMax = max(mainMax, v) }
-        thermal = max(thermal, Self.thermalWords.firstIndex(of: r.thermal) ?? 0)
-        pressure = max(pressure, Self.pressureWords.firstIndex(of: r.memPressure) ?? 0)
+        thermal = max(thermal, Self.thermalWords.firstIndex(of: r.thermal) ?? -1)
+        pressure = max(pressure, Self.pressureWords.firstIndex(of: r.memPressure) ?? -1)
         swapMax = max(swapMax, r.swapMB ?? 0)
         if r.onBattery { battery += 1 }
         if r.lowPowerMode { lowPower = true }
@@ -280,7 +296,8 @@ public struct PerfCallTotal {
         func r1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
         var o: [String: Any] = ["at": ISO8601DateFormatter().string(from: at), "minutes": r1(max(0, now - began) / 60), "samples": samples,
                                 "pacenote_cpu_avg": r1(pn / n), "pacenote_cpu_max": r1(pnMax),
-                                "thermal_worst": Self.thermalWords[thermal], "mem_pressure_worst": Self.pressureWords[pressure],
+                                "thermal_worst": thermal < 0 ? "unknown" : Self.thermalWords[thermal],
+                                "mem_pressure_worst": pressure < 0 ? "unknown" : Self.pressureWords[pressure],
                                 "swap_max_mb": swapMax, "battery_share": r1(Double(battery) / n), "low_power_mode": lowPower]
         if sysN > 0 {
             o["sys_cpu_avg"] = r1(sys / Double(sysN)); o["other_cpu_avg"] = r1(other / Double(sysN)); o["other_cpu_max"] = r1(otherMax)
@@ -352,6 +369,7 @@ public final class PerfSampler: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var seen: [Int32: Seen] = [:]
     private var lastAt: TimeInterval = 0
+    private var lastWall: UInt64 = 0                     // the last reading on the wall clock, microseconds (a process's start time is one)
     private var ticksPrev: (busy: UInt64, all: UInt64)?
     private var mainPrev: Double?
     private var mainPort: mach_port_t
@@ -411,16 +429,49 @@ public final class PerfSampler: @unchecked Sendable {
     /// End call: the call's one line goes to perf-calls.jsonl (`calls`, or the one `runInBackground` gave). An app-wide
     /// sampler goes on for 5 minutes at 5 s, then back to once a minute; one started for a call only stops.
     public func stop(summary: [String: Any] = [:], calls: (@Sendable () -> String)? = nil) {
-        let extra = PerfCallTotal.encode(summary)
+        var facts = summary
+        if facts["end"] == nil { facts["end"] = "ended" }
+        let extra = PerfCallTotal.encode(facts)
         queue.async { [self] in
-            let now = ProcessInfo.processInfo.systemUptime
-            if phase == "call", let t = total, let path = (calls ?? self.calls)?(), let line = t.line(extra: extra, at: Date(), now: now) {
-                LogFile.append(line, to: path, maxBytes: Self.maxBytes, keep: Self.keep)
-            }
-            total = nil
-            if background, phase == "call" { afterUntil = now + afterFor; enter("after_call") }
+            let inCall = phase == "call"
+            closeCall(extra: extra, calls: calls)
+            if background, inCall { afterUntil = ProcessInfo.processInfo.systemUptime + afterFor; enter("after_call") }
             else if !background { timer?.cancel(); timer = nil; phase = nil; seen = [:] }
         }
+    }
+
+    /// The call never was one (a Continue the recorder refused): no line in perf-calls.jsonl, one `call_cancel` line
+    /// in perf.jsonl, and the sampler is back outside a call, so the next call starts its own count.
+    public func cancel() {
+        queue.async { [self] in
+            guard phase == "call" else { return }
+            total = nil
+            if let f = file { LogFile.append(Self.eventLine("call_cancel", at: Date()), to: f(), maxBytes: Self.maxBytes, keep: Self.keep) }
+            if background { enter("idle") } else { timer?.cancel(); timer = nil; phase = nil; seen = [:] }
+        }
+    }
+
+    /// The app quits: a call still running leaves its line now, with `end` (a code word) as how it ended. Waits for the
+    /// line to be written; outside a call it does nothing. A crash or a kill leaves no line for that call.
+    public func flush(end: String = "quit") {
+        let extra = PerfCallTotal.encode(["end": end])
+        queue.sync { [self] in
+            guard phase == "call" else { return }
+            closeCall(extra: extra, calls: nil)
+            timer?.cancel(); timer = nil; phase = nil; seen = [:]
+        }
+    }
+
+    /// On the queue: the last, partial interval is read and counted, then the call's line is written.
+    private func closeCall(extra: String, calls: (@Sendable () -> String)?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if phase == "call", var t = total {
+            if let r = read(now: now) { t.add(r); write(r) }
+            if let path = (calls ?? self.calls)?(), let line = t.line(extra: extra, at: Date(), now: now) {
+                LogFile.append(line, to: path, maxBytes: Self.maxBytes, keep: Self.keep)
+            }
+        }
+        total = nil
     }
 
     private func enter(_ p: String) {
@@ -464,6 +515,11 @@ public final class PerfSampler: @unchecked Sendable {
         return String(decoding: d, as: UTF8.self)
     }
 
+    /// A line of perf.jsonl that is no reading: `event` is a fixed word.
+    public static func eventLine(_ event: String, at: Date) -> String {
+        "{\"at\":\"\(ISO8601DateFormatter().string(from: at))\",\"event\":\"\(event)\"}"
+    }
+
     /// One reading as a line. The first one only sets the baseline and returns nil. Call on the sampler's queue (or alone in a test).
     public func sample(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
         read(now: now)?.line()
@@ -475,33 +531,50 @@ public final class PerfSampler: @unchecked Sendable {
         let elapsed = now - lastAt
         let baseline = lastAt == 0
         lastAt = now
+        let wallBefore = lastWall
+        lastWall = UInt64(max(0, Date().timeIntervalSince1970) * 1_000_000)
         var acc: [String: Acc] = [:]
         var alive = Set<Int32>()
+        var parent: [Int32: Int32] = [:]
+        var fresh: [Int32] = []                  // seen for the first time, with no role of their own
         let me = getpid()
-        for pid in Self.allPids() {
-            guard pid > 0 else { continue }
+        let pids = Self.allPids()
+        for pid in pids {
             var info = proc_bsdinfo()
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { continue }
             let start = info.pbi_start_tvsec &* 1_000_000 &+ info.pbi_start_tvusec
-            var entry = seen[pid]
-            if entry == nil || entry!.start != start {
-                entry = Seen(start: start, role: pid == me ? "app" : Self.roleOf(pid: pid), prev: nil)
+            if seen[pid] == nil || seen[pid]!.start != start {
+                let role = pid == me ? "app" : Self.roleOf(pid: pid)
+                seen[pid] = Seen(start: start, role: role, prev: nil)
+                if role == nil { fresh.append(pid) }
             }
+            parent[pid] = Int32(truncatingIfNeeded: info.pbi_ppid)
             alive.insert(pid)
-            guard let role = entry!.role, let ru = Self.rusage(pid: pid) else { seen[pid] = entry; continue }
+        }
+        // what Pacenote started and has no role of its own (an AI command line tool, what it runs) is Pacenote too
+        for pid in fresh where PerfRole.descends(pid, parent: parent, hasRole: { seen[$0]?.role != nil }) {
+            seen[pid]?.role = PerfRole.helpers
+        }
+        for pid in pids {
+            guard alive.contains(pid), var entry = seen[pid], let role = entry.role, let ru = Self.rusage(pid: pid) else { continue }
             let cur = Counters(cpuNs: (ru.ri_user_time &+ ru.ri_system_time) &* timebase.numer / timebase.denom,
                                disk: ru.ri_diskio_bytesread &+ ru.ri_diskio_byteswritten,
                                wake: ru.ri_pkg_idle_wkups &+ ru.ri_interrupt_wkups, nj: ru.ri_energy_nj)
             var a = acc[role] ?? Acc()
             a.n += 1; a.mem += ru.ri_phys_footprint
-            if let prev = entry!.prev {
+            if let prev = entry.prev {
                 if cur.cpuNs >= prev.cpuNs { a.cpuNs += cur.cpuNs - prev.cpuNs }
                 if cur.disk >= prev.disk { a.disk += cur.disk - prev.disk }
                 if cur.wake >= prev.wake { a.wake += cur.wake - prev.wake }
                 if cur.nj >= prev.nj, cur.nj > 0 { a.nj += cur.nj - prev.nj; a.hasNj = true }
+            } else if Self.bornSince(start: entry.start, last: wallBefore) {
+                // born after the last reading: all it has used so far falls in this interval (a pass shorter than the
+                // minute between readings is counted; one that starts and ends between two readings is still missed)
+                a.cpuNs += cur.cpuNs; a.disk += cur.disk; a.wake += cur.wake
+                if cur.nj > 0 { a.nj += cur.nj; a.hasNj = true }
             }
             acc[role] = a
-            entry!.prev = cur
+            entry.prev = cur
             seen[pid] = entry
         }
         seen = seen.filter { alive.contains($0.key) }
@@ -579,6 +652,10 @@ public final class PerfSampler: @unchecked Sendable {
 
     static func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
 
+    /// Whether a process first seen now started after the last reading (both on the wall clock, microseconds). Not
+    /// before the first reading (`last` 0): what ran before the sampler is not this interval's.
+    public static func bornSince(start: UInt64, last: UInt64) -> Bool { last > 0 && start >= last }
+
     // MARK: kernel readers
 
     private static func allPids() -> [Int32] {
@@ -600,11 +677,13 @@ public final class PerfSampler: @unchecked Sendable {
 
     /// The whole Mac's CPU ticks since boot: busy (user, system, nice) and all (busy and idle). macOS refreshes them about
     /// once a second, so a window under a second can show no change (the reading then has no sys_cpu_pct).
+    private static let host = mach_host_self()           // one port for the life of the app (each call would add a reference)
+
     public static func cpuTicks() -> (busy: UInt64, all: UInt64)? {
         var load = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
         let kr = withUnsafeMutablePointer(to: &load) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count) }
         }
         guard kr == KERN_SUCCESS else { return nil }
         let t = load.cpu_ticks                               // user, system, idle, nice

@@ -44,7 +44,7 @@ func perfSamplerPB344() {
     let app = roles["app"]
     expect((app?["n"] as? Int) == 1 && ((app?["cpu_pct"] as? Double) ?? 0) > 30 && ((app?["mem_mb"] as? Int) ?? 0) > 0,
            "PB-344: the app's CPU and memory are in the line (a busy loop reads over 30%)")
-    expect(Set(roles.keys).isSubset(of: Set(PerfRole.names)), "PB-344: roles are fixed names only")
+    expect(Set(roles.keys).isSubset(of: Set(PerfRole.names + [PerfRole.helpers])), "PB-344: roles are fixed names only")
     for k in ["load1", "cores", "power", "thermal", "mem_pressure", "at", "sampler_ms", "low_power_mode"] { expect(obj[k] != nil, "PB-344: the line has \(k)") }
     expect(["nominal", "fair", "serious", "critical"].contains(obj["thermal"] as? String ?? "") && ["ac", "battery"].contains(obj["power"] as? String ?? ""),
            "PB-344: thermal state and power source are words")
@@ -255,4 +255,105 @@ func perfSamplerWave2() {
     let engine = src("CallEngine.swift")
     expect(engine.contains("features: [\"type\": Analytics.callType(") && engine.contains("perfEnd[\"asr_rtf\"]"),
            "perf wave 2: the call gives its facts at the start and at the end")
+}
+
+/// 0.36.2, the review of the second wave: a call that never was one leaves the sampler outside a call, a quit in a
+/// call still writes the call's line, a part born between two readings is counted, and what Pacenote starts that is
+/// none of its parts is Pacenote's load (the role `helpers`), not the rest of the Mac's.
+func perfSamplerWave2Review() {
+    let dir = NSTemporaryDirectory() + "perf3-" + UUID().uuidString
+    let file = dir + "/logs/" + PerfSampler.fileName, calls = dir + "/logs/" + PerfSampler.callsFileName
+    func lines(_ p: String) -> [[String: Any]] {
+        ((try? String(contentsOfFile: p, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+    }
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+
+    // 1. a Continue the recorder refused: no total, a call_cancel line, and the next call is its own call
+    let live = PerfSampler(interval: 0.2, idleInterval: 0.2, afterCall: 0.4, idleCpu: 1_000_000)
+    live.runInBackground(file: { file }, calls: { calls })
+    live.start(file: { file }, features: ["type": "general", "resumed": true])
+    Thread.sleep(forTimeInterval: 0.6)
+    live.cancel()
+    Thread.sleep(forTimeInterval: 0.7)
+    let afterCancel = lines(file)
+    expect(lines(calls).isEmpty, "perf review: a refused Continue writes no line to perf-calls.jsonl")
+    let cancelAt = afterCancel.firstIndex { ($0["event"] as? String) == "call_cancel" }
+    expect(cancelAt != nil && !afterCancel[(cancelAt ?? 0)...].contains { ($0["phase"] as? String) == "call" },
+           "perf review: after a refused Continue the log has a call_cancel line and no more call lines, got \(afterCancel.count) lines, cancel at \(String(describing: cancelAt))")
+    live.start(file: { file }, features: ["type": "sales"])
+    Thread.sleep(forTimeInterval: 0.7)
+    live.stop(summary: ["lines": 3])
+    Thread.sleep(forTimeInterval: 0.3)
+    let next = lines(calls)
+    expect(next.count == 1 && ((next.first?["features"] as? [String: Any])?["type"] as? String) == "sales"
+           && ((next.first?["minutes"] as? Double) ?? 9) < 0.1 && (next.first?["end"] as? String) == "ended",
+           "perf review: the call after a refused Continue has its own facts and its own minutes, got \(String(describing: next.first))")
+
+    // 2. a quit in a call: the line is in the file when flush returns, with how the call ended; outside a call nothing
+    Thread.sleep(forTimeInterval: 0.6)             // past after_call
+    live.flush(end: "quit")
+    expect(lines(calls).count == 1, "perf review: a quit outside a call writes no line")
+    live.start(file: { file }, features: ["type": "general"])
+    Thread.sleep(forTimeInterval: 0.7)
+    live.flush(end: "quit")
+    let quit = lines(calls)
+    expect(quit.count == 2 && (quit.last?["end"] as? String) == "quit" && ((quit.last?["samples"] as? Int) ?? 0) >= 1,
+           "perf review: a quit in a call leaves the call's line at once, got \(quit.count) lines, last \(String(describing: quit.last))")
+    live.stop()
+
+    // 3. a call shorter than the interval: the last, partial interval is read at End call
+    let short = PerfSampler(interval: 5, idleInterval: 60, afterCall: 1, idleCpu: 1_000_000)
+    let shortCalls = dir + "/logs/short-calls.jsonl"
+    short.start(file: { file }, features: [:])
+    Thread.sleep(forTimeInterval: 0.9)
+    short.stop(summary: [:], calls: { shortCalls })
+    Thread.sleep(forTimeInterval: 0.3)
+    expect(lines(shortCalls).count == 1 && (lines(shortCalls).first?["samples"] as? Int) == 1,
+           "perf review: a call shorter than 5 s still has its line, from the reading at End call")
+
+    // 4. born between two readings, and started by Pacenote with no role of its own
+    expect(!PerfSampler.bornSince(start: 10, last: 0) && !PerfSampler.bornSince(start: 5, last: 10) && PerfSampler.bornSince(start: 10, last: 10),
+           "perf review: a process is new to an interval when it started after the last reading (never before the first)")
+    let tree: [Int32: Int32] = [10: 5, 5: 2, 2: 1, 20: 1, 7: 8, 8: 7]
+    expect(PerfRole.descends(10, parent: tree, hasRole: { $0 == 2 }) && !PerfRole.descends(20, parent: tree, hasRole: { $0 == 2 })
+           && !PerfRole.descends(7, parent: tree, hasRole: { $0 == 2 }) && !PerfRole.descends(2, parent: tree, hasRole: { $0 == 2 }),
+           "perf review: a descendant of a part of Pacenote is found through its parents, a loop ends")
+    expect(!PerfRole.names.contains(PerfRole.helpers) && PerfRole.helpers == "helpers", "perf review: helpers is a role beside the shared list")
+    func busy(_ extra: [String]) -> Process? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-c", "while :; do :; done"] + extra
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        return (try? p.run()) == nil ? nil : p
+    }
+    let s = PerfSampler()
+    _ = s.read()
+    Thread.sleep(forTimeInterval: 0.05)
+    let part = busy(["livetips_m0.sx3"]), helper = busy([])
+    Thread.sleep(forTimeInterval: 1.0)
+    let r = s.read()
+    part?.terminate(); helper?.terminate()
+    expect(part != nil && helper != nil && r != nil, "perf review: two busy children start and the reading is one")
+    expect((r?.roles["sx3_worker"]?.cpuPct ?? 0) > 10,
+           "perf review: a part born after the last reading is counted from its start, got \(String(describing: r?.roles["sx3_worker"]?.cpuPct))")
+    expect((r?.roles[PerfRole.helpers]?.cpuPct ?? 0) > 10 && (r?.roles[PerfRole.helpers]?.n ?? 0) >= 1,
+           "perf review: what Pacenote starts with no role of its own is the role helpers, got \(String(describing: r?.roles[PerfRole.helpers]?.cpuPct))")
+    expect(!(r?.line() ?? "bash").contains("bash"), "perf review: a helper is never named in the line")
+
+    // 5. a state the Mac never told is not the best one
+    var unknown = PerfCallTotal(began: 0)
+    var x = PerfReading(); x.thermal = "unknown"; x.memPressure = "unknown"
+    unknown.add(x)
+    let ul = unknown.line(at: Date(), now: 60) ?? ""
+    expect(ul.contains("\"thermal_worst\":\"unknown\"") && ul.contains("\"mem_pressure_worst\":\"unknown\""),
+           "perf review: an unknown thermal state or memory pressure is not summarised as nominal, got \(ul)")
+
+    // 6. source guards
+    let dirApp = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    func src(_ n: String) -> String { (try? String(contentsOf: dirApp.appendingPathComponent(n), encoding: .utf8)) ?? "" }
+    let engine = src("CallEngine.swift")
+    expect(engine.contains("if refused { self.stopAt = nil; PerfSampler.shared.cancel() }"), "perf review: a refused Continue cancels the call in the performance log")
+    expect(engine.contains("\"auto_record\": c.recording.auto") && !engine.contains("\"recording\": c.recording.auto"),
+           "perf review: the setting is named auto_record, not as if this call was recorded")
+    expect(src("MenuBar.swift").contains("PerfSampler.shared.flush(end: \"quit\")"), "perf review: the app writes a running call's line when it quits")
 }
