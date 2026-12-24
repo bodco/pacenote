@@ -137,7 +137,7 @@ def sales_known(md: Path):
 
 
 def month_spend(ledger: Optional[str], today: dt.date) -> float:
-    """The month's Claude spend from the tips engine's ledger (cost.Budget's file: {"YYYY-MM": usd})."""
+    """The month's Claude spend from the tips engine's counter (cost.BudgetGuard, state/spend.json on Windows; {"YYYY-MM": usd})."""
     if not ledger:
         return 0.0
     try:

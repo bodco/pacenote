@@ -291,6 +291,35 @@ pub fn json_objects(lines: Vec<String>) -> Vec<String> {
     lines.into_iter().filter(|l| serde_json::from_str::<Value>(l).map(|v| v.is_object()).unwrap_or(false)).collect()
 }
 
+/// The tips engine's monthly counter (a JSON object of YYYY-MM to usd, cost.BudgetGuard; the Mac's ~/.livetips/spend.json).
+/// The usage ledger `spend-ledger.jsonl` next to it is only ever appended to (PB-360).
+pub const SPEND_FILE: &str = "spend.json";
+
+/// Once: when `state/spend.json` does not exist yet, the counter an older build wrote into `spend-ledger.jsonl`
+/// (one object of YYYY-MM to usd) gives `month`'s value to the new file. The ledger is only read, never changed.
+pub fn carry_over_spend(data: &Path, month: &str) {
+    let state = data.join("state");
+    let new = state.join(SPEND_FILE);
+    if new.exists() {
+        return;
+    }
+    let Ok(text) = fs::read_to_string(state.join("spend-ledger.jsonl")) else { return };
+    let is_key = |k: &String| k.len() == 7 && k.as_bytes()[4] == b'-' && k.bytes().enumerate().all(|(i, b)| i == 4 || b.is_ascii_digit());
+    let spent = text
+        .lines()
+        // the first value of a line: an old counter has no newline, so a usage row may follow it on the same line
+        .filter_map(|l| serde_json::Deserializer::from_str(l.trim()).into_iter::<Value>().next().and_then(|r| r.ok()))
+        .filter_map(|v| v.as_object().cloned())
+        .filter(|o| !o.is_empty() && o.keys().all(is_key) && o.values().all(|x| x.is_number()))
+        .filter_map(|o| o.get(month).and_then(|x| x.as_f64()))
+        .fold(0.0_f64, f64::max);
+    if spent > 0.0 {
+        let mut o = serde_json::Map::new();
+        o.insert(month.to_string(), json!(spent));
+        let _ = fs::write(&new, Value::Object(o).to_string());
+    }
+}
+
 /// sidecar-config.json for `python -m livetips_m0.live`, the Mac app's defaults (Settings.swift, CallEngine.startSidecar)
 /// for what Windows has today: the Claude key, no projects, no Local AI, no call agent.
 pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
@@ -306,7 +335,7 @@ pub fn sidecar_config(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &st
 
 fn sidecar_base(req: &Value, core_cfg: &Value, data: &Path, tips_lang: &str) -> Value {
     let langs = req.get("langs").cloned().filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(json!(["en"]));
-    let ledger = data.join("state").join("spend-ledger.jsonl");
+    let ledger = data.join("state").join(SPEND_FILE);
     let mut c = json!({
         "variant": "app", "provider": "anthropic", "api_key_env": "CLAUDE_API",
         "models": {"classify": "claude-haiku-5-5", "tip": "claude-haiku-5-5"}, "cache_ttl": "1h", "direct_route": true,
@@ -710,6 +739,32 @@ mod tests {
     }
 
     #[test]
+    fn the_counter_older_builds_wrote_into_the_ledger_is_carried_over_once() {
+        let d = std::env::temp_dir().join(format!("pn-carry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("state")).unwrap();
+        let ledger = d.join("state").join("spend-ledger.jsonl");
+        let usage = "{\"ts\": 1, \"job\": \"tips\", \"usd\": 0.01}\n";
+        // the old counter has no newline, so a usage row was appended right behind it
+        let text = format!("{usage}{{\"2026-12\": 4.25, \"2026-11\": 9}}{usage}{usage}");
+        fs::write(&ledger, &text).unwrap();
+        carry_over_spend(&d, "2026-12");
+        let got: Value = serde_json::from_slice(&fs::read(d.join("state").join("spend.json")).unwrap()).unwrap();
+        assert_eq!(got, json!({"2026-12": 4.25}));
+        assert_eq!(fs::read_to_string(&ledger).unwrap(), text, "the ledger is not touched");
+        // a second start does not add it again, and does not overwrite a counter that has grown
+        fs::write(d.join("state").join("spend.json"), r#"{"2026-12": 5.0}"#).unwrap();
+        carry_over_spend(&d, "2026-12");
+        assert_eq!(fs::read_to_string(d.join("state").join("spend.json")).unwrap(), r#"{"2026-12": 5.0}"#);
+        // usage lines only: nothing to carry
+        let _ = fs::remove_file(d.join("state").join("spend.json"));
+        fs::write(&ledger, usage).unwrap();
+        carry_over_spend(&d, "2026-12");
+        assert!(!d.join("state").join("spend.json").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn only_json_objects_go_to_the_page() {
         let l = vec![r#"{"kind":"answer"}"#.to_string(), "not json".into(), "[1]".into(), r#"{"t":"1"}"#.into()];
         assert_eq!(json_objects(l), [r#"{"kind":"answer"}"#, r#"{"t":"1"}"#]);
@@ -723,7 +778,7 @@ mod tests {
         assert_eq!(c["langs"], json!(["en", "uk"]));
         assert_eq!((c["me_label"].as_str(), c["them_label"].as_str()), (Some("Я"), Some("Other")));
         assert_eq!(c["models"]["tip"], "claude-haiku-5-5");
-        assert!(c["budget"]["ledger"].as_str().unwrap().ends_with("spend-ledger.jsonl"));
+        assert!(c["budget"]["ledger"].as_str().unwrap().ends_with("spend.json"));
         assert!(!c.to_string().contains("sk-"), "no key in the file");
         assert_eq!(sidecar_config(&json!({}), &json!({}), Path::new("C:/d"), "en")["langs"], json!(["en"]));
         assert!(c.get("sales").is_none() && c.get("call_type").is_none());

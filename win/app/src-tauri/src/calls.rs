@@ -208,9 +208,9 @@ pub fn tray_spend(lang: &str, spent: f64, cap: f64) -> String {
     }
 }
 
-/// The month's spend in `state/spend-ledger.jsonl` (cost.Budget's file: {"YYYY-MM": usd}); 0 without it.
+/// The month's spend in `state/spend.json` (cost.BudgetGuard's counter, a JSON object of YYYY-MM to usd); 0 without it.
 pub fn month_spend(data: &Path, month: &str) -> f64 {
-    fs::read(data.join("state").join("spend-ledger.jsonl"))
+    fs::read(data.join("state").join("spend.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|v| v.get(month).and_then(|x| x.as_f64()))
@@ -269,7 +269,9 @@ mod tests {
         assert_eq!(tray_spend("uk", 0.0, 0.0), "Claude цього місяця: $0.00");
         let d = tmp("ledger");
         fs::create_dir_all(d.join("state")).unwrap();
-        fs::write(d.join("state").join("spend-ledger.jsonl"), r#"{"2026-12": 3.5, "2026-11": 9}"#).unwrap();
+        fs::write(d.join("state").join("spend-ledger.jsonl"), r#"{"2026-12": 99}"#).unwrap(); // the usage ledger is not the counter
+        assert_eq!(month_spend(&d, "2026-12"), 0.0);
+        fs::write(d.join("state").join("spend.json"), r#"{"2026-12": 3.5, "2026-11": 9}"#).unwrap();
         assert_eq!(month_spend(&d, "2026-12"), 3.5);
         assert_eq!(month_spend(&d, "2027-01"), 0.0);
         let _ = fs::remove_dir_all(&d);
