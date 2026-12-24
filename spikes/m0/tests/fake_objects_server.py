@@ -363,6 +363,8 @@ class FakeObjectsServer(A.Transport):
                 o["state"] = "uploading"
         body = json.loads(self._state(oid, 200).body)
         body.update(confirm_failures=o["confirm_failures"], flagged=o["flagged"], bytes=o["bytes"])
+        # PB-367: ObjectMeta names the object's call, kind and path too (RemoteOpen.meta reads them)
+        body.update({k: o.get(k) for k in ("project_id", "call_id", "kind", "rel_path")})
         return A.Response(200, {}, json.dumps(body).encode())
 
     def _download(self, oid, p):

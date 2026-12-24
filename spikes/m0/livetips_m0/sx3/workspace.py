@@ -43,6 +43,21 @@ Rules that keep a pending file safe:
 - Data writes keep their temp file in the reserved folder `<root>/.sx3-tmp/` under a random name, never next to the
   data. The app-start wipe empties that folder under the lock, so a killed write leaves nothing behind for long, and
   no file next to the data is ever removed because of its name.
+- PB-367: a recorded call (its key is its transcript's path, `<project>/live/.../<stem>.md`) is wiped only once its
+  `<stem>.quality.json` is in the manifest as `confirmed` (`quality_rel`): the quality run starts in the background after
+  the call and reads the transcript, so a wipe before it would leave its file with no copy on the server. Every wipe
+  (`wipe_call`, `wipe_expired`, `wipe_app_start`) keeps such a call whole, and the quality file of a call goes last. A
+  call of only server copies (prepared material, a restored call: entries made by `add_downloaded`, marked `from_server`)
+  is not held by this rule. Round 2: the quality judge writes the file again after the call, so the confirmed copy must
+  also be unchanged on the disk and have the judge's final state (`quality_final`); a copy the judge rewrote after its
+  confirm turns pending and goes up first. After `QUALITY_WAIT` a call whose judge never finished, or whose quality file
+  was never written, is let go; a pending or changed quality file always holds.
+- PB-367: `forget_gone_calls` drops the entries of a recorded call that is no longer on the disk at all (deleted, or
+  moved to another project): its transcript and every file it listed are gone, so nothing of it is uploaded later and
+  it no longer counts as waiting. It never removes a file, and a call with any file still on the disk keeps every entry.
+  The decision is made per file by its name (`call_key`, `foreign_key`, as `CallReassign.key` and `belongs`): a file
+  named for call B but registered under call A (two calls of one series folder) is given to B's registered transcript,
+  or to no call, once A's transcript is gone, so it is sent and wiped with B and never dropped or held with A.
 """
 from __future__ import annotations
 
@@ -54,7 +69,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from .. import filelock
+from .. import call_layout, filelock
 
 MANIFEST_VERSION = 1
 MANIFEST_NAME = "manifest.json"
@@ -78,6 +93,74 @@ UPLOAD_NOTE = "upload"
 NOT_SENT_REASONS = frozenset(("never_sent", "no_call_folder", "link", "missing", "not_in_archive"))
 RETRY_FIRST = 300.0
 RETRY_MAX = 3600.0
+
+
+QUALITY_SUFFIX = ".quality.json"
+FROM_SERVER = "from_server"     # PB-367: set by add_downloaded; kept when the copy turns pending after an edit
+
+
+def quality_rel(call):
+    """PB-367: the workspace path of a recorded call's quality file, or None when `call` is not a call's transcript
+    path (`<project>/live/<file>.md` or `<project>/live/<folder>/<file>.md`; a RemoteOpen key `open/...` is not one)."""
+    if not isinstance(call, str) or not call.endswith(".md") or "\\" in call or call.startswith("/"):
+        return None
+    parts = call.split("/")
+    if len(parts) not in (3, 4) or parts[1] != "live" or any(p in ("", ".", "..") for p in parts):
+        return None
+    return call_layout.sidecar_of(call, QUALITY_SUFFIX).as_posix()
+
+
+def call_key(path):
+    """PB-367: the call a file is named for (`call_layout.parse`, the same key as `CallReassign.key` in Swift:
+    `.../2026-12-17-1354-weekly-sync.app.md`, `.../.work/2026-12-17-1354-weekly-sync.app.quality.json` and
+    `video/2026-12-17-1354-weekly-sync.recording.m4a` -> `2026-12-17-1354-weekly-sync`), or None for a name of no call."""
+    p = call_layout.parse(path.rsplit("/", 1)[-1]) if isinstance(path, str) else None
+    return p["key"] if p else None
+
+
+def foreign_key(rel: str, call: str):
+    """PB-367: the key of the other call a workspace file belongs to when it is registered under `call` but named for
+    another call of the folder (two calls of one series folder: the app registers the folder's files under one call's
+    key). None when the file is the call's own, or either name names no call (the file stays with `call`)."""
+    own, k = call_key(call), call_key(rel)
+    return k if own is not None and k is not None and k != own else None
+
+
+def _recorded(entries: dict, call) -> bool:
+    """A call this Mac recorded: one of its entries is pending or confirmed and was not a server copy."""
+    return any(isinstance(e, dict) and e.get("call") == call and e.get("state") in (PENDING, CONFIRMED)
+               and not e.get(FROM_SERVER) for e in entries.values())
+
+
+def quality_held(entries: dict, call) -> bool:
+    """PB-367: True while a recorded call has no confirmed quality file: none of its files may be wiped yet. The manifest
+    part of the rule only; `Workspace` also waits for the judge's final state in the file (`Workspace._quality_held`)."""
+    q = quality_rel(call)
+    if q is None or not _recorded(entries, call):
+        return False
+    e = entries.get(q)
+    return not (isinstance(e, dict) and e.get("state") == CONFIRMED)
+
+
+# PB-367 round 2: the quality judge writes the same quality file again after the call (queued, then its result), so a
+# confirmed copy is the last one only once the judge has a final state. The same rule as `analytics.is_final` and
+# `quality_judge.FINAL_STATES` (copied, so the workspace does not load the judge; a test keeps them equal).
+JUDGE_FINAL = ("done", "partial", "failed", "expired", "not_eligible")
+# Team decision: a call whose judge never finishes, or whose quality run never writes the file, is kept at most this
+# long, counted from the call's newest first registration. It is longer than the judge's longest expiry (the night
+# queue's 72 h), so the judge's own `expired` normally closes the call first.
+QUALITY_WAIT = 4 * 86400.0
+
+
+def quality_final(data) -> bool:
+    """The quality file's judge is done with it: a final `judge.state`, or the call is not eligible."""
+    if not isinstance(data, dict):
+        return False
+    j = data.get("judge")
+    if isinstance(j, dict) and isinstance(j.get("state"), str):
+        return j["state"] in JUDGE_FINAL
+    e = data.get("eligibility")
+    return isinstance(e, dict) and e.get("eligible") is False
 
 
 def upload_note(e) -> dict:
@@ -341,12 +424,18 @@ class Workspace:
     def clear_stale_holds(self) -> list:
         """PB-332: a pending file held as `missing` or `link` whose regular file is there now waits again (the recorder
         marks a path pending before its bytes exist, so a pass in between held it). Runs in the app's `refresh` before it
-        picks the projects to ask for. Returns the paths it cleared; never touches a file."""
+        picks the projects to ask for. Returns the paths it cleared; never touches a file.
+        PB-367: it first forgets the calls that are gone from the disk (`forget_gone_calls`), so the app's refresh before
+        every pass drops a deleted or moved call's entries."""
+        self.forget_gone_calls()
         cleared = []
         with self._txn() as doc:
+            left = self.left_behind_calls(doc["entries"])
             for rel, e in doc["entries"].items():
                 if not (isinstance(e, dict) and e.get("state") == PENDING and held_reason(e) in ("missing", "link")):
                     continue
+                if e.get("call") in left:
+                    continue                                   # PB-367: what is left of a gone call stays held
                 try:
                     p = self._abs(rel)
                 except ValueError:
@@ -357,6 +446,83 @@ class Workspace:
             if cleared:
                 self._save(doc)
         return sorted(cleared)
+
+    def _on_disk(self, rel: str) -> bool:
+        """The path is there (a link counts). An unsafe path counts as there: fail closed, its entry is kept."""
+        try:
+            return os.path.lexists(self._abs(rel))
+        except (ValueError, OSError):
+            return True
+
+    def gone_calls(self, entries: dict) -> set:
+        """PB-367: the recorded calls (transcript keys) of `entries` that are gone from the disk: their transcript is not
+        there and no entry of the call has its file there. A call with an entry in a state this app does not know is
+        never one."""
+        group: dict = {}
+        for rel, e in entries.items():
+            if isinstance(e, dict) and quality_rel(e.get("call")) is not None:
+                group.setdefault(e["call"], []).append((rel, e))
+        out = set()
+        for call, items in group.items():
+            if any(e.get("state") not in STATES for _, e in items):
+                continue
+            if self._on_disk(call) or any(self._on_disk(rel) for rel, _ in items):
+                continue
+            out.add(call)
+        return out
+
+    def left_behind_calls(self, entries: dict) -> set:
+        """PB-367: the recorded calls whose registered transcript is gone while a file of the call is still on the disk
+        (a delete or a move that left a file behind, or a move under way). What is left is never sent: the upload pass
+        holds it as `missing` and the refresh does not let it wait again. Its entries and its files stay."""
+        return {c for c in {e.get("call") for e in entries.values() if isinstance(e, dict)}
+                if quality_rel(c) is not None and isinstance(entries.get(c), dict) and entries[c].get("call") == c
+                and not self._on_disk(c)}
+
+    def forget_gone_calls(self, prefix: str | None = None) -> list:
+        """PB-367: a waiting call that was deleted, or moved to another project, leaves no entry behind: the entries of
+        every call in `gone_calls` (inside `prefix/` when given) are dropped, so nothing of it is uploaded later and it is
+        not counted as waiting. No file is touched: every one of them is already gone. Returns the dropped paths."""
+        with self._txn() as doc:
+            ents = doc["entries"]
+            moved = self._rebind_foreign(ents, prefix)
+            gone = {c for c in self.gone_calls(ents) if prefix is None or c.startswith(prefix + "/")}
+            dropped = sorted(r for r, e in ents.items() if isinstance(e, dict) and e.get("call") in gone)
+            for r in dropped:
+                del ents[r]
+            if dropped or moved:
+                self._save(doc)
+        return dropped
+
+    def _rebind_foreign(self, ents: dict, prefix: str | None = None) -> bool:
+        """PB-367: a file named for call B but registered under call A (one series folder holds both) is B's: once A's
+        transcript is off the disk, its entry is given to B's registered transcript (same project, same key; None when
+        B's transcript is not registered), so it is sent and wiped with B, never dropped or held with A. Only the `call`
+        field changes (and a stale `missing` hold): its state, hash and object stay. A is a recorded call only: its
+        transcript is registered under its own key (an upcoming call's key names no transcript entry), and a server copy
+        (downloaded, or `from_server`) keeps its call. True when something changed."""
+        changed = False
+        owners: dict = {}
+        for k, e in ents.items():
+            if isinstance(e, dict) and e.get("call") == k and quality_rel(k) is not None:
+                owners.setdefault((k.split("/", 1)[0], call_key(k)), []).append(k)
+        for rel, e in ents.items():
+            c = e.get("call") if isinstance(e, dict) else None
+            if quality_rel(c) is None or (prefix is not None and not c.startswith(prefix + "/")) or self._on_disk(c):
+                continue
+            if not (isinstance(ents.get(c), dict) and ents[c].get("call") == c):
+                continue                                       # not a recorded call's key
+            if e.get("state") == DOWNLOADED or e.get(FROM_SERVER):
+                continue                                       # a server copy stays where it was put
+            fk = foreign_key(rel, c)
+            if fk is None:
+                continue
+            cands = sorted(owners.get((rel.split("/", 1)[0], fk), []))
+            e["call"] = next((k for k in cands if self._on_disk(k)), cands[0] if cands else None)
+            if held_reason(e) == "missing":
+                e.pop(UPLOAD_NOTE, None)                       # it waits again; the next pass looks at its file
+            changed = True
+        return changed
 
     def note_upload(self, rel: str, kind=None, call_id=None, reason=None, retry_at=None, tries=None) -> bool:
         """PB-332: record what the upload pass learned about a pending file (see UPLOAD_NOTE). Only the codes and ids
@@ -404,7 +570,7 @@ class Workspace:
             ents[rel] = {"state": DOWNLOADED, "hmac_plain": hmac_plain, "object_id": object_id, "call": call,
                          "prepared_at": now,                  # a fresh download starts a fresh window
                          "updated_at": now, "rev": int((cur or {}).get("rev") or 0) + 1 if isinstance(cur, dict) else 1,
-                         "size": None, "mtime_ns": None}
+                         "size": None, "mtime_ns": None, FROM_SERVER: True}
             self._save(doc)                                   # the entry first: a crash never leaves an untracked file
             if isinstance(data, (bytes, bytearray)):
                 _atomic_write(path, bytes(data), self._tmp_dir)
@@ -417,14 +583,27 @@ class Workspace:
 
     # ---- wipe ------------------------------------------------------------------------------------------------
 
-    def _wipe(self, doc: dict, want, report: dict) -> None:
+    def _wipe(self, doc: dict, want, report: dict, now: float | None = None) -> None:
         """Wipe every wipeable entry for which `want(rel, entry)` is true. Runs inside the caller's transaction."""
+        now = time.time() if now is None else now
         ents = doc["entries"]
-        changed = False
+        # PB-367: a recorded call with no confirmed final quality file keeps every file; a call's quality file goes
+        # last, and only when nothing else of its call is left (a failed unlink never leaves a call without it)
+        calls = {e.get("call") for e in ents.values() if isinstance(e, dict) and e.get("call")}
+        changed = self._reclaim_quality(ents, calls, report)
+        held = {c for c in calls if self._quality_held(ents, c, now)}
+        last = {quality_rel(c): c for c in calls if c not in held and quality_rel(c) is not None and _recorded(ents, c)}
+        first = [r for r in sorted(ents) if r not in last]
         try:
-            for rel in sorted(ents):
-                e = ents[rel]
+            for rel in first + sorted(r for r in last if r in ents):
+                e = ents.get(rel)
                 if not isinstance(e, dict) or e.get("state") not in WIPEABLE or not want(rel, e):
+                    continue
+                if e.get("call") in held:
+                    report["blocked"].append(rel)
+                    continue
+                if rel in last and any(isinstance(o, dict) and o.get("call") == last[rel] for k, o in ents.items() if k != rel):
+                    report["blocked"].append(rel)
                     continue
                 if any(not (isinstance(ents[t], dict) and ents[t].get("state") in WIPEABLE) for t in self._twins(ents, rel)):
                     report["blocked"].append(rel)
@@ -470,6 +649,55 @@ class Workspace:
     def _reclaim(e: dict) -> None:
         e.update(state=PENDING, hmac_plain=None, rev=int(e.get("rev") or 0) + 1, size=None, mtime_ns=None)
 
+    def _reclaim_quality(self, ents: dict, calls, report: dict) -> bool:
+        """PB-367 round 2: a confirmed quality file the judge wrote again after its confirm becomes pending, so its new
+        bytes go up before its call may be wiped. True when an entry changed (the caller saves)."""
+        changed = False
+        for c in sorted(calls):
+            q = quality_rel(c)
+            e = ents.get(q) if q is not None and _recorded(ents, c) else None
+            if not (isinstance(e, dict) and e.get("state") == CONFIRMED):
+                continue
+            try:
+                path = self._abs(q)
+            except ValueError:
+                continue
+            if os.path.lexists(path) and self._changed_on_disk(path, e):
+                self._reclaim(e)
+                report["reclaimed"].append(q)
+                changed = True
+        return changed
+
+    def _quality_held(self, ents: dict, call, now: float) -> bool:
+        """PB-367: True while none of a recorded call's files may be wiped: its quality file is not confirmed, or the
+        confirmed copy is not the judge's last word (changed since the confirm, or no final judge state). After
+        QUALITY_WAIT the call is let go when its quality file is confirmed and unchanged, or was never written; a
+        pending or changed quality file always holds."""
+        q = quality_rel(call)
+        if q is None or not _recorded(ents, call):
+            return False
+        try:
+            path = self._abs(q)
+        except ValueError:
+            return True
+        starts = [e.get("prepared_at") for e in ents.values() if isinstance(e, dict) and e.get("call") == call]
+        starts = [t for t in starts if isinstance(t, (int, float)) and not isinstance(t, bool)]
+        late = bool(starts) and now - max(starts) > QUALITY_WAIT
+        e = ents.get(q)
+        if not isinstance(e, dict):
+            return not (late and not os.path.lexists(path))     # a file on disk with no entry is registered next
+        if e.get("state") != CONFIRMED:
+            return True
+        if not os.path.lexists(path):
+            return False                                         # confirmed, and gone from the disk already
+        if self._changed_on_disk(path, e):
+            return True
+        try:
+            data = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            data = None
+        return not (quality_final(data) or late)
+
     def _prune_dirs(self, d: Path, ents: dict) -> None:
         root = os.path.realpath(self.root)
         keep = {os.path.realpath(self.root / k).rsplit(os.sep, 1)[0] for k in ents}
@@ -482,14 +710,22 @@ class Workspace:
                 return
             d = d.parent
 
-    def wipe_call(self, call: str) -> dict:
+    def wipe_call(self, call: str, now: float | None = None) -> dict:
         """After the call (spec 4.2 item 3): wipe the call's files, but only when every one of them is wipeable."""
+        now = time.time() if now is None else now
         report = _empty_report()
         with self._txn() as doc:
             mine = {r: e for r, e in doc["entries"].items() if isinstance(e, dict) and e.get("call") == call}
             blocked = sorted(r for r, e in mine.items() if e.get("state") not in WIPEABLE)
             if blocked:
                 report["blocked"] = blocked
+                return report
+            if self._reclaim_quality(doc["entries"], [call], report):   # the judge wrote it again: its new bytes go first
+                self._save(doc)
+                report["blocked"] = list(report["reclaimed"])
+                return report
+            if self._quality_held(doc["entries"], call, now):   # PB-367: no confirmed final quality file yet
+                report["blocked"] = [quality_rel(call)]
                 return report
             # a pass before any unlink: a file changed behind the manifest becomes pending and blocks the whole call
             for r in sorted(mine):
@@ -506,7 +742,7 @@ class Workspace:
             if report["reclaimed"] or report["blocked"]:
                 report["blocked"] = sorted(set(report["blocked"]) | set(report["reclaimed"]))
                 return report
-            self._wipe(doc, lambda r, e: r in mine, report)
+            self._wipe(doc, lambda r, e: r in mine, report, now)
         return report
 
     def wipe_expired(self, now: float | None = None) -> dict:
@@ -516,7 +752,7 @@ class Workspace:
         report = _empty_report()
         with self._txn() as doc:
             self._wipe(doc, lambda r, e: isinstance(e.get("prepared_at"), (int, float)) and now - e["prepared_at"] > limit,
-                       report)
+                       report, now)
         return report
 
     def wipe_app_start(self, now: float | None = None, needed_calls=()) -> dict:
@@ -537,5 +773,5 @@ class Workspace:
                             report["missing_pending"].append(rel)
                     except ValueError:
                         report["missing_pending"].append(rel)
-            self._wipe(doc, lambda r, e: e.get("call") not in needed, report)
+            self._wipe(doc, lambda r, e: e.get("call") not in needed, report, now)
         return report
