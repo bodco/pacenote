@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from .. import call_language
 from .. import call_layout as CL
 from .. import untrusted as UT
 
@@ -544,7 +545,7 @@ def run(req: dict, emit=None, responder: Optional[Callable[[str, str], str]] = N
     calls = [c for c in calls if c["rehearsal"] or c["key"] in notes]
     if not calls:
         return {"done": False, "skipped": "the newer calls have no notes yet"}
-    lang = "Ukrainian" if str(sheet.get("language") or "en").startswith("uk") else "English"
+    lang = call_language.language_name(sheet.get("language"))      # PB-381: the sheet's own language, any of the list
     system = SYSTEM.replace("{LANG}", lang)
     user = fit_budget(sheet, calls, lessons, notes, system)
     calls = [c for c in calls if c["rehearsal"] or c["key"] in notes]

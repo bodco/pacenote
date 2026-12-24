@@ -12,9 +12,11 @@ import pytest
 
 from livetips_m0 import call_analysis as CA
 from livetips_m0 import call_analysis_run as J
-from livetips_m0 import call_language, live, localprep, sales, sheetcall
+from livetips_m0 import call_language, callnotes, live, localprep, memory, rehearse, sales, sheetcall, transcript, translate_text
 from livetips_m0.engine import Engine
+from livetips_m0.evidence import ingest
 from livetips_m0.prompt import TIP_TASK, PromptBuilder
+from livetips_m0.providers import FakeProvider
 from livetips_m0.rules import Rules
 from livetips_m0.sheet import prompt as SP
 
@@ -139,6 +141,71 @@ def test_sales_fixed_texts_of_another_language_fall_back_to_english():
     assert sales.SalesTracker(Rules().sales, "general", lang="uk").lang == "uk"
 
 
+# --- the review of 24.12: the places that still knew two languages ---
+
+def _line(tag, who="Mike"):
+    return "[10:00:01] %s (%s): Our export plan is ready." % (who, tag)
+
+
+@pytest.mark.parametrize("code", ["pl", "yue", "haw"])
+def test_a_transcript_line_keeps_its_language_tag(code):
+    """Cantonese and Hawaiian have three letters: their lines are lines of the call, tagged with their language."""
+    m = transcript.LINE_RE.match(_line(code))
+    assert m and m.group(2) == "Mike" and m.group(4) == code
+    text = "\n".join([_line(code)] * 3)
+    assert call_language.spoken(text).dominant == code and callnotes.call_lang(text) == code
+    assert ingest.SPEAKER_RX.match(_line(code))
+    header = "- Languages: main = %s\n" % code
+    assert call_language.spoken(header).dominant == code and callnotes.call_lang(header) == code
+
+
+@pytest.mark.parametrize("word", ["you", "all", "ukr", "team"])
+def test_a_word_in_brackets_is_not_a_language_tag(word):
+    assert transcript.LINE_RE.match(_line(word)) is None
+    assert call_language.spoken(_line(word)).dominant is None
+    assert callnotes.call_lang(_line(word), "en") == "en"
+
+
+def _found(model, user):
+    return json.dumps({"answer": "Ready.", "quote": "Our export plan is ready", "passage": 0, "found": True})
+
+
+def test_project_memory_answers_in_the_language_of_the_calls(tmp_path, monkeypatch):
+    """auto: the output language of the calls the passages come from (a pick for the call wins); a code is taken as given."""
+    live_dir = tmp_path / "live"
+    live_dir.mkdir()
+    md = live_dir / "2026-12-20-1000-weekly-sync.app.md"
+    md.write_text("# Live transcript\n\n" + _line("de") + "\n" + _line("de", "Emily") + "\n", encoding="utf-8")
+    asked = []
+    real = memory.ask_json
+    monkeypatch.setattr(memory, "ask_json", lambda system, *a, **k: (asked.append(system), real(system, *a, **k))[1])
+    memory.ask(tmp_path, "export plan ready", None, "fake", provider=FakeProvider(_found))
+    memory.ask(tmp_path, "export plan ready", None, "fake", "pl", FakeProvider(_found))
+    call_language.write_sidecar(md, output_language="fr")
+    memory.ask(tmp_path, "export plan ready", None, "fake", "auto", FakeProvider(_found))
+    assert ["German" in asked[0], "Polish" in asked[1], "French" in asked[2]] == [True] * 3
+    assert memory.answer_lang([]) == "en"
+
+
+def test_a_rehearsal_speaks_the_language_of_the_preparation(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(rehearse, "ask_json", lambda system, *a: (asked.append(system), ({}, 0.0))[1])
+    base = str(tmp_path / "2026-12-24-1000-demo")
+    rehearse.questions(base, "de")
+    rehearse.score(base, [{"q": "Q", "a": "A"}], "de")
+    assert all("German" in s for s in asked) and len(asked) == 2
+    Path(base + ".sheet.json").write_text(json.dumps({"language": "pl"}), encoding="utf-8")
+    rehearse.questions(base, "de")
+    rehearse.score(base, [{"q": "Q", "a": "A"}])
+    assert all("Polish" in s for s in asked[2:]) and len(asked) == 4
+    Path(base + ".sheet.json").write_text("[]", encoding="utf-8")
+    assert rehearse.lang_name(base, "uk") == "Ukrainian"      # an unreadable sheet: the call's language
+
+
+def test_a_translated_line_names_any_language():
+    assert translate_text.NAMES is call_language.NAMES
+
+
 # --- the guard: a content language choice is never again a fixed pair of uk and en ---
 
 FIXED_PAIRS = [
@@ -152,6 +219,15 @@ FIXED_PAIRS = [
     ("win/app/src-tauri/src/tips.rs", '("uk" | "en")'),
     ("spikes/m0/livetips_m0/engine.py", '"Ukrainian" if'),
     ("spikes/m0/livetips_m0/sales.py", '"en" if lang == "en" else "uk"'),
+    ("spikes/m0/livetips_m0/sheet/sameday.py", '"Ukrainian" if'),
+    ("spikes/m0/livetips_m0/memory.py", '"Ukrainian" if'),
+    ("spikes/m0/livetips_m0/rehearse.py", '"uk": "Ukrainian"'),
+    ("spikes/m0/livetips_m0/translate_text.py", '"uk": "Ukrainian"'),
+    ("app/Sources/LiveTips/Memory.swift", '"--lang", L10n.lang'),
+    ("app/Sources/LiveTips/Rehearsal.swift", '"--lang", L10n.lang'),
+    ("app/Sources/LiveTips/ProjectWizard.swift", "language = settings.config.uiLanguage"),
+    ("app/Resources/tips/tips.js", "l.langs.length >= 2) {"),
+    ("win/app/src-tauri/src/lib.rs", 'if lang == "uk" { "uk" } else { "en" }]).args(&lt)'),
 ]
 
 

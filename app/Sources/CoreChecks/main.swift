@@ -7990,6 +7990,35 @@ func allLanguagesPB381() {
     expect(o.rest.count == 97 && !o.rest.contains("de") && o.rest.contains("uk"), "pb381: then every other language")
     expect(CallLanguage.normalize("yue") == "yue" && CallLanguage.normalize("ukr") == nil, "pb381: three-letter codes of the list only")
     expect(CallLanguage.name("ja") == "Japanese", "pb381: a model is told the name")
+    // Cantonese and Hawaiian lines carry a three-letter tag; a word in brackets is not a tag
+    for c in ["pl", "yue", "haw"] {
+        expect(CallLanguage.spoken(transcript: "[10:00:01] Mike (\(c)): Ready.\n").dominant == c, "pb381: a line tagged \(c)")
+        expect(CallLanguage.spoken(transcript: "- Languages: main = \(c)\n").dominant == c, "pb381: a header with \(c)")
+    }
+    for w in ["you", "all", "ukr"] {
+        expect(CallLanguage.spoken(transcript: "[10:00:01] Mike (\(w)): Ready.\n").dominant == nil, "pb381: (\(w)) is not a language")
+    }
+    expect(CallLanguage.projectDefault(settings: "pl+en") == "pl" && CallLanguage.projectDefault(settings: "") == "en",
+           "pb381: a new project starts with the first language of Settings > Transcription")
+    // the wiring in the app target (not built into CoreChecks)
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    func has(_ file: String, _ text: String, _ note: String) {
+        let s = (try? String(contentsOf: src.appendingPathComponent(file), encoding: .utf8)) ?? ""
+        expect(s.contains(text), "pb381: " + note)
+    }
+    has("MeetingSheetDraft.swift", "didSet { model.briefLanguage = outputLanguage; UpNext.shared.touch(model) }", "the brief language is kept with the call")
+    has("MeetingSheetDraft.swift", "        outputLanguage = model.briefLanguage\n", "and is there when the preparation is opened again")
+    has("MenuBar.swift", "briefLanguage: briefLanguage,", "every preparation of the call gets it")
+    has("UpNext.swift", "m.briefLanguage = CallLanguage.normalize(s.briefLanguage)", "and after a restart")
+    has("SheetRunner.swift", "PrepRunner.outputLanguage(r.languages, explicit: r.briefLanguage)", "the sheet is written in it")
+    let prep = (try? String(contentsOf: src.appendingPathComponent("PrepRunner.swift"), encoding: .utf8)) ?? ""
+    expect(!prep.isEmpty && !prep.contains("outputLanguage(r.languages)"), "pb381: no brief prompt forgets the picked language")
+    has("ProjectWizard.swift", "language = CallLanguage.projectDefault(settings: settings.config.callLanguage)", "the project default is not the interface language")
+    has("Memory.swift", "\"--lang\", \"auto\"", "project memory answers in the calls' language")
+    has("Rehearsal.swift", "\"--answers\", tmp, \"--lang\", lang,", "a rehearsal is scored in the call's language")
+    has("OrgCardViews.swift", "LanguageMenu(codes: languageCodes)", "the organization card has the whole list")
+    has("Languages.swift", "LazyVStack(alignment: .leading, spacing: 1)", "the list draws only the rows in sight")
+    has("PyTool.swift", "(yue|haw|", "the call page reads Cantonese and Hawaiian lines")
 }
 
 /// PB-32 S1 (FB2, D56, rules/output_language.yaml): the output language resolver gives the same answers as the Python one

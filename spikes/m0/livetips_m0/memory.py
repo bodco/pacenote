@@ -12,11 +12,13 @@ inside the folder are read. The index is asked for the chosen folder only; the p
 Prints JSON {"ok", "answer", "quote", "file", "t", "title", "date", "found"}.
 """
 import argparse
+import collections
 import fnmatch
 import re
 from pathlib import Path
 from typing import List, Optional
 
+from . import call_language
 from . import call_layout
 from . import callinfo
 from . import rehearsal_memory as RM
@@ -207,15 +209,35 @@ def best_passage(ps: List[dict], obj: dict) -> dict:
         return ps[0]
 
 
+def answer_lang(ps: List[dict], lang: str = "auto") -> str:
+    """PB-381: the language of an answer: an explicit code, else (`auto`) the output language of the calls the passages
+    come from (the most passages; a tie: the first found), never the interface language."""
+    c = call_language.normalize(lang)
+    if c:
+        return c
+    by_file: dict = {}
+    votes: collections.Counter = collections.Counter()
+    for p in ps:
+        f = p["file"]
+        if f not in by_file:
+            try:
+                text = Path(f).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            by_file[f] = call_language.output_language(f, text)
+        votes[by_file[f]] += 1
+    return votes.most_common(1)[0][0] if votes else call_language.DEFAULT
+
+
 NOT_FOUND = {"ok": True, "found": False, "answer": "", "quote": "", "file": "", "t": "", "title": "", "date": ""}
 
 
-def ask(root: Path, q: str, lt=None, model: str = "claude-haiku-5-5", lang: str = "uk", provider=None,
+def ask(root: Path, q: str, lt=None, model: str = "claude-haiku-5-5", lang: str = "auto", provider=None,
         also: Optional[List[Path]] = None) -> dict:
     ps = gather(root, q, lt, also)
     if not ps:
         return dict(NOT_FOUND)
-    obj, usd = ask_json(SYSTEM.format(LANG="Ukrainian" if lang == "uk" else "English"), passages_prompt(q, ps), model, 600, provider)
+    obj, usd = ask_json(SYSTEM.format(LANG=call_language.language_name(answer_lang(ps, lang))), passages_prompt(q, ps), model, 600, provider)
     obj = obj or {}
     best = best_passage(ps, obj)
     quote = str(obj.get("quote") or "")
@@ -234,7 +256,7 @@ def main(argv=None) -> int:
     ap.add_argument("--also", action="append", type=Path, default=[])   # PB-195: a workspace's project folders
     ap.add_argument("--lt", nargs=2)
     ap.add_argument("--model", default="claude-haiku-5-5")
-    ap.add_argument("--lang", default="uk")
+    ap.add_argument("--lang", default="auto", help="auto: the language of the calls found; or a code such as uk, en, pl")
     a = ap.parse_args(argv)
     try:
         extra = {"also": a.also} if a.also else {}               # without --also the call stays as before PB-195

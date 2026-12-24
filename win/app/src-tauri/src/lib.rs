@@ -3558,6 +3558,7 @@ async fn pn_ask_about(bundled: State<'_, Bundled>, question: String, lang: Strin
 /// word match finds the passages, Claude (the key or Claude Code) answers with one quote; `id` names the call.
 #[tauri::command]
 async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, lang: String) -> Result<serde_json::Value, String> {
+    let _ = lang; // PB-381: the answer is in the language of the calls found, not the window's
     let q: String = q.trim().chars().take(300).collect();
     if q.chars().count() < 3 {
         return Err("Type a question".into());
@@ -3569,7 +3570,7 @@ async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, la
         // C6: the project index finds the passages first when the project has one (`--lt`), the word match fills in
         let lt = evidence::ask_lt(&core.python, &core.root, &data, &project);
         let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.memory", key.as_deref(), "prep", "memory");
-        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]).args(&lt);
+        c.arg("--root").arg(&project).args(["--q", &q, "--lang", "auto"]).args(&lt);
         let mut v = one_shot(c)?;
         let id = v.get("file").and_then(|f| f.as_str()).and_then(|f| std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()));
         if let Some(o) = v.as_object_mut() {

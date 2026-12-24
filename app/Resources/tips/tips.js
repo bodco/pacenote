@@ -120,7 +120,7 @@
         autoTt: 'Slides turn by the schedule, with a beep', compTt: 'Hide the "can skip" paragraphs', swap: 'Swap the slides and tips sides',
         expand: 'Expand', collapse: 'One window', expandTt: 'Slides next to the tips: the window gets twice as wide', collapseTt: 'Back to one window: the slide on top, the tips below' },
       doneQ: 'Done?', markDone: 'Mark done', onThemKind: 'On them', closed: 'Closed',
-      day: { aria: 'In this call', tips: 'Tips', speech: 'Speech', tasks: 'Tasks', addTask: 'Add a task for me', newTip: 'new', noSpeech: 'No speech or agenda for this call.', home: 'Home', ai: 'AI status', hideSide: 'Hide the side panel', showSide: 'Show the side panel', splitLabel: 'Resize the tips and the side panel', splitTip: 'Drag to resize, or use the arrow keys. Double-click: default width' }, noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', tipsIn: 'Tips in', find: 'Find a language', all: 'All languages', main: 'main', makeMain: 'Make main', only: 'Only this', none: 'No such language.', max: (n) => `Up to ${n} languages at once.`, done: 'Done', pickOne: 'Tick at least one language.', pick: 'Language', now: (n) => `This call is in ${n}`, change: 'Change', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
+      day: { aria: 'In this call', tips: 'Tips', speech: 'Speech', tasks: 'Tasks', addTask: 'Add a task for me', newTip: 'new', noSpeech: 'No speech or agenda for this call.', home: 'Home', ai: 'AI status', hideSide: 'Hide the side panel', showSide: 'Show the side panel', splitLabel: 'Resize the tips and the side panel', splitTip: 'Drag to resize, or use the arrow keys. Double-click: default width' }, noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', tipsIn: 'Tips in', tipsHead: 'Tips language', tipsMore: 'More…', tipsMoreAria: 'Tips in: all languages', tipsFoot: 'Tips only. The call language stays.', back: 'Back', find: 'Find a language', all: 'All languages', main: 'main', makeMain: 'Make main', only: 'Only this', none: 'No such language.', max: (n) => `Up to ${n} languages at once.`, done: 'Done', pickOne: 'Tick at least one language.', pick: 'Language', now: (n) => `This call is in ${n}`, change: 'Change', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
       readyStatus: 'Waiting', readyTitle: 'Waiting for the call', readySub: 'Recording starts when someone speaks', meAsk: 'You are speaking, start recording?', startListening: 'Start listening', openBrief: 'Open brief',
       listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Transcribed on this Mac',
       searched: (o) => `You searched: ${o.q}`, heardMeta: (o) => `Heard${o.who ? ' from ' + o.who : ''}, searching the project`, heardAnswer: (o) => `${o.who ? o.who + ' asked' : 'Asked'}: ${o.q}`, shorterMeta: 'Shorter', applied: 'Settings applied', prepReady: 'The brief is ready',
@@ -233,7 +233,7 @@
         slide: 'Слайд', title: 'Назва', plan: 'План', fact: 'Факт', diff: 'Різниця',
         autoTt: 'Слайди гортаються самі за розкладом, з сигналом', compTt: 'Сховати абзаци «можна пропустити»', swap: 'Поміняти місцями слайди і підказки',
         expand: 'Розгорнути', collapse: 'Одне вікно', expandTt: 'Слайди поруч із підказками: вікно стає вдвічі ширшим', collapseTt: 'Назад в одне вікно: слайд зверху, підказки внизу' },
-      day: { aria: 'У цьому дзвінку', tips: 'Підказки', speech: 'Виступ', tasks: 'Задачі', addTask: 'Додати задачу мені', newTip: 'нове', noSpeech: 'Для цього дзвінка немає виступу чи агенди.', home: 'Додому', ai: 'Стан ШІ', hideSide: 'Сховати бічну панель', showSide: 'Показати бічну панель', splitLabel: 'Змінити ширину підказок і бічної панелі', splitTip: 'Перетягніть або скористайтеся стрілками. Подвійний клац: ширина за замовчуванням' }, noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', tipsIn: 'Підказки', find: 'Знайти мову', all: 'Усі мови', main: 'основна', makeMain: 'Зробити основною', only: 'Лише ця', none: 'Такої мови немає.', max: (n) => `До ${n} мов одночасно.`, done: 'Готово', pickOne: 'Позначте хоча б одну мову.', pick: 'Мова', now: (n) => `Мова цього дзвінка: ${n}`, change: 'Змінити', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
+      day: { aria: 'У цьому дзвінку', tips: 'Підказки', speech: 'Виступ', tasks: 'Задачі', addTask: 'Додати задачу мені', newTip: 'нове', noSpeech: 'Для цього дзвінка немає виступу чи агенди.', home: 'Додому', ai: 'Стан ШІ', hideSide: 'Сховати бічну панель', showSide: 'Показати бічну панель', splitLabel: 'Змінити ширину підказок і бічної панелі', splitTip: 'Перетягніть або скористайтеся стрілками. Подвійний клац: ширина за замовчуванням' }, noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', tipsIn: 'Підказки', tipsHead: 'Мова підказок', tipsMore: 'Більше…', tipsMoreAria: 'Підказки: усі мови', tipsFoot: 'Лише підказки. Мова дзвінка не зміниться.', back: 'Назад', find: 'Знайти мову', all: 'Усі мови', main: 'основна', makeMain: 'Зробити основною', only: 'Лише ця', none: 'Такої мови немає.', max: (n) => `До ${n} мов одночасно.`, done: 'Готово', pickOne: 'Позначте хоча б одну мову.', pick: 'Мова', now: (n) => `Мова цього дзвінка: ${n}`, change: 'Змінити', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
       readyStatus: 'Чекаю', readyTitle: 'Чекаю на дзвінок', readySub: 'Запис почнеться, коли хтось заговорить', meAsk: 'Ви говорите, почати запис?', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
       listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Розпізнається на цьому Mac',
       searched: (o) => `Ви шукали: ${o.q}`, heardMeta: (o) => `Почув${o.who ? ' від ' + o.who : ''}, шукаю в проєкті`, heardAnswer: (o) => `${o.who ? o.who + ' питав' : 'Питання'}: ${o.q}`, shorterMeta: 'Коротше', applied: 'Налаштування застосовано', prepReady: 'Бриф готовий',
@@ -1457,7 +1457,8 @@
     const all = (feed && feed.acks) || {}, seen = S.ackSeen || (S.ackSeen = {});
     Object.keys(all).forEach((k) => {
       const a = all[k]; if (seen[k] === a.n) return; seen[k] = a.n;
-      if (k !== 'tips_lang' || !S.tipsLang) return;
+      if (k !== 'tips_lang') return;
+      if (!S.tipsLang) S.tipsLang = { meeting: '', langs: [], current: '' };   // PB-381: Windows sends no setTipsLang, the engine's ack is the truth there too
       S.tipsLang.current = String(a.value);
       if (S.ui.tipsPending && S.ui.tipsPending.l === S.tipsLang.current) S.ui.tipsPending = null;
     });
@@ -1559,6 +1560,18 @@
     const d = S.ui.langDraft; if (!d || d.langs.indexOf(c) < 0) return;
     d.langs = [c].concat(d.langs.filter((x) => x !== c)); renderLangMenu();
   }
+  // PB-381 (owner 24.12): "Tips in" opens the same list and search for the tips language alone, for any call
+  /** The tips language shown now: a pick on its way, else the confirmed one, else the call's main language. */
+  function tipsShown(l) { const p = S.ui.tipsPending; return (p && Date.now() - p.at < 4000 ? p.l : tipsConfirmed()) || l.main; }
+  function langTipsMode(on) {
+    const d = S.ui.langDraft; if (!d) return;
+    d.tips = on; d.q = ''; $('langFind').value = ''; renderLangMenu(); $('langList').scrollTop = 0;
+    const f = on ? $('langFind') : $('langTips').querySelector('[data-act="lang-tips-open"]'); if (f) f.focus();
+  }
+  function tipsRow(c, cur) {
+    const on = c === cur;
+    return `<div class="lrow"><button type="button" class="lpick one" role="radio" aria-checked="${on}" data-act="lang-tips-pick" data-c="${c}"><span class="bx" aria-hidden="true">${on ? '✓' : ''}</span><span>${esc(capFirst(langName(c)))}</span></button></div>`;
+  }
   let langIndex = null;   // what the search reads: the name in the interface language, in English and in the language itself, the code
   function langFind(q) {
     const key = S.lang;
@@ -1583,8 +1596,8 @@
     l = l || langShown();
     const d = S.ui.langDraft;
     if (m.dataset.lang !== S.lang) {   // the frame is drawn once, so the search keeps its text and caret while the call redraws the window
-      m.dataset.lang = S.lang; m.setAttribute('aria-label', t.head);
-      m.innerHTML = `<div class="mh" role="presentation">${esc(t.head)}</div><input id="langFind" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t.find)}" aria-label="${esc(t.find)}">`
+      m.dataset.lang = S.lang; 
+      m.innerHTML = `<div class="mh" role="presentation" id="langHead"></div><input id="langFind" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t.find)}" aria-label="${esc(t.find)}">`
         + '<div class="llist" id="langList"></div><div id="langTips"></div><div class="lfoot"><span class="foot" id="langFoot"></span><button type="button" class="ldone" data-act="lang-done" id="langDone"></button></div>';
       $('langFind').value = d.q;
     }
@@ -1594,26 +1607,32 @@
       el.innerHTML = html; el.dataset.html = html; el.scrollTop = top;
       if (key) { const f = el.querySelector(`[data-act="${key[0]}"][data-c="${key[1]}"],[data-act="${key[0]}"][data-l="${key[1]}"]`) || el.querySelector(`[data-c="${key[1]}"]`); if (f) f.focus(); }
     } };
-    const q = d.q.trim(), found = langFind(q);
-    const rows = q ? found.map((c) => langRow(c, true)).join('') || `<p class="lnone">${esc(t.none)}</p>`
+    m.setAttribute('aria-label', d.tips ? t.tipsHead : t.head); $('langHead').textContent = d.tips ? t.tipsHead : t.head;
+    const q = d.q.trim(), found = langFind(q), curTips = tipsShown(l);
+    const near = l.langs.concat(curTips || [], d.top).filter((c, i, a) => a.indexOf(c) === i);
+    const rows = d.tips ? (q ? found.map((c) => tipsRow(c, curTips)).join('') || `<p class="lnone">${esc(t.none)}</p>`
+      : near.map((c) => tipsRow(c, curTips)).join('') + `<div class="lhead">${esc(t.all)}</div>` + found.filter((c) => near.indexOf(c) < 0).map((c) => tipsRow(c, curTips)).join(''))
+      : q ? found.map((c) => langRow(c, true)).join('') || `<p class="lnone">${esc(t.none)}</p>`
       : d.top.map((c) => langRow(c, true)).join('') + `<div class="lhead">${esc(t.all)}</div>` + found.filter((c) => d.top.indexOf(c) < 0).map((c) => langRow(c, false)).join('');
     put($('langList'), rows);
     let tipsHtml = '';
-    if (l.langs.length >= 2) {
-      // PB-381 (owner 24.12): the switch lists every language of the call (up to 3), not only uk and en
-      const tl = S.tipsLang, tips = l.langs.slice(0, 3), curTips = (S.ui.tipsPending && Date.now() - S.ui.tipsPending.at < 4000 ? S.ui.tipsPending.l : (tl && tl.current)) || l.main;
-      if (tips.length >= 2) tipsHtml = `<div class="tipsin" role="radiogroup" aria-label="${esc(t.tipsIn)}"><span>${esc(t.tipsIn)}</span>` + tips.map((c) => `<button type="button" role="radio" aria-checked="${curTips === c}" data-act="tips-lang-set" data-l="${c}">${c.toUpperCase()}</button>`).join('') + '</div>';
+    if (l.main && !d.tips) {
+      // PB-381 (owner 24.12): any call: its languages (up to 3) and the picked one as buttons, More opens the whole list
+      const tips = l.langs.slice(0, 3).concat(curTips).filter((c, i, a) => a.indexOf(c) === i);
+      tipsHtml = `<div class="tipsin" role="radiogroup" aria-label="${esc(t.tipsIn)}"><span>${esc(t.tipsIn)}</span>` + tips.map((c) => `<button type="button" role="radio" aria-checked="${curTips === c}" data-act="tips-lang-set" data-l="${c}">${c.toUpperCase()}</button>`).join('') + `<button type="button" class="tmore" data-act="lang-tips-open" aria-label="${esc(t.tipsMoreAria)}">${esc(t.tipsMore)}</button></div>`;
     }
     put($('langTips'), tipsHtml);
-    $('langFoot').textContent = !d.langs.length ? t.pickOne : d.langs.length >= MAX_CALL_LANGS ? t.max(MAX_CALL_LANGS) : t.foot;
-    $('langDone').textContent = t.done; $('langDone').disabled = !d.langs.length;
+    $('langList').setAttribute('role', d.tips ? 'radiogroup' : 'group'); $('langList').setAttribute('aria-label', d.tips ? t.tipsHead : t.head);
+    $('langFoot').textContent = d.tips ? t.tipsFoot : !d.langs.length ? t.pickOne : d.langs.length >= MAX_CALL_LANGS ? t.max(MAX_CALL_LANGS) : t.foot;
+    $('langDone').textContent = d.tips ? t.back : t.done; $('langDone').disabled = !d.tips && !d.langs.length;
     const r = $('langBtn').getBoundingClientRect(), room = window.innerHeight - Math.round(r.bottom + 6) - 8;
     m.style.top = Math.round(r.bottom + 6) + 'px';
     m.style.maxHeight = Math.max(80, Math.min(room, 440)) + 'px';   // short windows: the list scrolls, the search and Done stay
     m.style.left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - m.offsetWidth - 8)) + 'px';
   }
   /** A tips language pick shows at once, but the native acknowledgement (setTipsLang) decides; after 4 s an unanswered pick goes back. */
-  function tipsLangSet(c) {
+  function tipsLangSet(c, byHand) {
+    if (byHand) S.ui.tipsHand = c;
     S.ui.tipsPending = { l: c, at: Date.now() };
     post('setting', { key: 'tips_lang', value: c });
     setTimeout(render, 4100);
@@ -1626,7 +1645,9 @@
       S.ui.langQueued = v; render(); const b = $('langBtn'); if (b && !b.hidden) b.focus(); return;
     }
     const same = sameLangs(langs, cl.langs) && main === cl.main && !S.ui.langPending;
-    if (same && langs.length === 1 && main && tipsConfirmed() !== main && !S.ui.tipsPending) {   // reselecting the current language retries a tips switch that failed
+    // PB-381: a tips language picked by hand outside the call's languages is the PM's own choice: the call language never resets it
+    const own = !!S.ui.tipsHand && S.ui.tipsHand === tipsWanted() && cl.langs.indexOf(S.ui.tipsHand) < 0;
+    if (same && !own && langs.length === 1 && main && tipsConfirmed() !== main && !S.ui.tipsPending) {   // reselecting the current language retries a tips switch that failed
       S.ui.comboWait = { names: langNames(langs), tips: main, at: Date.now() };
       tipsLangSet(main);
     }
@@ -1634,8 +1655,8 @@
       S.ui.langPending = { value: v, langs, main, at: Date.now() };
       S.ui.comboWait = null;   // a superseded switch must not toast when its late tips ack arrives
       post('setting', { key: 'call_lang', value: v });
-      // tips follow the main language of a one-language call; a mixed call keeps its tips language
-      if (langs.length === 1 && main && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
+      // tips follow the main language of a one-language call; a mixed call keeps its tips language, and so does a hand pick outside the call
+      if (!own && langs.length === 1 && main && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
       setTimeout(render, 4100);
     }
     render(); const b = $('langBtn'); if (b && !b.hidden) b.focus();
@@ -2569,12 +2590,14 @@
       case 'lang-set': pickLang(b.dataset.v); return;
       case 'lang-tog': langToggle(b.dataset.c); return;
       case 'lang-main': langMakeMain(b.dataset.c); return;
-      case 'lang-done': { const d = S.ui.langDraft; if (d && d.langs.length) pickLang(d.langs.join('+')); return; }
+      case 'lang-tips-open': langTipsMode(true); return;
+      case 'lang-tips-pick': tipsLangSet(b.dataset.c, true); langTipsMode(false); return;
+      case 'lang-done': { const d = S.ui.langDraft; if (d && d.tips) { langTipsMode(false); return; } if (d && d.langs.length) pickLang(d.langs.join('+')); return; }
       case 'lang-line-close': S.ui.langLineClosed = S.call.startedAt; render(); return;
       case 'lang-line-change': S.ui.langLineClosed = S.call.startedAt;
         if (S.view === 'card') { S.ui.pendingLang = true; post('expand'); } else showLangMenu();
         return;
-      case 'tips-lang-set': tipsLangSet(b.dataset.l); render(); return;
+      case 'tips-lang-set': tipsLangSet(b.dataset.l, true); render(); return;
       case 'card-transcript': cardTranscript(); return;
       case 'ask-b': answerAsk(b.dataset.b); return;
       case 'lang-offer': answerLangOffer(b.dataset.b); return;   // PB-267
@@ -2662,8 +2685,9 @@
       it[(i + (e.key === 'ArrowDown' ? 1 : -1) + it.length) % it.length].focus(); return;
     }
     if (e.key === 'Enter' && e.target && e.target.id === 'langFind' && !e.isComposing) {   // Enter ticks the first language found
-      e.preventDefault(); const f = e.target.value.trim() && $('langList').querySelector('.lpick:not(:disabled)'); if (f) langToggle(f.dataset.c); return;
+      e.preventDefault(); const f = e.target.value.trim() && $('langList').querySelector('.lpick:not(:disabled)'); if (f) { if (S.ui.langDraft && S.ui.langDraft.tips) f.click(); else langToggle(f.dataset.c); } return;
     }
+    if (e.key === 'Escape' && S.ui.langMenu && S.ui.langDraft && S.ui.langDraft.tips) { e.preventDefault(); langTipsMode(false); return; }   // back to the call languages
     if (e.key === 'Escape' && S.ui.langMenu) { e.preventDefault(); closeLangMenu(false); const lb = $('langBtn'); if (lb) lb.focus(); return; }
     if (e.metaKey && e.key === ',') { e.preventDefault(); post('menu', { item: 'settings' }); return; }
     const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');

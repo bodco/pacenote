@@ -47,7 +47,7 @@ final class ProjectWizardModel: ObservableObject {
         self.orgID = orgID                    // 0.17.0 (5.3): from the organization setup, already there
         storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: self.storagePolicy)
         parent = ProjectWizardCore.parent(workRoot: settings.config.workRoot, workspaces: settings.registry.workspaces.map(\.root))
-        language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
+        language = CallLanguage.projectDefault(settings: settings.config.callLanguage)     // PB-381: never the interface language
     }
 
     /// PB-208: no work folder yet: make the default one before the wizard opens (not in init: that runs inside a view update).

@@ -44,10 +44,10 @@ def call_title(md, text: str = "") -> str:
 def call_lang(text: str, default: str = "uk") -> str:
     """0.9.1 (owner): the notes are written in the language the call was held in, not the app's interface language.
     The majority of the transcript lines' language tags ("[13:01:04] Я (uk): ..."), else the header's first language."""
-    tags = re.findall(r"^\[\d\d:\d\d:\d\d\][^\n(]*\(([a-z]{2})\):", text, re.M)
+    tags = call_language._TAG.findall(text)
     if tags:
         return collections.Counter(tags).most_common(1)[0][0]
-    m = re.search(r"^- (?:Languages|Мови):[^\n=]*=\s*([a-z]{2})", text, re.M)
+    m = call_language._HEADER.search(text)
     return m.group(1) if m else default
 
 def notes_lang(md: Path, text: str, lang: str = "auto", meta: dict = None) -> str:

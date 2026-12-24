@@ -507,10 +507,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .sys.langline .sbtn{background:transparent;color:var(--pn-link,var(--accent));text-decoration:underline;text-underline-offset:2px}
 .sys.langline .sbtn:hover{background:transparent;filter:brightness(.9)}
 .sys.langline .sbtn.x{text-decoration:none;font-size:16px;line-height:1;color:inherit;opacity:.65}
-.menu.langmenu .tipsin{display:flex;align-items:center;gap:6px;padding:4px 10px;font-size:13px}
+.menu.langmenu .tipsin{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 10px;font-size:13px}
 .menu.langmenu .tipsin>span{flex:1}
 .menu.langmenu .tipsin button{padding:3px 10px;font-size:12px;font-weight:700;border:1px solid var(--border);border-radius:6px}
-.menu.langmenu .tipsin button[aria-checked=true]{background:var(--accent-fill);color:#fff;border-color:transparent}
+.menu.langmenu .tipsin button[aria-checked=true]{background:var(--accent-fill);color:var(--pn-on-accent,#fff);border-color:transparent}
+.menu.langmenu .tipsin .tmore{border-color:transparent;padding:3px 6px;font-weight:500;color:var(--pn-link,var(--accent))}
+.lpick.one .bx{border-radius:50%}
 .menu.langmenu .foot{padding:4px 10px 2px;font-size:12px;color:var(--text-3)}
 .menu.langmenu button:focus-visible{outline:2px solid var(--accent-fill);outline-offset:-2px}
 [data-style] .menu.langmenu .tipsin button{border-radius:0}
