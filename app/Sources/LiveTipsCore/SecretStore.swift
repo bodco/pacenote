@@ -140,6 +140,7 @@ public struct SecretStore {
             let a = attributes(it)
             if a.exists { names.formUnion(Self.names(from: a.generic)) }
             _ = SecItemDelete(query(it) as CFDictionary)
+            _ = SecItemDelete(query("pacenote_apps_" + it) as CFDictionary)      // PB-162 T14: the app tokens' item (AppsKeyVault)
         }
         for k in Key.allCases {
             if attributes(k.rawValue).exists { names.insert(k.rawValue); _ = SecItemDelete(query(k.rawValue) as CFDictionary) }

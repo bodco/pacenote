@@ -949,6 +949,11 @@ final class PacenoteAccount: ObservableObject {
         return (r.0.0, r.1, r.0.1)
     }
 
+    /// PB-162 T14: the signed-in connection for the app tokens (`AppsTokenServer`); nothing else uses it.
+    func appsTokenCall(_ method: String, _ path: String, body: Data?) async throws -> (Data, Int) {
+        try await call(method, path, body: body)
+    }
+
     /// An authorized request; a 401 on a fresh-looking access token gets one refresh and one retry.
     private func call(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> (Data, Int) {
         let r = try await raw(method, path, body: body, token: try await accessToken(), headers: headers)
