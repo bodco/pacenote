@@ -9621,6 +9621,7 @@ callDeletePacenotePB6()
 await callDeleteGateCRMPB6()
 await callDeleteHubSpotPlacePB6()
 await callDeleteServerPlacePB6()
+await callDeleteServerFilesPB361()   // PB-361: Delete everywhere also deletes the call's files on the server (M2, M3)
 callOwnerChecks0342()
 pb328Checks()          // PB-328: a member's own wiped call of an organization project stays listed
 await callDeleteExtrasRunPB6()

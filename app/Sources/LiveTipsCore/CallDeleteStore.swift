@@ -70,6 +70,14 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
     /// `me.userID` when the PM confirmed; the server step checks the account against it (4.4 Server).
     public var serverUserID = ""
     public var serverStatePath = ""
+    /// PB-361: the project was kept on the server (M2, M3) when the PM confirmed, so the server step also deletes the
+    /// call's files there. `serverProject` is the project's slug in the registry (its server id is asked when the step
+    /// runs); `serverFilesKey` and `serverFilesFolder` are what the path match needs (`ServerCallFiles`), kept so a
+    /// Retry after Local trashed the files still matches. An older journal has none of them (see `serverFiles`).
+    public var serverFilesOn = false
+    public var serverProject = ""
+    public var serverFilesKey = ""
+    public var serverFilesFolder = ""
     /// The call's files to move to the Trash (selected by key in T5).
     public var files: [String] = []
     /// T8: the extras of the ticked systems (`CallDelete.journalExtras`): type, id, name, url, portal and revision of
@@ -91,6 +99,10 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
         serverOrgID = c.lenient(.serverOrgID, "")
         serverUserID = c.lenient(.serverUserID, "")
         serverStatePath = c.lenient(.serverStatePath, "")
+        serverFilesOn = c.lenient(.serverFilesOn, false)
+        serverProject = c.lenient(.serverProject, "")
+        serverFilesKey = c.lenient(.serverFilesKey, "")
+        serverFilesFolder = c.lenient(.serverFilesFolder, "")
         files = c.lenient(.files, [])
         extras = c.lenient(.extras, [Lossy<DeleteExtra>]()).compactMap(\.value)    // a damaged item drops only itself
     }

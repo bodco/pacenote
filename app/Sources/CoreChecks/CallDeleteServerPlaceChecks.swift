@@ -243,11 +243,15 @@ func callDeleteServerPlaceAppPB6() {
            && old.contains("userID: owner, transcript: t)") && old.contains("await ownerNow(st, orgID: st.orgID)")
            && !old.contains("PacenoteAccount.shared.api(\"DELETE\""),
            "PB-6 T7c: Delete from server… is a thin wrapper over deleteServerCopy")
+    // PB-361 (6): Delete from server… deletes the call's files too in a project kept on the server
+    expect(old.contains("files: serverFiles(for: t), userID: owner"), "PB-361: Delete from server… passes the call's files")
     expect(old.contains("case .busy: return L(\"call.delete.serverBusy\")") && !old.contains("guard !running.contains(t) else { return nil }"),
            "PB-6 T7c: Delete from server… says a sync is running instead of a quiet nil")
 
     let step = read("CallDeleteServerStep.swift")
     expect(step.contains("if Thread.isMainThread { return .failed(\"main thread\") }"), "PB-6 T7c: the server step refuses on the main thread")
+    expect(step.contains("files: files, userID: ids.serverUserID") && step.contains("let files = await filesToDelete(ids)"),
+           "PB-361: the sheet's server step passes the call's files from the journal")
     expect(step.contains("CallSyncService.shared.deleteServerCopy(callID: ids.serverCallID, orgID: ids.serverOrgID, statePath: ids.serverStatePath,")
            && step.contains("userID: ids.serverUserID"), "PB-6 T7c: the server step uses the journal's ids and user, never the state file")
     expect(step.contains("stop.set()") && step.contains("return .failed(CallDeleteServer.timedOut)"),
@@ -262,10 +266,240 @@ func callDeleteServerPlaceAppPB6() {
     }
     // fix round 2: `io.x(` has an unknown receiver, so the guard resolves it to every function named x; the IO members
     // that pass that filter must name no function of the app (`claim` matched NotionAuth.claim, a false path)
-    for member in ["claimCall", "release", "abandoned"] {
+    // PB-361: the members of `FilesIO` the same way
+    for member in ["claimCall", "release", "abandoned", "serverProject", "readObjects", "holdUploadPass", "freeUploadPass"] {
         expect(!decls.contains { $0.name == member }, "PB-6 T7c: no function of the app is named \(member) (the IO member would alias it)")
     }
     for h in MainThreadCallGraph.hits(sources: tree, roots: ["CallDeleteServerStep.run", "CallDeleteServer.run"]) {
         expect(false, "PB-6 T7c: \(h.root) touches the file system on the main thread: \(h.path)")
     }
+}
+
+/// PB-361: Delete everywhere in a project kept on the server (M2, M3) also deletes the call's files there. The file kinds
+/// of a call (the `.work` archive `<call folder>/<key>.work.zip`, the brief) carry no call id, so DELETE /v1/calls/{id}
+/// alone left them, every revision. Fails on the code before PB-361: `IO.files`, `ServerCallFiles` and the listing did
+/// not exist and the one DELETE was reported deleted. Fake server with a paged `GET /v1/objects`, real state files.
+func callDeleteServerFilesPB361() async {
+    let fm = FileManager.default
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pb361-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: dir) }
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let team = "11111111-1111-1111-1111-111111111111", personal = "22222222-2222-2222-2222-222222222222"
+    let callID = "33333333-3333-3333-3333-333333333333", projectID = "44444444-4444-4444-4444-444444444444"
+    let key = "2026-12-24-1000-acme-sync", folder = "2026-12-24-acme-sync"
+    let me = PacenoteServer.Me(email: "mike@example.com", name: "Mike",
+                               orgs: [PacenoteServer.Org(id: personal, name: "Mike", kind: "personal", role: "owner", plan: "solo"),
+                                      PacenoteServer.Org(id: team, name: "Acme", kind: "team", role: "member", plan: "team")],
+                               userID: "u-mike")
+
+    struct Offline: Error {}
+    /// The fake server: the project's objects (two per page), the call's DELETE and every object's DELETE.
+    final class Server: @unchecked Sendable {
+        let lock = NSLock()
+        var rows: [[String: Any]] = []
+        var gone = Set<String>()
+        var callStatus = 204
+        var objectStatus: [String: Int] = [:]
+        var failPage: Int?
+        var badBody = false, sameCursor = false, holdOK = true
+        var offlineList = false, offlineObjects = false
+        var sent: [String] = [], gets: [String] = []
+        var claimed = 0, released = 0, holds = 0, frees = 0
+        let projectID: String
+        let me: PacenoteServer.Me
+        init(projectID: String, me: PacenoteServer.Me) { self.projectID = projectID; self.me = me }
+        func row(_ id: String, _ rel: String?, owner: String = "u-mike", call: String? = nil) {
+            var r: [String: Any] = ["object_id": id, "owner_id": owner, "state": "confirmed", "kind": "x"]
+            if let rel = rel { r["rel_path"] = rel }
+            if let call = call { r["call_id"] = call }
+            rows.append(r)
+        }
+        func list(_ path: String) -> (Int, Data) {
+            lock.withLock { () -> (Int, Data) in
+                gets.append(path)
+                guard path.contains("project_id=" + projectID) && path.contains("current_only=false") else { return (400, Data()) }
+                let start = path.components(separatedBy: "cursor=").dropFirst().first.flatMap { Int($0) } ?? 0
+                if failPage == start / 2 { return (503, Data()) }
+                if badBody { return (200, Data("{}".utf8)) }
+                let live = rows.filter { !gone.contains($0["object_id"] as? String ?? "") }
+                let page = Array(live.dropFirst(start).prefix(2))
+                var body: [String: Any] = ["items": page]
+                if sameCursor { body["next_cursor"] = "2" } else if start + 2 < live.count { body["next_cursor"] = String(start + 2) }
+                return (200, (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+            }
+        }
+        func send(_ path: String) -> (Int, String) {
+            lock.withLock { () -> (Int, String) in
+                sent.append("DELETE " + path)
+                if path.hasPrefix("/v1/calls/") { return (callStatus, "") }
+                let id = String(path.dropFirst("/v1/objects/".count))
+                if let s = objectStatus[id] { if s != 500 { gone.insert(id) }; return (s, "") }
+                guard rows.contains(where: { $0["object_id"] as? String == id }) else { return (404, "") }
+                return gone.insert(id).inserted ? (204, "") : (410, "")
+            }
+        }
+        func io(files: ServerCallFiles?, abandoned: @escaping () -> Bool = { false }) -> CallDeleteServer.IO {
+            let f = files.map { m in
+                CallDeleteServer.FilesIO(files: m, serverProject: { self.projectID },
+                                         readObjects: { path in
+                                             if self.lock.withLock({ self.offlineList }) { throw Offline() }
+                                             return self.list(path)
+                                         },
+                                         holdUploadPass: { self.lock.withLock { () -> Bool in if self.holdOK { self.holds += 1 }; return self.holdOK } },
+                                         freeUploadPass: { self.lock.withLock { self.frees += 1 } })
+            }
+            return CallDeleteServer.IO(
+                claimCall: { self.lock.withLock { () -> Bool in self.claimed += 1; return true } },
+                release: { self.lock.withLock { self.released += 1 } },
+                me: { self.me },
+                send: { path in
+                    if path.hasPrefix("/v1/objects/") && self.lock.withLock({ self.offlineObjects }) { throw Offline() }
+                    return self.send(path)
+                },
+                abandoned: abandoned, files: f)
+        }
+        var objectDeletes: [String] {
+            lock.withLock { sent.filter { $0.hasPrefix("DELETE /v1/objects/") }.map { String($0.dropFirst("DELETE /v1/objects/".count)) } }
+        }
+    }
+    let files = ServerCallFiles(key: key, folder: folder)
+    /// The project: this call's revisions, transcript, recording and brief, and what must stay.
+    func project(_ s: Server) {
+        s.row("obj-arch1", "live/\(folder)/\(key).work.zip")                    // the archive, two revisions
+        s.row("obj-arch2", "live/\(folder)/\(key).work.zip")
+        s.row("obj-brief", "live/\(folder)/\(key).brief.md")
+        s.row("obj-tr", "live/\(folder)/\(key).md", call: callID)
+        s.row("obj-rec", "video/\(key).recording.mp4", call: callID)
+        s.row("obj-other", "live/\(folder)/2026-12-24-1500-acme-sync.work.zip")   // another call of the same folder
+        s.row("obj-otherbrief", "live/\(folder)/2026-12-24-1500-acme-sync.brief.md")
+        s.row("obj-prefix", "live/2026-12-24-acme-sync-review/\(key)-review.work.zip")   // a call whose stem starts with this one
+        s.row("obj-prefixflat", "live/\(key)-review.brief.md")
+        s.row("obj-prefixrec", "video/\(key)-review.recording.mp4")
+        s.row("obj-prep", "live/\(folder)/prep-\(key).sheet.md")                // the preparation
+        s.row("obj-web", "live/\(folder)/.work/web/example.com/example-com-pricing.txt")
+        s.row("obj-own", "docs/plan.md")                                        // project files
+        s.row("obj-ownlive", "live/\(folder)/handout.pdf")
+        s.row("obj-nopath", nil)
+        s.row("obj-emily", "live/\(folder)/\(key).work.zip", owner: "u-emily")  // a colleague's at the same path
+    }
+    let mine: Set<String> = ["obj-arch1", "obj-arch2", "obj-brief", "obj-tr", "obj-rec"]
+    func statePath(_ name: String) -> String { dir.appendingPathComponent(name + ".sync.json").path }
+    func putState(_ path: String) {
+        var st = CallSync.State(); st.callID = callID; st.orgID = team; st.hashes = ["call": "abc"]
+        _ = st.save(path)
+    }
+    func run(_ s: Server, _ p: String, files f: ServerCallFiles?, abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
+        await CallDeleteServer.run(callID: callID, orgID: team, userID: "u-mike", statePath: p, io: s.io(files: f, abandoned: abandoned))
+    }
+
+    // (1, 2) every revision of this call's files goes; another call, a prefix stem, a prep, project files and a colleague stay
+    var s = Server(projectID: projectID, me: me); project(s)
+    var p = statePath("whole"); putState(p)
+    var o = await run(s, p, files: files)
+    expect(o.result == .deleted && Set(s.objectDeletes) == mine && s.objectDeletes.count == mine.count,
+           "PB-361: every revision of the call's files is deleted, nothing else: \(o.result) \(s.objectDeletes)")
+    expect(s.sent.first == "DELETE /v1/calls/\(callID)?org_id=\(team)", "PB-361: the call's DELETE comes first: \(s.sent.first ?? "")")
+    expect(CallSync.State.load(p)?.removed == true, "PB-361: removed is written once the files are gone too")
+    expect(s.gets.count >= 2 && s.gets.allSatisfy { $0.hasPrefix("/v1/objects?project_id=\(projectID)&current_only=false") },
+           "PB-361: the project is listed with every revision, on every page: \(s.gets)")
+    expect(s.gets.contains { $0.contains("cursor=") }, "PB-361: the listing follows next_cursor")
+    expect(s.holds == 1 && s.frees == 1 && s.claimed == 1 && s.released == 1, "PB-361: the upload pass is held and freed once")
+    expect(CallDeleteServer.callRows([CallDeleteServer.ObjectRow(objectID: "x", ownerID: "u-mike", callID: "",
+                                                                 relPath: "../live/\(folder)/\(key).md", state: "confirmed")],
+                                     files: files, callID: callID, ownerID: "u-mike").isEmpty,
+           "PB-361: a path that leaves the project folder never matches")
+
+    // the flat layout (no call folder): the call's files in live/ and video/, another call's stay
+    let flat = ServerCallFiles(key: key, folder: "")
+    expect(flat.owns("live/\(key).work.zip") && flat.owns("live/\(key).app.brief.md") && flat.owns("video/\(key).recording-2.m4a")
+           && !flat.owns("live/\(key)-review.work.zip") && !flat.owns("live/\(folder)/\(key).work.zip") && !flat.owns("live/prep-\(key).brief.md"),
+           "PB-361: the flat layout matches by stem in live/ and video/ only")
+    expect(files.owns("live/\(folder)/.work/\(key).speakers.json") && !files.owns("live/\(folder)/.work/2026-12-24-1500-acme-sync.speakers.json"),
+           "PB-361: the call folder's .work/ matches by stem")
+
+    // (3) a listing that is not whole is a failure: a failed page 2, a body that is not a list, a cursor seen before
+    let partial: [(String, (Server) -> Void)] = [("page2", { $0.failPage = 1 }), ("body", { $0.badBody = true }),
+                                                ("cursor", { $0.sameCursor = true })]
+    for (name, set) in partial {
+        s = Server(projectID: projectID, me: me); project(s); set(s)
+        p = statePath("list-" + name); putState(p)
+        o = await run(s, p, files: files)
+        expect(o.result == .failed(CallDeleteServer.listIncomplete) && CallSync.State.load(p)?.removed != true && s.objectDeletes.isEmpty,
+               "PB-361: an incomplete listing (\(name)) fails and says nothing deleted: \(o.result)")
+        expect(s.holds == s.frees && s.claimed == s.released, "PB-361: the hold and the claim are given back (\(name))")
+    }
+
+    // (3) offline while listing or while deleting a revision: failed, removed not written, the hold given back
+    for (name, listing) in [("list", true), ("objects", false)] {
+        s = Server(projectID: projectID, me: me); project(s)
+        if listing { s.offlineList = true } else { s.offlineObjects = true }
+        p = statePath("offline-" + name); putState(p)
+        o = await run(s, p, files: files)
+        var failed = false
+        if case .failed = o.result { failed = true }
+        expect(failed && o.result.step != .deleted && CallSync.State.load(p)?.removed != true && s.holds == 1 && s.frees == 1,
+               "PB-361: offline (\(name)) fails with Retry and never says deleted: \(o.result)")
+    }
+
+    // (3) an object DELETE that fails is a failure; a second run finishes with the call already 410 and its state in the Trash
+    s = Server(projectID: projectID, me: me); project(s); s.objectStatus["obj-arch2"] = 500
+    p = statePath("retry"); putState(p)
+    o = await run(s, p, files: files)
+    expect(o.result == .failed(CallDeleteServer.filesLeft) && CallSync.State.load(p)?.removed != true,
+           "PB-361: a revision not deleted fails the step, never deleted: \(o.result)")
+    try? fm.removeItem(atPath: p)                       // the Local step moved the call's files to the Trash
+    s.objectStatus = [:]; s.callStatus = 410; s.sent = []
+    o = await run(s, p, files: files)
+    expect(o.result == .deleted && s.objectDeletes.contains("obj-arch2") && !fm.fileExists(atPath: p) && o.state == .notThere,
+           "PB-361: a second run after the call is 410 deletes the rest and creates no state file: \(o.result) \(s.objectDeletes)")
+    s.sent = []
+    o = await run(s, p, files: files)
+    expect(o.result == .alreadyGone && s.objectDeletes.isEmpty, "PB-361: a third run finds nothing left: \(o.result)")
+
+    // 404 and 410 on an object count as done
+    s = Server(projectID: projectID, me: me); project(s); s.objectStatus = ["obj-arch1": 404, "obj-brief": 410]
+    p = statePath("gone"); putState(p)
+    o = await run(s, p, files: files)
+    expect(o.result == .deleted && CallSync.State.load(p)?.removed == true, "PB-361: 404 and 410 on an object are done: \(o.result)")
+
+    // (3) the time limit: nothing is sent, the step fails
+    s = Server(projectID: projectID, me: me); project(s)
+    p = statePath("late"); putState(p)
+    o = await run(s, p, files: files, abandoned: { true })
+    expect(o.result == .failed(CallDeleteServer.timedOut) && s.sent.isEmpty && s.holds == s.frees,
+           "PB-361: an abandoned run sends nothing: \(o.result)")
+
+    // (4) an upload pass that keeps running: no DELETE at all, the step fails with Retry
+    s = Server(projectID: projectID, me: me); project(s); s.holdOK = false
+    p = statePath("busy"); putState(p)
+    o = await run(s, p, files: files)
+    expect(o.result == .failed(CallDeleteServer.uploadRunning) && s.sent.isEmpty && s.gets.isEmpty && s.frees == 0 && s.claimed == s.released,
+           "PB-361: while an upload pass runs nothing is deleted: \(o.result)")
+
+    // (5) M1: the one DELETE of the call, no listing, no object DELETE, no hold
+    s = Server(projectID: projectID, me: me); project(s)
+    p = statePath("m1"); putState(p)
+    o = await run(s, p, files: nil)
+    expect(o.result == .deleted && s.sent == ["DELETE /v1/calls/\(callID)?org_id=\(team)"] && s.gets.isEmpty && s.holds == 0,
+           "PB-361: a project on this Mac sends the one request as before: \(s.sent) \(s.gets)")
+
+    // the journal: the match from the transcript, kept for a Retry; an old journal without the fields still decodes
+    let t = "/Users/mike/Projects/acme/live/\(folder)/\(key).md"
+    let fromState = ServerCallFiles.of(statePath: CallSync.statePath(transcript: t))
+    expect(ServerCallFiles.of(transcript: t) == files && fromState == files,
+           "PB-361: key and folder from the transcript and from its state path: \(String(describing: fromState))")
+    expect(ServerCallFiles.of(transcript: "/Users/mike/Projects/acme/live/\(key).md") == flat, "PB-361: a flat call has no folder")
+    expect(ServerCallFiles.of(transcript: "/Users/mike/Downloads/\(key).md") == nil, "PB-361: a file outside a live/ is not matched")
+    var ids = DeleteIDs(); ids.serverStatePath = CallSync.statePath(transcript: t)
+    let on = CallDeleteServer.journalFiles(ids, transcript: t, project: "acme", mode: .server)
+    expect(on.serverFilesOn && on.serverProject == "acme" && CallDeleteServer.serverFiles(on) == files && !CallDeleteServer.journalBeforeFiles(on),
+           "PB-361: the journal keeps the mode, the project and the match")
+    let off = CallDeleteServer.journalFiles(ids, transcript: t, project: "acme", mode: .local)
+    expect(!off.serverFilesOn && !CallDeleteServer.journalBeforeFiles(off), "PB-361: an M1 journal says no files and is not an old one")
+    let back = (try? JSONEncoder().encode(on)).flatMap { try? JSONDecoder().decode(DeleteIDs.self, from: $0) }
+    expect(back == on, "PB-361: the file fields survive the journal")
+    let oldJSON = #"{"serverCallID":"\#(callID)","serverStatePath":"\#(ids.serverStatePath)"}"#
+    let old = try? JSONDecoder().decode(DeleteIDs.self, from: Data(oldJSON.utf8))
+    expect(old.map { CallDeleteServer.journalBeforeFiles($0) } == true && old.flatMap { CallDeleteServer.serverFiles($0) } == files,
+           "PB-361: an old journal decodes and matches by its state path")
 }

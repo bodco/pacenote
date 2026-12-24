@@ -5404,6 +5404,12 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   there deletes the call for good (a read-only copy in the project folder, if the project has one, is removed with
   it), and the sheet shows what exists and offers Export first. The call disappears from your account at once; its files are removed from the storage and its backups within 30 days. Your
   own files in your project folders are not touched.
+  The server step deletes every saved version of the call's files there too: the transcript, the notes, the brief,
+  the recordings and the archive of its service files. Only files whose names start with this call's date, time and
+  title are taken, so another call of the same day, a preparation and the project's own files stay. While it runs,
+  no upload of the project starts. If the list of files cannot be read in full, a file cannot be deleted, or the
+  Pacenote server does not answer in time, the row says so and Retry finishes the job later, also after the call
+  itself is gone and its files on this Mac are in the Trash.
 
 ### 14.2 After the call: the meeting page in Notion
 

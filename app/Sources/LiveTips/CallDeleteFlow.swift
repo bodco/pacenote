@@ -26,6 +26,8 @@ final class CallDeleteFlow: ObservableObject {
     /// What the confirm button needs besides the sheet: the call's key and project and the places' ids.
     private var callKey = ""
     private var project = ""
+    /// PB-361: the call's project in the registry, for the server id of its files (M2, M3).
+    private var projectSlug = ""
     private var ids = DeleteIDs()
     var onClose: () -> Void = {}
 
@@ -52,6 +54,7 @@ final class CallDeleteFlow: ObservableObject {
         let me = PacenoteAccount.shared.signedIn ? PacenoteAccount.shared.me : nil
         // PB-122 app-T10: the stored mode of the call's project (none: M1); the flag `sx3` is read off the main thread
         let stored = PyTool.project(of: file).project?.storageMode.rawValue ?? ""
+        projectSlug = PyTool.project(of: file).project?.slug ?? ""
         project = record?.project ?? ""
         let support = AppPaths.support
         DeleteStore.queue.async {
@@ -158,7 +161,10 @@ final class CallDeleteFlow: ObservableObject {
         i.files = d.local.files
         if !notionURL.isEmpty { i = CallDeleteNotion.journalIDs(i, notionURL: notionURL, kind: kind, blocksRecord: d.blocks) }
         if let l = d.link { i = CallDeleteHubSpot.journalIDs(i, callId: l.callId, portalId: l.portalId, callKey: l.callKey) }
-        if let s = d.state { i = CallDeleteServer.journalIDs(i, state: s, statePath: d.statePath, me: me) }
+        if let s = d.state {
+            i = CallDeleteServer.journalIDs(i, state: s, statePath: d.statePath, me: me)
+            i = CallDeleteServer.journalFiles(i, transcript: file, project: projectSlug, mode: mode)     // PB-361
+        }
         ids = i
         phase = .sheet(CallDeleteSheet(title: title, facts: f, localBytes: d.local.bytes, mode: mode))
     }
@@ -195,7 +201,9 @@ final class CallDeleteFlow: ObservableObject {
         if let b = busyText(crmKey: e.ids.hubspotCallKey) { phase = .refused(b); return }       // nothing written yet
         AppLog.app("delete: started places=\(e.plan.map(\.rawValue).joined(separator: ",")) extras=\(e.extras.map(\.rawValue).joined(separator: ",")) call=\(AppLog.stem(file))")
         phase = .result(CallDeleteResult(e), running: true)
-        CallDeleteRunner.start(e, dir: AppPaths.support, executor: LiveDeleteExecutor()) { [weak self] out in
+        let ex = LiveDeleteExecutor()
+        CallDeleteRunner.start(e, dir: AppPaths.support, executor: ex) { [weak self] out in
+            ex.endUploadHold()
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(out, entry: e) } }
         }
     }
@@ -205,7 +213,9 @@ final class CallDeleteFlow: ObservableObject {
         guard case .result(let r, false) = phase else { return }
         if let b = busyText(crmKey: r.entry.ids.hubspotCallKey) { NoticeCenter.shared.post(b, level: .error); return }    // the entry stays for a later Retry
         phase = .result(r, running: true)
-        CallDeleteRunner.retry(entryID: r.entry.id, dir: AppPaths.support, executor: LiveDeleteExecutor()) { [weak self] out in
+        let ex = LiveDeleteExecutor()
+        CallDeleteRunner.retry(entryID: r.entry.id, dir: AppPaths.support, executor: ex) { [weak self] out in
+            ex.endUploadHold()
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(out, entry: r.entry) } }
         }
     }
@@ -260,15 +270,33 @@ final class CallDeleteFlow: ObservableObject {
 }
 
 /// The real steps of a deletion, on `DeleteStore.queue` (the runner calls them there, never on the main thread).
-final class LiveDeleteExecutor: DeleteStepExecutor {
+/// PB-361: in a project kept on the server the workspace upload pass is held from the server step until the Local step
+/// has moved the call's files to the Trash (or the run ends), so no pass sends a file of the call back in between.
+final class LiveDeleteExecutor: DeleteStepExecutor, @unchecked Sendable {
+    private let lock = NSLock()
+    private var holds = false
+
     func run(_ place: DeletePlace, ids: DeleteIDs, callKey: String) -> DeleteStepResult {
         switch place {
         case .hubspot: return CallDeleteHubSpotStep.run(ids: ids, callKey: callKey)
         case .notion: return CallDeleteNotionStep.run(ids: ids, callKey: callKey)
-        case .server: return CallDeleteServerStep.run(ids: ids, callKey: callKey)
-        case .local: return CallDeleteLocal.trash(files: ids.files, callKey: callKey)
+        case .server:
+            // best effort here: the step takes the hold itself and fails (Retry) when a pass keeps running
+            if ids.serverFilesOn || CallDeleteServer.journalBeforeFiles(ids), !lock.withLock({ holds }),
+               CallDeleteUploadHold.holdFromQueue() { lock.withLock { holds = true } }
+            return CallDeleteServerStep.run(ids: ids, callKey: callKey)
+        case .local:
+            let r = CallDeleteLocal.trash(files: ids.files, callKey: callKey)
+            endUploadHold()
+            return r
         case .pacenote: return CallDeletePacenote.run(callKey: callKey, dir: AppPaths.support)
         }
+    }
+
+    /// Gives the hold back (after Local, and when the run ends); a second call does nothing.
+    func endUploadHold() {
+        let had = lock.withLock { () -> Bool in let h = holds; holds = false; return h }
+        if had { Task { @MainActor in CallDeleteUploadHold.unhold() } }
     }
 
     func runExtras(_ system: ExtraSystem, items: [DeleteExtra], callKey: String) -> [DeleteStepResult] {
