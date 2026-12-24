@@ -4245,6 +4245,8 @@ another Mac and its folder on this Mac is empty, this Mac takes the server mode 
 the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
 the server; it shows "Update Pacenote".
 
+**Projects waiting for a move (PB-372).** When you tick "same mode for all my projects" (first-start screen or Settings > Storage), the projects that would change mode are kept as a list. No move window opens by itself at a start any more. Settings > Storage shows one quiet line, "Waiting for a move: N", with Show the list and Stop asking. The list shows each waiting project with the mode it would go to; you tick the ones to go on with and press Go on. Each ticked project then gets its own window (title "Where this project is kept"), which first checks its size and what is left out and moves nothing until you confirm there; the window says why it is open and where it is in your run, for example "3 of 17". Closing it with the title bar or Cancel keeps the project listed and returns to the list. Stop asking clears the whole list in one click and changes no project and no account default. A list saved by an older version is kept and shown this way. After Confirm on the first-start screen the list opens once.
+
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as
 before, nothing new goes to the server and your team does not see it), **on the Pacenote server**, or **on the server

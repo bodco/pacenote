@@ -323,7 +323,8 @@ func sx3IntSSources() {
     expect(page.contains("StorageSwitchWindow.open(project: p, target: m)") && page.contains("StorageSwitchWindow.changed"),
            "SX3 IntS: a mode choice opens the switch window and the page follows the result")
     // the first-start list, one project at a time, each confirmed in the window
-    expect(first.contains("StorageSwitchWindow.nextFirstRunMove()") && count(first, "StorageSwitchWindow.nextFirstRunMove()") >= 2
+    // PB-372: the list opens only when asked (see PB372.swift), and each project is still moved in its own window
+    expect(first.contains("StorageSwitchWindow.openMoveList()") && !first.contains("nextFirstRunMove")
            && win.contains("stringArray(forKey: StorageFirstRunWindow.pendingMoveKey)"), "SX3 IntS: the first-start list is read and moved one by one")
     // no secret, no file work on the main thread in the views
     expect(!win.contains("accessToken") && !win.contains("Bearer") && !win.contains("dedup"), "SX3 IntS: the window handles no secret")
