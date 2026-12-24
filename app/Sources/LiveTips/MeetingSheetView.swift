@@ -1194,7 +1194,7 @@ private struct SheetWindowBody: View {
                 .padding(20)
         }
         .background(PN.C.bg)
-        .periodicTick("meeting_sheet", every: 5) { doc.reload() }
+        .periodicTick("meeting_sheet", every: 5) { doc.syncIfChanged() }     // PB-346: an unchanged file costs one stat (reload() forced a read every 5 s)
     }
         .trackScreen("sheet_view")
         .onAppear { AnalyticsTracker.shared.end("sheet_open"); CallSyncService.requestPull() }      // PB-321: a Meeting Sheet opens

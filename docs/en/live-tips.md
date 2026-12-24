@@ -755,6 +755,15 @@ apart on the Mac (sherpa-onnx with a WeSpeaker voice model) and you name them.
 - **Clusters.** Every phrase of 1 s or more gets a voice print in a separate thread. Phrases
   join the closest speaker, a new voice opens `Speaker 1`, `Speaker 2`, ... Lines are tagged
   in the transcript (`Співрозмовник [S2] (es): ...`).
+- **Voices after the call on a busy computer** (PB-355, `rules/asr.yaml` > `speakers`). Voice prints run during the
+  call only while the speech model has headroom: a measured real-time factor of at most 0.3 (`asr_model.json` for
+  the call's model and power state, or this call's own measure after 60 s of speech). Above it the other side's
+  lines are kept in memory untagged, and after End call they get their speakers before `named.md` and the notes:
+  the voice prints run while the end of the call is transcribed and then until 25 s after End call, longest lines
+  first (a line left over takes the speaker just before it). During such a call there is no "Now speaking" line and
+  no "Who is speaking?" card; a voice the library knows is still named by itself, the others on the call page. A computer never measured works as before. If the recorder quits
+  before the end of the call is transcribed, that call gets no speakers. On Windows the Small model on a CPU is
+  usually over 0.3, so most Windows calls name their voices after the call.
 - **"Who is speaking?"** After ~8 s of speech of a new voice, a card asks for a name, with
   the last quote and its time. The suggestions come from your local voice library (people
   you named on earlier calls, with a match dot) and from the project people (full names from
@@ -1698,6 +1707,22 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   does not wait for a pass. The write-ahead log is checkpointed between files and groups of vectors (and kept under
   64 MB once it restarts) instead of growing to 1 GB. On the Mac `logs/evidence.log` gets a start line, at most one
   progress line a minute (phase, n of N, CPU seconds, budget left) and an end line with the reason; no file names.
+- **A data file is kept only up to a limit (PB-359).** A project with large data exports (an 11 GB store, 96% of its
+  text from .csv files) was chunked and indexed like documents and one pass ran for days. Now project memory keeps a
+  table or data file (.csv, .tsv, .json, .jsonl, .xlsx, .xls, .log, .txt) up to 200 000 characters and any other file of
+  the project folder (prose) up to 2 000 000 (`rules/index.yaml > evidence_sources`). It keeps the header and the
+  first rows, ends at a line end and reads no more of a text file than that; the source still counts as known (its
+  row says `cut: first N characters of a M-byte file`), so search and the preparation find what was kept. Transcripts,
+  notes, briefs, Meeting Sheets, decisions, the commitments register and the Tracker are never cut. An unchanged file
+  is not read again; rows added after the limit do not make a new revision. A store written before the limit heals
+  by itself: each pass shortens the stored text of the files over the limit in small steps inside its budget, stops
+  for a call within a few seconds and goes on next time, and keeps every passage a fact or a name of project memory
+  quotes. Then the full-text index is merged in small steps, and once more than half of the file is free it is
+  compacted once with SQLite VACUUM, only while no call is on and only with free disk for twice the live data (else
+  it waits and `logs/evidence.log` says so in one line). Readers never wait for it; another writer waits for the copy
+  of the live data (seconds for a few hundred MB), and a crash at any moment leaves a working store. `logs/evidence.log`
+  says how many files were cut and the sizes before and after, without file names. Not cut on read: .xlsx, .pdf, .docx
+  and .pptx are parsed whole by their reader first (an .xlsx at most 2000 rows a sheet) and cut after it.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
   the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
@@ -2141,11 +2166,15 @@ lost, and End call still ends the call at once.
 
 **Speech model by real-time factor (PB-271).** The measure is a real-time factor (RTF: seconds of transcribing per
 second of speech, about 30 s of spoken reference sentences per pass), stored per model in `asr_model.json`. While Large
-v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
-family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
-calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
-more than 1 point worse on each; a model without such numbers is not taken by itself while Large v3 Turbo is faster
-than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes Large v3 Turbo q4 (the same
+model with 4-bit weights) only when its word error rate on our reference calls (Ukrainian, English and mixed, from the
+anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no more than 1 point worse on each, and only when
+this Mac measured it faster than Large v3 Turbo; a smaller model is not assumed to be faster, and when q4 is not
+faster here, Large v3 Turbo stays. A q4 not measured yet is measured first (by the speech check, or by the first
+call on it when it was already downloaded) and the next pick follows that measure; a Mac slower than speech keeps
+using its measured Small until then, never Large v3 Turbo. The measured word error rates (a Mac, 24.12): Large v3 Turbo 12.0 % Ukrainian,
+4.1 % English, 0.6 % mixed; q4 12.0 %, 4.1 %, 0.0 %, so it passes; Small 20.9 %, 5.2 %, 3.9 %, so it does not. A model
+without such numbers is not taken by itself while Large v3 Turbo is faster than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
 first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,
 Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
 minutes behind is worse than a slightly less accurate one (PB-342); after the speed check the line "Speech model
@@ -2154,7 +2183,10 @@ model on battery" or "on power" names the other one), and you can choose another
 a call or an app update moves this Mac to that model or back, the speed check runs once more (after the call, or after
 the update), so `setup.log` names the new choice. In the
 other cases Settings > Components > Speech model says why: the measured RTF, the limit and the model it picked or that
-none is as accurate yet. An app update that changes which models may be picked measures them once again. When more
+none is as accurate yet. When this Mac is over the bar (or Automatic fell back to a faster model), a notice at the top of
+the Speech model section and in the start banner before a call (a transcript-only call too) says so in plain words, with two buttons: Use Small
+(the light model by the PB-342 rule) and Keep Large v3 Turbo; either one is saved as your choice, so the notice does not
+come back (choose Automatic in the section to see it again) (PB-343). An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
 as buckets (`asr_rtf`, `queue_peak`).

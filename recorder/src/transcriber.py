@@ -100,7 +100,8 @@ DEFAULTS = {
     "end_silence": 0.7,         # s of silence that closes a segment
     "max_segment": 9.0,         # s, hard cut for long monologues (12 until 2026-10-23: the trigger line of
                                 # most tips was a 12 s cut, so the tip waited for the cut before anything ran)
-    "soft_segment": 6.0,        # s, after this a short pause (soft_silence) already closes the segment
+    "soft_segment": 6.0,        # s, after this a short pause (soft_silence) already closes the segment (PB-353: mirror
+                                # of rules/asr.yaml > segment soft_segment, a test keeps the two in step)
     "soft_silence": 0.35,       # s
     "min_segment": 0.6,         # s, shorter segments are dropped
     "pre_roll": 0.3,            # s of audio kept before speech start
@@ -341,6 +342,7 @@ class LangShare:
         self.langs = list(langs) or ["uk"]
         self.secs: dict[str, float] = {}
         self.t0: float | None = None
+        self.check = LangCheck()                # PB-345: a language switch starts the language checks again
 
     def add(self, lang: str | None, secs: float) -> float:
         """Credit the seconds to `lang` in the live share when it is in the set; returns the seconds credited (0.0 when
@@ -379,6 +381,56 @@ class LangShare:
         if len(self.langs) == 1 or t - self.t0 < self.warmup_s or not any(self.secs.values()):
             return self.langs[0]
         return max(self.langs, key=lambda l: (self.secs.get(l, 0.0), -self.langs.index(l)))
+
+
+# rules/asr.yaml > lang_check (mirrored here, a test keeps the two in step)
+LANG_CHECK = {"sparse": False, "first_segments": 3, "pause_s": 20.0, "recheck_every": 8}
+
+
+class LangCheck:
+    """PB-345 (P-7): on a call with several languages the detector is one more encoder pass per segment. With the rule
+    on it runs per side only on the side's first segments, after a pause over pause_s, on every recheck_every-th
+    segment and when the decode in the side's current language was unsure or came out in another language or script;
+    between those the side keeps its current language. Off: the detector runs on every segment, as before."""
+
+    def __init__(self, rules: dict | None = None):
+        self.seen: dict[str, int] = {}          # segments per side where the detector heard a language clearly
+        self.since: dict[str, int] = {}         # segments per side since its last detection
+        self.end: dict[str, float] = {}         # the end of the side's last segment
+        self.ran = self.skipped = 0
+        self._rules: object = ()
+        self.use(rules)
+
+    def use(self, rules: dict | None) -> "LangCheck":
+        """The rule with a call's own `lang_check` (cfg) over it; read again only when that dict changes."""
+        if rules is not self._rules:
+            self._rules = rules
+            r = dict(LANG_CHECK, **(rules or {}))
+            self.sparse = bool(r["sparse"])
+            self.first = int(r["first_segments"])
+            self.pause_s = float(r["pause_s"])
+            self.every = int(r["recheck_every"] or 0)
+        return self
+
+    def need(self, ch: str, t_start: float) -> bool:
+        if not self.sparse or self.seen.get(ch, 0) < self.first or ch not in self.end:
+            return True
+        gap = t_start - self.end[ch]
+        return gap > self.pause_s or gap < -1.0 or bool(self.every and self.since.get(ch, 0) >= self.every)
+
+    def done(self, ch: str, t_end: float, detected: bool, heard: bool = True) -> None:
+        """`heard`: the detector heard a language of the set clearly; only those count as the side's first segments
+        (noise or an unclear start does not settle the side's language)."""
+        if detected and heard:
+            self.seen[ch] = self.seen.get(ch, 0) + 1
+        self.since[ch] = 0 if detected else self.since.get(ch, 0) + 1
+        self.end[ch] = max(t_end, self.end.get(ch, t_end))
+        if detected:
+            self.ran += 1
+        else:
+            self.skipped += 1
+        if self.sparse and (self.ran + self.skipped) % 100 == 0:
+            log(f"language check: the detector ran on {self.ran} of {self.ran + self.skipped} segments")
 
 
 # rules/asr_filters.yaml > silence_stop_phrases (mirrored here, a test keeps the two in step)
@@ -561,20 +613,45 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     segment falls back to the channel's previous language only when the detector is unsure (a short English reply
     after a Ukrainian line stays English). The seconds of speech are credited to the language that was heard, not to
     the language the decode was forced to."""
+    PERF.add(phrases=1, phrase_s=seg.duration)      # PB-344: audio seconds per decoded segment (a merged chunk is one)
     me_set = cfg["me_langs"] if len(cfg["me_langs"]) > 1 else None
     main = lang_share.dominant(seg.t_start)         # the language most spoken so far is the main one
     heard = foreign = None
     short = seg.duration < cfg["sticky_short"]
+    check = skip = None
     if seg.channel == "me" and cfg["me_lang"] != "auto" and not me_set:
         lang = main = heard = cfg["me_lang"]
     else:
         # The PM's mic switches only between own languages (e.g. uk <-> en), never to ru by mistake.
         allowed = me_set if seg.channel == "me" and me_set else None
-        lang, heard, foreign = whisper.choose(seg.audio, allowed, main, last_lang[seg.channel] if short else main)
+        pool = allowed or getattr(whisper, "langs", None) or []
+        if len(pool) > 1 and getattr(whisper, "detector", None) is not None and hasattr(lang_share, "check"):
+            check = lang_share.check.use(cfg.get("lang_check"))     # PB-345: is the detector needed for this one?
+            if last_lang.get(seg.channel) in pool and not check.need(seg.channel, seg.t_start):
+                skip = last_lang[seg.channel]       # the side keeps its current language, the decode checks it
+        if skip:
+            lang = skip
+        else:
+            lang, heard, foreign = whisper.choose(seg.audio, allowed, main, last_lang[seg.channel] if short else main)
         if lang is None and short:
             lang = last_lang[seg.channel]           # no detector: a short segment keeps the channel's language
     auto = lang is None                             # Whisper picks the language: what it says is the evidence
     dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
+    if skip:
+        t, tag, tr = dec
+        if (getattr(dec, "low_conf", False) or tag != skip or tr or script_mismatch(t, tag)
+                or not norm(clean_text(t, prompt_words))):
+            # PB-345: unsure, empty, or in another language or script: the detector runs after all, and the segment is
+            # decoded again only when it hears another language than the side's current one
+            lang, heard, foreign = whisper.choose(seg.audio, allowed, main, skip)
+            if lang != skip or foreign:
+                PERF.add(language=1)                # PB-344
+                dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
+            skip = None
+        else:
+            heard = skip                            # a clean decode in the side's language counts as heard in it
+    if check is not None:
+        check.done(seg.channel, seg.t_end, skip is None, heard is not None)
     text, lang, translated_from = dec
     low_conf = bool(getattr(dec, "low_conf", False))
     raw = text
@@ -1071,6 +1148,75 @@ def audio_levels(segs: dict, heard_at: dict, t: float) -> dict:
     return out
 
 
+class DecodePerf:
+    """PB-344 (research P-6 point 3): what the speech model did, as counters only (no extra pass over audio). The ASR
+    thread adds, the call loop logs the difference once a minute as `perf 1m:` (numbers only, no text)."""
+    KEYS = ("decode_s", "decodes", "temperature", "language", "script", "temp_seen", "detects", "detect_s",
+            "phrases", "phrase_s")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.n = dict.fromkeys(self.KEYS, 0)
+        self.last = dict(self.n)
+        self.last_t = None
+
+    def add(self, **kw) -> None:
+        with self.lock:
+            for k, v in kw.items():
+                self.n[k] += v
+
+    def decoded(self, seconds: float, segments) -> None:
+        """One backend transcribe call. Its temperature fallback (0.2 = one more decode, 0.4 = two) is read from the
+        segments; a backend whose segments carry no temperature (faster-whisper shim) is reported as n/a."""
+        temps = [s.get("temperature") for s in segments or [] if isinstance(s, dict) and s.get("temperature") is not None]
+        top = max((float(t) for t in temps), default=0.0)
+        self.add(decode_s=seconds, decodes=1, temp_seen=1 if temps else 0,
+                 temperature=2 if top > 0.3 else 1 if top > 0.1 else 0)
+
+    def detector(self, fn):
+        """`fn` with each call counted as a language detector pass, or None."""
+        if fn is None:
+            return None
+
+        def counted(audio):
+            t0 = time.perf_counter()
+            try:
+                return fn(audio)
+            finally:
+                self.add(detects=1, detect_s=time.perf_counter() - t0)
+        return counted
+
+    def tick(self, t: float, every: float = 60.0) -> str | None:
+        """The `perf 1m:` line when `every` seconds passed since the last one (the first call only starts the clock). A
+        minute with no decode, detector pass or phrase (standby, nobody talking) logs nothing; the clock still moves."""
+        if self.last_t is None:
+            self.last_t = t
+            with self.lock:
+                self.last = dict(self.n)
+            return None
+        if t - self.last_t < every:
+            return None
+        with self.lock:
+            cur = dict(self.n)
+        d = {k: cur[k] - self.last[k] for k in self.KEYS}
+        line = perf_line(d, t - self.last_t) if d["decodes"] or d["detects"] or d["phrases"] else None
+        self.last, self.last_t = cur, t
+        return line
+
+
+def perf_line(d: dict, elapsed: float) -> str:
+    """PB-344: one minute of counters -> the log line. Model duty = decode plus detector seconds over wall seconds."""
+    busy = d["decode_s"] + d["detect_s"]
+    temp = f"{d['temperature']}" if d["temp_seen"] or not d["decodes"] else "n/a"
+    mean = d["phrase_s"] / d["phrases"] if d["phrases"] else 0.0
+    return (f"perf 1m: decode {d['decode_s']:.1f} s, decodes {d['decodes']}, retries temperature {temp} language "
+            f"{d['language']} script {d['script']}, language detector {d['detects']} ({d['detect_s']:.1f} s), "
+            f"phrases {d['phrases']} mean {mean:.1f} s, model duty {100.0 * busy / max(elapsed, 1e-6):.0f}%")
+
+
+PERF = DecodePerf()
+
+
 # --------------------------------------------------------------------------- Whisper (MLX)
 
 class Whisper:
@@ -1124,7 +1270,7 @@ class Whisper:
             return allowed[0], allowed[0], None
         if self.detector is None:
             return (None if allowed is self.langs else allowed[0]), None, None
-        probs = self.detector(audio)
+        probs = PERF.detector(self.detector)(audio)     # PB-344: counted
         base = main if main in allowed else allowed[0]
         keep = keep if keep in allowed else base
         best = max(allowed, key=lambda l: probs.get(l, 0.0))
@@ -1152,16 +1298,19 @@ class Whisper:
         that Whisper heard in another language is redone in (the most spoken one; default: first of the set).
         `redo`: this is already the one retry; what is still Russian or foreign after it is only marked."""
         main = main if main in self.langs else self.langs[0]
+        t_dec = time.perf_counter()
         res = self.mlx_whisper.transcribe(
             audio, path_or_hf_repo=self.repo, language=language, initial_prompt=prompt or None,
             condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4),
             no_speech_threshold=0.6, logprob_threshold=-1.0, compression_ratio_threshold=2.4,
             verbose=None,
         )
+        PERF.decoded(time.perf_counter() - t_dec, res.get("segments"))     # PB-344
         lang = res.get("language") or language or "?"
         if language is None and lang not in self.langs:
             # Auto picked something outside the allowed set (typical: Ukrainian heard as Russian
             # is fine, but "be", "pl", "pt" are not). Redo with the main language.
+            PERF.add(language=1)
             return self.decode(audio, main, prompt, main, foreign or lang)
         parts = []
         low_conf = False
@@ -1183,10 +1332,12 @@ class Whisper:
         lang = fix_lang_by_script(text, lang, self.langs)
         russian = "ru" not in self.langs and is_russian(text)
         if russian and not redo:
+            PERF.add(script=1)
             return self.decode(audio, main, prompt, main, foreign or "ru", True)   # PB-30: Russian never: one retry in the main language
         if language != main and not redo and (lang not in self.langs or (lang == "en" and NOT_ENGLISH.search(text))):
             # 0.8.5 (owner): Ukrainian heard as another language came out as Polish ("Dostup do ... w Tobie jest"):
             # a line outside the allowed set, or "English" with letters English never has, is redone in the main one.
+            PERF.add(**{"language" if lang not in self.langs else "script": 1})
             return self.decode(audio, main, prompt, main, foreign or lang, True)
         if not text:
             return text, lang, None
@@ -4588,6 +4739,19 @@ def release_embed_server(cfg: dict, client=None) -> bool:
     return ok
 
 
+def embed_wait_line(ev: str | None, sem_on: bool) -> str | None:
+    """PB-340: the log line for line embedding when the 'behind' flag (ASR.BEHIND) changes. While it is set,
+    SemanticLive.batch_due sends only a full batch or after twice semantic_batch_s, and a question of theirs no longer
+    goes at once. None when nothing changed or the semantic layer is off for this call."""
+    if not sem_on:
+        return None
+    if ev == "on":
+        return "semantic: line embedding waits while transcription is behind (full batches or twice the interval only)"
+    if ev == "off":
+        return "semantic: line embedding resumes its normal pace (transcription caught up)"
+    return None
+
+
 class SemanticLive(threading.Thread):
     """Live semantic matching, in its own thread (never blocks ASR, the writer or the speaker worker).
 
@@ -4616,7 +4780,7 @@ class SemanticLive(threading.Thread):
         # PB-272: (line, is_question, queued at) waiting for the next batch; room for two full batches
         self.q: "collections.deque[tuple]" = collections.deque(
             maxlen=max(1, int(cfg.get("semantic_queue", 6)), 2 * int(self.f("semantic_batch_max"))))
-        self.behind = lambda: False          # PB-271 hook: True while transcription is behind (batches wait longer)
+        self.behind = lambda: False          # PB-271 hook, set to ASR.Behind's flag by the call (PB-340)
         self.inflight = False                # a batch request is running
         self.next_hold = 0.0
         self.ev = threading.Event()
@@ -5593,7 +5757,7 @@ def speaker_model_path(cfg: dict) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
-def load_embedder(cfg: dict) -> tuple["SpeakerEmbedder | None", str]:
+def load_embedder(cfg: dict, threads: int = 1) -> tuple["SpeakerEmbedder | None", str]:
     """(embedder, "") or (None, reason). Never raises: speakers are optional."""
     if cfg.get("speakers_enabled", True) in (False, "false", "off", "0", 0):
         return None, "disabled in config.json (speakers_enabled)"
@@ -5605,7 +5769,7 @@ def load_embedder(cfg: dict) -> tuple["SpeakerEmbedder | None", str]:
     if not model.exists():
         return None, f"model missing: {model} ; run bin/install-voices.sh"
     try:
-        return SpeakerEmbedder(model), ""
+        return SpeakerEmbedder(model, threads), ""
     except Exception as e:  # noqa: BLE001
         return None, f"speaker model failed to load ({e!r})"
 
@@ -5672,6 +5836,129 @@ class EmbedWorker(threading.Thread):
         with self.cond:
             self.stopped = True
             self.cond.notify_all()
+
+
+# PB-355 (rules/asr.yaml > speakers, research P-17): mirrored here, a test keeps the two in step.
+VOICE_RULES: dict = {"live_max_rtf": 0.3, "after_call_s": 25, "keep_max_s": 1800, "after_call_threads": 4}
+
+
+def stored_rtf(cfg: dict, root: Path | None = None) -> float | None:
+    """PB-355: the measured RTF of this call's model in this power state (asr_model.json); None when never measured."""
+    try:
+        st = ASR.load_state((root or ROOT) / ASR.STATE_NAME)
+        s = ASR._speed(st.get("measured") or {}, str(cfg.get("model") or ""), bool(cfg.get("on_battery")))
+    except Exception:  # noqa: BLE001
+        return None
+    return 1.0 / s if s and s > 0 else None
+
+
+def voices_live(rtf: float | None, rules: dict | None = None) -> bool:
+    """PB-355: voice prints during the call only with headroom (RTF at most live_max_rtf). Never measured: live."""
+    return rtf is None or float(rtf) <= float((rules or VOICE_RULES)["live_max_rtf"]) + 1e-9
+
+
+class AfterCallVoices:
+    """PB-355: on a computer without headroom no voice print is computed during the call. The other side's lines are
+    held in memory in their order (times, the middle of the audio, the text for the speaker's quotes; nothing is
+    written), their prints are computed from End call on (longest lines first, so most of the speech is covered) while
+    the tail is transcribed and then until after_call_s after End call, and every held line is tagged in order through
+    observe_late, before named.md; a known voice is named by itself, no card opens. A line whose print did not fit
+    the budget is tagged like a short line (the speaker just before it, or none)."""
+
+    def __init__(self, deferred: bool, rules: dict | None = None, clock=time.monotonic):
+        self.r = rules or VOICE_RULES
+        self.deferred = bool(deferred)
+        self.clock = clock
+        self.items: list[dict] = []
+        self.kept_s = 0.0
+        self.lock = threading.Lock()
+        self.closed = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.deadline: float | None = None
+        self.embedded = 0
+
+    def check(self, meter: dict) -> bool:
+        """This call's own measure once it holds first_run call_min_audio_s: over the bar, the rest is held (one way).
+        From End call on the choice stays (the tail's lines follow the call's)."""
+        if not self.deferred and self.deadline is None:
+            audio, dec = float(meter.get("audio_s") or 0), float(meter.get("decode_s") or 0)
+            if audio >= float(ASR.RULES["first_run"]["call_min_audio_s"]) and not voices_live(dec / audio, self.r):
+                self.deferred = True
+                log(f"speakers: transcription at {dec / audio:.2f} x real time, voices are named after the call")
+        return self.deferred
+
+    def hold(self, t_hms: str, t_start: float, t_end: float, audio, dur: float, text: str) -> None:
+        a = None
+        if audio is not None:
+            a = np.asarray(audio, dtype=np.float32)
+            n = int(SpeakerEmbedder.MAX_S * SR)       # the same middle that embed() takes
+            if len(a) > n:
+                k = (len(a) - n) // 2
+                a = a[k:k + n]
+            a = a.astype(np.float16)
+        with self.lock:
+            self.items.append({"t": t_hms, "t0": t_start, "t1": t_end, "audio": a, "dur": float(dur), "text": text,
+                               "emb": None})
+            if a is not None:
+                self.kept_s += len(a) / SR
+            while self.kept_s > float(self.r["keep_max_s"]):      # bounded memory: the shortest lines lose theirs
+                held = [x for x in self.items if x["audio"] is not None]
+                x = min(held, key=lambda x: x["dur"])
+                self.kept_s -= len(x["audio"]) / SR
+                x["audio"] = None
+
+    def _next(self) -> tuple[dict, np.ndarray] | None:
+        with self.lock:
+            todo = [x for x in self.items if x["audio"] is not None and x["emb"] is None]
+            if not todo:
+                return None
+            x = max(todo, key=lambda x: x["dur"])
+            return x, x["audio"]
+
+    def start(self, embed_fn) -> None:
+        """At End call: the choice is final; when held, the prints are computed in the background while the tail adds
+        lines, and once it is done (finish) until after_call_s after End call."""
+        self.deadline = self.clock() + float(self.r["after_call_s"])
+        if not self.deferred or embed_fn is None:
+            return
+
+        def run() -> None:
+            while not (self.closed.is_set() and self.clock() >= self.deadline):
+                nxt = self._next()
+                if nxt is None:
+                    if self.closed.is_set():
+                        return
+                    self.closed.wait(0.05)
+                    continue
+                x, audio = nxt
+                try:
+                    x["emb"] = embed_fn(audio.astype(np.float32))
+                    self.embedded += 1
+                except Exception as e:  # noqa: BLE001
+                    log(f"speakers: after-call voice print failed ({e!r})")
+                with self.lock:
+                    x["audio"] = None          # done (or failed): never tried again, the memory goes
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def finish(self, tracker) -> int:
+        """After the tail: wait for the prints (at most until the budget ends), then tag the held lines in order.
+        -> lines tagged."""
+        self.closed.set()
+        if self.thread is not None:
+            self.thread.join(max(0.0, (self.deadline or 0) - self.clock()) + 1.0)
+        with self.lock:
+            items = sorted(self.items, key=lambda x: x["t0"])
+            self.items = []
+            self.kept_s = 0.0
+        tagged = 0
+        for x in items:
+            sid = tracker.observe_late(x["t"], x["t0"], x["t1"], x["emb"], x["dur"], x["text"])
+            if sid:
+                tracker.name_known(sid)
+                tagged += 1
+        log(f"speakers: after the call {self.embedded} voice print(s), {tagged} of {len(items)} line(s) tagged")
+        return tagged
 
 
 def prune_embeddings(embs: list, max_n: int = 20) -> list:
@@ -6473,6 +6760,17 @@ class SpeakerTracker:
         with self.lock:
             self._maybe_ask(self.resolve(sid))
 
+    def name_known(self, sid: str | None) -> None:
+        """PB-355: after the call nobody answers a card, so no ask opens; a known voice is still named by itself (the
+        voice library with the participants or the series roster, or the invite hint), as during the call."""
+        if not sid:
+            return
+        with self.lock:
+            s = self.resolve(sid)
+            c = self.clusters.get(s or "")
+            if c and not c["name"] and s not in self.skipped and c["seconds"] >= self._f("speaker_auto_s"):
+                self._auto_name(s) or self._invite_hint(s)
+
     # ---- merges
     def _merge(self, src: str | None, dst: str | None) -> bool:
         src, dst = self.resolve(src), self.resolve(dst)
@@ -7158,22 +7456,34 @@ def voices_check(cfg: dict) -> int:
 # --------------------------------------------------------------------------- Capture
 
 MIC_INPUTS: list = [[]]   # input devices the Mac sees now (uid, name, builtin, default); filled by mic_inputs_poller
+MIC_INPUTS_WAKE = threading.Event()   # PB-352: a mic device event (the mic's audiocap exited or switched): list again
+MIC_INPUTS_POLL_S, MIC_INPUTS_MIN_GAP_S, MIC_INPUTS_SETTLE_S = 30.0, 5.0, 5.0
 
 
 def mic_inputs_poller(stop: threading.Event) -> None:
-    """Every 4 s ask audiocap for the Mac's input devices, for the window's Mic menu (2026-10-22).
-    An older audiocap without --list-inputs just exits with an error: the list stays empty and the
-    window keeps its two fixed choices."""
+    """Ask audiocap for the Mac's input devices, for the window's Mic menu (2026-10-22): at the start, every 30 s and
+    soon after a mic device event, then once more 5 s later when the system list has settled; a device event never lists twice in 5 s
+    (PB-352: it was every 4 s, about 600 processes in a 40 min call). An older audiocap without --list-inputs just
+    exits with an error: the list stays empty and the window keeps its two fixed choices."""
+    MIC_INPUTS_WAKE.clear()
+    last = again = None
     while not stop.is_set():
-        try:
-            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
-            if r.returncode == 0:
-                data = json.loads(r.stdout.strip() or "[]")
-                if isinstance(data, list):
-                    MIC_INPUTS[0] = [d for d in data if isinstance(d, dict) and d.get("uid") and d.get("name")]
-        except Exception:
-            pass
-        stop.wait(4)
+        t = now()
+        woken = MIC_INPUTS_WAKE.is_set() and (last is None or t - last >= MIC_INPUTS_MIN_GAP_S)
+        if woken or last is None or t - last >= MIC_INPUTS_POLL_S or (again is not None and t >= again):
+            if woken:
+                MIC_INPUTS_WAKE.clear()
+            again = t + MIC_INPUTS_SETTLE_S if woken else None
+            try:
+                r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
+                if r.returncode == 0:
+                    data = json.loads(r.stdout.strip() or "[]")
+                    if isinstance(data, list):
+                        MIC_INPUTS[0] = [d for d in data if isinstance(d, dict) and d.get("uid") and d.get("name")]
+            except Exception:
+                pass
+            last = now()
+        stop.wait(1.0)
 
 
 class Capture(threading.Thread):
@@ -7287,6 +7597,8 @@ class Capture(threading.Thread):
             if self.stop_ev.is_set():
                 break
             code = self.proc.wait()
+            if self.source == "mic":
+                MIC_INPUTS_WAKE.set()            # PB-352: a device may have come or gone: the Mic menu lists again
             if self.switching:
                 self.switching = False
                 log(f"audiocap {self.source}: switched to {self.device}")
@@ -7900,8 +8212,10 @@ def main() -> int:
               f"- Мікрофон: {header_mic(cfg['mic_device'], 'uk')}\n\n")
     # Speakers (v37): the model loads in the background; until it is ready lines have no [Sx] tag.
     flags = {"tips_paused": False, "tips_off": call_type == "transcript" or tips_freq_off(cfg)}   # rules/meeting.yaml > tips
-    spk: dict = {"worker": None, "ready": False}
+    spk: dict = {"worker": None, "ready": False, "embed": None}
     tracker: SpeakerTracker | None = None
+    # PB-355 (rules/asr.yaml > speakers): without headroom the voices are named after the call, not during it
+    voices = AfterCallVoices(not voices_live(stored_rtf(cfg)))
     if status["speakers"] == "loading":
         lib = VoiceLibrary(ROOT / str(cfg.get("voices_dir") or "voices") / "voices.json",
                            project=cfg.get("slug") or "", team_names=cfg.get("people_team") or [],
@@ -7917,14 +8231,20 @@ def main() -> int:
                                   f"{cfg.get('slug') or ''}|{series}" if series else "")
 
         def load_speakers() -> None:
-            emb, reason = load_embedder(cfg)
+            after = voices.deferred       # PB-355: nothing runs during the call, the prints after it may use more cores
+            emb, reason = load_embedder(cfg, max(1, min(int(VOICE_RULES["after_call_threads"]),
+                                                        (os.cpu_count() or 2) // 2)) if after else 1)
             if emb is None:
                 status.update(speakers="off", speakers_reason=reason)
                 log(f"speakers: off ({reason})")
                 return
-            w = EmbedWorker(emb.embed, int(cfg.get("speaker_queue") or 8))
-            w.start()
-            spk["worker"] = w
+            spk["embed"] = emb.embed
+            if after:
+                log("speakers: no headroom (measured speed), voices are named after the call")
+            else:
+                w = EmbedWorker(emb.embed, int(cfg.get("speaker_queue") or 8))
+                w.start()
+                spk["worker"] = w
             spk["ready"] = True
             status.update(speakers="on", speakers_reason=None)
             log(f"speakers: on ({emb.path.name}, library: {len(lib.people)} people)")
@@ -8133,6 +8453,8 @@ def main() -> int:
     tr_worker = None
     translator = None
     behind = ASR.Behind()      # PB-271: far behind, secondary work waits (ASR.BEHIND, rules/asr.yaml > backlog)
+    if sem_live is not None:
+        sem_live.behind = behind.flag.is_set   # PB-340: line embedding waits too (was always lambda: False)
     if cfg.get("translate", True):
         translator = TR.Translator(cfg, translation_ok, log=log)
         tr_worker = TR.TranslateWorker(translator.translate, apply_translation, translation_ok,
@@ -8145,8 +8467,8 @@ def main() -> int:
 
     def process(seg: Segment) -> None:
         job = None
-        if (seg.channel == "them" and spk["worker"] is not None
-                and seg.speech_s >= float(cfg.get("speaker_min_s", 1.0))):
+        voiced = seg.speech_s >= float(cfg.get("speaker_min_s", 1.0))
+        if seg.channel == "them" and spk["worker"] is not None and voiced and not voices.deferred:
             job = spk["worker"].submit(seg.audio)   # runs in parallel with the ASR below
         maybe_glossary()
         t_asr0 = time.time()
@@ -8154,6 +8476,7 @@ def main() -> int:
         t_asr1 = time.time()
         # PB-263: this call's measured speed (seconds only, no text); a merged chunk counts per phrase it holds
         meter_add(asr_meter, getattr(seg, "phrases_s", seg.duration), t_asr1 - t_asr0, asr_meter["parts"])
+        voices.check(asr_meter)                         # PB-355: this call's own speed, once it is measured
         if res is None:
             # PB-245: a segment that left no line is counted per channel (no text), so "the other side was heard but
             # nothing was written" shows in the log; the first one and every 10th are logged
@@ -8171,7 +8494,10 @@ def main() -> int:
         if seg.channel == "them" and tracker is not None and spk["ready"]:
             try:
                 wait_s = float(cfg.get("speaker_wait_s", 0) or 0)
-                if job is not None and not job.done.is_set() and wait_s <= 0:
+                if job is None and voices.deferred:     # PB-355: tagged after End call, in this order
+                    voices.hold(hhmmss(seg.t_start), seg.t_start, seg.t_end, seg.audio if voiced else None,
+                                seg.duration, text)
+                elif job is not None and not job.done.is_set() and wait_s <= 0:
                     late_job = job          # do not hold the line: tag it when the embedding is ready
                 else:
                     emb = job.wait(wait_s) if job else None
@@ -8183,7 +8509,7 @@ def main() -> int:
         writer.add(line_obj)
         if lang_offer is not None:          # PB-267: is another language dominating? (codes and seconds only)
             try:
-                o = lang_offer.observe(seg, line_obj, res, cfg, getattr(whisper, "detector", None), behind.flag.is_set())
+                o = lang_offer.observe(seg, line_obj, res, cfg, PERF.detector(getattr(whisper, "detector", None)), behind.flag.is_set())
                 lang_offer.publish(status)
                 if o:
                     log(f"language offer: {o['lang']} heard {o['heard_s']:.0f} s in a {'+'.join(cfg['langs'])} call")
@@ -8320,6 +8646,9 @@ def main() -> int:
                 "(behind flag set)")
         elif ev == "off":
             log(f"transcription caught up ({segq.qsize()} segments waiting): live translation resumes (behind flag clear)")
+        line = embed_wait_line(ev, sem_live is not None)
+        if line:
+            log(line)
 
     def worker() -> None:
         while not flushed.is_set():
@@ -8619,6 +8948,9 @@ def main() -> int:
                 outline.tick(now())
             except Exception as e:  # noqa: BLE001   (refresh never raises; belt and braces)
                 log(f"prep refresh: {e!r}")
+        perf_msg = PERF.tick(time.monotonic())      # PB-344: the speech model's minute, numbers only
+        if perf_msg:
+            log(perf_msg)
         if stop_file.exists():
             if meet is not None and meet.active:
                 log(meet.manual_end_note())
@@ -8771,6 +9103,7 @@ def main() -> int:
                 w = spk["worker"]
                 status["speaker_embed"] = {"done": w.done_n, "dropped": w.dropped,
                                            "ms": round(sorted(w.ms)[len(w.ms) // 2]) if w.ms else None}
+            status["speakers_after_call"] = voices.deferred       # PB-355: numbers only, the names come after End call
             if sem_live is not None:
                 status.update(sem_live.status_fields())
             speaker_status()
@@ -8795,6 +9128,7 @@ def main() -> int:
     status["lines"] = writer.lines
     spool, tail_items = tail_begin(STATE, CONTROL, out, segq, inflight, status, put_status, cfg, os.getpid())
     slot["free"] = True
+    voices.start(spk["embed"])               # PB-355: the choice is final; held lines get prints alongside the tail
     wt.join()                                # the segment in hand first, so the rows stay in order
 
     def tail_release() -> None:
@@ -8853,6 +9187,11 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         log(f"transcript edits failed ({e!r})")
     if tracker is not None and spk["ready"]:
+        try:
+            if voices.deferred:
+                voices.finish(tracker)       # PB-355: the held lines get their speakers before named.md
+        except Exception as e:  # noqa: BLE001
+            log(f"speakers: after-call tagging failed ({e!r})")
         try:
             named = tracker.finalize(out, cfg["them_label"])
             if named:

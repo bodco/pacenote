@@ -37,7 +37,8 @@ per platform is in [docs/parity.md](../parity.md).
    is refused while a call, a speed test or a preparation runs. The shell commands behind it are `pn_engine_info`
    (also a fingerprint of the package list and the downloaded models) and `pn_engine_remove`.
 4. The speed test says in plain words whether this computer keeps up with live speech (calls stay on Small on Windows;
-   if it does not keep up, the transcript lags and nothing is lost).
+   if it does not keep up, it says so plainly: the accurate model stays because Windows has no lighter live one, the
+   transcript may fall behind and says how far, and nothing is lost).
 5. The microphone step checks that Windows lets Pacenote use the microphone and opens Windows privacy settings when it
    does not. While the step is open it shows, live, whether Windows lets apps use the microphone, so turning access on
    in privacy settings shows at once. A build without this check says "Not available in this build" and goes on.
@@ -146,7 +147,9 @@ language (they follow the language of Windows).
 9. The main window shows the call time, the line count and, when the speech model falls behind, how many seconds the
    transcript lags. "Can't hear the other side" means the call's sound gave only silence for 45 s while an app was
    playing: check which output the call app uses. "Windows blocks the microphone" and "The microphone gives no sound
-   at all" are about your side, see below. A quiet room is never a warning.
+   at all" are about your side, see below. A quiet room is never a warning. During a call the recorder runs at a lower
+   priority, so the call app and the browser go first, and the speech model uses 3 or 4 threads (3 on a PC with fewer
+   than 6 physical cores, never more than before); the window does not redraw its clock while it is hidden or minimized.
 10. End call writes the end of the transcript. The main window then says how long the call was, how many lines and tips
    it had and how often HELP NOW was pressed (counted on the PC, nothing is sent); with a key, the notes of the call
    follow within a minute and appear in the same window, read from the local file and drawn by the app (a link in
@@ -471,6 +474,11 @@ Install in Settings adds the voice model (about 26 MB, checked against its pinne
 splits the other side into speakers by voice and the tips window lets you name them; the names you give teach the
 voice library in `voices\voices.json`, which stays on this PC and later only suggests names. Calls work without the
 model, with one label for the other side.
+
+When transcription on this PC needs more than 0.3 s per second of speech (usual for the Small model on a CPU), voices are not told
+apart during the call, so transcription keeps the processor: after End call, once the end of the call is
+transcribed (the voice prints take at most 25 s after End call), the other side's lines get their speakers before the
+notes; a voice the library knows is named by itself, the others on the call page (PB-355).
 
 ## Local AI
 

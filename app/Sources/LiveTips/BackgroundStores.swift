@@ -417,7 +417,22 @@ final class LiveStatusStore: ObservableObject {
     }
 
     private nonisolated static func readPrepEstimate(ledgerPath: String) -> Int? {
-        guard let text = try? String(contentsOfFile: ledgerPath, encoding: .utf8) else { return nil }
-        return PrepEstimate.seconds(ledger: text)
+        // PB-341: the last 10 preparations sit at the end: the tail of the newest archive (the month just began) and of the
+        // current file, not the whole ledger on every slow poll
+        var text = ""
+        for p in [AIUsageLedger.archives(of: ledgerPath).last, ledgerPath].compactMap({ $0 }) { text += tailText(p, bytes: 1_048_576) }
+        return text.isEmpty ? nil : PrepEstimate.seconds(ledger: text)
+    }
+
+    /// The last `bytes` of a file as text, from the start of its first whole line; "" when it cannot be read.
+    private nonisolated static func tailText(_ path: String, bytes: UInt64) -> String {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return "" }
+        defer { try? fh.close() }
+        guard let size = try? fh.seekToEnd() else { return "" }
+        let start = size > bytes ? size - bytes : 0
+        try? fh.seek(toOffset: start)
+        guard var data = try? fh.readToEnd() else { return "" }
+        if start > 0, let nl = data.firstIndex(of: 10) { data = data[(nl + 1)...] }
+        return String(decoding: data, as: UTF8.self)
     }
 }

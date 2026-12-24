@@ -48,6 +48,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -215,6 +216,7 @@ def cmd_ingest(a) -> dict:
             except Exception as e:
                 lim.end("failed", error=type(e).__name__)
                 raise
+            rep["compact"] = compact_pass(st, lim, rep)     # PB-359: once nothing is over the limit and most is free
             ext = None
             if lim.reason:
                 pass                        # held or out of budget: no extraction and no topics in this pass
@@ -250,11 +252,34 @@ def cmd_ingest(a) -> dict:
     status = {"hold": "held", "budget": "budget"}.get(lim.reason, "done")
     _end_run(st, run, status)                   # PB-347: done only after the topics and the integrity check
     st.checkpoint()
-    lim.end(status, files=rep.get("new_revisions", 0), vectors=rep.get("embed_requests", 0))
+    lim.end(status, files=rep.get("new_revisions", 0), vectors=rep.get("embed_requests", 0), cut=rep.get("cut", 0),
+            shortened=(rep.get("heal") or {}).get("files", 0))
     out = {"ok": True, "status": status, "report": rep, "integrity": integ}
     if ext is not None:
         out.update(extract=ext, status=ext["status"] if status == "done" else status)
     return out
+
+
+def compact_pass(st: S.Store, lim, rep: dict) -> dict:
+    """PB-359: the store compacted (Store.compact) after a pass that was not held, shortened every
+    over-limit file (nothing left) and merged the full-text index after it, and runs while no call is on (the hold file and call-active.json)."""
+    from . import worker as W
+    heal = rep.get("heal") or {}
+    # a budget stop is no reason to wait (the vectors still missing can end every pass on budget for weeks): the
+    # copy is bounded by compact_max_live_bytes; a hold or a call is
+    if lim.reason == "hold" or heal.get("left") != 0 or heal.get("fts") == "waits" or lim.held() or W.call_active():
+        return {"ran": False, "why": "waits"}
+    seen = [0.0, False]
+
+    def held() -> bool:                     # call-active.json at most twice a second (asked every 5000 SQLite steps)
+        now = time.monotonic()
+        if now - seen[0] >= 0.5:
+            seen[:] = [now, W.call_active()]
+        return lim.held() or seen[1]
+    try:
+        return st.compact(IG.source_rules(), held=held, log=lim.log)
+    except sqlite3.Error as e:              # a busy or refusing store: the next pass tries again
+        return {"ran": False, "why": type(e).__name__}
 
 
 def _limits():

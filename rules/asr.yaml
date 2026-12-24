@@ -4,36 +4,34 @@
 # spikes/m0/tests/test_asr_keeps_up_pb263.py and test_asr_model_benchmark_pb271.py keep the three in step.
 schema_version: 1
 # Most accurate first. The first one is the default and is always installed (setup.sh install:whisper).
-# family: the quantized turbo models are the same model with smaller weights (q8: 8-bit, q4: 4-bit).
+# family: the quantized turbo model is the same model with smaller weights (q4: 4-bit).
 # verified: a Mac downloaded this repo and measured it (tools/asr_model_wer.py); false = never offered, not in the
-# Settings list. size_bytes of q8 and q4 are estimates (half and a quarter of the 16-bit weights) until that Mac step.
+# Settings list. size_bytes of q4 is an estimate (a quarter of the 16-bit weights): the measure did not report sizes.
 # wer: word error rate in percent on our reference calls (Fixtures/bench, spoken by the Mac's voices), per set; null =
 # not measured. Filled from the output of tools/asr_model_wer.py.
+# PB-342 (24.12, Apple Silicon Mac, sets uk 16, en 38, mixed 15 lines): the measured table below. q8 is not listed:
+# its repo (mlx-community/whisper-large-v3-turbo-q8) answers 401 on Hugging Face, so it does not exist. Speed is
+# measured on each Mac (first-run benchmark, every call), never assumed from the size: on that Mac q4 was not faster
+# than the default, so q4 is taken only where a Mac measures it faster.
 models:
   - repo: mlx-community/whisper-large-v3-turbo
     label: Large v3 Turbo
     size_bytes: 1620000000
     family: large-v3-turbo
     verified: true
-    wer: {uk: null, en: null, mixed: null}
-  - repo: mlx-community/whisper-large-v3-turbo-q8
-    label: Large v3 Turbo q8
-    size_bytes: 870000000
-    family: large-v3-turbo
-    verified: false
-    wer: {uk: null, en: null, mixed: null}
+    wer: {uk: 12.0, en: 4.1, mixed: 0.6}
   - repo: mlx-community/whisper-large-v3-turbo-q4
     label: Large v3 Turbo q4
     size_bytes: 470000000
     family: large-v3-turbo
-    verified: false
-    wer: {uk: null, en: null, mixed: null}
+    verified: true
+    wer: {uk: 12.0, en: 4.1, mixed: 0.0}
   - repo: mlx-community/whisper-small-mlx
     label: Small
     size_bytes: 490000000
     family: small
     verified: true
-    wer: {uk: null, en: null, mixed: null}
+    wer: {uk: 20.9, en: 5.2, mixed: 3.9}
 # The first-run benchmark (setup.sh install:whisper runs `asr_choice.py bench`) and every call measure how fast the
 # model decodes the live shape: short phrases, each padded to Whisper's 30 s window. RTF = seconds of decoding per
 # second of speech (speed_x in asr_model.json is 1 / RTF). A model is used only with headroom (two channels, a
@@ -80,6 +78,37 @@ backlog:
   # line embedding wait until the queue is back at resume_secondary_at. Both moments are logged.
   pause_secondary_over: 20
   resume_secondary_at: 2
+# PB-353 (P-15): the segmenter's soft cut while the queue is empty: a phrase this many seconds long is closed by a short
+# pause (soft_silence) instead of the full end_silence. A longer soft cut means fewer decodes per minute of dense speech
+# and a line that shows later in a monologue. 6 s until the owner decides on the measured numbers (6 s against 10 s).
+# Mirrored in recorder/src/transcriber.py (DEFAULTS soft_segment); spikes/m0/tests/test_soft_cut_pb353.py keeps the two
+# in step. backlog soft_segment above still takes over while segments wait.
+segment:
+  soft_segment: 6.0
+# PB-345 (P-7): on a call with several languages the language detector is one more encoder pass per segment. With
+# sparse on it runs per side only on the side's first first_segments segments, after a pause over pause_s seconds, on
+# every recheck_every-th segment (0 = never) and when the decode in the side's current language was unsure, empty or
+# in another language or script (then the segment is decoded again in the language heard). Off until the mixed
+# reference set was measured with it on the Mac (WER no more than 0.5 points worse, decode time at least 20% lower).
+# Both platforms. Mirrored in recorder/src/transcriber.py (LANG_CHECK); spikes/m0/tests/test_lang_check_pb345.py
+# keeps the two in step.
+lang_check:
+  sparse: false
+  first_segments: 3
+  pause_s: 20.0
+  recheck_every: 8
+
+# PB-355 (research P-17): speaker voices only with headroom. With a measured RTF over live_max_rtf (asr_model.json for
+# the call's model and power state at the start, or this call's own measure once it holds first_run call_min_audio_s)
+# no voice print is computed during the call: the other side's lines are kept (the middle of each, at most keep_max_s
+# seconds of audio in all); their prints are computed while the tail is transcribed and then until after_call_s after
+# End call, and the lines are tagged before named.md is written. Never measured: live, as before. Mirrored in recorder/src/transcriber.py (VOICE_RULES); spikes/m0/tests/test_voices_after_call_pb355.py
+# keeps the two in step.
+speakers:
+  live_max_rtf: 0.3
+  after_call_s: 25
+  keep_max_s: 1800
+  after_call_threads: 4
 # W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
 # CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
 # shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py
@@ -96,6 +125,13 @@ windows:
       label: Small
       size_bytes: 484000000
       ref_wer: {en: 0.7, uk: 5.7}      # W2 spike, recorded-file bench per phrase, CPU int8 greedy
+  # PB-356 (P-22): CPU threads of the speech model in a call: physical cores minus reserve_cores, between min_threads
+  # and max_threads. Measured 24.12 (8-core PC, small int8, uk+en): 2 threads fell behind (36 s lag), 6 used more CPU
+  # than the library default of 4; 3 and 4 kept up. Mirrored in recorder/src/whisper_fw.py (CALL_THREADS).
+  call_threads:
+    reserve_cores: 2
+    min_threads: 3
+    max_threads: 4
   # A recording transcribed from a file has no real time to keep up with: the heavier model (like model_large on the Mac).
   file_model:
     repo: Systran/faster-whisper-medium

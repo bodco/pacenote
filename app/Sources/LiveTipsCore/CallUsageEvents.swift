@@ -124,6 +124,15 @@ public enum CallUsageEvents {
     }
 
     public static func rows(_ path: String, fm: FileManager = .default) -> [[String: Any]] {
+        // PB-341: the spend ledger rotates by month; a call over the month end has rows in last month's archive too
+        if (path as NSString).lastPathComponent == AIUsageLedger.currentName {
+            let since = AIUsageLedger.shift(AIUsageLedger.monthNow(), by: -1)
+            return AIUsageLedger.files(of: path, since: since).flatMap { fileRows($0, fm: fm) }
+        }
+        return fileRows(path, fm: fm)
+    }
+
+    private static func fileRows(_ path: String, fm: FileManager) -> [[String: Any]] {
         guard let d = fm.contents(atPath: path), let t = String(data: d, encoding: .utf8) else { return [] }
         return t.split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
     }

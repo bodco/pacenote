@@ -113,8 +113,9 @@ final class IndexService: @unchecked Sendable {
         let old = holdReasons
         let c = IndexGentle.change(from: old, to: now)
         holdReasons = now
-        if IndexGentle.interactive(now) { LocalAIService.shared.setInteractive(true) }   // again each tick: a server woken later
-        else if c.interactive == false { LocalAIService.shared.setInteractive(false) }
+        // PB-340: an index request never runs at interactive priority. The indexer is stopped here before the server's
+        // band lifts (below); it continues or starts only after the background band request was answered or timed out
+        // (backgroundBand, off the main thread), and while it runs unheld each tick sends the background band again.
         if let p = running, p.isRunning {
             if IndexGentle.stopsIndexer(now), !stoppedForHold { kill(p.processIdentifier, SIGSTOP); stoppedForHold = true }
             else if !IndexGentle.stopsIndexer(now), stoppedForHold {
@@ -126,8 +127,11 @@ final class IndexService: @unchecked Sendable {
                 let pid = p.processIdentifier
                 LocalAIService.startQueue.async {
                     LocalAIService.shared.ensure()
+                    Self.backgroundBand()                // PB-340: the band is down before lt sends its next request
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.running === p, p.isRunning, !self.stoppedForHold else { return }
+                        guard let self else { return }
+                        if IndexGentle.interactive(self.holdReasons) { LocalAIService.shared.setInteractive(true) }   // a hold came meanwhile
+                        guard self.running === p, p.isRunning, !self.stoppedForHold else { return }
                         kill(pid, SIGCONT)
                     }
                 }
@@ -135,6 +139,8 @@ final class IndexService: @unchecked Sendable {
         } else {
             stoppedForHold = false
         }
+        if IndexGentle.interactive(now) { LocalAIService.shared.setInteractive(true) }   // again each tick: a server woken later
+        else if c.interactive == false || isIndexing { LocalAIService.shared.setInteractive(false) }   // PB-340: a lost request
         let memNow = now.filter { $0 != .battery }, memOld = old.filter { $0 != .battery }
         if memNow != memOld {
             writeHoldFile(memNow)                        // written with the reasons, removed when none is left
@@ -359,7 +365,8 @@ final class IndexService: @unchecked Sendable {
             }
             // 0.26.3: the engine sleeps between uses; `lt` would also wake it. On the engine's own start queue (one start at
             // a time), waited for here on the scan queue so lt starts after it, as before
-            LocalAIService.startQueue.sync { LocalAIService.shared.ensure() }
+            // PB-340: and puts it in the background band (waiting for the answer) before lt sends a request
+            LocalAIService.startQueue.sync { LocalAIService.shared.ensure(); Self.backgroundBand() }
             let logPath = (root0 as NSString).appendingPathComponent("logs/index.log")
             let log = FileHandle.forAppending(path: logPath)
             log?.write("== \(Date()) lt index \(root)\n".data(using: .utf8)!)
@@ -368,6 +375,15 @@ final class IndexService: @unchecked Sendable {
     }
 
     private var launching = false
+
+    /// PB-340: the built-in server's background band, waiting for its answer (up to the 0.8 s fetch timeout; a lost one
+    /// is sent again by the next tick while lt index runs, see applyHold). Never on the main
+    /// thread: only from the engine's start queue, right before `lt index` continues or starts. A server that is not
+    /// running needs nothing (it starts in the background band).
+    private static func backgroundBand() {
+        guard LocalAIService.shared.embedded else { return }
+        _ = LocalAIService.get(LocalAIService.builtinURL + "/api/priority?mode=background")
+    }
 
     /// PB-191: (a component install or refresh runs now, the set of installed components). Main thread.
     private func componentsState() -> (installing: Bool, key: String) {
@@ -386,6 +402,7 @@ final class IndexService: @unchecked Sendable {
         launching = false
         guard enabled, holdReasons.isEmpty, powerOK, !(running?.isRunning ?? false), !componentsState().installing else {
             forced.insert(root)                          // a hold or the battery came meanwhile: the project runs later
+            if IndexGentle.interactive(holdReasons) { LocalAIService.shared.setInteractive(true) }   // PB-340: after backgroundBand
             try? log?.close()
             return
         }

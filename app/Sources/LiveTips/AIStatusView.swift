@@ -130,7 +130,8 @@ final class AIStatusModel: ObservableObject {
                 AIRoute.noteAccountUsage(AIRoute.codex, cx)
             }
 
-            let spend = ProviderLimits.monthSpend(AIUsage.load(path: ledgerPath), month: ProviderLimits.month())
+            // PB-341: the current file from the last offset plus the month's archives, not the whole ledger every 4 s
+            let spend = AIUsageLedger.monthSpend(path: ledgerPath, month: ProviderLimits.month())
             var limits: [String: Double] = [:]
             for p in AIUsage.providers { limits[p] = c.providerBudgets[p].monthlyUSD }
 

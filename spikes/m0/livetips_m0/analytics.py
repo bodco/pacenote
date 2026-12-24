@@ -1426,7 +1426,10 @@ def call_events(data: Path, md: Optional[Path] = None, live: Optional[Path] = No
 
     def ledger() -> List[dict]:
         if "rows" not in cache:
-            cache["rows"] = rows(Path(data) / "state" / "spend-ledger.jsonl")
+            # PB-341: the archives of last month too (a call that crossed the month)
+            from .cost import ledger_files, shift_month
+            cache["rows"] = [r for p in ledger_files(Path(data) / "state" / "spend-ledger.jsonl",
+                                                     shift_month(time.strftime("%Y-%m"), -1)) for r in rows(p)]
         return cache["rows"]
     for f in files:
         if Path(f).exists():

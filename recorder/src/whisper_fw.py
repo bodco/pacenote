@@ -11,6 +11,7 @@ The core's copy of the W2 spike adapter (the spike itself stays in the branch wi
 from __future__ import annotations
 
 import os
+import sys
 import time
 
 import numpy as np
@@ -20,8 +21,50 @@ SR = 16000
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 
+# PB-356 (P-22): the speech model's threads in a call: physical cores minus 2, at least 3 (2 fall behind) and at most 4
+# (never more than the library default). Mirror of rules/asr.yaml > windows > call_threads
+# (spikes/m0/tests/test_asr_threads_pb356.py keeps them in step).
+CALL_THREADS = {"reserve_cores": 2, "min_threads": 3, "max_threads": 4}
+
+
+def physical_cores() -> int:
+    """Physical cores of this computer (Windows: GetLogicalProcessorInformationEx, no psutil in the core). Where that
+    is not available the logical count is used; with max_threads that can only reach the cap of 4 a little early."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            n = wintypes.DWORD(0)
+            k32.GetLogicalProcessorInformationEx(0, None, ctypes.byref(n))   # RelationProcessorCore, size probe
+            buf = ctypes.create_string_buffer(n.value)
+            if n.value and k32.GetLogicalProcessorInformationEx(0, buf, ctypes.byref(n)):
+                off = count = 0
+                while off + 8 <= n.value:
+                    rel = int.from_bytes(buf.raw[off:off + 4], "little")
+                    size = int.from_bytes(buf.raw[off + 4:off + 8], "little")
+                    if size <= 0:
+                        break
+                    count += 1 if rel == 0 else 0
+                    off += size
+                if count:
+                    return count
+        except Exception:
+            pass
+    return os.cpu_count() or 4
+
+
+def call_threads(cores: int | None = None, rule: dict | None = None) -> int:
+    """CTranslate2 threads for a call: physical cores minus the reserve, between min_threads and max_threads."""
+    r = rule or CALL_THREADS
+    n = physical_cores() if cores is None else int(cores)
+    return min(int(r["max_threads"]), max(int(r["min_threads"]), n - int(r["reserve_cores"])))
+
+
 def load_model(repo: str, hub, compute: str = "int8", threads: int = 0, local_only: bool = True):
     from faster_whisper import WhisperModel  # type: ignore
+    if int(threads) <= 0:    # 0 used to mean the library default; now the call rule decides
+        threads = call_threads()
     return WhisperModel(repo, device="cpu", compute_type=compute, cpu_threads=int(threads),
                         download_root=str(hub), local_files_only=local_only)
 

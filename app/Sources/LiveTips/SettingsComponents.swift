@@ -60,7 +60,7 @@ struct SettingsComponentsPane: View {
                 if oc.duringCall { Text(L("cmp.duringCall")).font(PN.Font.caption).foregroundStyle(PN.C.onMe) }
             }
 
-            SpeechModelSection(setup: setup, duringCall: oc.duringCall)     // PB-263
+            SpeechModelBlock(setup: setup, duringCall: oc.duringCall)     // PB-263, PB-343
 
             Section {
                 ForEach(RequiredGroup.all) { g in

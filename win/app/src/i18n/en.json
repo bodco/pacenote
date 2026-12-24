@@ -43,7 +43,7 @@
   "firstrun.speed.body": "A short test shows how fast this computer turns speech into text.",
   "firstrun.speed.run": "Run the speed test",
   "firstrun.speed.running": "Measuring...",
-  "firstrun.speed.lag": "This computer is slower than live speech. The transcript will lag behind during calls, and nothing will be lost.",
+  "firstrun.speed.lag": "Speech to text is slow on this computer: slower than our limit. Pacenote keeps the accurate speech model, because Windows has no lighter live one. The transcript may fall behind during calls and says how far; nothing is lost.",
   "firstrun.speed.fine": "This computer keeps up with live speech.",
   "firstrun.mic.title": "Microphone",
   "firstrun.mic.body": "Pacenote needs to hear you. Check that Windows lets it use the microphone.",

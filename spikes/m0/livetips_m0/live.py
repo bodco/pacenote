@@ -11,6 +11,7 @@ feeds each new line to the engine as soon as it appears. Writes only <stem>.app.
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -578,22 +579,34 @@ class LiveRun:
             pass
 
     def follow_status(self, status: Path) -> bool:
-        """The meeting concept changed in the window's menu: the engine follows it. True: the recorder stopped."""
-        if not (status and status.exists()):
+        """The meeting concept changed in the window's menu: the engine follows it. True: the recorder stopped.
+        PB-352: the file is parsed when it changed (the recorder replaces it every 2 s) or once a second, not on every
+        0.15 s loop; the stop decision below runs on every loop, it depends on the clock and the tail records."""
+        if not status:
             return False
         try:
-            st = json.loads(status.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            s = os.stat(status)
+        except OSError:
             return False
-        if not isinstance(st, dict):
-            return False
-        # PB-262: once the call is saved the recorder transcribes its tail in the background and the next call may own
-        # status.json: that call's menu is never followed, and the wrap-up waits for this call's tail to be done
-        self.foreign = status_is_foreign(st, self.md)
-        if not self.foreign:
-            ch = {k: st.get(k) for k in ("call_type", "audience", "hiring_role") if st.get(k)}
-            if ch and self.eng.set_meeting(ch):
-                print("meeting:", ch, flush=True)
+        key, t = (s.st_mtime_ns, s.st_size, s.st_ino), time.monotonic()
+        cached = getattr(self, "status_cache", None)
+        if cached is None or cached[0] != key or t - cached[1] >= 1.0:
+            try:
+                st = json.loads(status.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+            if not isinstance(st, dict):
+                return False
+            self.status_cache = (key, t, st)
+            # PB-262: once the call is saved the recorder transcribes its tail in the background and the next call may
+            # own status.json: that call's menu is never followed, and the wrap-up waits for this call's tail to be done
+            self.foreign = status_is_foreign(st, self.md)
+            if not self.foreign:
+                ch = {k: st.get(k) for k in ("call_type", "audience", "hiring_role") if st.get(k)}
+                if ch and self.eng.set_meeting(ch):
+                    print("meeting:", ch, flush=True)
+        else:
+            st = cached[2]
         quiet = time.monotonic() - self.last_new > 5
         if self.foreign or (st.get("state") == "stopped" and st.get("finishing")):
             return quiet and tail_done(status.parent / "tails", self.md)

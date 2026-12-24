@@ -14,6 +14,7 @@ import datetime as _dt
 import json
 import os
 import re
+import sqlite3
 import struct
 import time
 from pathlib import Path
@@ -65,6 +66,90 @@ def read_text(path: str) -> str:
             return ""
     r = readers.read(p)
     return normalise(r.get("text") or "")
+
+
+# ---------------------------------------------------------------- PB-359: a data file is kept up to a limit
+
+SOURCE_DEFAULTS = {"data_chars": 200000, "prose_chars": 2000000,
+                   "data_ext": [".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xls", ".log", ".txt"],
+                   "heal_batch": 500, "compact_free_ratio": 0.5, "compact_min_free_bytes": 64 * 1024 * 1024,
+                   "compact_max_live_bytes": 1024 ** 3, "compact_disk_margin_bytes": 256 * 1024 * 1024}
+CUT_KINDS = ("file",)       # transcripts, notes, briefs, sheets, decisions, the register and the Tracker: never cut
+CUT_META = "cut_sources"    # meta: {source id: {"kept": characters, "bytes": file size}} of the cut active sources
+
+
+def source_rules(rules_dir=None) -> dict:
+    """rules/index.yaml > evidence_sources over SOURCE_DEFAULTS (a missing file, key or yaml module keeps the default)."""
+    out = dict(SOURCE_DEFAULTS)
+    try:
+        import yaml
+        from .. import gentle as GT
+        doc = yaml.safe_load((Path(rules_dir or GT.RULES_DIR) / "index.yaml").read_text(encoding="utf-8")) or {}
+        sec = doc.get("evidence_sources") if isinstance(doc, dict) else None
+        if isinstance(sec, dict):
+            out.update({k: v for k, v in sec.items() if k in SOURCE_DEFAULTS and v is not None})
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def char_limit(path_or_uri: str, rules: dict) -> int:
+    """The characters a file of a cut kind keeps: data_chars for a table or data file, prose_chars for the rest."""
+    ext = os.path.splitext(str(path_or_uri))[1].lower()
+    data = {str(x).lower() for x in rules.get("data_ext") or ()}
+    return int(rules["data_chars"] if ext in data else rules["prose_chars"]) or 0
+
+
+def _cut_text(text: str, limit: int) -> str:
+    """The first `limit` characters, ended at the last line end when one is in the second half (whole rows)."""
+    if len(text) <= limit:
+        return text
+    at = text.rfind("\n", 0, limit + 1)
+    return text[:at if at >= limit // 2 else limit]
+
+
+def read_capped(path: str, kind: str, rules: dict) -> tuple:
+    """(text, cut) of one file: read_text for a kind that is never cut or a file under its limit (the same text, so
+    the same content hash as before PB-359); a longer one keeps its first char_limit characters at a line end and
+    cut = {"kept": characters, "bytes": size on disk}. A text file over the limit in bytes is never read whole: at most
+    limit + 1 characters come off the disk. Office files and PDFs are parsed by their reader and cut after it."""
+    if kind not in CUT_KINDS:
+        return read_text(path), None
+    limit = char_limit(path, rules)
+    p = str(path)
+    try:
+        size = os.path.getsize(p)
+    except OSError:
+        return read_text(path), None
+    if limit <= 0:
+        return read_text(path), None
+    from ..sheet import readers
+    from ..sheet import verbatim as V
+    low = p.lower()
+    if size > limit and low.endswith(readers.TEXT_EXT) and not V.SHEET_FILE.search(p):
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                raw = f.read(limit + 1)
+        except OSError:
+            return "", None
+        if len(raw) > limit:
+            head = _cut_text(raw, limit)
+            raw = None
+            if low.endswith((".json", ".jsonl")):
+                head = LK._jsonl_text(head)
+            elif head.startswith(readers.READ_HEAD) and readers.COPY_NAME.match(os.path.basename(p)):
+                head = readers._from_copy(head).get("text") or ""
+            text = _cut_text(normalise(head), limit)
+            return text, {"kept": len(text), "bytes": size}
+    text = read_text(path)
+    if len(text) <= limit:
+        return text, None
+    text = _cut_text(text, limit)
+    return text, {"kept": len(text), "bytes": size}
+
+
+def cut_reason(cut: dict) -> str:
+    return "cut: first {} characters of a {}-byte file".format(int(cut.get("kept") or 0), int(cut.get("bytes") or 0))
 
 
 def _local_utc(day: str, clock: str = "00:00:00") -> str:
@@ -368,8 +453,10 @@ class Ctx:
         self.to_embed: List[tuple] = []     # PB-347: (source id, [(snippet id, text)]) embedded after the write commits
         self.stems, self.rids = deny_lists(store)
         self.forgotten = forgotten_calls(store)
+        self.rules = source_rules()         # PB-359: rules/index.yaml > evidence_sources
         self.report = {"new_revisions": 0, "unchanged": 0, "touched": 0, "moved": 0, "deleted": 0, "skipped": 0,
-                       "embed_requests": 0, "vectors_copied": 0, "sources": 0, "forgotten": 0}
+                       "embed_requests": 0, "vectors_copied": 0, "sources": 0, "forgotten": 0,
+                       "cut": 0, "cut_bytes": 0, "cut_kept": 0}
 
 
 def deny_lists(store: S.Store) -> tuple:
@@ -453,8 +540,12 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
         if halt():                        # PB-347: a call started; the files not read yet wait for the next pass
             new.pop(u)
             continue
-        texts[u] = read_text(i["path"])
-        i["hash"] = S.sha(texts[u])
+        # PB-359: at most the limit of a data or prose file; only short texts stay in memory until ingest_file
+        t, i["cut"] = read_capped(i["path"], i["kind"], ctx.rules)
+        i["hash"] = S.sha(t)
+        if len(t) <= int(ctx.rules["data_chars"] or 0):
+            texts[u] = t
+        t = None
     moves = _match_moves(store, vanished, new)
     with store.conn:
         for old, u in moves:
@@ -519,6 +610,12 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
                 ctx.report["deleted"] += 1
         ingest_tracker(ctx, tracker_path)
         ingest_voices(ctx, voices)
+    if ctx.report["cut"] and limits is not None:
+        limits.log("evidence pass: cut {} files on read, {} bytes on disk, {} characters kept".format(
+            ctx.report["cut"], ctx.report["cut_bytes"], ctx.report["cut_kept"]))
+    # PB-359: a store written before the limit is shortened before any vector is asked for (the embedding of the
+    # snippets that go would spend the budget); units of heal_batch snippets, stopped by a hold or the budget
+    ctx.report["heal"] = heal_cut(ctx) if not halt() else {"files": 0, "snippets": 0, "left": None}
     # a hide, unhide or revoke applied while the pass ran is newer than the lists it started with: that list stays
     # (section 13.1; the app may have quit before it could send it again)
     apply_state(store, hidden_calls=hidden_calls if store.meta("hidden_calls") == started_lists[0] else None,
@@ -533,6 +630,7 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
         store.set_meta("root_hint", root)
         if not stopped:                 # every file was read (vectors still missing are not a stale store)
             store.set_meta("last_pass", observed)
+    sync_cut_marks(store)               # PB-359: a restore or an unrevoke wrote state_reason NULL over the mark
     apply_pending(store)
     purge_forgotten(store)      # PB-6: whatever of a deleted call reached the store on any path goes before the pass ends
     _reconcile(store)           # PB-53 G3: deleted files, moves and Tracker items gone reach the snapshots
@@ -646,18 +744,30 @@ def ingest_file(ctx: Ctx, uri: str, info: dict, text: Optional[str] = None) -> N
                 ctx.conn.execute("UPDATE source SET state=?, state_reason=?, state_at=? WHERE id=?",
                                  born_state(ctx, src["kind"], src["call_key"], src["ext_id"]) + (ctx.observed, src["id"]))
         return
-    text = read_text(path) if text is None else text
+    rules = getattr(ctx, "rules", None) or source_rules()
+    if text is None:
+        text, cut = read_capped(path, info["kind"], rules)     # PB-359: a data file up to its limit
+    else:
+        cut = info.get("cut")
     h = S.sha(text)
+    if cut:
+        ctx.report["cut"] += 1
+        ctx.report["cut_bytes"] += int(cut["bytes"])
+        ctx.report["cut_kept"] += int(cut["kept"])
     with ctx.conn:
         if src and src["state"] == "deleted":
             ctx.conn.execute("UPDATE source SET state=?, state_reason=?, state_at=? WHERE id=?",
                              born_state(ctx, src["kind"], src["call_key"], src["ext_id"]) + (ctx.observed, src["id"]))
         if act and act["content_hash"] == h:
             ctx.conn.execute("UPDATE revision SET mtime=?, size=? WHERE id=?", (st.st_mtime, st.st_size, act["id"]))
+            if info["kind"] in CUT_KINDS:
+                mark_cut(ctx.store, src["id"], cut)
             ctx.report["touched"] += 1
             return
         title = text.split("\n", 1)[0][:200] if info["kind"] == "web_page" else ""
         sid = _source(ctx, uri, info, title)
+        if info["kind"] in CUT_KINDS:
+            mark_cut(ctx.store, sid, cut)
         if act:
             vf = ctx.valid_from or next_valid_from(act["valid_from"], st.st_mtime, ctx.observed)
             ctx.conn.execute("UPDATE revision SET superseded_at=?, valid_to=? WHERE id=?", (ctx.observed, vf, act["id"]))
@@ -670,7 +780,11 @@ def ingest_file(ctx: Ctx, uri: str, info: dict, text: Optional[str] = None) -> N
              "not_needed" if info["kind"] in NO_EXTRACT else "pending"))
         rid = cur.lastrowid
         if info["kind"] != "link_sidecar":
-            write_snippets(ctx, sid, rid, uri, info["kind"], text, vf)
+            # PB-359: a cut file, or one whose earlier text was over the limit (a store not healed yet), copies
+            # vectors only from the first snippets of its earlier revisions, never loading all of them
+            big = bool(cut) or (info["kind"] in CUT_KINDS and (ctx.store.one(
+                "SELECT max(chars) FROM revision WHERE source_id=? AND id<>?", (sid, rid))[0] or 0) > char_limit(uri, rules))
+            write_snippets(ctx, sid, rid, uri, info["kind"], text, vf, bounded=big)
         ctx.report["new_revisions"] += 1
         if info["kind"] == "notes":
             notes_items(ctx, sid, rid, uri)
@@ -681,13 +795,20 @@ def ingest_file(ctx: Ctx, uri: str, info: dict, text: Optional[str] = None) -> N
     embed_pending(ctx)
 
 
-def write_snippets(ctx: Ctx, sid: int, rid: int, uri: str, kind: str, text: str, vf: str) -> List[int]:
+def write_snippets(ctx: Ctx, sid: int, rid: int, uri: str, kind: str, text: str, vf: str,
+                   bounded: bool = False) -> List[int]:
     """Snippets of one revision by lookup.chunks_at on the label universe, with marks, FTS rows, said_at and vectors
-    (a text-equal snippet of an earlier revision of the same source keeps its said_at and copies its vector)."""
+    (a text-equal snippet of an earlier revision of the same source keeps its said_at and copies its vector).
+    bounded (PB-359): only earlier snippets with an ord below this revision's snippet count plus EARLIER_SLACK."""
     chunks = LK.chunks_at(text, ctx.universe)
     earlier = {}
-    for r in ctx.store.q("SELECT sn.text, sn.said_at, sn.vec FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id"
-                         " WHERE rv.source_id=? AND rv.id<>? ORDER BY rv.id", (sid, rid)):
+    sql = ("SELECT sn.text, sn.said_at, sn.vec FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id"
+           " WHERE rv.source_id=? AND rv.id<>?")
+    args: tuple = (sid, rid)
+    if bounded:
+        sql += " AND sn.ord<?"
+        args += (len(chunks) + EARLIER_SLACK,)
+    for r in ctx.store.q(sql + " ORDER BY rv.id", args):
         earlier.setdefault(r["text"], (r["said_at"], r["vec"]))
     times = line_times(text, call_start(text, uri) or vf) if kind == "transcript" else {}
     pmarks = path_marks(uri) if not uri.startswith("/") else set()
@@ -800,6 +921,185 @@ def embed_missing(ctx: Ctx) -> None:
         done += len(rows)
         if len(vecs) < len(rows):
             break
+
+
+# ---------------------------------------------------------------- PB-359: the cut mark and the healing of a store
+
+EARLIER_SLACK = 64      # earlier snippets past this revision's count a cut file still copies vectors from
+
+
+def mark_cut(store: S.Store, sid: int, cut: Optional[dict]) -> None:
+    """Inside the caller's transaction: the source's cut mark (meta cut_sources and, while active, state_reason
+    "cut: ..."), or no mark when its current text is whole."""
+    m = store.meta_json(CUT_META, {}) or {}
+    key = str(sid)
+    if cut:
+        m[key] = {"kept": int(cut["kept"]), "bytes": int(cut["bytes"])}
+        store.conn.execute("UPDATE source SET state_reason=? WHERE id=? AND state='active'", (cut_reason(m[key]), sid))
+    elif key in m:
+        m.pop(key)
+        store.conn.execute("UPDATE source SET state_reason=NULL WHERE id=? AND state='active' AND state_reason LIKE 'cut:%'",
+                           (sid,))
+    else:
+        return
+    store.set_meta(CUT_META, json.dumps(m, sort_keys=True))
+
+
+def sync_cut_marks(store: S.Store) -> int:
+    """The cut marks of the active sources again from meta cut_sources (a restore from deleted, an unrevoke or an
+    unhide writes state_reason NULL; a hide or a revoke writes its own reason, which wins while it lasts). Returns
+    the number of rows written."""
+    m = store.meta_json(CUT_META, {}) or {}
+    n = 0
+    with store.conn:
+        for key, cut in m.items():
+            n += store.conn.execute("UPDATE source SET state_reason=? WHERE id=? AND state='active' AND"
+                                    " state_reason IS NOT ?", (cut_reason(cut), int(key), cut_reason(cut))).rowcount
+    return n
+
+
+def _first_ord_past(store: S.Store, rid: int, limit: int) -> Optional[int]:
+    """The smallest ord of a snippet of the revision that starts at or after character `limit` (its locator chars),
+    by a binary search on the (revision_id, ord) index: no scan of a revision's snippets. None when there is none."""
+    def start(o: int):
+        r = store.one("SELECT ord, locator FROM snippet WHERE revision_id=? AND ord>=? ORDER BY ord LIMIT 1", (rid, o))
+        if not r:
+            return None, None
+        try:
+            return r["ord"], int((json.loads(r["locator"]).get("chars") or [0])[0])
+        except (ValueError, TypeError, AttributeError, IndexError):
+            return r["ord"], 0              # no offsets: taken as kept (heal_cut then leaves the revision as it is)
+    top = store.one("SELECT max(ord) FROM snippet WHERE revision_id=?", (rid,))[0]
+    if top is None:
+        return None
+    o, c = start(top)
+    if c is None or c < limit:
+        return None
+    # past(o): the first snippet at or after ord o starts past the limit; monotonic in o (starts grow with ord)
+    lo, hi = 0, top
+    while lo < hi:
+        mid = (lo + hi) // 2
+        _o, c = start(mid)
+        if c is not None and c >= limit:
+            hi = mid
+        else:
+            lo = mid + 1
+    return start(lo)[0]
+
+
+def heal_cut(ctx: Ctx) -> dict:
+    """PB-359: the revisions of cut-kind sources (current and superseded) stored over their limit before PB-359 are
+    shortened to it in place: the snippets that start past the limit go, heal_batch per short transaction (their FTS
+    rows with them; snippet_mark, alias_seen and evidence follow by their snippet id indexes), except a snippet an
+    evidence row (a claim, an edge) or an alias_seen row points to. A hold or the budget stops it between units; the
+    next pass goes on (a revision is marked done, chars lowered, only when its tail is gone). Returns
+    {"files", "snippets", "chars_before", "chars_after", "left"}."""
+    store, conn, rules, lim = ctx.store, ctx.conn, ctx.rules, ctx.limits
+    rep = {"files": 0, "snippets": 0, "chars_before": 0, "chars_after": 0, "left": 0}
+    floor = min(int(rules["data_chars"] or 0), int(rules["prose_chars"] or 0))
+    if floor <= 0:
+        return rep
+    rows = [r for r in store.q("SELECT rv.id, rv.source_id, rv.chars, rv.size, rv.superseded_at, s.uri FROM revision rv"
+                               " JOIN source s ON s.id=rv.source_id WHERE s.kind IN ({}) AND rv.chars>? ORDER BY rv.chars"
+                               " DESC, rv.id".format(",".join("?" * len(CUT_KINDS))), CUT_KINDS + (floor,))
+            if r["chars"] > char_limit(r["uri"], rules)]
+    batch = max(1, int(rules.get("heal_batch") or 500))
+    stop = (lambda: bool(lim.stop())) if lim is not None else (lambda: False)
+    for n, r in enumerate(rows):
+        if stop():
+            rep["left"] = len(rows) - n
+            break
+        if lim is not None:
+            lim.progress("shortening", n, len(rows))
+        limit = char_limit(r["uri"], rules)
+        first = _first_ord_past(store, r["id"], limit)
+        cursor = first
+        while cursor is not None:
+            part = store.q("SELECT sn.id, sn.ord, sn.text, sn.heading FROM snippet sn WHERE sn.revision_id=? AND sn.ord>=?"
+                           " AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.snippet_id=sn.id)"
+                           " AND NOT EXISTS (SELECT 1 FROM alias_seen a WHERE a.snippet_id=sn.id)"
+                           " ORDER BY sn.ord LIMIT ?", (r["id"], cursor, batch))
+            if not part:
+                break
+            with conn:
+                if store.fts:
+                    conn.executemany("INSERT INTO snippet_fts(snippet_fts, rowid, text, heading) VALUES ('delete',?,?,?)",
+                                     [(p["id"], p["text"], p["heading"] or "") for p in part])
+                    store.set_meta(FTS_MERGE_META, "1")     # the index keeps delete markers until it is merged
+                conn.executemany("DELETE FROM snippet WHERE id=?", [(p["id"],) for p in part])
+            rep["snippets"] += len(part)
+            cursor = part[-1]["ord"] + 1
+            if lim is not None:
+                lim.done()
+                if lim.checkpoint_due():
+                    store.checkpoint()
+            if stop():
+                break
+        if stop():
+            rep["left"] = len(rows) - n
+            break
+        # the characters kept: the end of the last snippet before the cut (of the last one when nothing was cut)
+        prev = store.one("SELECT locator FROM snippet WHERE revision_id=? AND ord<? ORDER BY ord DESC LIMIT 1",
+                         (r["id"], first if first is not None else 2 ** 62))
+        try:
+            kept = int(json.loads(prev[0]).get("chars")[1]) if prev else 0
+        except (ValueError, TypeError, AttributeError, IndexError):
+            continue                        # a locator without offsets: never marked healed without a cut
+        kept = max(0, min(int(kept), limit))
+        with conn:
+            conn.execute("UPDATE revision SET chars=? WHERE id=?", (kept, r["id"]))
+            if r["superseded_at"] is None:
+                mark_cut(store, r["source_id"], {"kept": kept, "bytes": int(r["size"] or 0)})
+        rep["files"] += 1
+        rep["chars_before"] += int(r["chars"])
+        rep["chars_after"] += kept
+        if lim is not None:
+            lim.done()
+    if rep["files"] or rep["snippets"]:
+        if lim is not None:
+            lim.log("evidence pass: shortened {} stored files, {} to {} characters, {} snippets removed, {} left".format(
+                rep["files"], rep["chars_before"], rep["chars_after"], rep["snippets"], rep["left"]))
+    rep["fts"] = merge_fts(ctx) if rep["left"] == 0 and not stop() else "waits"
+    return rep
+
+
+FTS_MERGE_META = "fts_merge_pending"
+FTS_MERGE_PAGES = 500       # one unit: SQLite FTS5 'merge' with -N, about N pages of the full-text index
+
+
+def merge_fts(ctx: Ctx) -> str:
+    """PB-359: after the healing deleted snippets, the full-text index holds their delete markers (it grows, it does
+    not shrink) until its segments are merged. FTS5 'merge' in units of FTS_MERGE_PAGES, each its own short
+    transaction, a hold interrupting a unit (rolled back) and stopping the loop, the budget checked between units.
+    "done" once a unit does no more work (the flag goes), "waits" when stopped, "" when nothing was pending."""
+    store, conn, lim = ctx.store, ctx.conn, ctx.limits
+    if store.meta(FTS_MERGE_META) != "1" or not store.fts:
+        return ""
+    stop = (lambda: bool(lim.stop())) if lim is not None else (lambda: False)
+    while not stop():
+        before = conn.total_changes
+        try:
+            if lim is not None:
+                with lim.sql_guard(conn, 2000):
+                    with conn:
+                        conn.execute("INSERT INTO snippet_fts(snippet_fts, rank) VALUES ('merge', ?)", (-FTS_MERGE_PAGES,))
+            else:
+                with conn:
+                    conn.execute("INSERT INTO snippet_fts(snippet_fts, rank) VALUES ('merge', ?)", (-FTS_MERGE_PAGES,))
+        except sqlite3.OperationalError:
+            if lim is not None and lim.held():
+                lim.reason = lim.reason or "hold"
+                return "waits"
+            raise
+        if lim is not None:
+            lim.done()
+            if lim.checkpoint_due():
+                store.checkpoint()
+        if conn.total_changes - before < 2:    # the statement itself is one change: no segment was written
+            with conn:
+                conn.execute("DELETE FROM meta WHERE key=?", (FTS_MERGE_META,))
+            return "done"
+    return "waits"
 
 
 def write_marks(conn, snid: int, pmarks: set, chunk: dict, universe: set) -> None:
