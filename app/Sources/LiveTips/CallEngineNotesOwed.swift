@@ -71,6 +71,15 @@ extension CallEngine {
         workspaceHoldNotes(file: file)
     }
 
+    /// Quit during a call: the recorder saves the call on its own after the app is gone, so the mark is written now (the
+    /// quit waits for the save queue). Its end is this moment: the notes written at the next start are newer.
+    func oweNotesAtQuit(_ st: EngineStatus) {
+        guard let file = st.file, !file.isEmpty, FileManager.default.fileExists(atPath: file) else { return }
+        let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+        guard notesDue(saved: true, apiAllowed: api, lines: st.lines, tailRunning: false) else { return }
+        oweNotes(file: file, continued: st.resumedN != nil)
+    }
+
     // MARK: the workspace hold (M2, M3)
 
     func workspaceHoldNotes(file: String) {
@@ -88,10 +97,10 @@ extension CallEngine {
         let root = WorkspaceService.root(support: AppPaths.support.path)
         guard WorkspaceService.callKey(transcript: file, root: root) != nil else { return }
         let bridge = workspaceBridge(c)
+        workspaceRegister(file: file)           // first the notes are pending, then the hold goes: a pass uploads them, then wipes the call
         Self.workspaceQueue.async {
             self.workspaceNote("notes hold released", WorkspaceService.releaseNotesHold(transcript: file, root: root, bridge: bridge))
         }
-        workspaceRegister(file: file)           // the notes are registered pending and a pass uploads them, then wipes the call
     }
 
     /// The call keys the workspace keeps while their notes are owed (read on the workspace queue).
@@ -112,13 +121,15 @@ extension CallEngine {
     }
 
     @MainActor private func owedPump() {
-        let path = notesOwedPath, root = appRoot, c = config
-        let live = isRunning || isFinalizing || CallStartState.shared.starting != nil
+        let path = notesOwedPath, root = appRoot, c = config, status = statusPath
+        let running = isRunning || isFinalizing || CallStartState.shared.starting != nil
         let tried = Self.owedTried
         let rebuilds = Set(loadRebuilds().keys)
         let projects = ProjectRegistryStore.shared.registry.projects, support = AppPaths.support.path
         let routeOK = AIRoute.canRun(job: "after", config: c) && !c.engine.sidecarPython.isEmpty && !c.engine.sidecarDir.isEmpty
         BackgroundIO.workQueue.async { [self] in
+            // a recorder of an earlier app run may still record: a live call too
+            let live = AskRules.isLive(running: running, state: EngineStatus.load(path: status).state)
             let owed = NotesOwed.load(path: path)
             let next = NotesOwed.next(owed, live: live, tried: tried) { f in
                 let fm = FileManager.default
@@ -129,7 +140,8 @@ extension CallEngine {
                                        notesWritten: (try? fm.attributesOfItem(atPath: notes))?[.modificationDate] as? Date,
                                        busy: CallTail.finishing(appRoot: root, file: f) || Self.tailsRunning.contains(f)
                                            || rebuilds.contains(f) || Self.notesInWork.contains(notes),
-                                       aiAllowed: project?.apiAllowed ?? true, routeOK: routeOK)
+                                       aiAllowed: project?.apiAllowed ?? true, routeOK: routeOK,
+                                       reachable: CallDeleteLocal.projectListable(f, fm: fm))
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { self.owedStep(next) } }
         }

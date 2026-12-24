@@ -834,7 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  cancelled: { NSApp.reply(toApplicationShouldTerminate: false) }) { _ in
                 // the stop file ends an orphan recorder too; it saves its transcript on its own
                 if AskRules.isLive(running: CallEngine.shared.isRunning, state: EngineStatus.load(path: CallEngine.shared.statusPath).state) {
-                    CallEngine.shared.stop {
+                    CallEngine.shared.stop(quitting: true) {
                         NSApp.reply(toApplicationShouldTerminate: true)
                     }
                 } else {

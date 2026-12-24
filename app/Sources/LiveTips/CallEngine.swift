@@ -2053,7 +2053,8 @@ final class CallEngine {
         catch { try? log?.close(); AppLog.app("launch: tail finisher not started (\(error.localizedDescription))") }
     }
 
-    func stop(done: (@MainActor () -> Void)? = nil) {
+    /// `quitting`: the app ends right after `done`, so no poll sees the recorder save the call: the notes are owed from here.
+    func stop(quitting: Bool = false, done: (@MainActor () -> Void)? = nil) {
         stopAt = Date()
         lastCallSummary = ""
         let status = statusPath
@@ -2072,6 +2073,7 @@ final class CallEngine {
                 AppLog.app("call: End call closed a call whose recorder was gone (state \(state))")
                 return
             }
+            if quitting { self.oweNotesAtQuit(dead) }          // PB-377
             if let process, !process.isRunning { return }
             // PB-262: the call is saved and its tail runs in the background: a second End call stops nothing (a stop file
             // written now would end the next call)

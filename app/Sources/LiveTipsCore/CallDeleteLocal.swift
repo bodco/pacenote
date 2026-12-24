@@ -161,7 +161,7 @@ public enum CallDeleteLocal {
 
     /// The project folder above a file of the call (the parent of its live/ or video/; the file's own folder for a
     /// transcript outside live/) can be listed.
-    static func projectListable(_ file: String, fm: FileManager) -> Bool {
+    public static func projectListable(_ file: String, fm: FileManager) -> Bool {
         var d = parent(file)
         while d.count > 1, name(d) != "live", name(d) != "video" { d = parent(d) }
         let base = d.count > 1 ? parent(d) : parent(file)

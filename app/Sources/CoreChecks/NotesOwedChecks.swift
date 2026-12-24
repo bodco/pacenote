@@ -66,7 +66,8 @@ func notesOwedPB377() {
     // the person deleted the call; the project's AI is off now; no way now: the mark goes, nothing is written
     expect(next(.init(exists: false)) == .drop(call, .gone), "PB-377: a deleted call loses its mark")
     expect(next(.init(exists: true, aiAllowed: false)) == .drop(call, .notDue), "PB-377: no notes when the project's AI is off now")
-    expect(next(.init(exists: true, routeOK: false)) == .drop(call, .notDue), "PB-377: no notes without an After the call way now")
+    expect(next(.init(exists: true, routeOK: false)) == .none, "PB-377: no After the call way now: nothing is written and the mark stays")
+    expect(next(.init(exists: false, reachable: false)) == .none, "PB-377: a project folder that is not mounted yet keeps the mark")
     // calls ended before this change have no mark: nothing is written for them
     expect(NotesOwed.next(NotesOwed(), live: false, tried: []) { _ in .init(exists: true) } == .none,
            "PB-377: a call with no mark (ended before this change) is not touched")
@@ -173,6 +174,10 @@ func notesOwedWiring() {
            "PB-377: a moved call and a call that lost its recorder keep their mark")
     expect(eng.components(separatedBy: "BackgroundIO.flushSaves()").count >= 3 && owed.contains("BackgroundIO.flushSaves()"),
            "PB-377: the workspace reads the marks after the save queue wrote them, so a call is never wiped in between")
+    let menu = read("MenuBar.swift"), stop = eng.range(of: "func stop(quitting:").map { String(eng[$0.lowerBound...].prefix(2600)) } ?? ""
+    expect(menu.contains("CallEngine.shared.stop(quitting: true)")
+           && (stop.range(of: "if quitting { self.oweNotesAtQuit(")?.lowerBound ?? stop.endIndex) < (stop.range(of: "CallTail.secondStopIgnored")?.lowerBound ?? stop.startIndex),
+           "PB-377: a quit during a call leaves the mark before the app ends (no poll sees the recorder save it)")
     expect(page.contains("NotesOwed.failed(") && page.contains("page.mn.owedFailed"), "PB-377: the call page says when the tries failed")
     let i18n = intcRepo.appendingPathComponent("app/Resources/i18n")
     for l in ["en", "uk"] {

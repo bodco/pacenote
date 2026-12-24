@@ -5454,10 +5454,11 @@ Integrations > Notion > Meeting pages > Write a meeting page after each call** o
 wrap-up into Notion by itself when you end the call. You can also send the last call later from the
 menu bar: **Send last call to Notion**.
 
-If Pacenote quits or crashes after End call and before the notes are written, the next start writes them
-(since PB-377): once the transcript is complete, one call at a time and never during a live call, with the
-project's AI permission and After the call way as they are then. A project with the AI off, or with no After the
-call way, gets no notes. A failed try is repeated at the next start, at most 3 times; then the call page says so
+If Pacenote quits during a call, or quits or crashes after End call and before the notes are written, the next
+start writes them (since PB-377): once the transcript is complete, one call at a time and never during a live call, with the
+project's AI permission and After the call way as they are then. A project with the AI off gets no
+notes; with no After the call way, or while the project folder is not there (a disk not mounted yet), they wait
+for a later start. A failed try is repeated at the next start, at most 3 times; then the call page says so
 and **Make meeting notes** writes them. The same holds for a continued call and for a call whose recorder was
 lost. A call of a project kept on the Pacenote server alone stays on this Mac until its notes are written, and the
 notes then go to the server with the call. Calls that ended before this version are left as they are.

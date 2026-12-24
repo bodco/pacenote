@@ -109,13 +109,16 @@ public struct NotesOwed: Equatable {
     /// The facts of one marked call at launch, read off the main thread.
     public struct Facts: Equatable {
         public var exists: Bool
+        /// The project folder can be listed: a missing transcript is a deleted call only then (a cloud folder or an
+        /// external disk may not be mounted yet at launch).
+        public var reachable: Bool
         public var notesWritten: Date?
         /// Its tail is still being finished, a pending continued-call rebuild owns its notes, or notes run for it now.
         public var busy: Bool
         public var aiAllowed: Bool
         public var routeOK: Bool
-        public init(exists: Bool, notesWritten: Date? = nil, busy: Bool = false, aiAllowed: Bool = true, routeOK: Bool = true) {
-            self.exists = exists; self.notesWritten = notesWritten; self.busy = busy; self.aiAllowed = aiAllowed; self.routeOK = routeOK
+        public init(exists: Bool, notesWritten: Date? = nil, busy: Bool = false, aiAllowed: Bool = true, routeOK: Bool = true, reachable: Bool = true) {
+            self.exists = exists; self.reachable = reachable; self.notesWritten = notesWritten; self.busy = busy; self.aiAllowed = aiAllowed; self.routeOK = routeOK
         }
     }
 
@@ -138,9 +141,13 @@ public struct NotesOwed: Equatable {
         var waits = false
         for (f, m) in owed.calls.sorted(by: { ($0.value.at, $0.key) < ($1.value.at, $1.key) }) {
             let x = facts(f)
-            if !x.exists { return .drop(f, .gone) }
+            if !x.exists {
+                if x.reachable { return .drop(f, .gone) }
+                continue                                   // the folder is not there now: the mark stays for the next start
+            }
             if settled(m, notesWritten: x.notesWritten) { return .drop(f, .written) }
-            if !x.aiAllowed || !x.routeOK { return .drop(f, .notDue) }
+            if !x.aiAllowed { return .drop(f, .notDue) }
+            if !x.routeOK { continue }                     // no After the call way right now: the mark stays
             if tried.contains(f) || m.tries >= maxTries { continue }
             if x.busy || live { waits = true; continue }
             return .write(f, rewrite: x.notesWritten != nil)
