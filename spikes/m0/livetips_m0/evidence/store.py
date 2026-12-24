@@ -365,6 +365,71 @@ class Store:
         except sqlite3.OperationalError:
             return None
 
+    def compact(self, rules: dict, held=None, log=None, disk_free=None) -> dict:
+        """PB-359: give the free pages of a mostly free store back to the disk, once, with SQLite VACUUM. In WAL mode
+        VACUUM is one write transaction: readers never wait (they read the last committed state), a writer waits for
+        the copy of the live data, and a crash at any moment leaves the old or the new store, never a broken one.
+        Only when at least compact_free_ratio of the file and compact_min_free_bytes are free, the live data is at most
+        compact_max_live_bytes, and the disk of the store and of SQLite's temporary copy has room for twice the live
+        data plus compact_disk_margin_bytes (else one log line and {"ran": False, "why": "disk"}). held() is asked
+        before and every few thousand SQLite steps during the copy: a call ends it at once (rolled back, nothing
+        lost). disk_free(path) -> bytes (tests). Outside any transaction; never on a read-only store."""
+        log = log or (lambda _line: None)
+        held = held or (lambda: False)
+        c = lambda sql: self.conn.execute(sql).fetchone()[0] or 0
+        page = c("PRAGMA page_size")
+        total, free = c("PRAGMA page_count") * page, c("PRAGMA freelist_count") * page
+        live = total - free
+        out = {"ran": False, "why": "", "bytes_before": total, "free_bytes": free}
+        if self.readonly or self.conn.in_transaction:
+            return dict(out, why="busy")
+        if free < int(rules.get("compact_min_free_bytes") or 0) or free < float(rules.get("compact_free_ratio") or 0) * total:
+            return dict(out, why="not needed")
+        if live > int(rules.get("compact_max_live_bytes") or 0) > 0:
+            log("evidence store: compaction skipped, {} MB of live data is over the limit".format(live // 2 ** 20))
+            return dict(out, why="too big")
+        import shutil
+        import tempfile
+        disk_free = disk_free or (lambda p: shutil.disk_usage(p).free)
+        margin = int(rules.get("compact_disk_margin_bytes") or 0)
+        here, tmp = str(self.path.parent), tempfile.gettempdir()
+        try:
+            same = os.stat(here).st_dev == os.stat(tmp).st_dev
+            need = {here: 2 * live + margin} if same else {here: live + margin, tmp: live + margin}
+            short = [(p, n, disk_free(p)) for p, n in need.items() if disk_free(p) < n]
+        except OSError:
+            short = [(here, 2 * live + margin, 0)]
+        if short:
+            _p, n, have = short[0]
+            log("evidence store: compaction waits for disk space, needs {} MB free, has {} MB".format(n // 2 ** 20,
+                                                                                                     have // 2 ** 20))
+            return dict(out, why="disk")
+        if held():
+            return dict(out, why="hold")
+        t0 = time.monotonic()
+        self.conn.set_progress_handler(lambda: 1 if held() else 0, 5000)
+        try:
+            self.conn.execute("VACUUM")
+        except sqlite3.OperationalError:
+            if held():
+                return dict(out, why="hold")
+            raise
+        finally:
+            self.conn.set_progress_handler(None, 0)
+        self.checkpoint("TRUNCATE")         # waits at most the busy timeout for a writer; readers never wait
+        after = c("PRAGMA page_count") * page
+        secs = time.monotonic() - t0
+        try:
+            disk = self.path.stat().st_size
+        except OSError:
+            disk = after
+        # a reader still on the old state keeps the WAL from being copied back: the file shrinks at a later checkpoint
+        pending = disk > after
+        log("evidence store: compacted from {} MB to {} MB in {:.1f} s{}".format(
+            total // 2 ** 20, disk // 2 ** 20, secs, ", {} MB more once readers finish".format((disk - after) // 2 ** 20)
+            if pending else ""))
+        return dict(out, ran=True, bytes_after=after, disk_bytes=disk, pending=pending, seconds=round(secs, 2))
+
     def close(self) -> None:
         self.conn.close()
 
