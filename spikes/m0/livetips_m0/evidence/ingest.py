@@ -74,7 +74,7 @@ def read_text(path: str) -> str:
 SOURCE_DEFAULTS = {"data_chars": 200000, "prose_chars": 2000000,
                    "data_ext": [".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xls", ".log", ".txt"],
                    "heal_batch": 500, "compact_free_ratio": 0.5, "compact_min_free_bytes": 64 * 1024 * 1024,
-                   "compact_max_live_bytes": 1024 ** 3, "compact_disk_margin_bytes": 256 * 1024 * 1024}
+                   "compact_max_live_bytes": 2 * 1024 ** 3, "compact_disk_margin_bytes": 256 * 1024 * 1024}
 CUT_KINDS = ("file",)       # transcripts, notes, briefs, sheets, decisions, the register and the Tracker: never cut
 CUT_META = "cut_sources"    # meta: {source id: {"kept": characters, "bytes": file size}} of the cut active sources
 

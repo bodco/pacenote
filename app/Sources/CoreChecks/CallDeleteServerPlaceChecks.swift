@@ -484,12 +484,12 @@ func callDeleteServerFilesPB361() async {
            "PB-361: a project on this Mac sends the one request as before: \(s.sent) \(s.gets)")
 
     // the journal: the match from the transcript, kept for a Retry; an old journal without the fields still decodes
-    let t = "/Users/mike/Projects/acme/live/\(folder)/\(key).md"
+    let t = "/Users/example/Projects/acme/live/\(folder)/\(key).md"
     let fromState = ServerCallFiles.of(statePath: CallSync.statePath(transcript: t))
     expect(ServerCallFiles.of(transcript: t) == files && fromState == files,
            "PB-361: key and folder from the transcript and from its state path: \(String(describing: fromState))")
-    expect(ServerCallFiles.of(transcript: "/Users/mike/Projects/acme/live/\(key).md") == flat, "PB-361: a flat call has no folder")
-    expect(ServerCallFiles.of(transcript: "/Users/mike/Downloads/\(key).md") == nil, "PB-361: a file outside a live/ is not matched")
+    expect(ServerCallFiles.of(transcript: "/Users/example/Projects/acme/live/\(key).md") == flat, "PB-361: a flat call has no folder")
+    expect(ServerCallFiles.of(transcript: "/Users/example/Downloads/\(key).md") == nil, "PB-361: a file outside a live/ is not matched")
     var ids = DeleteIDs(); ids.serverStatePath = CallSync.statePath(transcript: t)
     let on = CallDeleteServer.journalFiles(ids, transcript: t, project: "acme", mode: .server)
     expect(on.serverFilesOn && on.serverProject == "acme" && CallDeleteServer.serverFiles(on) == files && !CallDeleteServer.journalBeforeFiles(on),

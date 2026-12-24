@@ -564,7 +564,7 @@ func evidenceAfterPB55() {
 
 /// PB-382: the launch sweep's command, its app.log line and the held store.
 func evidenceOrphansPB382() {
-    let cfg = "/Users/mike/Library/Application Support/Pacenote Dev/config.json"
+    let cfg = "/Users/example/Library/Application Support/Pacenote Dev/config.json"
     expect(EvidenceCommand.reap(config: cfg) == ["-m", "livetips_m0.evidence", "reap", "--config", cfg],
            "PB-382: the sweep names this data folder's config.json, so another app's passes are never touched")
     expect(EvidenceOrphans.logLine(["ok": true, "ended": 0]) == nil, "PB-382: nothing ended, no app.log line")

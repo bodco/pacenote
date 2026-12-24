@@ -237,7 +237,7 @@ def test_a_pid_reused_by_another_program_is_left_alone(tmp_path):
 
 def test_the_lock_holder_whose_app_is_dead_is_found_without_a_process_table(tmp_path):
     """Windows: no process table; the holder of this folder's worker.lock with a dead app pid is the one."""
-    found = O.candidates([], "C:/Users/Mike/AppData/Roaming/Pacenote", "", (1, 1), alive=lambda p: p == 801,
+    found = O.candidates([], "C:/Users/example/AppData/Roaming/Pacenote", "", (1, 1), alive=lambda p: p == 801,
                          owner={"pid": 801, "app": 802}, lock_is_held=True)
     assert found == [{"pid": 801, "why": "holds the lock, app gone"}]
     assert O.candidates([], "C:/x", "", (1, 1), alive=lambda p: p in (801, 802), owner={"pid": 801, "app": 802},
