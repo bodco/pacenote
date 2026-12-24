@@ -192,7 +192,9 @@ pub fn transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
 /// G8 (M2): what may change a call's files (Delete, Change project): only a call in the project's own folder. A call
 /// waiting in the temporary workspace or opened from the server is refused with a sentence, so its only copy, or the
 /// server's, is never touched by a step written for the project folder.
-pub const KEPT_ON_SERVER: &str = "This call is kept on the Pacenote server: deleting or moving it is not on Windows yet";
+/// The window shows its own words for it (`storageWin.keptOnServer`, `refusalText` in storage.tsx), with the way out:
+/// Pacenote server and a copy on this PC, then Delete everywhere (spikes/m0/tests/test_g8_m2_delete_way.py).
+pub const KEPT_ON_SERVER: &str = "This call is kept on the Pacenote server: to delete or move it on Windows, first keep the project on Pacenote server and a copy on this PC, then choose Delete everywhere";
 
 pub fn local_transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
     if !plain_id(id) || !is_transcript(id) {

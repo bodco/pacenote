@@ -432,7 +432,10 @@ on this PC is empty takes that mode at once, as on the Mac; otherwise it waits u
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
 on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
 server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in
-the list with the reason; close what uses it and choose Delete everywhere again. To see what the server still keeps,
+the list with the reason; close what uses it and choose Delete everywhere again. Every version of the call's files goes,
+older ones too: Pacenote reads the server's whole list first and again at the end, and removes the files here only when
+nothing of the call is left there; when the list cannot be read, nothing is deleted. A colleague's files and the
+preparations of the meeting stay. To see what the server still keeps,
 choose What the server keeps under Where this project is kept (Settings > Projects): it lists every call that still has files on the server
 and counts the project's other files; a deleted call is not in the list. It only reads and changes nothing.
 
@@ -444,7 +447,11 @@ most 60 minutes after the call), and so does a call whose quality rating is not 
 transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
-Windows. Deleting or moving such a call and changing it here are not on Windows yet.
+Windows, and deleting such a call, moving it to another project and changing it here are not on Windows yet. To delete
+it, choose Pacenote server and a copy on this PC under Where this project is kept: Pacenote brings the project's calls
+back to this PC, and then Delete everywhere on the call's page takes it off the server and this PC. A call of such a
+project that is still on this PC (for example right after the move) is deleted as in a copy: Delete everywhere takes
+every version of its files off the server first.
 
 Not uploaded, in the same place, lists the folders and files of the project that stay on this PC: they are never
 uploaded, never searched on the server and never seen by your team. It starts with Pacenote's defaults (`.git/`,

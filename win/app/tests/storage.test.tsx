@@ -2,6 +2,7 @@
 // G8, G9: where a project is kept (the Mac's ProjectStoragePage and StorageSwitchWindow) over pn_sx3.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 
 type Args = { op: string; slug: string; args: Record<string, unknown> };
 let answer: (a: Args) => unknown = () => ({ ok: true });
@@ -32,6 +33,18 @@ describe("where a project is kept", () => {
     answer = () => ({ ok: false, error: "not_on_server" });
     fireEvent.click(screen.getByRole("button", { name: "What the server keeps" }));
     expect(await screen.findByText("The server has no copy of this project.")).toBeTruthy();
+  });
+
+  it("G8 (QA 2026-12-23): each storage choice is a line of its own, never a section with a line across the text", () => {
+    render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    for (const m of ["local", "server", "server_copy"]) {
+      const row = screen.getByTestId(`storage-option-${m}`);
+      expect(row.className).toBe("option");
+      expect(row.querySelector("input[type=radio]")).toBeTruthy();
+    }
+    const css = readFileSync("src/app.css", "utf8");
+    expect(css).toMatch(/label\.option \{ display: block;/);
+    expect(css).not.toMatch(/label\.option[^}]*border/);
   });
 
   it("says what a switch does in the Mac's words", () => {

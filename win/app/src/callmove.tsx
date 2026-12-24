@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { projectsCall, type Project } from "./sheet";
+import { refusalText } from "./storage";
 
 type Moved = { ok: boolean; code?: string; error?: string; project?: string; moved?: number };
 
@@ -34,7 +35,7 @@ export function MovePanel({ c, id, title, close, moved }: { c: Ctx; id: string; 
         if (r.ok) moved(r.project ?? "");
         else { setErr(t("reassign.err.move", { why: r.error ?? r.code ?? "" })); setBusy(false); }
       },
-      (e) => { setErr(String(e)); setBusy(false); },
+      (e) => { setErr(refusalText(t, e)); setBusy(false); },
     );
   };
   return (

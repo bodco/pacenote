@@ -7,8 +7,8 @@ StorageServerSyncService.swift).
   server (PB-311); a default chosen here that has not reached the server is sent first and never replaced by the
   server's answer (PB-285).
 - The first-run screen is due while the person is signed in and has confirmed nothing. Existing users (a project of
-  their own already on this PC) get the copy mode suggested, new accounts the server mode where this PC offers it
-  (Pacenote server alone is not a target on Windows yet, so the copy mode is suggested there too). Confirming saves the
+  their own already on this PC) get the copy mode suggested, new accounts the server mode (Pacenote server alone), as
+  StorageFirstRun.suggested does; where a PC does not offer it (`OFFERED`), the copy mode. Confirming saves the
   default and, with "Use this for all my projects", names the projects to move; this module moves nothing.
 - The mode of a project known to the server (`GET`/`PUT /v1/projects/{id}/storage`) is reconciled as on the Mac: an
   empty folder follows the server's M2, a project made here in M2 or M3 that the server still has in M1 is pushed, and
