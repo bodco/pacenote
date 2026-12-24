@@ -274,6 +274,13 @@ def app_start(data, verify: Optional[Callable], active=(), recording=None) -> di
 
 JUDGE_FINAL = ("done", "partial", "failed", "expired", "not_eligible")   # quality_judge.FINAL_STATES
 JUDGE_HOLD_S = 48 * 3600.0
+def notes_pending(data, md: Path, now: Optional[float] = None) -> bool:
+    """The call's notes are owed (`notes_owed`: its run stopped between the transcript and the notes): it stays on this
+    PC until they are written and uploaded, the person sends it without notes, or the mark gets too old."""
+    from . import notes_owed
+    return notes_owed.owed(data, md, now)
+
+
 
 
 def judge_pending(md: Path, now: Optional[float] = None) -> bool:
@@ -299,7 +306,8 @@ def judge_pending(md: Path, now: Optional[float] = None) -> bool:
 
 def held_calls(data, slug: Optional[str], active=()) -> int:
     """How many calls of the project wait on this PC only for their Continue offer (`active`) or for the rest of their
-    transcript (a tail record, `finishing_names`): every file confirmed, so `waiting` counts none, yet the wipe is held.
+    transcript (a tail record, `finishing_names`) or for its notes (`notes_pending`): every file confirmed, so
+    `waiting` counts none, yet the wipe is held.
     The app asks again for them, and the pass after the offer ends or the transcript is finished uploads what changed
     and removes them (QA of 7736983c: nothing else would ask before the next call or app start)."""
     root = ws_root(data)
@@ -314,7 +322,8 @@ def held_calls(data, slug: Optional[str], active=()) -> int:
     act = {rel(root, a) for a in active}
     tails = finishing_names(data)
     return len({e["call"] for r, e in ents.items() if isinstance(e, dict) and isinstance(e.get("call"), str)
-                and r.startswith(pre) and (e["call"] in act or tails is None or e["call"].rsplit("/", 1)[-1] in tails)})
+                and r.startswith(pre) and (e["call"] in act or tails is None or e["call"].rsplit("/", 1)[-1] in tails
+                                           or notes_pending(data, root / e["call"]))})
 
 
 def finishing_names(data) -> Optional[set]:
@@ -340,7 +349,8 @@ def hold_of(data, active=()) -> Callable[[str], bool]:
     """Which workspace calls stay although the server confirmed every file: the call Continue call may still pick up
     (`active`, transcript paths), a call whose transcript is still being finished (review of 53f7eb92: the finisher
     drops the spool of a transcript that is gone, so the call's last part would be lost) and a call whose judge has
-    not written its verdict. The call key is its transcript's path in the workspace."""
+    not written its verdict and a call whose notes are not written yet (`notes_pending`). The call key is its
+    transcript's path in the workspace."""
     root = ws_root(data)
     act = {rel(root, a) for a in active}
     act.discard(None)
@@ -350,7 +360,7 @@ def hold_of(data, active=()) -> Callable[[str], bool]:
         if call in act or tails is None or call.rsplit("/", 1)[-1] in tails:
             return True
         try:
-            return judge_pending(root / call)
+            return judge_pending(root / call) or notes_pending(data, root / call)
         except (OSError, ValueError):
             return True
     return hold

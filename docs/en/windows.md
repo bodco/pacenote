@@ -235,6 +235,11 @@ window fills and the Mac reads; rehearsals never show.
 
 Every call in the recent list opens its call page:
 
+- A call without notes has Make meeting notes, as on the Mac. When Pacenote was closed after Stop and before the
+  notes (or while they were written, or stopped by force), it writes them at the next start by itself: once, one call
+  at a time, never during a call and never for older calls that had no notes. After three failed starts it stops
+  trying and the button is the way. Notes written this way do not add the call's Notion page, tasks or analysis.
+
 - Summary: the call's numbers (length, lines, tips, HELP NOW), its Decisions and Risks and its notes, drawn inside the
   window. Decisions and Risks are edited row by row: change a line, remove it with x or type a new one and press Enter.
   An edit is kept with the call (its history stays) and wins over the notes for that list from then on. The Agenda
@@ -445,7 +450,9 @@ folder. After the call Pacenote uploads the call's files, and the server checks 
 A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
 continue stays (its files are uploaded at once, and it leaves when Continue call is no longer offered, at
 most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too, and a call whose
-transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. A call whose notes a quit left
+unwritten stays too, until its notes are written and uploaded: Pacenote writes them at the next start, and its page says
+why it waits and offers Make meeting notes and Send without notes (after 30 days it leaves without notes). Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
 again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
 notes from the server again, and without network it says the server cannot be reached. That page is read only on
 Windows, and deleting such a call, moving it to another project and changing it here are not on Windows yet. To delete

@@ -196,7 +196,22 @@ def open_call(api, data: Path, slug: str, md_id: str, session: str, fetch: Optio
     if path is None:
         return {"ok": False, "error": "not_opened", "stage": "fetch",
                 "reasons": sorted({str(v) for v in (out.get("failed") or {}).values()})}
+    _title_from(data, row["key"], Path(path))
     return {"ok": True, "down": False, "path": path}
+
+
+def _title_from(data: Path, key: str, md: Path) -> None:
+    """QA live (0.36.1): a row the rebuild added has no title, so the list showed one made from the file name ("m2
+    call 1"); the call's real title is in its transcript's first line, read once it is opened. Never fatal."""
+    try:
+        doc = W.read_index(data)
+        row = doc["calls"].get(key)
+        title = W._title(md)
+        if row is not None and not row.get("title") and title:
+            row["title"] = title
+            W.write_index(data, doc)
+    except OSError:
+        pass
 
 
 def step(api, req: dict, api_url: str, data: Optional[Path] = None, fetch: Optional[RO.Fetch] = None) -> dict:

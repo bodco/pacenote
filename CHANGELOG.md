@@ -24,6 +24,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed on Windows: calls and files on the Pacenote server open again (G8, A20a).** A colleague's files on the Team
   tab, an own call kept on the Pacenote server alone, rebuilding the list of such calls, and the choice of where new
   projects are kept got none of what the window sent, so they always failed ("Could not open the call").
+- **Fixed on Windows: a call gets its notes after Pacenote was closed before them.** When Pacenote was closed right
+  after Stop, while the end of the transcript or the notes were being written, or was stopped by force, nobody wrote
+  the notes later. Now Pacenote writes them at the next start, once, one call at a time and never during a call. Only
+  the calls such a run left without notes get them: older calls without notes are not touched. If it fails three
+  starts in a row it stops trying, and the call's page has Make meeting notes, which every call without notes now
+  has. In a project on the Pacenote server alone such a call stays on this PC until its notes are written and
+  uploaded; its page says so and offers Send without notes. After 30 days it leaves without notes. The page of a call
+  opened from the server says how to delete it, and opening a call gives a rebuilt list its real title.
 - **Windows: Pacenote server alone, as on the Mac (G8, M2).** Where this project is kept, the first-run choice and the
   default for new projects offer Pacenote server alone, and a new account is suggested it. Its calls record into a
   temporary folder and leave this PC only after a verified upload; a call whose transcript a quit or a crash left

@@ -121,12 +121,26 @@ def test_open_brings_the_text_back_as_downloaded(gone):
     assert r["ok"] and not r["down"]
     p = (data / "workspace" / ".open").joinpath(*r["path"].replace("\\", "/").split("/.open/")[1].split("/"))
     assert p.read_bytes().startswith(b"# Live transcript: Weekly sync")
-    assert (p.parent / (T.STEM + ".notes.md")).read_bytes() == b"# Notes\n"       # the page's notes are next to it
+    assert (p.parent / (T.STEM + ".app.notes.md")).read_bytes() == b"# Notes\n"       # the page's notes are next to it
     assert not any(n.endswith(".mp4") for n in (x.name for x in p.parent.iterdir()))  # the recording is not fetched
     e = T.entries(data)
     assert all(v["state"] == "downloaded" for k, v in e.items() if k.startswith(".open/"))
     # the wiped call's own index row stays removed: opening is a copy for reading, not the call coming back
     assert md.name in removed(data) and not md.exists()
+
+
+def test_a_rebuilt_row_gets_its_title_when_the_call_is_opened(gone):
+    data, fake, md = gone
+    idx = data / "state" / "m2-calls.json"
+    doc = json.loads(idx.read_text(encoding="utf-8"))
+    for row in doc["calls"].values():
+        row["title"] = ""                                             # as the rebuild adds it (QA live: "m2 call 1")
+    idx.write_text(json.dumps(doc), encoding="utf-8")
+    r = M.step(Api(fake), {"op": "open", "args": {"slug": "orbit", "id": md.name, "session": "own"}}, "https://api", data=data,
+               fetch=fetch_of(fake))
+    assert r["ok"]
+    rows = json.loads(idx.read_text(encoding="utf-8"))["calls"].values()
+    assert [x["title"] for x in rows if x["id"] == md.name] == ["Weekly sync"]
 
 
 def test_open_without_network_or_refused_leaves_nothing(gone):

@@ -278,6 +278,29 @@ describe("the call page", () => {
     await screen.findByRole("heading", { name: "Weekly sync with Mike" });
   };
 
+  it("owed notes (QA live, 0.36.1): a call without notes offers Make meeting notes in the Mac's words", async () => {
+    answers.pn_calls_list = [{ ...ROW, hasNotes: false }, OLD];
+    answers.pn_notes_owed = { ok: true, owed: true, tries: 1, last_error: "offline", stopped: false, waits: false };
+    await open();
+    const box = await screen.findByTestId("make-notes");
+    expect(box.textContent).toContain("This call has no notes yet.");
+    expect(box.textContent).toContain("The last try did not work: offline");
+    expect(screen.queryByTestId("notes-wait")).toBeNull();                       // not a call on the server alone
+    fireEvent.click(screen.getByRole("button", { name: "Make meeting notes" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_notes_make", { id: ROW.id }));
+  });
+
+  it("owed notes: a call on the server alone says why it stays here and can be sent without notes", async () => {
+    answers.pn_calls_list = [{ ...ROW, hasNotes: false }, OLD];
+    answers.pn_notes_owed = (a: unknown) => (a as { op: string }).op === "status"
+      ? { ok: true, owed: true, tries: 0, last_error: null, stopped: false, waits: true } : { ok: true, cleared: true };
+    await open();
+    expect((await screen.findByTestId("notes-wait")).textContent).toContain("stays on this PC until its notes are written");
+    fireEvent.click(screen.getByRole("button", { name: "Send without notes" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_notes_owed", { id: ROW.id, op: "declined" }));
+    expect(await screen.findByText(/goes to the Pacenote server without notes/)).toBeTruthy();
+  });
+
   it("opens on the summary: the numbers and the notes", async () => {
     await open();
     expect((await screen.findByTestId("quality")).textContent).toContain("34 min");
@@ -371,10 +394,11 @@ describe("the call page", () => {
     expect((await screen.findByTestId("analysis-outcome")).textContent).toBe("The analysis did not finish. Your AI said: overloaded.");
   });
 
-  it("a call without notes says they are not written yet, no error and no read", async () => {
+  it("a call without notes says so and offers to write them (the Mac's CallPage.noNotes), no error and no read", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText("Open the call Old call with Emily"));
-    expect(await screen.findByText("The notes of this call are not written yet.")).toBeTruthy();
+    expect(await screen.findByText("This call has no notes yet. Pacenote can write its full notes and the meeting notes from the transcript.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Make meeting notes" })).toBeTruthy();
     expect(screen.queryByTestId("notes-error")).toBeNull();
     expect(calls.some((c) => c.cmd === "pn_call_notes")).toBe(false);
   });
@@ -441,6 +465,8 @@ describe("the call page", () => {
     expect(calls.find((c) => c.cmd === "pn_m2_open")?.args).toEqual({ id: ROW.id });
     // read only there: the lists show without edits, no Delete, Change project or rewrite
     expect(screen.getByTestId("m2-readonly").textContent).toContain("read it here");
+    // QA live (0.36.1): Delete is hidden here, so the note names the way to delete it
+    expect(screen.getByTestId("m2-readonly").textContent).toContain("Pacenote server and a copy on this PC");
     expect(await screen.findByTestId("lists-readonly")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Delete call..." })).toBeNull();
     expect(calls.some((c) => c.cmd === "pn_call_sync")).toBe(false);
