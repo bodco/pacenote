@@ -59,7 +59,7 @@ FROM_WIRE = {v: k for k, v in WIRE.items()}
 # the event that answers each worker op (an `error` with the op's id answers any of them)
 ANSWERS = {"start": ("dry_run", "state"), "switch": ("state",), "switch_plan": ("switch_plan",), "upload_pending": ("pending",),
            "mirror_check": ("mirror",), "mirror_sweep": ("mirror",), "graph_upload": ("graph",), "graph_backfill": ("graph",),
-           "copy_catch_up": ("catch_up",)}
+           "copy_catch_up": ("catch_up",), "copy_upload": ("copy_upload",)}
 QUIET = ("progress", "graph_progress", "state", "needs_fetch", "restored", "log")
 
 
@@ -412,6 +412,21 @@ def base_op(p: dict, sid: str, org: str, name: str, oid: str, **extra: Any) -> d
     return op
 
 
+# A pass that refused did nothing; a call left for one of STAYS stays on this PC by a choice, so nobody asks again.
+REFUSABLE = ("mirror", "catch_up", "copy_upload")
+STAYS = ("hidden", "skipped", "removed", "deleted_elsewhere", "other_account", "empty")
+
+
+def remember_mode(data: Path, sid: str, cur: str) -> None:
+    """The engine runs a project in the mode a move acked (`sx3/<id>/mode.json`). A project that never moved (the wizard
+    made it on the server, or it took the server's mode with an empty folder) had none, so every check was refused as
+    `mode_unknown` and nothing went up (QA live, 53ddc1eb). projects.json is the mode the app holds: it is written
+    there when it differs. A project on this PC only is left to its move."""
+    from .sx3 import host as H
+    if sid and cur != "local" and H.stored_mode(data, sid) != WIRE[cur]:
+        H.store_mode(data, sid, WIRE[cur])
+
+
 def org_policy(me: dict, org: str) -> dict:
     return (me.get("policies") or {}).get(org) or {}
 
@@ -460,6 +475,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             if op == "plan":
                 return {"ok": True, "mode": cur, "kind": kind_of(cur, args["to"]), "refused": "org_mode", "org_mode": om["org_mode"]}
             return {"ok": False, "error": "org_mode", "mode": cur, "org_mode": om["org_mode"]}
+    remember_mode(data, sid, cur)
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
     bop = lambda name, oid, **e: base_op(p, sid, org, name, oid, exclusions=ex, **e)
     # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them
@@ -518,14 +534,21 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             ops.append(bop("upload_pending", "pending", workspace=str(W.project_dir(data, p))))
             if cur == "server_copy":
                 ops.append(bop("copy_catch_up", "catch_up"))
+        held: List[str] = []
         if op == "after_call" and cur == "server_copy":
-            ops.append(bop("mirror_check", "mirror"))
+            # QA live (53ddc1eb): the calls recorded into the project folder go up too; the check runs first, so a file
+            # changed outside Pacenote is the server's again before anything is sent
+            held = unfinished_calls(data, p)
+            left = {**sync_copy(api, api_url, data, p, conditions), **left}
+            ops += [bop("mirror_check", "mirror"), bop("copy_upload", "copy", hold=held)]
         if op == "after_call" and cur == "server":
             # G8: the call's files are registered again first (the notes and links the after-call work wrote)
             known = W.known(data, active=recording_calls(data))
             ops.append(bop("upload_pending", "pending", workspace=str(args.get("workspace") or W.project_dir(data, p))))
         if op != "backfill" and (op == "graph" or cur == "server_copy"):
-            ops.append(bop("graph_upload", "graph"))
+            g = bop("graph_upload", "graph")
+            if op == "graph" or g.get("uid"):                   # no project memory yet: nothing to send, not a failure
+                ops.append(g)
         if op == "backfill":
             ops.append(bop("graph_backfill", "backfill"))
         if not any(o.get("uid") for o in ops) and op != "after_call":
@@ -544,6 +567,16 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             # the app asks again (every 5 minutes) until the workspace of this project is empty, as for M2 below
             out["waiting"] = {**W.waiting(data, slug), "held": len(W.transcripts(W.project_dir(data, p)))}
             res = res[2 if cur == "server_copy" else 1:]
+        refused = next((a for a in res if a and a.get("status") == "refused" and a.get("event") in REFUSABLE), None)
+        if refused is not None:                                 # never a silent ok: logged and asked again (m2.rs)
+            out.update(ok=False, error="{} refused {}".format(refused["event"], refused.get("reason") or "").strip())
+        if op == "after_call" and cur == "server_copy":
+            sent = next((a for a in res if a and a.get("event") == "copy_upload"), None) or {}
+            w = out.get("waiting") or {"files": 0, "calls": 0, "oldest": None, "held": 0}
+            busy = sent.get("status") == "busy"                  # another pass holds the copy: asked again
+            again = sum(1 for x in left.values() if x not in STAYS)
+            out["waiting"] = {**w, "files": w["files"] + int(sent.get("files") or 0),
+                              "held": w["held"] + max(len(held), again) + (1 if busy else 0)}
         if left:
             out["calls_left"] = [{"call": n, "why": w} for n, w in sorted(left.items())]
         if op == "after_call" and cur == "server_copy":
@@ -839,15 +872,47 @@ def sync_workspace(api, api_url: str, data: Path, p: dict, conditions=None, sync
     after a call and at start makes it first, for the calls of this project's workspace only; a call that may still
     continue or whose transcript is still being finished waits (as `presync`: the record is never made for a hidden
     call). Nothing is asked of the server while a pass is paused. Returns {transcript name: why} as presync does."""
+    d = W.project_dir(data, p)
+    return _sync_first(api, api_url, data, p, d, W.transcripts(d), conditions, sync)
+
+
+def _sync_first(api, api_url: str, data: Path, p: dict, root: Path, calls: list, conditions, sync) -> Dict[str, str]:
     try:
         if conditions and pause_reason_of(conditions() or {}):
             return {}
     except Exception:                                           # as Watch.now: an unread condition pauses nothing
         pass
-    calls = W.transcripts(W.project_dir(data, p))
     tails = W.finishing_names(data)
     wait = active_calls(data) + [str(t) for t in calls if tails is None or t.name in tails]
-    return presync(api, api_url, data, p, active=wait, sync=sync, root=W.project_dir(data, p), calls=calls)
+    return presync(api, api_url, data, p, active=wait, sync=sync, root=root, calls=calls)
+
+
+def unfinished_calls(data: Path, p: dict) -> List[str]:
+    """The stems of the calls in an M3 project's folder that are not done on this PC (`workspace_m2.hold_of`'s rule: may
+    still be continued, the transcript is being finished, the notes or the rating are owed): they are sent, and join
+    the read-only copy only when done, so nothing Pacenote still writes meets a read-only file. Calls the copy has
+    are done."""
+    root = Path(p.get("root") or p.get("path") or "")
+    act = {os.path.normcase(os.path.abspath(str(a))) for a in active_calls(data)}
+    tails = W.finishing_names(data)
+    out = []
+    for t in project_calls(root):
+        if not os.access(t, os.W_OK):                           # read-only: in the copy already
+            continue
+        try:
+            wait = tails is None or t.name in tails or os.path.normcase(os.path.abspath(str(t))) in act \
+                or W.judge_pending(t) or W.notes_pending(data, t)
+        except (OSError, ValueError):
+            wait = True
+        if wait:
+            out.append(W.stem_of(t))
+    return sorted(set(out))
+
+
+def sync_copy(api, api_url: str, data: Path, p: dict, conditions=None, sync=None) -> Dict[str, str]:
+    """`sync_workspace` for the calls in an M3 project's folder: a call with no server record gets one first."""
+    root = Path(p.get("root") or p.get("path") or "")
+    return _sync_first(api, api_url, data, p, root, project_calls(root), conditions, sync)
 
 
 def presync(api, api_url: str, data: Path, p: dict, active=(), sync=None, http=None, root=None, calls=None) -> Dict[str, str]:

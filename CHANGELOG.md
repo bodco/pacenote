@@ -44,6 +44,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   closed right after a call of a project kept on the server alone, the call had no record on the server, so its transcript waited on this PC at
   every start and nothing said so. Now the record is made first and the files follow, also for a project that has moved
   to the server with a copy since; what still waits is asked again every 5 minutes and named in the log.
+- **Fixed on Windows: the calls of a project kept on the Pacenote server with a copy on this PC reach the server.** Only
+  the files a move had sent were there: a call recorded later stayed on this PC, nothing said so, and a project the
+  wizard made in this mode sent nothing at all, your own files included. Now each call goes up after it ends and joins
+  the read-only copy when it is finished (no longer offered to continue, its notes and rating written). Calls recorded
+  before this version are sent at the next start.
 - **Fixed on Windows: a new project starts where Settings > Storage says new projects are kept**, as on the Mac (a
   folder the wizard makes; an existing folder still needs the move). Home no longer says "Notes ready" for a call
   kept on the server alone that has no notes, the account card says "this PC", and the wizard's folder choices are

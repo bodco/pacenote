@@ -996,24 +996,19 @@ fn pn_call_start(
                 // G8, G9: a project kept on the server: its copy's check (M3), then the graph of this call and the backfill
                 if let Some(s) = slug.as_deref().filter(|s| sx3::on_server(&data, s)) {
                     let a = &app;
-                    match sx3::run(&python, &core_root, &data, &line::current(), &sync_version, "after_call", s, &serde_json::json!({}),
-                        |ev| { let _ = a.emit("pn://sx3", serde_json::json!({ "slug": s, "event": ev })); }) {
-                        Err(e) => { tips::log_window(&data, &format!("storage: {e}")); }
-                        // PB-279: paused (a call began, battery under 20%, a metered network): the files stay pending, asked again by itself
-                        Ok(ans) if sx3::paused_of(&ans).is_some() => {
-                            let (app2, slug2) = (app.clone(), s.to_string());
-                            let slug3 = slug2.clone();
-                            sx3::retry_paused(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2, serde_json::json!({}),
-                                move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
-                        }
-                        // G8 (M2): files still wait (offline, a refusal, not read back yet): a pass every 5 minutes
-                        Ok(ans) if m2::waiting_of(&ans) > 0 || m2::held_of(&ans) > 0 => {
+                    let ans = sx3::run(&python, &core_root, &data, &line::current(), &sync_version, "after_call", s, &serde_json::json!({}),
+                        |ev| { let _ = a.emit("pn://sx3", serde_json::json!({ "slug": s, "event": ev })); });
+                    match ans {
+                        // PB-279: paused (a call began, battery under 20%, a metered network); G8: files still wait (offline, a
+                        // refusal, not read back yet) or a call is not done on this PC: a pass every 5 minutes, each logged
+                        ans if m2::again(&ans) => {
+                            m2::log_waits(&data, s, &ans);
                             let (app2, slug2) = (app.clone(), s.to_string());
                             let slug3 = slug2.clone();
                             m2::keep_uploading(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2,
                                 move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
                         }
-                        Ok(_) => {}
+                        _ => {}
                     }
                 }
             }

@@ -133,9 +133,35 @@ def server_call_id(root, rel: str) -> Optional[str]:
     return None
 
 
+_CALL_FILE = re.compile(r"\d{4}-\d{2}-\d{2}-\d{4}-[^/]+$")
+
+
+def call_file(rel: str) -> bool:
+    """A file of a recorded call by its name and place (`live/`, `video/`); a preparation (`prep-...`) is not one."""
+    return rel.split("/", 1)[0] in ("live", "video") and _CALL_FILE.match(rel.rsplit("/", 1)[-1]) is not None
+
+
 def engine_mode(wire: Any) -> Optional[str]:
     """`m2` -> `M2`; None for anything else (the caller refuses)."""
     return ENGINE.get(str(wire or "").lower())
+
+
+def store_mode(support, project_id: str, wire: str) -> None:
+    """`<support>/sx3/<project id>/mode.json`: the mode the ops of the project run in."""
+    if _SAFE_ID.match(project_id) and wire in ENGINE:
+        d = Path(support) / "sx3" / project_id
+        d.mkdir(parents=True, exist_ok=True)
+        _atomic_write(d / "mode.json", json.dumps({"mode": wire, "at": time.time()}).encode("utf-8"))
+
+
+def stored_mode(support, project_id: str) -> Optional[str]:
+    """The wire mode of `store_mode`, None when there is none."""
+    try:
+        d = json.loads((Path(support) / "sx3" / project_id / "mode.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    m = d.get("mode") if isinstance(d, dict) else None
+    return m if m in ENGINE else None
 
 
 def wire_mode(engine: str) -> str:
@@ -239,10 +265,7 @@ class Session:
 
     def save_mode(self, project_id: str, wire: str) -> None:
         """D4: the mode the app acked (and read back from projects.json) is the mode the next ops run in."""
-        if _SAFE_ID.match(project_id) and wire in ENGINE:
-            d = self.support / "sx3" / project_id
-            d.mkdir(parents=True, exist_ok=True)
-            _atomic_write(d / "mode.json", json.dumps({"mode": wire, "at": time.time()}).encode("utf-8"))
+        store_mode(self.support, project_id, wire)
 
 
 class ServerPort:
@@ -543,6 +566,36 @@ class ProjectHost:
                          uploader=self.migration_uploader(man, after_upload), build_archives=self.build_archives,
                          conditions=conditions, events=events)
 
+    def copy_calls(self, *, conditions=None) -> Migration:
+        """M3: the uploader of the calls recorded into the project folder after the project came to the server (Windows
+        records them there; QA live, 53ddc1eb: none of their files ever went up). The move's own loop over `copy_inventory`,
+        with a manifest of its own, so the move's record stays what the move sent."""
+        man = self.manifest("copy-calls.json")
+        return Migration(self.project_id, self._need_root(), man, inventory=self.copy_inventory,
+                         uploader=self.migration_uploader(man), build_archives=self.build_archives, conditions=conditions)
+
+    def copy_inventory(self, root) -> list:
+        """The call files the copy manifest does not know yet: a visible file by its path (a known one is the server's, and
+        an edit of it is restored, never sent), a `.work/` folder whole when one of its call files is unknown, as its
+        archive is built from the whole folder. A folder with a known file missing waits for the mirror to bring it back,
+        so a smaller archive never replaces the complete one. Own files, preparations and the graph are not call files."""
+        known = self.manifest("switch.json").entries()
+        gone = {work_unit(r) for r in known if work_unit(r) is not None and not os.path.lexists(self.root / r)}
+        out, units = [], {}
+        for it in self.inventory(root):
+            rel = it.rel if hasattr(it, "rel") else it["rel"]
+            if is_voice_print(rel) or is_work_lock(rel) or rel.startswith("live/graph/"):
+                continue
+            unit = work_unit(rel)
+            if unit is not None:
+                units.setdefault(unit, []).append((rel, it))
+            elif call_file(rel) and getattr(it, "origin", None) == "pacenote" and rel not in known:
+                out.append(it)
+        for unit, items in units.items():
+            if unit not in gone and any(call_file(r) and r not in known for r, _ in items):
+                out += [it for _, it in items]
+        return out
+
     def local_delete(self, mode: str = "M2", events=None) -> LocalDelete:
         return LocalDelete(self.migration(events=events), status=self.status, mode=mode,
                            is_cloud_synced=self.is_cloud_synced, voice_store_has=self.voice_store_has, events=events)
@@ -571,9 +624,10 @@ class ProjectHost:
     def retire_migration(self) -> None:
         """After a switch back to M1 finished: the migration manifest names server objects that no longer exist. It
         is moved aside (never deleted), so a later move to the server starts a fresh migration."""
-        p = self.base / "migration.json"
-        if p.exists():
-            os.replace(p, self.base / "migration.{}.retired.json".format(int(time.time())))
+        for name in ("migration", "copy-calls"):
+            p = self.base / (name + ".json")
+            if p.exists():
+                os.replace(p, self.base / "{}.{}.retired.json".format(name, int(time.time())))
 
     # ---- the workspace (D6, D8) ----------------------------------------------------------------------------------
 

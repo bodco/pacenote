@@ -548,11 +548,13 @@ class Switcher:
             finally:
                 self._clean_tmp()
 
-    def adopt_copy(self, migration) -> List[str]:
+    def adopt_copy(self, migration, hold: Optional[Callable[[str], bool]] = None) -> List[str]:
         """After M1 > M3 (nothing removed): record every confirmed Pacenote file that is still the file that was
         uploaded in the copy manifest and mark it read-only. Own files and archives are not copy files. A `.work`
-        member records the hash of the file on disk."""
+        member records the hash of the file on disk. `hold(rel)`: a file of a call that is not done on this PC stays
+        writable and out of the copy; a file the copy already has from the same object is left as it is."""
         done = []
+        known = self.state.entries()
         for rel, e in sorted(migration.manifest.entries().items()):
             if not isinstance(e, dict) or e.get("state") != CONFIRMED or e.get("source") == SOURCE_ARCHIVE \
                     or e.get("origin") != "pacenote" or is_voice_print(rel):
@@ -567,6 +569,8 @@ class Switcher:
             if not oid:
                 for a in e.get("archive") or ():
                     oid = (migration.manifest.get(a) or {}).get("object_id") or oid
+            if oid and (known.get(rel) or {}).get("object_id") == oid or hold is not None and hold(rel):
+                continue
             h = self._hash(p)
             if not oid or h is None:
                 continue

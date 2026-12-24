@@ -6,9 +6,7 @@
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::path::Path;
 
 use crate::session;
 
@@ -114,38 +112,9 @@ fn dedup_key(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, 
     }
 }
 
-/// PB-279: how often a paused upload is asked again (the Mac's 5 minute pass).
-pub const RETRY_EVERY: Duration = Duration::from_secs(300);
-/// A pause that never ends (a metered network for a week) is not asked for ever: about a day of tries.
-pub const RETRY_MAX: u32 = 288;
-
 /// The reason an after-call run was paused (`call`, `battery`, `metered`): its files stayed pending, nothing was wiped.
 pub fn paused_of(answer: &Value) -> Option<String> {
     answer["paused"].as_str().filter(|s| !s.is_empty()).map(String::from)
-}
-
-static RETRYING: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// One retry thread per project: asks again every `RETRY_EVERY` until the answer has no pause (or an error, or the
-/// limit). A retry lost to an app quit is not kept: the next call's after-call run uploads what is pending.
-pub fn retry_paused(python: PathBuf, core: PathBuf, data: PathBuf, version: String, slug: String, args: Value, mut on_event: impl FnMut(Value) + Send + 'static) {
-    {
-        let mut r = RETRYING.lock().unwrap_or_else(|e| e.into_inner());
-        if r.contains(&slug) {
-            return;
-        }
-        r.push(slug.clone());
-    }
-    std::thread::spawn(move || {
-        for _ in 0..RETRY_MAX {
-            std::thread::sleep(RETRY_EVERY);
-            match run(&python, &core, &data, &crate::line::current(), &version, "after_call", &slug, &args, &mut on_event) {
-                Ok(a) if paused_of(&a).is_some() => continue,
-                _ => break,
-            }
-        }
-        RETRYING.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s != &slug);
-    });
 }
 
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, slug: &str, args: &Value, mut on_event: impl FnMut(Value)) -> Result<Value, String> {
@@ -242,7 +211,6 @@ mod tests {
         assert_eq!(paused_of(&json!({ "ok": true })), None);
         assert_eq!(paused_of(&json!({ "ok": true, "paused": "" })), None);
         assert_eq!(paused_of(&json!({ "ok": false, "error": "locked" })), None);
-        assert!(RETRY_EVERY >= Duration::from_secs(60) && RETRY_EVERY <= Duration::from_secs(600));
     }
 
     #[test]

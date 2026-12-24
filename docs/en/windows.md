@@ -420,7 +420,10 @@ call and why, and its files stay on this PC. The move shows its progress,
 and then project memory reads your own calls of the last 90 days in the background, within your daily limit. The move
 waits during a call, while the battery is under 20% (20% and an unknown level go on) and on a metered network, says
 so in the window and goes on by itself when the pause ends. After each
-call of a project on the server, the copy is checked and the call's memory goes to the server. Export builds a zip of
+call of a project on the server, the copy is checked, the call's files go to the server and so does the call's memory.
+With a copy on this PC a call is sent right after it ends and joins the read-only copy once it is finished: it is no longer
+offered to continue, and its notes and its rating are written. What could not be sent is tried again every 5 minutes and
+at the next start. Export builds a zip of
 your calls and files of the project from the server, where you choose.
 
 After you sign in, Home asks once where your projects should be kept (Pacenote server and a copy on this PC is

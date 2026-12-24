@@ -253,7 +253,8 @@ pub fn lookup_folders(data: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The projects whose workspace the passes at app start look at: every project kept on the server alone, and a
+/// The projects the passes at app start look at: every project kept on the server, alone or with a copy (its calls are
+/// recorded into the project folder and sent from there; QA live, 53ddc1eb: nothing ever sent them), and a
 /// project that left M2 while a call still waited in its workspace folder (QA live, 0.36.1: switched to M3 after a quit
 /// before the upload; the core sends that call and lands it in the copy, `sx3_drive` after_call).
 pub fn waiting_projects(data: &Path) -> Vec<String> {
@@ -262,7 +263,7 @@ pub fn waiting_projects(data: &Path) -> Vec<String> {
         .as_array()
         .map(|ps| {
             ps.iter()
-                .filter(|p| p["storage_mode"] == "server" || data.join("workspace").join(project_id(p)).join("live").is_dir())
+                .filter(|p| p["storage_mode"] == "server" || p["storage_mode"] == "server_copy" || data.join("workspace").join(project_id(p)).join("live").is_dir())
                 .filter_map(|p| p["slug"].as_str().map(String::from))
                 .collect()
         })
@@ -332,11 +333,12 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("projects.json"), r#"{"projects":[{"slug":"a","storage_mode":"server"},{"slug":"b","storage_mode":"server_copy"},{"slug":"c"}]}"#).unwrap();
         assert!(needs_place(&d, "a") && !needs_place(&d, "b") && !needs_place(&d, "c") && !needs_place(&d, "nope"));
-        assert_eq!(waiting_projects(&d), vec!["a".to_string()]);
-        // QA live (0.36.1): a project that left M2 with a call still in its workspace folder is drained too
-        std::fs::create_dir_all(d.join("workspace").join("b").join("live")).unwrap();
+        // QA live (53ddc1eb): a project kept as the server and a copy has its calls sent from its folder, so it is asked too
         assert_eq!(waiting_projects(&d), vec!["a".to_string(), "b".to_string()]);
-        std::fs::remove_dir_all(d.join("workspace").join("b")).unwrap();
+        // QA live (0.36.1): a project that left M2 with a call still in its workspace folder is drained too
+        std::fs::create_dir_all(d.join("workspace").join("c").join("live")).unwrap();
+        assert_eq!(waiting_projects(&d), vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+        std::fs::remove_dir_all(d.join("workspace").join("c")).unwrap();
         for f in ["workspace/orbit/live", "workspace/.open/x/live", "workspace/.sx3-tmp", "workspace/empty"] {
             std::fs::create_dir_all(d.join(f)).unwrap();
         }

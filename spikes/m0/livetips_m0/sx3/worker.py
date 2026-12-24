@@ -50,7 +50,7 @@ from .workspace import CONFIRMED, ManifestError
 PROTOCOL = 1
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 WORK_OPS = ("start", "delete_plan", "delete_apply", "switch_plan", "switch", "upload_pending", "fetch", "mirror_check",
-            "mirror_sweep", "graph_upload", "graph_backfill", "copy_catch_up")
+            "mirror_sweep", "graph_upload", "graph_backfill", "copy_catch_up", "copy_upload")
 _PAUSE = {"call": {"call_active": True}, "metered": {"metered": True},
           "battery": {"battery_percent": 0, "on_battery": True}}
 
@@ -813,6 +813,39 @@ class Worker:
         self._problem_check(op, res.status != "done")
         self.emit("catch_up", id=op.get("id"), project=ph.project_id, status=res.status, reason=res.reason,
                   written=len(res.written), failed=len(res.failed), conflicts=len(res.conflicts))
+
+    def op_copy_upload(self, op: dict) -> None:
+        """M3 (Windows): the calls recorded into the project folder go to the server, then join the copy (read-only).
+        `hold` names the calls (transcript stems) not done on this PC yet: they are sent, but join the copy later.
+        Under the copy's run lock, so a mirror pass, a switch and Delete everywhere never run beside it."""
+        ph = self._project_of(op)
+
+        def tell(status: str, reason: Optional[str] = None, **f: Any) -> None:
+            self.emit("copy_upload", id=op.get("id"), project=ph.project_id, status=status, reason=reason,
+                      **{"files": 0, "not_synced": 0, "confirmed": 0, "adopted": 0, **f})
+
+        if self._mode_of(ph, op) != M3:
+            tell("refused", "not_m3")
+            return
+        sw = ph.switcher(M3)
+        with sw._run_lock() as got:
+            if not got:
+                tell("busy")
+                return
+            mig = ph.copy_calls(conditions=self._conditions)
+            r = mig.run()
+            if self._stopping.is_set():
+                raise _Stopping()
+            if r.reason == "unauthorized":
+                raise NeedToken()
+            if r.reason == "not_enabled":
+                raise A.NotEnabled(503, "not_enabled", "sx3_not_enabled", "")
+            held = [h for h in op.get("hold") or [] if isinstance(h, str) and h]
+            adopted = sw.adopt_copy(mig, hold=lambda rel: any(rel.rsplit("/", 1)[-1].startswith(h) for h in held))
+            here = {k for k in r.pending if (ph.root / k).is_file()}          # a deleted call's leftovers wait for nothing
+            no_record = here & set(r.call_not_synced)
+        tell(r.status, r.reason, files=len(here - no_record), not_synced=len(no_record), confirmed=len(r.confirmed),
+             adopted=len(adopted), **({"paused": r.reason} if r.status == "paused" else {}))
 
     def op_mirror_sweep(self, op: dict) -> None:
         ph = self._project_of(op)

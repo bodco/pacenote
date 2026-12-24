@@ -95,6 +95,8 @@ class FakeWorker:
             self.emit(event="state", id=oid, project=op["project"], state="done", reason=None, mode=op["to"])
         elif op["op"] == "mirror_check":
             self.emit(event="mirror", id=oid, project=op["project"], status="done", restored=[], own_new=["a.md"])
+        elif op["op"] == "copy_upload":
+            self.emit(event="copy_upload", id=oid, project=op["project"], status="done", reason=None, files=0, not_synced=0, confirmed=0, adopted=0)
         elif op["op"] == "graph_upload":
             self.emit(event="graph", id=oid, project=op["project"], phase="upload", status="ok")
 
@@ -160,7 +162,7 @@ def test_a_switch_back_to_this_pc_clears_the_mode_and_a_bad_switch_runs_nothing(
 def test_after_a_call_a_copy_project_checks_its_mirror_and_sends_the_graph_and_a_local_one_does_nothing(tmp_path):
     slug = setup(tmp_path, storage_mode="server_copy", evidence_uid="ev-1", orgProjectID="op-1", orgProjectOrg=U2)
     out, _, _ = run(tmp_path, {"op": "after_call", "slug": slug})
-    assert out["ok"] and [a["event"] for a in out["answers"]] == ["mirror", "graph"]
+    assert out["ok"] and [a["event"] for a in out["answers"]] == ["mirror", "copy_upload", "graph"]
     slug2 = setup(tmp_path / "b")
     out, _, _ = run(tmp_path / "b", {"op": "after_call", "slug": slug2})
     assert (out["ok"], out["skipped"]) == (True, "local") and FakeWorker.seen == []
