@@ -164,7 +164,7 @@ func notesOwedHoldThroughCore() {
     // PB-367: the call's quality file, written and confirmed (a recorded call is wiped only after it)
     let quality = (md as NSString).deletingLastPathComponent + "/.work/sync.app.quality.json"
     try? fm.createDirectory(atPath: (quality as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    fm.createFile(atPath: quality, contents: Data("{\"local\": {}}\n".utf8))
+    fm.createFile(atPath: quality, contents: Data("{\"local\": {}, \"judge\": {\"state\": \"done\"}}\n".utf8))   // the judge is done
     if let qrel = WorkspaceService.relative(quality, root: root) {
         var q = e
         q["size"] = ((try? fm.attributesOfItem(atPath: quality))?[.size] as? NSNumber)?.intValue ?? 0

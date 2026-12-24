@@ -157,7 +157,7 @@ def test_one_m2_call_end_to_end_register_upload_confirm_wipe(tmp_path):
     ws = Workspace(wsroot)
     cid = fake.add_call(PID)
     _m2_call(wsdir, cid)
-    _write(wsdir, QUALITY, b'{"local": {}}')                          # PB-367: the quality run after the call
+    _write(wsdir, QUALITY, b'{"local": {}, "judge": {"state": "done"}}')   # PB-367: the quality run and judge
     key = "orbit/" + TRANSCRIPT                                        # WorkspaceService.callKey: the transcript's path
     first = register(ws, wsroot, wsdir / TRANSCRIPT, key)
     assert "orbit/" + LOCK not in first and "orbit/" + VOICES not in first
@@ -191,7 +191,7 @@ def test_a_call_not_synced_yet_stays_pending_with_no_request_then_goes(tmp_path)
     wsdir = wsroot / "orbit"
     ws = Workspace(wsroot)
     _m2_call(wsdir)                                                    # the call sync has not run yet
-    _write(wsdir, QUALITY, b'{"local": {}}')                          # PB-367: the quality run after the call
+    _write(wsdir, QUALITY, b'{"local": {}, "judge": {"state": "done"}}')   # PB-367: the quality run and judge
     _write(wsdir, NOTES, b"# Notes\n")
     key = "orbit/" + TRANSCRIPT
     register(ws, wsroot, wsdir / TRANSCRIPT, key)

@@ -107,7 +107,7 @@ def test_a_call_not_synced_is_not_waiting_and_goes_as_soon_as_its_call_is_synced
     fake, s, ws, wsroot, wsdir = _rig(tmp_path)
     _m2_call(wsdir)
     _write(wsdir, NOTES, b"# Notes\n")
-    _write(wsdir, QUALITY, b'{"local": {}}')                          # PB-367: the quality run after the call
+    _write(wsdir, QUALITY, b'{"local": {}, "judge": {"state": "done"}}')   # PB-367: the quality run and judge
     key = "orbit/" + TRANSCRIPT
     register(ws, wsroot, wsdir / TRANSCRIPT, key)
     r = s.project(PID).upload_pending(wsdir)

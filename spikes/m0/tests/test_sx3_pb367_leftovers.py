@@ -7,12 +7,15 @@
    revision, with the call id the server keeps for it.
 3. The call's files were wiped as soon as they were confirmed, while the quality run (it starts in the background after
    the call and reads the transcript) had not written `<stem>.quality.json` yet. A recorded call is now wiped only once
-   its quality file is confirmed too, and that file goes last.
+   its quality file is confirmed too, and that file goes last. Round 2: the judge writes the quality file again after
+   the call (queued, then its result), so the confirmed copy must also be unchanged and final (`quality_final`); after
+   `QUALITY_WAIT` a call whose judge never finished, or whose quality file was never written, is let go.
 
 Synthetic data only: the names Mike and Emily, no real address, key or token. Nothing here removes a file the test did
 not make in its own temporary folder."""
 import json
 import shutil
+import time
 import uuid
 
 from test_sx3_int_f import (FOLDER, NOTES, PID, REC_META, RECORDING, STEM, TRANSCRIPT, _inits, _m2_call, _session,
@@ -150,7 +153,7 @@ def _two_calls(fake, ws, wsdir, register_b=True, under_a=None):
         for rel in (B_TRANSCRIPT, B_NOTES, B_SYNC, B_QUALITY):
             if rel != under_a:
                 ws.mark_pending("orbit/" + rel, call=key_b)
-    _write(wsdir, B_QUALITY, b'{"local": {}}')
+    _write(wsdir, B_QUALITY, b'{"local": {}, "judge": {"state": "done"}}')
     ws.mark_pending("orbit/" + under_a, call=key_a)
     return key_a, key_b
 
@@ -260,9 +263,13 @@ def test_an_edit_whose_object_names_no_call_stays_and_is_shown_as_not_synced(tmp
 # ---------------------------------------------------------------- 3. the quality file first
 
 
-def _confirmed_call(ws, wsdir, key, rels):
+FINAL = json.dumps({"local": {"tips": 3}, "judge": {"state": "done"}}).encode()   # the judge is done with the call
+QUEUED = json.dumps({"local": {"tips": 3}, "judge": {"state": "queued"}}).encode()
+
+
+def _confirmed_call(ws, wsdir, key, rels, quality=FINAL):
     for rel in rels:
-        _write(wsdir, rel, ("bytes of " + rel.rsplit("/", 1)[-1] + "\n").encode())
+        _write(wsdir, rel, quality if rel == QUALITY else ("bytes of " + rel.rsplit("/", 1)[-1] + "\n").encode())
         ws.mark_pending("orbit/" + rel, call=key)
         ws.write_bytes("orbit/" + rel, (wsdir / rel).read_bytes())
         h = ws.entries()["orbit/" + rel]["hmac_plain"]
@@ -275,10 +282,10 @@ def test_a_confirmed_call_is_not_wiped_before_its_quality_file_is_confirmed(tmp_
     _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES])
     rep = ws.wipe_call(key)
     assert rep["wiped"] == [] and rep["blocked"] == ["orbit/" + QUALITY], rep
-    assert ws.wipe_app_start()["wiped"] == [] and ws.wipe_expired(now=4e9)["wiped"] == []
+    assert ws.wipe_app_start()["wiped"] == []
     assert (wsdir / TRANSCRIPT).is_file() and (wsdir / NOTES).is_file()
     ws.mark_pending("orbit/" + QUALITY, call=key)                      # written, not confirmed yet
-    _write(wsdir, QUALITY, b'{"local": {}}')
+    _write(wsdir, QUALITY, FINAL)
     assert ws.wipe_call(key)["wiped"] == [] and (wsdir / TRANSCRIPT).is_file()
     _confirmed_call(ws, wsdir, key, [QUALITY])
     rep = ws.wipe_call(key)
@@ -319,7 +326,106 @@ def test_one_m2_call_with_its_quality_file_is_wiped_after_one_pass(tmp_path):
     register(ws, wsroot, wsdir / TRANSCRIPT, key)
     r = s.project(PID).upload_pending(wsdir)
     assert r["files"] == 0 and r["wiped_calls"] == 0 and (wsdir / TRANSCRIPT).is_file(), r   # no quality file yet
-    _write(wsdir, QUALITY, json.dumps({"local": {"tips": 3}}).encode())   # the quality run wrote it
+    _write(wsdir, QUALITY, FINAL)                                      # the quality run and the judge wrote it
     register(ws, wsroot, wsdir / TRANSCRIPT, key)
     r = s.project(PID).upload_pending(wsdir)
     assert r["wiped_calls"] == 1 and ws.entries() == {} and not (wsdir / TRANSCRIPT).exists(), r
+
+
+# ---------------------------------------------------------------- 3b. round 2: the judge writes the quality file again
+
+
+def test_the_final_rule_is_the_judges_and_the_analytics_rule():
+    from livetips_m0 import analytics, quality_judge
+    assert tuple(W.JUDGE_FINAL) == tuple(quality_judge.FINAL_STATES)
+    for q in ({}, {"local": {}}, {"judge": {"state": "queued"}}, {"judge": {"state": "running"}},
+              {"judge": {"state": "done"}}, {"judge": {"state": "expired"}}, {"judge": {"state": "not_eligible"}},
+              {"eligibility": {"eligible": False}}, {"eligibility": {"eligible": True}},
+              {"eligibility": {"eligible": "false"}}, {"judge": {}, "eligibility": {"eligible": False}},
+              {"judge": {"state": "queued"}, "eligibility": {"eligible": False}}):
+        assert W.quality_final(q) == analytics.is_final(q), q
+    assert not W.quality_final(None) and not W.quality_final([1])
+
+
+def test_a_quality_file_the_judge_writes_after_its_confirm_keeps_the_call(tmp_path):
+    """The failing case of round 1: the quality file was confirmed while the judge had only queued the call, and the
+    call was wiped; the judge's result then had no transcript to read and its file no copy on the server."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES, QUALITY], quality=QUEUED)
+    rep = ws.wipe_call(key)
+    assert rep["wiped"] == [] and rep["blocked"] == ["orbit/" + QUALITY], rep
+    assert ws.wipe_app_start()["wiped"] == [] and (wsdir / TRANSCRIPT).is_file()
+    _write(wsdir, QUALITY, FINAL + b"\n")                              # the judge's result, after the confirm
+    rep = ws.wipe_call(key)
+    assert rep["wiped"] == [] and rep["reclaimed"] == ["orbit/" + QUALITY], rep
+    assert ws.entries()["orbit/" + QUALITY]["state"] == "pending" and (wsdir / TRANSCRIPT).is_file()
+    assert ws.wipe_app_start()["wiped"] == [] and (wsdir / NOTES).is_file()
+    ws.write_bytes("orbit/" + QUALITY, (wsdir / QUALITY).read_bytes())
+    assert ws.confirm("orbit/" + QUALITY, ws.entries()["orbit/" + QUALITY]["hmac_plain"], "obj-q2")
+    rep = ws.wipe_call(key)
+    assert sorted(rep["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, NOTES, QUALITY)) and ws.entries() == {}
+    assert rep["wiped"][-1] == "orbit/" + QUALITY
+
+
+def test_the_app_start_wipe_keeps_a_call_whose_quality_file_was_written_again(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES, QUALITY])      # final, confirmed
+    _write(wsdir, QUALITY, FINAL + b"\n\n")                            # written again after the confirm
+    rep = ws.wipe_app_start()
+    assert rep["wiped"] == [] and "orbit/" + QUALITY in rep["reclaimed"], rep
+    assert (wsdir / TRANSCRIPT).is_file() and (wsdir / NOTES).is_file()
+    assert ws.entries()["orbit/" + QUALITY]["state"] == "pending"
+
+
+def test_a_call_that_is_not_eligible_goes_at_once(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, QUALITY],
+                    quality=json.dumps({"eligibility": {"eligible": False, "why": "short"}}).encode())
+    assert sorted(ws.wipe_call(key)["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, QUALITY))
+
+
+def test_after_the_wait_a_call_whose_judge_never_finished_or_never_wrote_is_let_go(tmp_path):
+    late = time.time() + W.QUALITY_WAIT + 60
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, QUALITY], quality=QUEUED)
+    assert ws.wipe_call(key, now=time.time() + W.QUALITY_WAIT - 60)["wiped"] == []
+    assert sorted(ws.wipe_call(key, now=late)["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, QUALITY))
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES])               # the quality run never wrote its file
+    assert ws.wipe_app_start()["wiped"] == []
+    assert sorted(ws.wipe_app_start(now=late)["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, NOTES))
+
+
+def test_after_the_wait_a_pending_or_rewritten_quality_file_still_holds(tmp_path):
+    late = time.time() + W.QUALITY_WAIT + 60
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT])
+    ws.mark_pending("orbit/" + QUALITY, call=key)
+    _write(wsdir, QUALITY, FINAL)                                      # written, not confirmed
+    assert ws.wipe_call(key, now=late)["wiped"] == [] and ws.wipe_app_start(now=late)["wiped"] == []
+    assert ws.wipe_expired(now=late + 30 * 86400)["wiped"] == [] and (wsdir / TRANSCRIPT).is_file()
+    ws.write_bytes("orbit/" + QUALITY, QUEUED)
+    assert ws.confirm("orbit/" + QUALITY, ws.entries()["orbit/" + QUALITY]["hmac_plain"], "obj-q")
+    _write(wsdir, QUALITY, FINAL)                                      # the judge wrote again: its bytes go up first
+    assert ws.wipe_call(key, now=late)["wiped"] == [] and ws.wipe_app_start(now=late)["wiped"] == []
+    assert (wsdir / TRANSCRIPT).is_file() and ws.entries()["orbit/" + QUALITY]["state"] == "pending"
+
+
+def test_one_m2_call_waits_for_the_judge_through_the_upload_pass(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    cid = fake.add_call(PID)
+    _m2_call(wsdir, cid)
+    _write(wsdir, QUALITY, QUEUED)                                     # the quality run wrote it, the judge queued it
+    key = "orbit/" + TRANSCRIPT
+    register(ws, wsroot, wsdir / TRANSCRIPT, key)
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["wiped_calls"] == 0 and (wsdir / TRANSCRIPT).is_file(), r
+    assert ws.entries()["orbit/" + QUALITY]["state"] == "confirmed"
+    _write(wsdir, QUALITY, FINAL)                                      # the judge's result
+    assert ws.wipe_call(key)["reclaimed"] == ["orbit/" + QUALITY]      # the app's wipe of its confirmed calls
+    r = s.project(PID).upload_pending(wsdir)
+    assert r["wiped_calls"] == 1 and not (wsdir / TRANSCRIPT).exists(), r

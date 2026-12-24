@@ -4296,7 +4296,10 @@ that is overwritten from the server. A file stays in the workspace until the ser
 wait. A file that never goes to the server (a voice print, a lock, a file that is gone) is not counted; a file that keeps
 failing is tried again after 5 minutes, then less often, at least once an hour, and Home shows it as not synced with the
 reason. A call leaves the workspace only once every file of it is confirmed, its quality file included (Pacenote writes
-it in the background after the call), so the call's files always have a confirmed copy before they go. A waiting call
+it in the background after the call), so the call's files always have a confirmed copy before they go. The quality file
+must be final: while the AI judge has not scored the call yet, the call stays, and a quality file the judge wrote again
+after its confirm goes to the server again first. If the judge never finishes, or the quality file never appears, the
+call leaves the workspace after 4 days. A waiting call
 you delete, or move to another project, leaves nothing behind in the workspace, and nothing of it is uploaded later. An
 edit to an old call opened from the server goes up as a new version of that file; when the server cannot take it, Home
 shows it as not synced and the file stays on this Mac. The server also builds a search index of your transcripts, notes

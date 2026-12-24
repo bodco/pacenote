@@ -75,7 +75,7 @@ func sx3IntCVoicePrintCall(_ bridge: WorkspaceService.Bridge) {
     var ents: [String: Any] = [:]
     // PB-367: a recorded call is wiped only once its quality file is confirmed too
     let quality = (dir as NSString).appendingPathComponent(".work/sync.app.quality.json")
-    fm.createFile(atPath: quality, contents: Data("{\"local\": {}}\n".utf8))
+    fm.createFile(atPath: quality, contents: Data("{\"local\": {}, \"judge\": {\"state\": \"done\"}}\n".utf8))   // the judge is done
     expect(fm.fileExists(atPath: quality), "SX3 IntC: the quality file is there before the wipe (the check below is not empty)")
     for f in files + [quality] {
         let rel = WorkspaceService.relative(f, root: root) ?? f
@@ -257,7 +257,7 @@ func sx3IntCWipeOnlyConfirmed(_ bridge: WorkspaceService.Bridge) {
     for rel in [a, a2, aq, b, b2, prep] {
         let f = (root as NSString).appendingPathComponent(rel)
         try? fm.createDirectory(atPath: (f as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        let d = Data("text of \(rel)\n".utf8)
+        let d = Data(rel == aq ? "{\"judge\": {\"state\": \"done\"}}\n".utf8 : "text of \(rel)\n".utf8)   // PB-367: a final quality file
         fm.createFile(atPath: f, contents: d)
         sizes[rel] = d.count
     }
