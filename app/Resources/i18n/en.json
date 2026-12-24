@@ -3487,6 +3487,8 @@
  "auth.lock.unlock": "Unlock as {email}",
  "auth.lock.sub": "Touch ID or your Mac password opens your saved sign-in. You can also sign in again below.",
  "auth.lock.reason": "open your Pacenote account",
+ "apps.token.confirm.create": "make an app token for your AI routes",
+ "apps.token.confirm.revoke": "revoke an app token",
  "account.methods.head": "Sign-in methods",
  "account.methods.google.on": "Google · connected",
  "account.methods.google.off": "Google · not connected",

@@ -3487,6 +3487,8 @@
  "auth.lock.unlock": "Відкрити як {email}",
  "auth.lock.sub": "Touch ID або пароль Mac відкриває збережений вхід. Можна також увійти заново нижче.",
  "auth.lock.reason": "відкрити ваш акаунт Pacenote",
+ "apps.token.confirm.create": "створити токен застосунку для ваших AI-маршрутів",
+ "apps.token.confirm.revoke": "відкликати токен застосунку",
  "account.methods.head": "Способи входу",
  "account.methods.google.on": "Google · підключено",
  "account.methods.google.off": "Google · не підключено",
