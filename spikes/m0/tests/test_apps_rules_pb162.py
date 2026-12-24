@@ -24,6 +24,7 @@ EXPECTED = {
     "ask_clock_skew_s": 300,
     "relay_queued_s": 30,
     "relay_unread_s": 120,
+    "busy_retry_after_s": 60,       # T15
 }
 
 

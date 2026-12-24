@@ -178,6 +178,19 @@ class AskRecord:
         fin = next((o for o in lines if o["ask_id"] == ask_id and o.get("event") == "finished"), None)
         return self._gone(ask_id, fin) if fin is not None else self._unknown(ask_id, lines)
 
+    def known(self, req: dict):
+        """T15: the 5.6 row of an ask this record already has (Pending, the held result or a 409 or 422 problem),
+        else None; never starts an ask. The server link answers with it when `ask` raised, so a raising run gets the
+        same ask_outcome_unknown its retries get. Raises like `ask` when the record cannot be read."""
+        key = (req["token_id"], req["client_request_id"])
+        with filelock.locked(self.lock_path, timeout=LOCK_WAIT_S) as f:
+            if f is None:
+                raise TimeoutError("ask record is locked")
+            lines = self._lines()
+            started = next((o for o in reversed(lines) if o.get("event") == "started"
+                            and (o.get("token"), o.get("crid")) == key), None)
+            return None if started is None else self._retry(key, ask_hash(req), started, lines)
+
     def ask(self, req: dict, go: Callable[[str, Callable[[str, str], None]], dict]):
         """Answer one trusted request (5.6). A retry of a known (token_id, client_request_id) gets the row of the table:
         Pending, the held result, or a 409 or 422 problem, with no provider call. A new ask gets an ask_id and its
