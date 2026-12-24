@@ -24,9 +24,10 @@ final class CompanyPlaybookSync: ObservableObject {
         let support = AppPaths.support.path
         let teams = me.orgs.filter { !$0.isPersonal }.map(\.id)
         UserDefaults.standard.set(me.defaultOrg?.id ?? "", forKey: Self.lastDefaultKey)
-        CompanyPlaybook.prune(support: support, keep: Set(teams))
         running = true
         task = Task {
+            // PB-361: the folder is read and cleaned off the main thread (an upload pass after a delete also gets here)
+            await Task.detached { CompanyPlaybook.prune(support: support, keep: Set(teams)) }.value
             for org in teams {
                 let r = await CompanyPlaybook.sync(org: org, support: support, get: { path, etag in
                     let h = etag.map { ["If-None-Match": $0] } ?? [:]
@@ -40,7 +41,7 @@ final class CompanyPlaybookSync: ObservableObject {
                 if r == .stoppedForCall { break }
             }
             // signed out while a download was in flight: nothing of it stays
-            if !acct.signedIn { CompanyPlaybook.prune(support: support, keep: []) }
+            if !acct.signedIn { await Task.detached { CompanyPlaybook.prune(support: support, keep: []) }.value }
             task = nil
             running = false
             changed += 1
