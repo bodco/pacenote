@@ -253,6 +253,21 @@ pub fn lookup_folders(data: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The projects whose move to another storage was cut when the app closed (`state/storage-status.json`, written by
+/// `sx3_drive`): their names, for the notice at start. QA live (53ddc1eb): nothing said so.
+pub fn cut_moves(data: &Path) -> Vec<String> {
+    let read = |p: PathBuf| -> Value { std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() };
+    let st = read(data.join("state").join("storage-status.json"));
+    let Some(rows) = st.as_object() else { return vec![] };
+    rows.iter()
+        .filter_map(|(slug, r)| {
+            let p = project(data, slug)?;
+            let mode = p["storage_mode"].as_str().unwrap_or("local");
+            (r["move"]["from"].as_str() == Some(mode) && r["move"]["to"].is_string()).then(|| p["name"].as_str().unwrap_or(slug).to_string())
+        })
+        .collect()
+}
+
 /// The projects the passes at app start look at: every project kept on the server, alone or with a copy (its calls are
 /// recorded into the project folder and sent from there; QA live, 53ddc1eb: nothing ever sent them), and a
 /// project that left M2 while a call still waited in its workspace folder (QA live, 0.36.1: switched to M3 after a quit
@@ -334,6 +349,14 @@ mod tests {
         std::fs::write(d.join("projects.json"), r#"{"projects":[{"slug":"a","storage_mode":"server"},{"slug":"b","storage_mode":"server_copy"},{"slug":"c"}]}"#).unwrap();
         assert!(needs_place(&d, "a") && !needs_place(&d, "b") && !needs_place(&d, "c") && !needs_place(&d, "nope"));
         // QA live (53ddc1eb): a project kept as the server and a copy has its calls sent from its folder, so it is asked too
+        assert!(cut_moves(&d).is_empty());
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        // "a" is on the server already, so a move that began there is over; "b" still has the mode the cut move began with
+        let reg: Value = serde_json::from_slice(&std::fs::read(d.join("projects.json")).unwrap()).unwrap();
+        let mode = reg["projects"].as_array().unwrap().iter().find(|p| p["slug"] == "b").unwrap()["storage_mode"].clone();
+        std::fs::write(d.join("state").join("storage-status.json"), json!({ "a": { "move": { "from": "local", "to": "server_copy" } },
+            "b": { "move": { "from": mode, "to": "local" } }, "zz": { "move": { "from": "local", "to": "server" } } }).to_string()).unwrap();
+        assert_eq!(cut_moves(&d).len(), 1);
         assert_eq!(waiting_projects(&d), vec!["a".to_string(), "b".to_string()]);
         // QA live (0.36.1): a project that left M2 with a call still in its workspace folder is drained too
         std::fs::create_dir_all(d.join("workspace").join("c").join("live")).unwrap();

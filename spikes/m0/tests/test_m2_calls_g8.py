@@ -239,3 +239,41 @@ def test_search_reads_the_workspace_of_the_project(tmp_path):
     hits = CH.search(tmp_path / "proj", "hello", also=[W.project_dir(data, {"slug": "orbit"})])["hits"]
     assert [h["id"] for h in hits] == [md.name]
     assert CH.search(tmp_path / "proj", "hello")["hits"] == []
+
+
+# ---- QA live (53ddc1eb): a deleted call stayed in the list ---------------------------------------------------------
+
+def _row(data, slug, name, removed, call="c-1"):
+    doc = W.read_index(data)
+    doc["calls"][f"{slug}/live/x/{name}"] = {"slug": slug, "id": name, "title": "T", "date": name[:10], "removed": removed, "call": call}
+    W.write_index(data, doc)
+
+
+def test_a_deleted_call_leaves_the_list_and_another_project_keeps_its_own(tmp_path):
+    n = "2026-12-23-2341-call-a.app.md"
+    _row(tmp_path, "one", n, "2026-12-24T08:00:00Z")
+    _row(tmp_path, "two", n, "2026-12-24T08:00:00Z")
+    assert W.forget_call(tmp_path, "one", n) and not W.forget_call(tmp_path, "one", n)
+    assert [r["slug"] for r in W.read_index(tmp_path)["calls"].values()] == ["two"]
+
+
+def test_the_rebuild_drops_only_what_the_server_no_longer_has(tmp_path):
+    old, now = "2026-12-24T08:00:00Z", "2026-12-24T09:00:00Z"
+    _row(tmp_path, "one", "2026-12-23-1000-gone.app.md", old, "c-gone")
+    _row(tmp_path, "one", "2026-12-23-1100-there.app.md", old, "c-there")
+    _row(tmp_path, "one", "2026-12-23-1200-unreadable-path.app.md", old, "c-nopath")
+    _row(tmp_path, "one", "2026-12-23-1300-just-left.app.md", now, "c-new")
+    _row(tmp_path, "one", "2026-12-23-1400-on-this-pc.app.md", None, "c-here")
+    _row(tmp_path, "two", "2026-12-23-1500-other.app.md", old, "c-other")
+    items = [{"rel_path": "live/x/2026-12-23-1100-there.app.md", "call_id": "c-there"}, {"rel_path": None, "call_id": "c-nopath"}]
+    assert M.prune(tmp_path, "one", items, M.transcript_rows(items), now) == 1
+    assert not any("gone" in k for k in W.read_index(tmp_path)["calls"]) and len(W.read_index(tmp_path)["calls"]) == 5
+
+
+def test_a_listing_cut_at_the_page_limit_is_not_whole(monkeypatch):
+    class Pages:
+        def call(self, method, path, body=None, headers=None):
+            return 200, json.dumps({"items": [], "next_cursor": "more"}).encode()
+    monkeypatch.setattr(M, "MAX_PAGES", 2)
+    r = M.server_objects(Pages(), "11111111-1111-4111-8111-111111111111")
+    assert r["ok"] and r["whole"] is False

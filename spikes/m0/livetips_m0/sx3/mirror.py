@@ -60,7 +60,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from .. import call_layout as CL
 from .. import filelock
 from .classify import CLASS_UPLOAD, sidecar_class
-from .migrate import MAC_ONLY, MigrationManifest, SPLIT_SUFFIX, WORK_DIR, _attr, _safe_rel, is_voice_print
+from .migrate import MAC_ONLY, MigrationManifest, SPLIT_SUFFIX, WORK_DIR, _attr, _safe_rel, is_voice_print, is_work_lock
 from .switch import (M3, PH_DONE, WORK_ARCHIVE, _make_read_only, _make_writable, _move_in, _stamp, _truthy_list)
 from .workspace import TMP_DIR
 
@@ -426,7 +426,7 @@ class Mirror:
         goes up; a file of a Pacenote kind that the copy manifest does not know (changed since its upload, a stripped
         kind such as a sheet with Verbatim text) is Pacenote's, held back and reported, and so is the graph file."""
         r = _safe_rel(rel)
-        if r is None or is_voice_print(r) or r.lower().endswith(SPLIT_SUFFIX):
+        if r is None or is_voice_print(r) or is_work_lock(r) or r.lower().endswith(SPLIT_SUFFIX):
             return ""
         parts = r.split("/")
         if WORK_DIR in parts or parts[0] == TMP_DIR or r.startswith(GRAPH_DIR):
@@ -479,6 +479,7 @@ class Mirror:
                 res.own_failed[rel] = "upload_failed" if not ok else "changed_during_upload"
         res.own_still_on_server = sorted(r for r, v in own.items()
                                          if isinstance(v, dict) and v.get("uploaded") and r not in seen
+                                         and not is_work_lock(r)
                                          and not os.path.lexists(self.root / r))
 
     def _own_record(self, rel: str, h: str, st: Tuple[int, int]) -> None:

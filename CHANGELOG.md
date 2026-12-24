@@ -49,6 +49,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   wizard made in this mode sent nothing at all, your own files included. Now each call goes up after it ends and joins
   the read-only copy when it is finished (no longer offered to continue, its notes and rating written). Calls recorded
   before this version are sent at the next start.
+- **Fixed on Windows: storage says what is left.** A move cut when Pacenote closed is named at the next start and can be
+  continued from the project's storage card, which also counts the files that still wait for the server. A call deleted
+  everywhere no longer stays on Home. The check before a move back to this PC no longer counts every file as an expired
+  recording. A lock file of a recording is no longer sent to the server.
 - **Fixed on Windows: a new project starts where Settings > Storage says new projects are kept**, as on the Mac (a
   folder the wizard makes; an existing folder still needs the move). Home no longer says "Notes ready" for a call
   kept on the server alone that has no notes, the account card says "this PC", and the wizard's folder choices are

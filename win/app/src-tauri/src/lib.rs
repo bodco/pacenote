@@ -4192,7 +4192,12 @@ pub fn run() {
                         let h = app.handle().clone();
                         m2::on_changed(move || { let _ = h.emit("pn://m2-calls", ()); });
                         let (py, root, dd, v) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                        let hn = app.handle().clone();
                         std::thread::spawn(move || {
+                            for name in m2::cut_moves(&dd) {
+                                let t = notices::texts(&ui_lang());
+                                notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
+                            }
                             std::thread::sleep(std::time::Duration::from_secs(20));
                             match sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {
                                 Err(e) => tips::log_window(&dd, &format!("storage: start: {e}")),
@@ -4205,8 +4210,8 @@ pub fn run() {
                             m2::changed();
                             for slug in m2::waiting_projects(&dd) {
                                 // the list of calls kept on the server alone is a cache: rebuilt from the server's
-                                // (only for such a project: one that left M2 lists its calls from its own folder)
-                                let r = if !m2::needs_place(&dd, &slug) { Ok(serde_json::json!({ "ok": true })) } else { server::run(&py, &root, &dd, &line::current(), &v, "livetips_m0.m2_calls", "rebuild", &serde_json::json!({ "slug": slug })) };
+                                // (one that left M2 lists its calls from its own folder: only rows left from then are checked)
+                                let r = if !m2::needs_place(&dd, &slug) && m2::removed_rows(&dd, &slug).is_empty() { Ok(serde_json::json!({ "ok": true })) } else { server::run(&py, &root, &dd, &line::current(), &v, "livetips_m0.m2_calls", "rebuild", &serde_json::json!({ "slug": slug })) };
                                 match &r {
                                     Err(e) => tips::log_window(&dd, &format!("storage: calls of {slug}: {e}")),
                                     Ok(a) => {

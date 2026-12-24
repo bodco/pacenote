@@ -19,7 +19,7 @@ export function refusalText(t: T, e: unknown): string {
 export type Mode = "local" | "server" | "server_copy";
 const MODES: Mode[] = ["local", "server", "server_copy"];
 const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3" };
-type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; blockers?: string[]; code?: string; remove_files?: number; remove_bytes?: number };
+type Plan = { event: string; files?: number; bytes?: number; expired?: number; plan_id?: string; blockers?: string[]; code?: string; remove_files?: number; remove_bytes?: number };
 /** QA live (0.36.1): the reason a switch is refused or stops, in the window's words (the Mac shows one sentence for all). */
 const WHY: Record<string, string> = {
   pending_here: "storageWin.why.pendingHere", pending_unknown: "storageWin.why.unknown", org_policy_unknown: "storageWin.why.unknown",
@@ -55,7 +55,8 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
     case "m1_to_m3": return t("storage.toCopy.m", { n, size: s });
     case "m2_to_m3": return t("storage.toCopyFromServer.m", { size: s });
     case "m3_to_m2": return t("storage.toServerFromCopy.m");
-    default: return t("storage.toLocal.m", { n, size: s });
+    // QA live (53ddc1eb): the count of all files stood where the expired recordings are counted
+    default: return t("storage.toLocal.m", { size: s }) + (p.expired ? " " + t("storageWin.toLocal.expired", { n: p.expired }) : "");
   }
 }
 
@@ -138,6 +139,14 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     return () => { live = false; };
   }, [slug]);
   const orgLine = org?.org_mode && org.org_name ? t("storage.org.keeps", { org: org.org_name, mode: t(`storage.${NAME[org.org_mode]}.name`) }) : "";
+  // QA live (53ddc1eb): a move the app's exit cut, and the files that still wait for the server
+  const [left, setLeft] = useState<{ move_to?: Mode | null; waiting?: number }>({});
+  useEffect(() => {
+    let live = true;
+    sx3<Answer & { move_to?: Mode | null; waiting?: number }>("status", slug).then((a) => { if (live && a?.ok) setLeft(a); }, () => undefined);
+    return () => { live = false; };
+  }, [slug, mode]);
+  const drop = () => { setLeft((l) => ({ ...l, move_to: null })); sx3("move_drop", slug).catch(() => undefined); };
   const [exportNote, setExportNote] = useState<{ text: string; error: boolean } | null>(null);
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -179,7 +188,8 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.ok) {
         setStage({ at: "result", error: false, text: s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`) });
       } else {
-        const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
+        const raw = a.answer?.reason ?? a.answer?.code ?? problem(a);
+        const why = raw === "stopped" ? t("storageWin.why.stopped") : raw;
         const left = move && a.calls_left?.length ? a.calls_left.map((c) => callLeftText(t, c)) : undefined;
         setStage({ at: "result", error: true, left, text: why === "checksum" ? t("storage.switch.checksumFailed")
           : !move && why && WHY[why] ? switchWhy(t, [why])
@@ -208,6 +218,16 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         </label>
       ))}
       {orgLine && <p className="note" data-testid="storage-org-line">{orgLine}{org?.may_set ? <> {t("storageWin.orgModeLater")}</> : null}</p>}
+      {stage.at === "idle" && left.move_to && left.move_to !== mode && (
+        <div className="note" role="status" data-testid="storage-move-left">
+          <p>{t("storage.switch.interrupted")}</p>
+          <p>
+            <button className="primary" disabled={inCall} onClick={() => check(left.move_to!)}>{t("storageWin.move.continue")}</button>{" "}
+            <button onClick={drop}>{t("storageWin.move.drop")}</button>
+          </p>
+        </div>
+      )}
+      {mode !== "local" && (left.waiting ?? 0) > 0 && <p className="note" data-testid="storage-waiting">{t("storageWin.waiting", { n: left.waiting ?? 0 })}</p>}
       {stage.at === "checking" && <p className="muted">{t("storage.switch.checking")}</p>}
       {stage.at === "refused" && <p className="error" role="alert">{stage.text}</p>}
       {stage.at === "confirm" && (

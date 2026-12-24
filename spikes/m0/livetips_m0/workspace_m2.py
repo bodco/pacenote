@@ -485,6 +485,21 @@ def remember(data, p: dict, md, call: str) -> None:
         write_index(data, doc)
 
 
+def forget_call(data, slug: str, md_id: str) -> bool:
+    """QA live (53ddc1eb): a deleted call leaves the list too. Its row stayed after Delete everywhere, so Home still
+    showed the call and its page could not open. Never fatal: the next rebuild drops what the server no longer has."""
+    try:
+        doc = read_index(data)
+        keep = {k: r for k, r in doc["calls"].items() if not (r.get("slug") == slug and r.get("id") == md_id)}
+        if len(keep) == len(doc["calls"]):
+            return False
+        doc["calls"] = keep
+        write_index(data, doc)
+        return True
+    except OSError:
+        return False
+
+
 def _has_notes(md: Path) -> bool:
     from . import notes_owed
     return notes_owed.has_notes(md)

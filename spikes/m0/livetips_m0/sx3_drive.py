@@ -48,8 +48,8 @@ from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
        "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call",
-       "server_objects", "org_mode")
-LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss")      # nothing is asked of the server
+       "server_objects", "org_mode", "status", "move_drop")
+LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss", "status", "move_drop")      # nothing is asked of the server
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
 MODES = ("local", "server", "server_copy")
@@ -502,9 +502,11 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         to = args.get("to")
         if cur != "local" or to not in ("server", "server_copy"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
+        move_begin(data, slug, cur, to)
         left = presync(api, api_url, data, p, active=active_calls(data))   # G8: only now, the move was confirmed
         a = run([bop("start", "move", target=WIRE[to], dry_run=False)])[0]
         out = {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
+        move_end(data, slug, out)
         if left and not out["ok"]:
             out["calls_left"] = [{"call": n, "why": w} for n, w in sorted(left.items())]
         return out
@@ -515,9 +517,12 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         why = leave_m2(data, p) if cur == "server" else None
         if why:
             return {"ok": False, "error": why, "answer": {"state": "refused", "reason": why}, "mode": cur}
+        move_begin(data, slug, cur, to)
         a = run([bop("switch", "switch", plan_id=str(args.get("plan_id") or ""), workspace=str(W.project_dir(data, p)),
                          **{"from": WIRE[cur], "to": WIRE[to]})])[0]
-        return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
+        out = {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
+        move_end(data, slug, out)
+        return out
     if op in ("after_call", "graph", "backfill"):
         if cur == "local":
             return {"ok": True, "skipped": "local"}
@@ -592,6 +597,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             out["known"] = known
             # the app asks again while anything waits, or a confirmed call stays only for its Continue offer
             out["waiting"] = {**W.waiting(data, slug), "held": W.held_calls(data, slug, active_calls(data))}
+        if op == "after_call":
+            waits_note(data, slug, out)
         return out
     if op == "mirror":
         if cur != "server_copy":
@@ -784,6 +791,8 @@ def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: 
             files["moved"] = files.get("moved", 0) + first.get("moved", 0)
             if files.get("state") == "already_gone" and first.get("moved"):
                 files["state"] = "deleted"
+    if files["ok"]:
+        W.forget_call(data, str(p.get("slug") or ""), md.name)
     return {**files, "objects": len(oids), "entries": len(rels)}
 
 
@@ -948,6 +957,71 @@ def presync(api, api_url: str, data: Path, p: dict, active=(), sync=None, http=N
     return left
 
 
+# ---------------------------------------------------------------- what the project's storage card says after a restart
+# QA live (53ddc1eb): a move the app's exit had cut said nothing on the next start, and files that wait for the server
+# were named in the log only. `state/storage-status.json`: {slug: {"move": {from, to, pid}, "waiting": {files, held}}}.
+STATUS = "storage-status.json"
+
+
+def _status_read(data: Path) -> dict:
+    try:
+        d = json.loads((Path(data) / "state" / STATUS).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def status_set(data: Path, slug: str, key: str, value: Optional[dict]) -> None:
+    """Never fatal: a status that cannot be written changes nothing of the move."""
+    from . import filelock
+    f = Path(data) / "state" / STATUS
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with filelock.locked(str(f) + ".lock", timeout=5) as got:
+            if got is None:
+                return
+            d = _status_read(data)
+            row = d[slug] if isinstance(d.get(slug), dict) else {}
+            if row.get(key) == value:
+                return
+            row = {**row, key: value} if value is not None else {k: v for k, v in row.items() if k != key}
+            d = {k: v for k, v in {**d, slug: row}.items() if v}
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, f)
+    except OSError:
+        pass
+
+
+def move_begin(data: Path, slug: str, cur: str, to: str) -> None:
+    status_set(data, slug, "move", {"from": cur, "to": to, "pid": os.getpid()})
+
+
+def move_end(data: Path, slug: str, out: dict) -> None:
+    """Done, or refused before anything began: nothing is left to continue. Any other end stays, to be continued."""
+    a = out.get("answer") or {}
+    if out.get("ok") or a.get("state") == "refused" or a.get("reason") == "plan_changed" or a.get("code") == "plan_changed":
+        status_set(data, slug, "move", None)
+
+
+def waits_note(data: Path, slug: str, out: dict) -> None:
+    n = int((out.get("waiting") or {}).get("files") or 0)
+    status_set(data, slug, "waiting", {"files": n} if n else None)
+
+
+def status_of(data: Path, slug: str, mode: str) -> dict:
+    from . import filelock
+    row = _status_read(data).get(slug)
+    row = row if isinstance(row, dict) else {}
+    m = row.get("move") if isinstance(row.get("move"), dict) else None
+    if m and (m.get("to") not in MODES or m.get("to") == mode or m.get("from") != mode):
+        m = None
+    if m and isinstance(m.get("pid"), int) and filelock.pid_alive(m["pid"]):
+        m = None                                                # it runs right now
+    w = row.get("waiting") if isinstance(row.get("waiting"), dict) and mode != "local" else {}
+    return {"mode": mode, "move_to": m["to"] if m else None, "waiting": int((w or {}).get("files") or 0)}
+
+
 def local_step(data: Path, slug: str, op: str, args: dict) -> dict:
     from . import projects
     p = projects.Registry(data).by_slug(slug)
@@ -955,6 +1029,11 @@ def local_step(data: Path, slug: str, op: str, args: dict) -> dict:
         return {"ok": False, "error": "unknown_project"}
     if op == "exclusions":
         return L.edit_exclusions(data, slug, args, mode_of(p), str(p.get("root") or p.get("path") or ""))
+    if op == "status":
+        return {"ok": True, **status_of(data, slug, mode_of(p))}
+    if op == "move_drop":
+        status_set(data, slug, "move", None)
+        return {"ok": True}
     if op == "own_keep":
         return {"ok": True, **L.keep(data, slug, args.get("rel"))}
     if op == "notice_dismiss":

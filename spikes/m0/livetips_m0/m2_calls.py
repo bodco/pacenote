@@ -50,7 +50,7 @@ def project_path(project: str, cursor: Optional[str] = None) -> Optional[str]:
 
 def server_objects(api, project: str) -> dict:
     out: List[dict] = []
-    cursor = None
+    cursor, whole = None, False
     for _ in range(MAX_PAGES):
         path = project_path(project, cursor)
         if path is None:
@@ -70,8 +70,9 @@ def server_objects(api, project: str) -> dict:
         out += p[0]
         cursor = p[1]
         if not cursor:
+            whole = True
             break
-    return {"ok": True, "items": out}
+    return {"ok": True, "items": out, "whole": whole}
 
 
 def transcript_rows(items: List[dict]) -> Dict[str, dict]:
@@ -110,6 +111,21 @@ def merge(data: Path, slug: str, found: Dict[str, dict]) -> dict:
     return {"added": added}
 
 
+def prune(data: Path, slug: str, items: List[dict], found: Dict[str, dict], since: str) -> int:
+    """Rows of calls the server no longer has (deleted here, on the phone or on another PC) leave the list. Only on a
+    whole listing, only a call whose files had left this PC before the listing began, and never one that still has
+    any object there."""
+    doc = W.read_index(data)
+    ids, live = {f["id"] for f in found.values()}, {it.get("call_id") for it in items}
+    gone = [k for k, r in doc["calls"].items() if r.get("slug") == slug and isinstance(r.get("removed"), str)
+            and r["removed"] and r["removed"] < since and r.get("id") not in ids and not (r.get("call") and r["call"] in live)]
+    if gone:
+        for k in gone:
+            doc["calls"].pop(k)
+        W.write_index(data, doc)
+    return len(gone)
+
+
 def _project(data: Path, slug: str) -> Optional[dict]:
     from . import projects
     return projects.Registry(data).by_slug(slug)
@@ -143,12 +159,15 @@ def rebuild(api, data: Path, slug: str) -> dict:
     sid, bad = _project_id(api, data, slug)
     if bad:
         return bad
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     r = _at("list", server_objects(api, sid))
     if not r.get("ok") or r.get("down"):
         return r
     rows = transcript_rows(r["items"])
     try:
-        m = merge(data, slug, rows)
+        # a project that left M2 lists its calls from its own folder: only what is gone leaves its rows here
+        m = merge(data, slug, rows) if W.is_m2(_project(data, slug) or {}) else {"added": 0}
+        m["gone"] = prune(data, slug, r["items"], rows, since) if r.get("whole") else 0
     except OSError:
         return {"ok": False, "error": "index_write", "stage": "index"}
     return {"ok": True, "down": False, "objects": len(r["items"]), "transcripts": len(rows), **m}

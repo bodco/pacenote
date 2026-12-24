@@ -19,7 +19,9 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     // G8: What the server keeps of a project (read only)
     "server_objects",
     // PB-331: the organization's mode of a project (read only)
-    "org_mode"];
+    "org_mode",
+    // a move the app's exit cut (Continue, Not now) and the files that wait for the server
+    "status", "move_drop"];
 /// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere
 /// of a call in a copy on this PC, from `pn_call_delete`).
 pub const SHELL_OPS: &[&str] = &["delete_call"];

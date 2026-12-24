@@ -369,3 +369,15 @@ def test_the_lock_of_a_recording_record_is_never_uploaded():
     assert M.is_work_lock(f"orbit/video/{KEY}.recording.json.lock")           # a workspace rel
     assert not M.is_work_lock("video/yarn.lock") and not M.is_work_lock("yarn.lock")
     assert not M.is_work_lock(f"video/{KEY}.recording.json")
+
+
+def test_the_deleted_call_leaves_the_list_of_calls_kept_on_the_server(tmp_path):
+    """QA live (53ddc1eb): a call that had once lived on the server alone stayed on Home after Delete everywhere."""
+    from livetips_m0 import workspace_m2 as W
+    data, root, p, man, md = world(tmp_path)
+    row = {"slug": p["slug"], "id": md.name, "title": "A", "removed": "2026-12-24T08:00:00Z", "call": "c"}
+    W.write_index(data, {"calls": {"k": row, "other": {**row, "id": "2026-12-23-0900-b.app.md"}}})
+    assert not D.delete_call(Api({"o-t": 403}), data, p, SID, md, trash=trash_into([]))["ok"]
+    assert "k" in W.read_index(data)["calls"]                                    # nothing deleted: the call stays listed
+    assert D.delete_call(Api(), data, p, SID, md, trash=trash_into([]))["ok"]
+    assert list(W.read_index(data)["calls"]) == ["other"]

@@ -52,6 +52,27 @@ describe("where a project is kept", () => {
     expect(planText(t, "m1_to_m3", { event: "dry_run", files: 3, bytes: 2048 })).toContain("uploads 3 files (2.0 KB)");
   });
 
+  it("QA live (53ddc1eb): names expired recordings only when there are any, never the count of all files", () => {
+    expect(planText(t, "to_m1", { event: "switch_plan", files: 4, bytes: 2048, expired: 0 })).not.toContain("expired");
+    expect(planText(t, "to_m1", { event: "switch_plan", files: 4, bytes: 2048, expired: 1 })).toContain("cannot be downloaded: 1.");
+  });
+
+  it("QA live (53ddc1eb): a move the app's exit cut is offered again, and the files that wait are named", async () => {
+    answer = (a) => (a.op === "status" ? { ok: true, move_to: "server_copy", waiting: 3 } : a.op === "plan" ? { ok: true, kind: "m1_to_m3", plan: { event: "dry_run", files: 3, bytes: 9 } } : { ok: true });
+    const { unmount } = render(<ProjectStorage t={t} slug="nw" mode="local" />);
+    expect((await screen.findByTestId("storage-move-left")).textContent).toContain("nothing was deleted");
+    expect(screen.queryByTestId("storage-waiting")).toBeNull();
+    fireEvent.click(screen.getByText("Continue"));
+    expect(await screen.findByText("Check before moving")).toBeTruthy();
+    expect(calls("plan")[0]!.args).toEqual({ to: "server_copy" });
+    unmount();
+    render(<ProjectStorage t={t} slug="nw" mode="server" />);
+    expect((await screen.findByTestId("storage-waiting")).textContent).toContain("3");
+    fireEvent.click(await screen.findByText("Not now"));
+    expect(screen.queryByTestId("storage-move-left")).toBeNull();
+    expect(calls("move_drop").length).toBe(1);
+  });
+
   it("checks a move to the server with a copy, then moves it with progress and the memory backfill", async () => {
     let finish: (v: unknown) => void = () => {};
     answer = (a) => (a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", plan: { event: "dry_run", files: 3, bytes: 900 } }

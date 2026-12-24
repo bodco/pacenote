@@ -195,3 +195,38 @@ def test_the_check_of_a_move_back_to_this_pc_counts_the_calls(world):
     world.after()
     out = D.step(Api(), {"op": "plan", "slug": "orbit", "dedup_key": KEY, "args": {"to": "server"}}, world.http.base, world.data)
     assert "mode_unknown" not in json.dumps(out), out
+
+
+def test_the_lock_of_the_recording_record_never_goes_as_an_own_file():
+    from livetips_m0.sx3.mirror import Mirror
+    m = Mirror.__new__(Mirror)
+    m._target = lambda r: r
+    item = {"origin": "own", "kind": "project_file"}
+    assert m._is_own_candidate("video/2026-12-24-1845-normal-call.recording.json.lock", item) == ""
+    assert m._is_own_candidate("app/yarn.lock", item) is None                    # a person's own lock file still goes
+
+
+def test_a_cut_move_is_told_after_a_restart_and_a_finished_or_running_one_is_not(tmp_path, monkeypatch):
+    from livetips_m0 import filelock
+    alive = {"on": False}
+    monkeypatch.setattr(filelock, "pid_alive", lambda pid: alive["on"])
+    D.move_begin(tmp_path, "one", "local", "server_copy")
+    alive["on"] = True
+    assert D.status_of(tmp_path, "one", "local")["move_to"] is None              # it runs right now
+    alive["on"] = False
+    assert D.status_of(tmp_path, "one", "local")["move_to"] == "server_copy"     # the app closed in the middle
+    assert D.status_of(tmp_path, "one", "server_copy")["move_to"] is None        # it is there already
+    D.move_end(tmp_path, "one", {"ok": False, "answer": {"state": "error", "reason": "stopped"}})
+    assert D.status_of(tmp_path, "one", "local")["move_to"] == "server_copy"
+    D.move_end(tmp_path, "one", {"ok": True, "answer": {"state": "done"}})
+    assert D.status_of(tmp_path, "one", "local")["move_to"] is None
+    D.move_begin(tmp_path, "one", "local", "server_copy")
+    D.move_end(tmp_path, "one", {"ok": False, "answer": {"state": "refused", "reason": "pending_here"}})
+    assert D.status_of(tmp_path, "one", "local")["move_to"] is None
+
+
+def test_files_that_wait_for_the_server_are_told_until_they_are_sent(tmp_path):
+    D.waits_note(tmp_path, "one", {"waiting": {"files": 4, "held": 1}})
+    assert D.status_of(tmp_path, "one", "server_copy")["waiting"] == 4 and D.status_of(tmp_path, "one", "local")["waiting"] == 0
+    D.waits_note(tmp_path, "one", {"waiting": {"files": 0, "held": 1}})
+    assert D.status_of(tmp_path, "one", "server_copy")["waiting"] == 0

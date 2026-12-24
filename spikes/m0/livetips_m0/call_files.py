@@ -237,6 +237,19 @@ def remove_from_register(folder, call: str) -> int:
     return len(ids)
 
 
+def forget_row(file: str) -> None:
+    """The deleted call's row in the list of calls kept on the server (`state/m2-calls.json`, G8). Never fatal."""
+    try:
+        from . import m2_calls
+        from . import workspace_m2 as W
+        data = m2_calls.support()
+        p = W.of_path(data, file)
+        if p:
+            W.forget_call(data, str(p.get("slug") or ""), Path(file).name)
+    except Exception:  # noqa: BLE001 (the files are deleted; the list is a cache)
+        pass
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("op", choices=["select", "delete"])
@@ -249,6 +262,7 @@ def main(argv=None) -> int:
     if a.op == "delete" and out.get("ok"):            # B16 (PB-6 T6): the call leaves project memory too
         from .evidence import app as EVA
         EVA.after("forget", file=a.file)
+        forget_row(a.file)
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get("ok") else 1
 
