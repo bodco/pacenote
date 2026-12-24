@@ -80,6 +80,7 @@ struct LoadModeSection: View {
     @ObservedObject var setup: SetupModel
     var duringCall: Bool
     @State private var mode = "auto"
+    @State private var missing: String?
 
     var path: String { (setup.appRoot as NSString).appendingPathComponent(SpeechModel.fileName) }
 
@@ -90,14 +91,32 @@ struct LoadModeSection: View {
             }
             .pickerStyle(.segmented)
             .disabled(duringCall)
+            if let want = missing {
+                HStack {
+                    Text(L("cmp.load.missing", ["name": SpeechModel.label(want), "default": SpeechModel.label(SpeechModel.defaultRepo)]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    let size = SpeechModel.models.first { $0.repo == want }?.sizeBytes ?? 0
+                    Button(duringCall ? L("comp.afterCall") : L("cmp.speech.download", ["size": ComponentCatalog.format(size)])) {
+                        Task { await setup.installOne("whisper"); reload() }
+                    }
+                    .buttonStyle(.pnSecondary).disabled(duringCall || setup.busy)
+                }
+            }
         } header: { DaySetHead(L("cmp.load.title"), note: L("cmp.load.foot")).settingsAnchor("comp.load") } footer: { DaySetFoot(L("cmp.load.foot"), fixed: false) }
-        .onAppear { mode = LoadMode.read(FileManager.default.contents(atPath: path)) }
+        .onAppear { reload() }
+    }
+
+    func reload() {
+        let data = FileManager.default.contents(atPath: path)
+        mode = LoadMode.read(data)
+        missing = LoadMode.missingModel(mode: mode, choice: SpeechModel.parse(data).choice, installed: SpeechModelSection.installed)
     }
 
     func save(_ m: String) {
         let data = LoadMode.writing(mode: m, into: FileManager.default.contents(atPath: path))
         try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
         AppLog.app("load mode: \(m)")
-        mode = LoadMode.read(FileManager.default.contents(atPath: path))
+        reload()
     }
 }

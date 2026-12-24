@@ -168,3 +168,21 @@ def test_the_call_start_applies_it_and_reports_it(T):
     assert "    resolve_model(cfg, req.get(\"model\"))\n    resolve_load(cfg)" in src
     assert "AfterCallVoices(bool(cfg.get(\"voices_after_call\")) or not voices_live(stored_rtf(cfg)), allow=voices_may_wait()," in src   # PB-378: never on the Mac
     assert "status.update(load_mode=" in src
+
+
+def test_light_by_hand_downloads_the_lighter_model_when_none_is_here(T, monkeypatch, tmp_path):
+    """A fast Mac has only the default model: Light by hand kept it silently and nothing offered the lighter one."""
+    import types
+    A, r = T.ASR, mac_rules(T)
+    only_turbo, small_too = (lambda x: x == TURBO), (lambda x: x in (TURBO, SMALL))
+    assert A.light_missing({"load_mode": "light"}, only_turbo, r) == SMALL
+    assert A.light_missing({"load_mode": "light"}, small_too, r) is None
+    assert A.light_missing({"load_mode": "auto"}, only_turbo, r) is None          # owner rule W3: Auto never does
+    assert A.light_missing({"load_mode": "light", "choice": TURBO}, only_turbo, r) is None
+    got = []
+    monkeypatch.setitem(sys.modules, "huggingface_hub",
+                        types.SimpleNamespace(snapshot_download=lambda repo, cache_dir: got.append(repo)))
+    monkeypatch.setattr(A, "_say_clip", lambda *a: None)                          # also on a Mac without speech synthesis
+    (tmp_path / A.STATE_NAME).write_text(json.dumps({"load_mode": "light"}), encoding="utf-8")
+    A.bench(tmp_path, tmp_path / "hub", r, out=lambda s: None)
+    assert SMALL in got

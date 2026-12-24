@@ -148,6 +148,13 @@ func loadModePB354() {
            "PB-354: Full, and a wrong value as Automatic")
     let mode = SpeechModel.parse(w)
     expect(mode.choice == "mlx-community/whisper-small-mlx", "PB-354: the speech model pane still reads its choice")
+    // Light by hand on a Mac with the default model only: Settings names the lighter one and offers its download
+    let small = "mlx-community/whisper-small-mlx"
+    expect(LoadMode.missingModel(mode: "light", choice: "auto") { $0 == SpeechModel.defaultRepo } == small
+           && LoadMode.missingModel(mode: "light", choice: "auto") { $0 != small } == nil
+           && LoadMode.missingModel(mode: "auto", choice: "auto") { _ in false } == nil
+           && LoadMode.missingModel(mode: "light", choice: SpeechModel.defaultRepo) { _ in false } == nil,
+           "PB-354: Light by hand offers the lighter model when none is on this Mac")
     // 2. the signals: numbers and fixed words only
     let s = (try? JSONSerialization.jsonObject(with: LoadMode.signals(onBattery: true, percent: 15, thermal: "serious", memory: "warn"))) as? [String: Any]
     expect(s?["on_battery"] as? Bool == true && s?["battery_percent"] as? Int == 15 && s?["thermal"] as? String == "serious"

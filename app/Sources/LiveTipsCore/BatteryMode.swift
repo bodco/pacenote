@@ -193,6 +193,14 @@ public enum LoadMode {
         return (try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])) ?? Data()
     }
 
+    /// Light chosen by hand takes the lighter speech model; the model to download when none is on this Mac (a fast Mac
+    /// has only the default), nil otherwise. A model chosen by the person stays. Mirror of asr_choice.light_missing.
+    public static func missingModel(mode: String, choice: String, installed: (String) -> Bool) -> String? {
+        guard mode == "light", choice == "auto" else { return nil }
+        let light = SpeechModel.listed.map(\.repo).filter { $0 != SpeechModel.defaultRepo }
+        return light.contains(where: installed) ? nil : light.last
+    }
+
     /// The lag the menu bar shows, in whole seconds; nil at or under lagShownOverS, or unknown.
     public static func lagShown(_ lag: Double?) -> Int? {
         guard let lag, lag > lagShownOverS else { return nil }
