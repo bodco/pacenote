@@ -53,20 +53,21 @@ func speechModelPB263() {
 /// PB-271: the quantized turbo models are known but listed only once verified, Settings says why the model was picked
 /// (from asr_model.json > why), and call_ended carries the call's RTF and queue peak as buckets.
 func speechModelPB271() {
-    let turbo = "mlx-community/whisper-large-v3-turbo", q8 = "mlx-community/whisper-large-v3-turbo-q8"
-    expect(SpeechModel.models.map(\.repo).prefix(3) == [turbo, q8, "mlx-community/whisper-large-v3-turbo-q4"],
-           "PB-271: the quantized turbo models follow the default")
-    expect(!SpeechModel.listed.contains { $0.repo == q8 } && SpeechModel.listed.first?.repo == turbo,
-           "PB-271: an unverified model is not listed in Settings")
+    let turbo = "mlx-community/whisper-large-v3-turbo", q4 = "mlx-community/whisper-large-v3-turbo-q4"
+    expect(SpeechModel.models.map(\.repo) == [turbo, q4, "mlx-community/whisper-small-mlx"],
+           "PB-271: the quantized turbo model follows the default (PB-342: q8 does not exist, it is not listed)")
+    expect(SpeechModel.listed.map(\.repo) == SpeechModel.models.map(\.repo) && SpeechModel.listed.first?.repo == turbo,
+           "PB-342: every measured model is listed in Settings")
+    expect(SpeechModel.listed.allSatisfy(\.verified), "PB-271: only a verified model is listed in Settings")
     let file = """
-    {"measured": {"\(turbo)": {"power": 1.39}}, "why": {"power": {"reason": "faster", "rtf": 0.72, "max_rtf": 0.6, "model": "\(q8)"},
+    {"measured": {"\(turbo)": {"power": 1.39}}, "why": {"power": {"reason": "faster", "rtf": 0.72, "max_rtf": 0.6, "model": "\(q4)"},
      "battery": {"reason": "no_offer", "rtf": 0.72, "max_rtf": 0.4, "model": "\(turbo)"}}}
     """.data(using: .utf8)
     let s = SpeechModel.parse(file)
-    expect(s.whyPower == SpeechModel.Why(reason: "faster", rtf: 0.72, maxRtf: 0.6, model: q8), "PB-271: the reason is read")
+    expect(s.whyPower == SpeechModel.Why(reason: "faster", rtf: 0.72, maxRtf: 0.6, model: q4), "PB-271: the reason is read")
     let t = SpeechModel.whyText(s.whyPower)
     expect(t?.key == "cmp.speech.why.faster" && t?.values["rtf"] == "0.72" && t?.values["max"] == "0.6"
-           && t?.values["name"] == "Large v3 Turbo q8", "PB-271: Settings says the RTF, the limit and the faster model")
+           && t?.values["name"] == "Large v3 Turbo q4", "PB-271: Settings says the RTF, the limit and the faster model")
     expect(SpeechModel.whyText(s.whyBattery)?.key == "cmp.speech.why.noOffer", "PB-271: nothing as accurate: it says so")
     expect(SpeechModel.whyText(SpeechModel.Why(reason: "not_measured", rtf: nil, maxRtf: 0.6, model: turbo)) == nil,
            "PB-271: nothing measured, no reason line")
