@@ -34,6 +34,7 @@ pub mod notices;
 pub mod callkind;
 pub mod calllang;
 pub mod transcribe;
+pub mod perf;
 pub mod power;
 pub mod prep;
 pub mod meeting;
@@ -3879,6 +3880,9 @@ pub fn run() {
             // W15 (H14): the stall watch, a probe a second to the main thread, stalls and a heartbeat in logs/app.log
             if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                 let h = app.handle().clone();
+                // PB-380 (H14b): logs/perf.jsonl every 5 s while a call runs, its CPU line in app.log at the end
+                let hc = h.clone();
+                perf::watch(data.clone(), move || hc.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(false)).unwrap_or(false));
                 stall::watch(data, move |f| h.run_on_main_thread(f).is_ok());
             }
             notices::start_timer(app.handle().clone());
