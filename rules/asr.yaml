@@ -109,6 +109,21 @@ speakers:
   after_call_s: 25
   keep_max_s: 1800
   after_call_threads: 4
+# PB-354 (research P-16, owner decision 3): the load mode, Settings > Components (Mac) and Settings > Load mode
+# (Windows): auto, full or light, kept as asr_model.json > load_mode. Decided once at the start of a call. Light: no
+# line embedding during the call, voices named after the call, the soft cut at light_soft_segment. Only Light chosen by
+# hand takes the lightest verified model on this computer (owner rule W3: never a lighter model by itself; Windows has
+# one live model, it stays). Auto turns Light on (with the model the measured pick chose) when this call's model was
+# measured over first_run max_rtf (battery_max_rtf on battery), on battery under battery_below_pct percent, on a
+# thermal limit or on memory pressure (the app's state/power.json); the tips window says so once. Full: as before.
+# Mirrored in recorder/src/transcriber.py (LOAD_RULES); spikes/m0/tests/test_load_mode_pb354.py keeps the two in step.
+load_mode:
+  modes: [auto, full, light]
+  default: auto
+  light_soft_segment: 10.0
+  battery_below_pct: 20
+  thermal: [serious, critical]
+  memory: [warn, critical]
 # W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
 # CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
 # shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py

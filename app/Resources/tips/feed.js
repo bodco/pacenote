@@ -601,6 +601,9 @@
     if (st === 'recording' && this.status.system_audio === 'ok') this.heard = true;
     if (this.status.system_audio === 'silent') { if (!this.silentSince) this.silentSince = this.now(); } else this.silentSince = null;
     if (st === 'recording') this.starting = 0;
+    // PB-354: Auto turned Light on for this call: the status line says so once, for LIGHT_NOTE_MS
+    if (st === 'recording' && this.status.load_mode === 'light' && this.status.load_reason && this.status.load_reason !== 'manual'
+        && this.lightAt == null) this.lightAt = this.now();
     if (this.status.title && !this.renamed) this.title = clean(this.status.title);
     this.emit();
   };
@@ -636,12 +639,18 @@
     const streak = +s.mic_stall_streak || 0;
     if (rec && s.mic !== 'muted' && (s.mic === 'stalled' || streak >= 3)) return { text: tr('micStalled'), level: 'warn' };
     if (this.sysState()) return null;      // the system state screen says it (P8), not the status line
-    if (rec && s.asr_lag_s != null && s.asr_lag_s > 4) return { text: tr('asrBehind', { n: s.asr_lag_s }), level: 'warn' };
+    // PB-354: the transcript's lag shows from ASR_LAG_S on (the recorder's median lag of the last lines)
+    if (rec && s.asr_lag_s != null && s.asr_lag_s > ASR_LAG_S) return { text: tr('asrBehind', { n: Math.round(s.asr_lag_s) }), level: 'warn' };
     if (rec && s.listener_age_s != null && s.listener_age_s > 75) return { text: tr('engineDeaf'), level: 'warn' };
     // PB-337: no way translates the lines written in another language (last, never hides a warning above)
     if (rec && s.translate_off === true) return { text: tr('translateOff'), level: 'info' };
+    if (rec && this.lightAt != null && this.now() - this.lightAt < LIGHT_NOTE_MS) {
+      const why = { benchmark: 'lightBenchmark', battery: 'lightBattery', thermal: 'lightThermal', memory: 'lightMemory' }[s.load_reason];
+      if (why) return { text: tr('lightOn', { why: tr(why) }), level: 'info' };
+    }
     return null;
   };
+  const ASR_LAG_S = 10, LIGHT_NOTE_MS = 30000;      // PB-354
 
   const TR_RX = /^\[(\d\d:\d\d:\d\d)\] (.+?)(?: \[(S\d+)\])? \(([\w+-]+)\): (.*)$/;
   const MARK_RX = /\s\(\u2190 ([a-z]{2,3}|\?)\)$/;      // PB-30: " (← fr)" ends a row whose speech was in another language

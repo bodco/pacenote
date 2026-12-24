@@ -189,5 +189,11 @@
   "w15.quality.needsAnalytics": "Help improve Pacenote is off, so no tips are rated.",
   "analysiswin.delete.confirm": "Delete the analysis of this call from this PC? Every run of it goes. The call itself stays.",
   "analysiswin.running_wait": "This call is being analyzed right now. Try again when it is done.",
-  "analysiswin.no_method": "The Sales standard needs the call's sales method, and Pacenote could not read it."
+  "analysiswin.no_method": "The Sales standard needs the call's sales method, and Pacenote could not read it.",
+  "w15.load.title": "Load mode",
+  "w15.load.choice": "Load during calls",
+  "w15.load.auto": "Automatic",
+  "w15.load.full": "Full",
+  "w15.load.light": "Light",
+  "w15.load.hint": "Light: no line embedding during the call, voices named after the call, longer phrases. The speech model stays the same. Automatic turns Light on at the start of a call when this PC transcribes slower than the bar, on battery under 20% or when memory is running low, and says so in the tips window once. Full: everything live. A call keeps the mode it started with."
 }

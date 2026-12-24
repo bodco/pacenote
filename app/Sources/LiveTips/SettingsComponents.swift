@@ -61,7 +61,7 @@ struct SettingsComponentsPane: View {
             }
 
             SpeechModelBlock(setup: setup, duringCall: oc.duringCall)     // PB-263, PB-343
-
+            LoadModeSection(setup: setup, duringCall: oc.duringCall)      // PB-354
             Section {
                 ForEach(RequiredGroup.all) { g in
                     HStack(spacing: 10) {

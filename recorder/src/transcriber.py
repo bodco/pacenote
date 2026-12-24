@@ -5733,6 +5733,107 @@ def stored_rtf(cfg: dict, root: Path | None = None) -> float | None:
     return 1.0 / s if s and s > 0 else None
 
 
+# PB-354 (rules/asr.yaml > load_mode, research P-16, owner decision 3): mirrored here, a test keeps the two in step.
+LOAD_RULES: dict = {"modes": ["auto", "full", "light"], "default": "auto", "light_soft_segment": 10.0,
+                    "battery_below_pct": 20, "thermal": ["serious", "critical"], "memory": ["warn", "critical"]}
+POWER_NAME = "power.json"       # <root>/state/power.json, written by the app (PowerWatch on the Mac, power.rs on Windows)
+
+
+def load_setting(state: dict | None, rules: dict | None = None) -> str:
+    """PB-354: the person's load mode in Settings (asr_model.json > load_mode); anything else reads as the default."""
+    r = rules or LOAD_RULES
+    v = str((state or {}).get("load_mode") or "").lower()
+    return v if v in r["modes"] else r["default"]
+
+
+def load_signals(root: Path | None = None) -> dict:
+    """PB-354: the app's power signals: on_battery, battery_percent, thermal, memory (fixed words, numbers). {} when
+    the app wrote none."""
+    try:
+        d = json.loads(((root or ROOT) / "state" / POWER_NAME).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_decision(setting: str, signals: dict, rtf: float | None, bar: float | None,
+                  rules: dict | None = None) -> tuple[bool, str | None]:
+    """PB-354: -> (light, reason). light: Light by hand (reason manual). full: never. auto: Light when this call's model
+    was measured over the bar, on battery under battery_below_pct, on a thermal limit or on memory pressure; the first
+    of these names the reason. Decided once at the start: the call keeps it."""
+    r = rules or LOAD_RULES
+    if setting == "light":
+        return True, "manual"
+    if setting != "auto":
+        return False, None
+    if rtf is not None and bar is not None and float(rtf) > float(bar) + 1e-9:
+        return True, "benchmark"
+    pct = signals.get("battery_percent")
+    if signals.get("on_battery") is True and isinstance(pct, (int, float)) and pct < float(r["battery_below_pct"]):
+        return True, "battery"
+    if str(signals.get("thermal") or "") in r["thermal"]:
+        return True, "thermal"
+    if str(signals.get("memory") or "") in r["memory"]:
+        return True, "memory"
+    return False, None
+
+
+def lightest_model(rules: dict, have) -> tuple[str | None, str | None]:
+    """PB-354: Light by hand: the lightest verified model other than the default (the list is most accurate first).
+    -> (installed one or None, the one wanted when it is not on this computer). Windows has one live model: (None, None)."""
+    dflt = ASR.default_repo(rules)
+    light = [m["repo"] for m in rules.get("models") or [] if m.get("verified", True) and m["repo"] != dflt]
+    if not light:
+        return None, None
+    for repo in reversed(light):
+        if have(repo):
+            return repo, None
+    return None, light[-1]
+
+
+def resolve_load(cfg: dict, root: Path | None = None, have=None, rules: dict | None = None) -> dict:
+    """PB-354: the call's load mode, set in cfg as load_setting, load_mode (light or full) and load_reason. Light: no
+    line embedding in the call (semantic_enabled off), voices named after the call, longer phrases (soft cut
+    light_soft_segment). Only Light by hand changes the model (owner rule W3: never a lighter model by itself; Auto keeps
+    the measured pick), and never a model the start request or the person chose. Auto off, Full: cfg as before."""
+    r = rules or LOAD_RULES
+    root = root or ROOT
+    try:
+        state = ASR.load_state(root / ASR.STATE_NAME)
+    except Exception:  # noqa: BLE001
+        state = {}
+    setting = load_setting(state, r)
+    signals = load_signals(root)
+    if "on_battery" not in signals:
+        signals = dict(signals, on_battery=bool(cfg.get("on_battery")))
+    batt = bool(cfg.get("on_battery"))
+    try:
+        fr = ASR.rules_for()["first_run"]
+        bar = float(fr["battery_max_rtf"] if batt else fr["max_rtf"])
+    except Exception:  # noqa: BLE001
+        bar = None
+    light, reason = load_decision(setting, signals, stored_rtf(cfg, root), bar, r)
+    cfg.update(load_setting=setting, load_mode="light" if light else "full", load_reason=reason)
+    if not light:
+        return cfg
+    if cfg.get("semantic_enabled", True) not in (False, "false", "off", "0", 0):
+        cfg["semantic_enabled"] = False
+        cfg["load_semantic_off"] = True
+    cfg["voices_after_call"] = True
+    cfg["soft_segment"] = max(float(cfg.get("soft_segment", DEFAULTS["soft_segment"])), float(r["light_soft_segment"]))
+    if reason == "manual" and cfg.get("asr_model_source") not in ("pinned", "person"):
+        try:
+            asr_rules = ASR.rules_for()
+            repo, wanted = lightest_model(asr_rules, have or ASR.installed)
+        except Exception:  # noqa: BLE001
+            repo, wanted = None, None
+        if repo:
+            cfg.update(model=repo, asr_model_source="light", asr_model_wanted=None)
+        elif wanted:
+            cfg["asr_model_wanted"] = wanted
+    return cfg
+
+
 def voices_live(rtf: float | None, rules: dict | None = None) -> bool:
     """PB-355: voice prints during the call only with headroom (RTF at most live_max_rtf). Never measured: live."""
     return rtf is None or float(rtf) <= float((rules or VOICE_RULES)["live_max_rtf"]) + 1e-9
@@ -7593,6 +7694,7 @@ def load_request(args) -> dict:
         print(f"start request: ignored {sorted(blocked)} (set them in config.json)", file=sys.stderr)
     cfg.update({k: v for k, v in req.items() if v not in (None, "") and k not in blocked})
     resolve_model(cfg, req.get("model"))
+    resolve_load(cfg)                     # PB-354: Auto / Full / Light, after the model (Light by hand may lighten it)
     if not _local_url(str(cfg.get("ollama_url") or "")):
         print("ollama_url is not on this Mac: the semantic layer stays off", file=sys.stderr)
         cfg["ollama_url"] = DEFAULTS["ollama_url"]
@@ -8024,7 +8126,8 @@ def main() -> int:
               "index_chunks": None}
     sem_on = cfg.get("semantic_enabled", True) not in (False, "false", "off", "0", 0)
     if not sem_on:
-        status["semantic_reason"] = "disabled in config.json (semantic_enabled)"
+        status["semantic_reason"] = ("off in Light load mode" if cfg.get("load_semantic_off")       # PB-354
+                                     else "disabled in config.json (semantic_enabled)")
     elif SEM is None:
         status["semantic_reason"] = SEM_ERR
     else:
@@ -8062,6 +8165,12 @@ def main() -> int:
            if cfg.get("asr_model_wanted") else ""))
     status.update(asr_model=cfg["model"], asr_model_source=cfg.get("asr_model_source"),
                   asr_model_wanted=cfg.get("asr_model_wanted"), on_battery=bool(cfg.get("on_battery")))
+    # PB-354: the load mode of this call, said once (the log here, the tips window from these status fields)
+    status.update(load_mode=cfg.get("load_mode") or "full", load_reason=cfg.get("load_reason"),
+                  load_setting=cfg.get("load_setting") or "auto")
+    if cfg.get("load_mode") == "light":
+        log(f"load mode: light ({cfg.get('load_setting')}, {cfg.get('load_reason')}): no line embedding, voices after"
+            f" the call, soft cut {cfg.get('soft_segment')} s")
     log("microphone: " + ("the Mac's built-in microphone" if cfg["mic_device"] == "builtin" else "system default input"))
 
     # PB-262: an earlier call's tail that still holds its speech model frees it first (it sees this status)
@@ -8096,7 +8205,7 @@ def main() -> int:
     spk: dict = {"worker": None, "ready": False, "embed": None}
     tracker: SpeakerTracker | None = None
     # PB-355 (rules/asr.yaml > speakers): without headroom the voices are named after the call, not during it
-    voices = AfterCallVoices(not voices_live(stored_rtf(cfg)))
+    voices = AfterCallVoices(bool(cfg.get("voices_after_call")) or not voices_live(stored_rtf(cfg)))   # PB-354: Light
     if status["speakers"] == "loading":
         lib = VoiceLibrary(ROOT / str(cfg.get("voices_dir") or "voices") / "voices.json",
                            project=cfg.get("slug") or "", team_names=cfg.get("people_team") or [],

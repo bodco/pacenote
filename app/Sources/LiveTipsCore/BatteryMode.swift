@@ -169,3 +169,47 @@ public final class CallEnergy: @unchecked Sendable {
         return rc == 0 ? info.ri_energy_nj : nil
     }
 }
+
+/// PB-354 (rules/asr.yaml > load_mode, research P-16): the load mode Auto / Full / Light. The person's choice is kept
+/// in <app folder>/asr_model.json > load_mode (next to the speech model choice); the recorder decides at the start of
+/// a call (transcriber.resolve_load) from it and from the signals the app writes to <app folder>/state/power.json.
+public enum LoadMode {
+    public static let modes = ["auto", "full", "light"]
+    public static let key = "load_mode"
+    public static let signalsFile = "state/power.json"
+    /// The tips window and the menu bar show the transcript's lag over this many seconds.
+    public static let lagShownOverS = 10.0
+
+    public static func read(_ data: Data?) -> String {
+        let o = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let v = (o?[key] as? String)?.lowercased() ?? ""
+        return modes.contains(v) ? v : "auto"
+    }
+
+    /// asr_model.json with load_mode set; every other key stays (the recorder's measures, the speech model choice).
+    public static func writing(mode: String, into data: Data?) -> Data {
+        var o = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        o[key] = modes.contains(mode) ? mode : "auto"
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+    }
+
+    /// The lag the menu bar shows, in whole seconds; nil at or under lagShownOverS, or unknown.
+    public static func lagShown(_ lag: Double?) -> Int? {
+        guard let lag, lag > lagShownOverS else { return nil }
+        return Int(lag.rounded())
+    }
+
+    /// state/power.json: numbers and fixed words only (PerfSampler's thermal and memory pressure words).
+    public static func signals(onBattery: Bool, percent: Int?, thermal: String, memory: String) -> Data {
+        var o: [String: Any] = ["on_battery": onBattery, "thermal": thermal, "memory": memory]
+        if let percent { o["battery_percent"] = percent }
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// The signals now: the power source as PowerState has it, the thermal state and the memory pressure level.
+    public static func currentSignals(percent: Int?) -> Data {
+        signals(onBattery: PowerState.onBattery, percent: percent,
+                thermal: PerfSampler.thermalWord(ProcessInfo.processInfo.thermalState),
+                memory: PerfSampler.pressureWord(Int(HardwareFacts.sysctlInt("kern.memorystatus_vm_pressure_level"))))
+    }
+}

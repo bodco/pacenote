@@ -2189,6 +2189,18 @@ than 20 phrases wait during a call, live translation pauses until the queue is b
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
 as buckets (`asr_rtf`, `queue_peak`).
 
+**Load mode (PB-354, rules/asr.yaml > load_mode).** Settings > Components > Load mode: Automatic (the default), Full or
+Light, kept in `asr_model.json` > `load_mode`. The recorder decides once at the start of a call and the call keeps it.
+Light: no line embedding during the call (the meaning search of the call's lines waits), the voices are named after the
+call, and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. Light chosen by hand also
+takes the lightest verified speech model on this Mac (one you chose yourself in Speech model stays). Automatic turns
+Light on, with the speech model it measured, when this Mac transcribed slower than the bar, on battery under 20%, when
+macOS reports a serious or critical thermal state, or under memory pressure; the tips window says so once, for 30 s
+("Light mode is on: battery under 20%"). Automatic never switches to a lighter model by itself (owner rule: quality
+first, the transcript may lag). The app writes these signals to `state/power.json` at launch and when they change. Full:
+everything live, as before. When the transcript is more than 10 s behind, the tips window's status line and the menu
+bar panel say "Transcript is N s behind".
+
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the
 optional add-ons right in the window. Remind me later shows it at the next launch; it never opens during a call or

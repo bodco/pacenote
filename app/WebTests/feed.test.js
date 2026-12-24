@@ -1504,5 +1504,39 @@ test('PB-337: no way translates -> one quiet info note, below every warning', ()
   assert.strictEqual(f.alert(), null);
 });
 
+test('PB-354: the transcript lag shows over 10 s, not at 4-10 s', () => {
+  const { f } = make();
+  f.setStatus({ state: 'recording', asr_lag_s: 8 });
+  assert.strictEqual(f.alert(), null);
+  f.setStatus({ state: 'recording', asr_lag_s: 10 });
+  assert.strictEqual(f.alert(), null);
+  f.setStatus({ state: 'recording', asr_lag_s: 12.4 });
+  assert.strictEqual(f.alert().text, 'Behind');
+  assert.strictEqual(f.alert().level, 'warn');
+});
+
+test('PB-354: Auto turned Light on -> one info note for 30 s, never for Light by hand', () => {
+  let now = NOW, last = null;
+  const f = new Feed({ setState: (s) => { last = s; }, tr: (k, p) => (k === 'lightOn' ? `light: ${p.why}` : k), now: () => now });
+  f.setStatus({ state: 'loading_model', load_mode: 'light', load_reason: 'battery' });
+  f.setStatus({ state: 'recording', load_mode: 'light', load_reason: 'battery' });
+  assert.strictEqual(f.alert().text, 'light: lightBattery');
+  assert.strictEqual(f.alert().level, 'info');
+  f.setStatus({ state: 'recording', load_mode: 'light', load_reason: 'battery', asr_lag_s: 15 });
+  assert.strictEqual(f.alert().text, 'asrBehind', 'a lag warning comes first');
+  now += 31000;
+  f.setStatus({ state: 'recording', load_mode: 'light', load_reason: 'battery' });
+  assert.strictEqual(f.alert(), null, 'said once: gone after 30 s and not shown again');
+  now += 60000;
+  f.setStatus({ state: 'recording', load_mode: 'light', load_reason: 'battery' });
+  assert.strictEqual(f.alert(), null);
+  const g = make();
+  g.f.setStatus({ state: 'recording', load_mode: 'light', load_reason: 'manual' });
+  assert.strictEqual(g.f.alert(), null, 'the person chose Light: nothing to say');
+  g.f.setStatus({ state: 'recording', load_mode: 'full', load_reason: null });
+  assert.strictEqual(g.f.alert(), null);
+  void last;
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
