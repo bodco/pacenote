@@ -200,3 +200,20 @@ def test_a_new_projects_mode_offline_is_sent_at_the_next_start(tmp_path):
     assert SP.reconcile(Api(down=True), tmp_path, lambda s: "p-a", account="u-1") == {}
     x = Api({("GET", "/v1/projects/p-a/storage"): (200, {"mode": "m1"}), ("PUT", "/v1/projects/p-a/storage"): (200, {})})
     assert SP.reconcile(x, tmp_path, lambda s: "p-a", account="u-1") == {slug: "push"}
+
+
+def test_a_project_made_while_the_modes_are_read_is_still_remembered(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    SP.save(tmp_path, {"default": "server_copy", "confirmed": True})
+    first = projects.create(tmp_path, {"name": "Acme"}, str(home))["created"]
+    made = []
+
+    def server_id(slug):
+        if not made:                                            # the wizard finishes while the server is asked
+            made.append(projects.create(tmp_path, {"name": "Nova"}, str(home))["created"])
+        return "p-" + slug
+    paths = {("GET", f"/v1/projects/p-{s}/storage"): (200, {"mode": "m1"}) for s in ("acme", "nova")}
+    x = Api({**paths, **{("PUT", k[1]): (200, {}) for k in paths}})
+    assert SP.reconcile(x, tmp_path, server_id, account="u-1") == {first: "push"}
+    assert SP.reconcile(x, tmp_path, server_id, account="u-1")[made[0]] == "push"

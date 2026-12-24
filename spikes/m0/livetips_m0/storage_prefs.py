@@ -284,8 +284,9 @@ def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[
     from . import projects
     st = load(data)
     synced: Dict[str, str] = migrate(dict(st.get("synced") or {}), account)
-    for s in st.get("created") or []:
-        synced.setdefault(scope_key(account, str(s)), "local")
+    made = [str(s) for s in st.get("created") or []]
+    for s in made:
+        synced.setdefault(scope_key(account, s), "local")
     requests: Dict[str, str] = migrate(dict(st.get("requests") or {}), account)
     mine = for_account(synced, account)
     out: Dict[str, str] = {}
@@ -343,7 +344,9 @@ def reconcile(api, data: Path, server_id: Callable[[str], str], busy: Callable[[
             out[slug] = "ask"
     st = load(data)
     st.update(synced=synced, requests=requests)
-    st.pop("created", None)                                     # remembered in `synced` for this account now
+    left = [s for s in st.pop("created", None) or [] if s not in made]   # `made` is in `synced` for this account now
+    if left:
+        st["created"] = left                                    # made while the server was asked: the next one takes it
     save(data, st)
     return out
 
