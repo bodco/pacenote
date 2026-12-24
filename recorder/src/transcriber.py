@@ -612,6 +612,7 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
     segment falls back to the channel's previous language only when the detector is unsure (a short English reply
     after a Ukrainian line stays English). The seconds of speech are credited to the language that was heard, not to
     the language the decode was forced to."""
+    PERF.add(phrases=1, phrase_s=seg.duration)      # PB-344: audio seconds per decoded segment (a merged chunk is one)
     me_set = cfg["me_langs"] if len(cfg["me_langs"]) > 1 else None
     main = lang_share.dominant(seg.t_start)         # the language most spoken so far is the main one
     heard = foreign = None
@@ -643,6 +644,7 @@ def asr_segment(whisper, seg: "Segment", cfg: dict, lang_share: LangShare, last_
             # decoded again only when it hears another language than the side's current one
             lang, heard, foreign = whisper.choose(seg.audio, allowed, main, skip)
             if lang != skip or foreign:
+                PERF.add(language=1)                # PB-344
                 dec = whisper.decode(seg.audio, lang, prompt, main, foreign)
             skip = None
         else:
@@ -1145,6 +1147,75 @@ def audio_levels(segs: dict, heard_at: dict, t: float) -> dict:
     return out
 
 
+class DecodePerf:
+    """PB-344 (research P-6 point 3): what the speech model did, as counters only (no extra pass over audio). The ASR
+    thread adds, the call loop logs the difference once a minute as `perf 1m:` (numbers only, no text)."""
+    KEYS = ("decode_s", "decodes", "temperature", "language", "script", "temp_seen", "detects", "detect_s",
+            "phrases", "phrase_s")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.n = dict.fromkeys(self.KEYS, 0)
+        self.last = dict(self.n)
+        self.last_t = None
+
+    def add(self, **kw) -> None:
+        with self.lock:
+            for k, v in kw.items():
+                self.n[k] += v
+
+    def decoded(self, seconds: float, segments) -> None:
+        """One backend transcribe call. Its temperature fallback (0.2 = one more decode, 0.4 = two) is read from the
+        segments; a backend whose segments carry no temperature (faster-whisper shim) is reported as n/a."""
+        temps = [s.get("temperature") for s in segments or [] if isinstance(s, dict) and s.get("temperature") is not None]
+        top = max((float(t) for t in temps), default=0.0)
+        self.add(decode_s=seconds, decodes=1, temp_seen=1 if temps else 0,
+                 temperature=2 if top > 0.3 else 1 if top > 0.1 else 0)
+
+    def detector(self, fn):
+        """`fn` with each call counted as a language detector pass, or None."""
+        if fn is None:
+            return None
+
+        def counted(audio):
+            t0 = time.perf_counter()
+            try:
+                return fn(audio)
+            finally:
+                self.add(detects=1, detect_s=time.perf_counter() - t0)
+        return counted
+
+    def tick(self, t: float, every: float = 60.0) -> str | None:
+        """The `perf 1m:` line when `every` seconds passed since the last one (the first call only starts the clock). A
+        minute with no decode, detector pass or phrase (standby, nobody talking) logs nothing; the clock still moves."""
+        if self.last_t is None:
+            self.last_t = t
+            with self.lock:
+                self.last = dict(self.n)
+            return None
+        if t - self.last_t < every:
+            return None
+        with self.lock:
+            cur = dict(self.n)
+        d = {k: cur[k] - self.last[k] for k in self.KEYS}
+        line = perf_line(d, t - self.last_t) if d["decodes"] or d["detects"] or d["phrases"] else None
+        self.last, self.last_t = cur, t
+        return line
+
+
+def perf_line(d: dict, elapsed: float) -> str:
+    """PB-344: one minute of counters -> the log line. Model duty = decode plus detector seconds over wall seconds."""
+    busy = d["decode_s"] + d["detect_s"]
+    temp = f"{d['temperature']}" if d["temp_seen"] or not d["decodes"] else "n/a"
+    mean = d["phrase_s"] / d["phrases"] if d["phrases"] else 0.0
+    return (f"perf 1m: decode {d['decode_s']:.1f} s, decodes {d['decodes']}, retries temperature {temp} language "
+            f"{d['language']} script {d['script']}, language detector {d['detects']} ({d['detect_s']:.1f} s), "
+            f"phrases {d['phrases']} mean {mean:.1f} s, model duty {100.0 * busy / max(elapsed, 1e-6):.0f}%")
+
+
+PERF = DecodePerf()
+
+
 # --------------------------------------------------------------------------- Whisper (MLX)
 
 class Whisper:
@@ -1198,7 +1269,7 @@ class Whisper:
             return allowed[0], allowed[0], None
         if self.detector is None:
             return (None if allowed is self.langs else allowed[0]), None, None
-        probs = self.detector(audio)
+        probs = PERF.detector(self.detector)(audio)     # PB-344: counted
         base = main if main in allowed else allowed[0]
         keep = keep if keep in allowed else base
         best = max(allowed, key=lambda l: probs.get(l, 0.0))
@@ -1226,16 +1297,19 @@ class Whisper:
         that Whisper heard in another language is redone in (the most spoken one; default: first of the set).
         `redo`: this is already the one retry; what is still Russian or foreign after it is only marked."""
         main = main if main in self.langs else self.langs[0]
+        t_dec = time.perf_counter()
         res = self.mlx_whisper.transcribe(
             audio, path_or_hf_repo=self.repo, language=language, initial_prompt=prompt or None,
             condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4),
             no_speech_threshold=0.6, logprob_threshold=-1.0, compression_ratio_threshold=2.4,
             verbose=None,
         )
+        PERF.decoded(time.perf_counter() - t_dec, res.get("segments"))     # PB-344
         lang = res.get("language") or language or "?"
         if language is None and lang not in self.langs:
             # Auto picked something outside the allowed set (typical: Ukrainian heard as Russian
             # is fine, but "be", "pl", "pt" are not). Redo with the main language.
+            PERF.add(language=1)
             return self.decode(audio, main, prompt, main, foreign or lang)
         parts = []
         low_conf = False
@@ -1257,10 +1331,12 @@ class Whisper:
         lang = fix_lang_by_script(text, lang, self.langs)
         russian = "ru" not in self.langs and is_russian(text)
         if russian and not redo:
+            PERF.add(script=1)
             return self.decode(audio, main, prompt, main, foreign or "ru", True)   # PB-30: Russian never: one retry in the main language
         if language != main and not redo and (lang not in self.langs or (lang == "en" and NOT_ENGLISH.search(text))):
             # 0.8.5 (owner): Ukrainian heard as another language came out as Polish ("Dostup do ... w Tobie jest"):
             # a line outside the allowed set, or "English" with letters English never has, is redone in the main one.
+            PERF.add(**{"language" if lang not in self.langs else "script": 1})
             return self.decode(audio, main, prompt, main, foreign or lang, True)
         if not text:
             return text, lang, None
@@ -8313,7 +8389,7 @@ def main() -> int:
         writer.add(line_obj)
         if lang_offer is not None:          # PB-267: is another language dominating? (codes and seconds only)
             try:
-                o = lang_offer.observe(seg, line_obj, res, cfg, getattr(whisper, "detector", None), behind.flag.is_set())
+                o = lang_offer.observe(seg, line_obj, res, cfg, PERF.detector(getattr(whisper, "detector", None)), behind.flag.is_set())
                 lang_offer.publish(status)
                 if o:
                     log(f"language offer: {o['lang']} heard {o['heard_s']:.0f} s in a {'+'.join(cfg['langs'])} call")
@@ -8752,6 +8828,9 @@ def main() -> int:
                 outline.tick(now())
             except Exception as e:  # noqa: BLE001   (refresh never raises; belt and braces)
                 log(f"prep refresh: {e!r}")
+        perf_msg = PERF.tick(time.monotonic())      # PB-344: the speech model's minute, numbers only
+        if perf_msg:
+            log(perf_msg)
         if stop_file.exists():
             if meet is not None and meet.active:
                 log(meet.manual_end_note())
