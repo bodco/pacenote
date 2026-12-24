@@ -72,3 +72,13 @@ def test_falls_behind_when_decode_is_slower_than_the_segments(monkeypatch, tmp_p
     assert out["fell_behind"] and out["queue_peak_segments"] > 1
     assert out["lag_after_end_s"] > 1.0
     assert seen["detect"] == 0            # one language: no detector
+
+
+def test_deadline_stops_a_run_that_falls_far_behind_and_still_reports(monkeypatch, tmp_path, capsys):
+    _fake(monkeypatch, 2.0)
+    out = _run(capsys, "--wav", str(_wav(tmp_path / "c.wav", 6.0)), "--seg-s", "1", "--hub", str(tmp_path),
+               "--threads", "2", "--priority", "normal", "--langs", "en", "--deadline-s", "2.5")
+    assert out["stopped_early"] and out["fell_behind"]
+    assert out["segments_total"] == 6 and 1 <= out["segments_done"] < 6
+    assert out["behind_at_end_s"] > 0.5
+    assert out["wall_s"] < 8.0            # without the deadline this run takes about 13 s

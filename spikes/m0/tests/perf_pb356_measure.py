@@ -10,6 +10,8 @@ every seg_s seconds of wall time, as the call's segmenter does, and the decode l
 
 (<data> is the line's folder, for example C:/Users/<you>/AppData/Roaming/LiveTips-dev; --hub is its models folder, as sidecar.rs sets PACENOTE_WHISPER_HUB.) --langs uk,en (the default of a call)
 runs the language detector on every segment before the decode, as the recorder does with two languages.
+--deadline-s N stops after N seconds of wall time and still prints the numbers (stopped_early, segments_done,
+behind_at_end_s), so a run that falls far behind is measured instead of killed by a time limit.
 
 --threads 0 is main's behaviour (the library default, 4 threads in CTranslate2), cap is the call rule of this branch
 (physical cores minus 2, at least 2), 2 is what a 4-core PC gets. One JSON line goes to stdout with numbers only, never
@@ -101,6 +103,9 @@ def main(argv=None) -> int:
     ap.add_argument("--langs", default="uk,en", help="the call's languages; more than one runs the detector too")
     ap.add_argument("--seg-s", type=float, default=6.0, help="segment length (the segmenter's normal soft cut)")
     ap.add_argument("--max-s", type=float, default=0.0, help="play only this many seconds (0 = the whole file)")
+    ap.add_argument("--deadline-s", type=float, default=0.0,
+                    help="stop after this many seconds of wall time and report what was done (0 = no limit); a run "
+                         "that falls far behind then still gives its numbers instead of being killed")
     a = ap.parse_args(argv)
 
     prio = set_priority(a.priority)
@@ -125,6 +130,8 @@ def main(argv=None) -> int:
     peak = {"n": 0, "s": 0.0}
     decode_s = [0.0]
     threads_seen = [0]
+    done = {"n": 0, "audio_s": 0.0}
+    stopped = False
 
     def feeder():
         t0 = time.perf_counter()
@@ -153,7 +160,13 @@ def main(argv=None) -> int:
         shim.transcribe(sg, language=lang)
         decode_s[0] += time.perf_counter() - t
         threads_seen[0] = max(threads_seen[0], thread_count())
+        done["n"] += 1
+        done["audio_s"] += len(sg) / FW.SR
+        if a.deadline_s > 0 and done["n"] < len(segs) and time.perf_counter() - wall0 >= a.deadline_s:
+            stopped = True
+            break
     wall1, cpu1 = time.perf_counter(), os.times()
+    spoken_s = min(len(audio) / FW.SR, (wall1 - wall0))    # audio that had been spoken by the time the loop stopped
     audio_s = len(audio) / FW.SR
     cpu_s = (cpu1.user - cpu0.user) + (cpu1.system - cpu0.system)
     logical = os.cpu_count() or 1
@@ -166,7 +179,9 @@ def main(argv=None) -> int:
         "lag_after_end_s": round(max(0.0, wall1 - last_arrival_wall), 1),
         "cpu_pct_of_machine": round(100.0 * cpu_s / max(wall1 - wall0, 1e-9) / logical, 1),
         "cpu_pct_of_one_core": round(100.0 * cpu_s / max(wall1 - wall0, 1e-9), 1),
-        "fell_behind": peak["n"] > 1,
+        "fell_behind": peak["n"] > 1 or stopped,
+        "stopped_early": stopped, "segments_done": done["n"], "segments_total": len(segs),
+        "behind_at_end_s": round(max(0.0, spoken_s - done["audio_s"]), 1),
     }))
     return 0
 
