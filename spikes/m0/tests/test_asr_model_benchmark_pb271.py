@@ -60,6 +60,7 @@ def test_rules_mirror_the_yaml_whole_models():
     assert doc["models"] == AC.RULES["models"]
     for k in ("first_run", "backlog", "offer"):
         assert doc[k] == AC.RULES[k], k
+    assert doc["offer"]["slower_than_speech_rtf"] == 1.0        # PB-342, owner decision 1
 
 
 def test_thresholds_are_real_time_factors():
@@ -128,16 +129,17 @@ def test_battery_bar_is_rtf_04():
 
 
 def test_a_slow_mac_keeps_the_default_when_nothing_passes_the_accuracy_check():
-    m = {TURBO: {"power": 0.9}}                       # slower than real time
+    m = {TURBO: {"power": 1.25}}                      # RTF 0.8: over the bar, still faster than speech
     assert AC.pick(m, False) == TURBO and AC.pick(m, True) == TURBO
-    st = AC.record_measure({}, TURBO, 0.9, False, "bench")
+    st = AC.record_measure({}, TURBO, 1.25, False, "bench")
     assert st["pick"] == {"power": TURBO, "battery": TURBO}
     assert AC.target(st) == TURBO                      # nothing lighter is downloaded either
 
 
 def test_small_is_never_picked_by_itself_but_stays_a_manual_choice():
+    # PB-342: only while the default is faster than speech (RTF 0.8 here); slower than speech, see test_asr_too_slow_pb342
     r = _rules({TURBO: BASE, Q8: FAR, Q4: FAR})
-    assert AC.pick({TURBO: {"power": 0.5}}, False, r) == TURBO
+    assert AC.pick({TURBO: {"power": 1.25}}, False, r) == TURBO
     res = AC.resolve(None, {"choice": SMALL, "measured": {TURBO: {"power": 9.0}}}, False, lambda x: True, r)
     assert (res["model"], res["source"]) == (SMALL, "person")
 
@@ -258,11 +260,11 @@ def test_transcriber_wires_behind_into_the_worker_status_and_translation():
 def test_an_upgraded_pb263_state_shows_what_a_call_will_use():
     """A PB-263 file says pick Small and has no why; after the benchmark (a call's measure kept) the file says what
     resolve() uses now: the default, nothing lighter passed the accuracy check."""
-    old = {"measured": {TURBO: {"power": 0.9, "battery": 0.9, "how": "call", "how_power": "call", "how_battery": "call"}},
+    old = {"measured": {TURBO: {"power": 1.25, "battery": 1.25, "how": "call", "how_power": "call", "how_battery": "call"}},
            "pick": {"power": SMALL, "battery": SMALL}}
     st = AC.mark_bench(old, "measured")
     assert st["pick"] == {"power": TURBO, "battery": TURBO}
-    assert st["why"]["power"]["reason"] == "no_offer" and st["why"]["power"]["rtf"] == 1.11
+    assert st["why"]["power"]["reason"] == "no_offer" and st["why"]["power"]["rtf"] == 0.8
     assert AC.resolve(None, st, False, lambda x: True)["model"] == TURBO
 
 
