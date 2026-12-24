@@ -132,3 +132,50 @@ func batteryModePB274() {
            "PB-274: recorderEnded takes the call's energy before the hop")
     expect(src("AnalyticsTracker.swift").contains("Analytics.callEndedPower(base, power)"), "PB-274: call_ended gets on_battery and energy_mw")
 }
+
+/// PB-354 (rules/asr.yaml > load_mode): the load mode Auto / Full / Light in asr_model.json, the power signals the
+/// recorder reads, the transcript's lag over 10 s in the menu bar.
+func loadModePB354() {
+    // 1. the setting, kept next to the speech model choice
+    expect(LoadMode.read(nil) == "auto" && LoadMode.read(Data("{}".utf8)) == "auto"
+           && LoadMode.read(Data(#"{"load_mode":"turbo"}"#.utf8)) == "auto", "PB-354: no or a wrong value reads as Automatic")
+    let old = Data(#"{"choice":"mlx-community/whisper-small-mlx","measured":{"x":{"power":2.5}}}"#.utf8)
+    let w = LoadMode.writing(mode: "light", into: old)
+    let o = (try? JSONSerialization.jsonObject(with: w)) as? [String: Any]
+    expect(LoadMode.read(w) == "light" && o?["choice"] as? String == "mlx-community/whisper-small-mlx" && o?["measured"] != nil,
+           "PB-354: Light is written, the speech model choice and the measures stay")
+    expect(LoadMode.read(LoadMode.writing(mode: "full", into: w)) == "full" && LoadMode.read(LoadMode.writing(mode: "x", into: w)) == "auto",
+           "PB-354: Full, and a wrong value as Automatic")
+    let mode = SpeechModel.parse(w)
+    expect(mode.choice == "mlx-community/whisper-small-mlx", "PB-354: the speech model pane still reads its choice")
+    // 2. the signals: numbers and fixed words only
+    let s = (try? JSONSerialization.jsonObject(with: LoadMode.signals(onBattery: true, percent: 15, thermal: "serious", memory: "warn"))) as? [String: Any]
+    expect(s?["on_battery"] as? Bool == true && s?["battery_percent"] as? Int == 15 && s?["thermal"] as? String == "serious"
+           && s?["memory"] as? String == "warn" && s?.count == 4, "PB-354: state/power.json holds the four signals")
+    let d = (try? JSONSerialization.jsonObject(with: LoadMode.signals(onBattery: false, percent: nil, thermal: "nominal", memory: "normal"))) as? [String: Any]
+    expect(d?["battery_percent"] == nil && d?.count == 3, "PB-354: a Mac without a battery has no level")
+    let now = (try? JSONSerialization.jsonObject(with: LoadMode.currentSignals(percent: nil))) as? [String: Any]
+    expect(["nominal", "fair", "serious", "critical", "unknown"].contains(now?["thermal"] as? String ?? "")
+           && ["normal", "warn", "critical", "unknown"].contains(now?["memory"] as? String ?? ""), "PB-354: this Mac's signals read")
+    // 3. the lag shown over 10 s
+    expect(LoadMode.lagShown(nil) == nil && LoadMode.lagShown(4) == nil && LoadMode.lagShown(10) == nil && LoadMode.lagShown(12.6) == 13,
+           "PB-354: the lag shows only over 10 s, in whole seconds")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pb354-\(getpid())")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let st = dir.appendingPathComponent("status.json")
+    try? Data(#"{"state":"recording","asr_lag_s":14.2}"#.utf8).write(to: st)
+    expect(EngineStatus.load(path: st.path).asrLagS == 14.2, "PB-354: status asr_lag_s is read")
+    try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: st.path)
+    expect(EngineStatus.load(path: st.path).asrLagS == nil, "PB-354: a status.json not written for 10 s shows no lag")
+    try? FileManager.default.removeItem(at: dir)
+    // 4. source guards: the Settings card, the signals, the menu bar line
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    func code(_ n: String) -> String { (try? String(contentsOf: src.appendingPathComponent(n), encoding: .utf8)) ?? "" }
+    expect(code("SettingsComponents.swift").contains("LoadModeSection(setup: setup, duringCall: oc.duringCall)")
+           && code("SettingsSpeechModel.swift").contains("LoadMode.writing(mode:"), "PB-354: Settings > Components has the load mode")
+    let watch = code("PowerWatch.swift")
+    expect(watch.contains("thermalStateDidChangeNotification") && watch.contains("makeMemoryPressureSource")
+           && watch.contains("LoadMode.currentSignals("), "PB-354: the signals are written on a change, no polling")
+    expect(code("MenuBar.swift").contains("LoadMode.lagShown(st.asrLagS)") && code("MenuBarPanel.swift").contains("menu.asrBehind"),
+           "PB-354: the menu bar panel shows the lag")
+}

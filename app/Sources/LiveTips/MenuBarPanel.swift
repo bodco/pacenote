@@ -67,6 +67,7 @@ final class MenuBarModel: ObservableObject {
     @Published var liveProject = ""           // 0.10.1 (A3): the project, a button that changes it
     @Published var liveCallLine = ""          // lines · tips · cost
     @Published var liveFile: String?          // the live call's transcript
+    @Published var asrBehind: Int?            // PB-354: "Transcript is N s behind" (status asr_lag_s over 10 s)
     @Published var next: Call?
     @Published var later: [Call] = []
     @Published var monthSpend: Double = 0
@@ -292,6 +293,9 @@ struct MenuBarPanel: View {
                 }
             } else if !model.liveLine.isEmpty {
                 Text(model.liveLine).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
+            }
+            if let n = model.asrBehind, !model.warning {      // PB-354
+                Text(L("menu.asrBehind", ["n": "\(n)"])).font(PN.Font.caption).foregroundStyle(PN.C.onMe).lineLimit(1)
             }
             HStack(spacing: 6) {
                 wide(L("menubar.showTips"), primary: true) { model.run { $0.showTips() } }.keyboardShortcut(.defaultAction)

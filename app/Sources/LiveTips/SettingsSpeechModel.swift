@@ -73,3 +73,31 @@ struct SpeechModelSection: View {
         reload()
     }
 }
+
+/// PB-354 (rules/asr.yaml > load_mode): Settings > Components > Load mode, Automatic / Full / Light, kept in
+/// <app folder>/asr_model.json > load_mode. The recorder applies it at the start of a call; a call keeps its mode.
+struct LoadModeSection: View {
+    @ObservedObject var setup: SetupModel
+    var duringCall: Bool
+    @State private var mode = "auto"
+
+    var path: String { (setup.appRoot as NSString).appendingPathComponent(SpeechModel.fileName) }
+
+    var body: some View {
+        Section {
+            Picker(L("cmp.load.choice"), selection: Binding(get: { mode }, set: { save($0) })) {
+                ForEach(LoadMode.modes, id: \.self) { m in Text(L("cmp.load." + m)).tag(m) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(duringCall)
+        } header: { DaySetHead(L("cmp.load.title"), note: L("cmp.load.foot")).settingsAnchor("comp.load") } footer: { DaySetFoot(L("cmp.load.foot"), fixed: false) }
+        .onAppear { mode = LoadMode.read(FileManager.default.contents(atPath: path)) }
+    }
+
+    func save(_ m: String) {
+        let data = LoadMode.writing(mode: m, into: FileManager.default.contents(atPath: path))
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        AppLog.app("load mode: \(m)")
+        mode = LoadMode.read(FileManager.default.contents(atPath: path))
+    }
+}

@@ -609,6 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.liveLine = failing ? L("menubar.status.audioFailing") : [liveProj, callLine].filter { !$0.isEmpty }.joined(separator: " · ")
         m.liveProject = liveProj           // 0.10.1 (A3)
         m.liveCallLine = callLine
+        m.asrBehind = st.state == "recording" ? LoadMode.lagShown(st.asrLagS) : nil      // PB-354: over 10 s
         m.liveFile = ce.isRunning ? ce.lastFile : nil
         let calls = AheadCall.list(isLive: live).map { a -> MenuBarModel.Call in
             let target = a.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
