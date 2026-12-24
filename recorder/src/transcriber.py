@@ -100,7 +100,8 @@ DEFAULTS = {
     "end_silence": 0.7,         # s of silence that closes a segment
     "max_segment": 9.0,         # s, hard cut for long monologues (12 until 2026-10-23: the trigger line of
                                 # most tips was a 12 s cut, so the tip waited for the cut before anything ran)
-    "soft_segment": 6.0,        # s, after this a short pause (soft_silence) already closes the segment
+    "soft_segment": 6.0,        # s, after this a short pause (soft_silence) already closes the segment (PB-353: mirror
+                                # of rules/asr.yaml > segment soft_segment, a test keeps the two in step)
     "soft_silence": 0.35,       # s
     "min_segment": 0.6,         # s, shorter segments are dropped
     "pre_roll": 0.3,            # s of audio kept before speech start

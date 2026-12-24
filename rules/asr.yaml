@@ -80,6 +80,13 @@ backlog:
   # line embedding wait until the queue is back at resume_secondary_at. Both moments are logged.
   pause_secondary_over: 20
   resume_secondary_at: 2
+# PB-353 (P-15): the segmenter's soft cut while the queue is empty: a phrase this many seconds long is closed by a short
+# pause (soft_silence) instead of the full end_silence. A longer soft cut means fewer decodes per minute of dense speech
+# and a line that shows later in a monologue. 6 s until the owner decides on the measured numbers (6 s against 10 s).
+# Mirrored in recorder/src/transcriber.py (DEFAULTS soft_segment); spikes/m0/tests/test_soft_cut_pb353.py keeps the two
+# in step. backlog soft_segment above still takes over while segments wait.
+segment:
+  soft_segment: 6.0
 # PB-345 (P-7): on a call with several languages the language detector is one more encoder pass per segment. With
 # sparse on it runs per side only on the side's first first_segments segments, after a pause over pause_s seconds, on
 # every recheck_every-th segment (0 = never) and when the decode in the side's current language was unsure, empty or
