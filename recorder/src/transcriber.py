@@ -1424,7 +1424,19 @@ class Writer:
 TAIL_LIVE_STATES = ("loading_model", "recording", "standby", "stopping")
 
 
-class TailModelError(RuntimeError):
+class TailKeep(RuntimeError):
+    """The tail stops with its spool kept for the next launch (the segment in hand included)."""
+
+
+class TailWriteError(TailKeep):
+    """The transcript cannot be written now (locked, read-only, its drive gone): no segment is dropped."""
+
+
+class TailGone(TailKeep):
+    """The call was deleted while its tail was finished: nothing is written, its audio goes."""
+
+
+class TailModelError(TailKeep):
     """The speech model of a tail could not load: the segment stays in the spool for the next launch."""
 TAIL_CFG_KEYS = ("model", "langs", "me_lang", "me_langs", "me_label", "them_label", "ui_lang", "prompt", "echo_window",
                  "echo_similarity", "mic_hold", "mic_hold_window", "lang_warmup_s", "lang_bias", "lang_foreign_min",
@@ -1767,6 +1779,9 @@ class TailRun:
             except TailModelError as e:
                 log(f"tail: speech model not loaded ({e!r}), {left} segment(s) kept for the next launch")
                 return False
+            except TailKeep as e:
+                log(f"tail: stopped ({type(e).__name__}), {left} segment(s) kept")
+                return False
             except Exception as e:  # noqa: BLE001
                 log(f"tail: transcribe error: {e!r}")
             self.spool.done(p)
@@ -1805,9 +1820,17 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
         spool = TailSpool(root, out, key=r.stem)
         paths = spool.pending()
         if not out.exists():
-            log("tail: the transcript of a left tail is gone, its spool is dropped")
-            spool.finish()
-            continue
+            moved = tail_moved_to(state_dir.parent, out)
+            if moved is not None:
+                log("tail: the transcript of a left tail was moved, finishing it there")
+                out = spool.out = moved
+            elif tail_folder_away(state_dir.parent, out):
+                log("tail: the project folder of a left tail is not reachable, its spool is kept for the next launch")
+                continue
+            else:
+                log("tail: the transcript of a left tail was deleted, its spool is dropped")
+                spool.finish()
+                continue
         cfg = dict(DEFAULTS)
         cfg.update(d.get("cfg") or {})
         UI["lang"] = "en" if str(cfg.get("ui_lang") or "").lower().startswith("en") else "uk"
@@ -1824,8 +1847,16 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
                     raise TailModelError(repr(e)) from e
             return holder["w"]
 
-        writer = Writer(out, cfg, "")
+        try:
+            if not os.access(out, os.W_OK):
+                raise PermissionError(str(out))
+            writer = Writer(out, cfg, "")
+        except OSError:
+            log("tail: the transcript of a left tail cannot be written now, its spool is kept for the next launch")
+            spool.write(state="finishing", model=False, pid=0)
+            break
         seq = itertools.count(_last_seq(out) + 1)
+        gone = {"v": False}
         lang_share = LangShare(cfg["langs"], float(cfg.get("lang_warmup_s", 60.0)))
         last_lang = {"me": cfg["me_lang"] if cfg.get("me_lang") not in (None, "auto") else cfg["langs"][0],
                      "them": cfg["langs"][0]}
@@ -1838,8 +1869,14 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
                 return
             text, lang, tr_from = res
             last_lang[seg.channel] = lang
-            writer.add(Line(seg.channel, seg.t_start, lang, apply_dictionary(text, DICT_RULES), translated_from=tr_from,
-                            seq=next(seq)))
+            if not out.exists():            # deleted meanwhile: an append would bring the call back
+                gone["v"] = True
+                raise TailGone(str(out))
+            try:
+                writer.add(Line(seg.channel, seg.t_start, lang, apply_dictionary(text, DICT_RULES),
+                                translated_from=tr_from, seq=next(seq)))
+            except OSError as e:
+                raise TailWriteError(repr(e)) from e
 
         def release():
             holder["w"] = None
@@ -1847,10 +1884,19 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
 
         items = [(p, TailSpool.load(p)) for p in paths]
         ok = TailRun(spool, handle, live, release, lambda: None, abort).run(items)
+        if gone["v"] or not out.exists():
+            release()
+            log("tail: the call was deleted while its tail was finished, its spool is dropped")
+            spool.finish()
+            continue
         body = out.read_text(encoding="utf-8", errors="replace")
         footer = "" if re.search(r"^--- (?:кінець запису|end of recording) ", body, re.M) else \
             f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n"
-        writer.close(footer if ok else "")
+        try:
+            writer.close(footer if ok else "")
+        except OSError as e:            # locked or read-only since the last row: what is still spooled stays
+            log(f"tail: the transcript could not be closed ({e!r}), its spool is kept for the next launch")
+            ok = False
         if not ok:
             spool.write(state="finishing", model=False, pid=0)
             break
@@ -1858,6 +1904,48 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
         spool.finish(lines=int(d.get("lines") or 0) + writer.lines)
         done += 1
     return done
+
+
+def _tail_roots(data: Path):
+    """The project folders Pacenote knows (projects.json) and M2's workspace folders; None when it cannot be read."""
+    try:
+        reg = json.loads((data / "projects.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        reg = {"projects": []}
+    except (OSError, ValueError):
+        return None
+    if not isinstance(reg, dict) or not isinstance(reg.get("projects"), list):
+        return None
+    roots = [Path(p["root"]) for p in reg["projects"] if isinstance(p, dict) and isinstance(p.get("root"), str) and p["root"]]
+    ws = data / "workspace"
+    roots += sorted(d for d in ws.iterdir() if d.is_dir()) if ws.is_dir() else []
+    return roots
+
+
+def tail_moved_to(data: Path, out: Path):
+    """The transcript of a left tail at its new place: the same file name in a known project's live/ (Change project
+    moves the call folder whole; call_tail.record matches by name the same way). None when not found or not unique."""
+    found = set()
+    for r in _tail_roots(data) or []:
+        live = r / "live"
+        try:
+            for c in (live / out.name, *(d / out.name for d in live.iterdir() if d.is_dir())):
+                if c.is_file():
+                    found.add(c)
+        except OSError:
+            continue
+    return found.pop() if len(found) == 1 else None
+
+
+def tail_folder_away(data: Path, out: Path) -> bool:
+    """The transcript's project folder is not there, yet it is still a project of Pacenote (or projects.json cannot
+    be read): its drive is offline or not mounted, so the audio waits. A folder that is there but has lost the call,
+    or a project removed from Pacenote, means the call was deleted."""
+    root = call_layout.live_folder(out).parent
+    if root.exists():
+        return False
+    roots = _tail_roots(data)
+    return roots is None or any(os.path.normcase(str(r)) == os.path.normcase(str(root)) for r in roots)
 
 
 def run_finish_tails(fake: bool = False) -> int:

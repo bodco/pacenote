@@ -155,7 +155,9 @@ language (they follow the language of Windows).
    call's files in Explorer, as the tray's Open last call folder does.
    End call ends the call at once, also when the speech model is behind: what is still to transcribe is finished in
    the background ("Finishing transcript in the background. You can start the next call, nothing is lost."), and the
-   notes follow once it is done. If you quit meanwhile, Pacenote finishes it the next time it starts. A call whose
+   notes follow once it is done. If you quit meanwhile, Pacenote finishes it the next time it starts:
+   also when you moved the call to another project, and it waits while the project folder is not reachable (a drive
+   offline) or the transcript cannot be written; only a call you deleted loses that audio. A call whose
    recorder stopped by itself (for example while the speech model loaded) ends too and says why; with no lines it gets
    no notes.
 11. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s

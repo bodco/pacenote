@@ -5,6 +5,11 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The last minutes of a call are no longer lost after a quit.** When Pacenote quit or crashed before the end of a
+  call was transcribed, the next start threw that audio away if the transcript was not where it had been: a call moved to
+  another project, a project folder on a drive that was offline, or a transcript that could not be written. Now the call
+  is finished where it is, or the audio waits for a later start; only a call you deleted loses it, and it no longer
+  comes back when you delete it while it is being finished (Mac and Windows).
 - **Windows: an organization project keeps its storage mode after a change of accounts (PB-331).** As on the Mac, the
   mode this PC agreed with the server and the moves waiting for you are kept per account, and a mode the organization
   sets holds for every member: a project's card says so and offers only that mode, and Pacenote never moves a project

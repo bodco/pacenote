@@ -1518,7 +1518,9 @@ background", and the last minutes are transcribed afterwards. The call page show
 land; the notes, the Notion page and the call analysis come after that. You can prepare and start the next call right
 away: the new call gets the speech model first, the old call's tail pauses and goes on when the new call ends, so two
 speech models never share the memory. If you quit Pacenote meanwhile, the audio still to transcribe stays on this Mac
-(in the app's state folder, never in the project folder) and is finished at the next launch (PB-262).
+(in the app's state folder, never in the project folder) and is finished at the next launch (PB-262). A call moved
+to another project is finished where it is now; while its project folder is not reachable (an offline drive) or the
+transcript cannot be written, the audio waits for a later launch; the audio of a call you deleted is removed.
 
 ### 14.1d Agenda, commitments, brief freshness and the call-start offer (0.8)
 
