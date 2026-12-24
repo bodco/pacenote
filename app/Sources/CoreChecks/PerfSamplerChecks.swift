@@ -127,7 +127,7 @@ func perfSamplerPB344() {
     let dirApp = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
     func src(_ n: String) -> String { (try? String(contentsOf: dirApp.appendingPathComponent(n), encoding: .utf8)) ?? "" }
     let engine = src("CallEngine.swift")
-    expect(engine.contains("PerfSampler.shared.start(file:") && engine.contains("PerfSampler.shared.stop()")
+    expect(engine.contains("PerfSampler.shared.start(file:") && engine.contains("PerfSampler.shared.stop(summary: perfEnd)")
            && engine.contains("AppLog.app(PerfSampler.energyLine(power))"), "PB-344: the call starts and stops the sampler and logs its energy")
     let diag = src("Diagnostics.swift")
     expect(diag.contains("HardwareFacts.line(HardwareFacts.read())") && diag.contains("jsonl)"), "PB-344: versions.txt has the hardware, rotated perf.jsonl goes in the zip")
@@ -137,4 +137,122 @@ func perfSamplerPB344() {
            "PB-344: the main-thread watch takes the main thread's port on the main thread and the stack of a long run")
     let core = (try? String(contentsOf: dirApp.deletingLastPathComponent().appendingPathComponent("LiveTipsCore/PerfSampler.swift"), encoding: .utf8)) ?? ""
     expect(!core.isEmpty && !(watch + core).contains("pthread_main_thread_np"), "PB-344: no pthread_main_thread_np (Swift does not import it)")
+}
+
+/// 0.36.2, the second wave of PB-344: what the first exports with perf.jsonl still could not say. The sampler lives as
+/// long as the app (a busy minute outside a call is a line), each line has the rest of the Mac, the GPU, the main
+/// thread and per role disk, wakeups and energy, and every call leaves one line in logs/perf-calls.jsonl.
+func perfSamplerWave2() {
+    // 1. one reading with the main thread known: the new numbers are there, the main thread is the busy one
+    let s = PerfSampler(mainThread: pthread_mach_thread_np(pthread_self()))
+    expect(s.read() == nil, "perf wave 2: the first reading is the baseline")
+    let ticks0 = PerfSampler.cpuTicks()
+    let t0 = Date()
+    // macOS refreshes the host's tick counter about once a second: the loop is busy until the counter has moved (3 s at most)
+    while Date().timeIntervalSince(t0) < 0.7 || (PerfSampler.cpuTicks()?.all == ticks0?.all && Date().timeIntervalSince(t0) < 3) {
+        for _ in 0..<20_000 { _ = sqrt(Double.random(in: 1...2)) }
+    }
+    guard let r = s.read(), let obj = (try? JSONSerialization.jsonObject(with: Data(r.line().utf8))) as? [String: Any],
+          let roles = obj["roles"] as? [String: [String: Any]], let app = roles["app"] else {
+        expect(false, "perf wave 2: the second reading is a line with the app in it"); return
+    }
+    expect(PerfSampler.phases.contains(obj["phase"] as? String ?? ""), "perf wave 2: the line names its phase")
+    expect((r.mainCpuPct ?? 0) > 30 && (app["main_cpu_pct"] as? Double) == r.mainCpuPct,
+           "perf wave 2: the main thread's own CPU is in the app's role (a busy loop on it reads over 30%), got \(String(describing: r.mainCpuPct))")
+    expect((r.sysCpuPct ?? 0) >= 30 && r.otherCpuPct != nil && (r.otherCpuPct ?? -1) >= 0 && obj["sys_cpu_pct"] != nil && obj["other_cpu_pct"] != nil,
+           "perf wave 2: the whole Mac's CPU and the part that is not Pacenote, got \(String(describing: r.sysCpuPct)) and \(String(describing: r.otherCpuPct)), ticks \(String(describing: ticks0)) then \(String(describing: PerfSampler.cpuTicks()))")
+    expect(app["disk_mb"] != nil && app["wakeups_s"] != nil, "perf wave 2: disk traffic and wakeups per role")
+    #if arch(arm64)
+    expect(r.gpuPct != nil && (0...100).contains(r.gpuPct ?? -1) && obj["gpu_pct"] != nil, "perf wave 2: the GPU's percent is read on Apple Silicon, got \(String(describing: r.gpuPct))")
+    expect(app["mw"] != nil, "perf wave 2: energy per role where the Mac counts it")
+    #endif
+    expect(r.samplerMs < 25, "perf wave 2: a reading with the new numbers still costs under 25 ms, got \(r.samplerMs)")
+    let text = r.line()
+    expect(!text.contains(NSHomeDirectory()) && !text.contains(ProcessInfo.processInfo.processName) && !text.contains("/" + NSUserName()),
+           "perf wave 2: still no process name, home folder or user in the line")
+
+    // 2. outside a call: a quiet minute is no line, a busy one is, one an hour is the baseline
+    expect(!PerfSampler.idleWrites(cpu: 3, sinceLast: 120) && PerfSampler.idleWrites(cpu: 15, sinceLast: 60)
+           && PerfSampler.idleWrites(cpu: 0, sinceLast: 3600), "perf wave 2: outside a call only a busy minute or the hourly beat is written")
+    expect(PerfSampler.idleInterval == 60 && PerfSampler.afterCall == 300 && PerfSampler.interval == 5,
+           "perf wave 2: a minute outside a call, 5 s in it and for 5 minutes after it")
+
+    // 3. the call's total: averages over the whole call, peaks, the worst state, what was on
+    func reading(_ cpu: [String: Double], other: Double, gpu: Int, thermal: String, battery: Bool) -> PerfReading {
+        var x = PerfReading()
+        for (k, v) in cpu { var role = PerfReading.Role(); role.n = 1; role.cpuPct = v; role.memMB = Int(v) * 10; role.diskMB = 1.5; role.mw = v * 10; x.roles[k] = role }
+        x.sysCpuPct = other + x.pacenoteCpu; x.otherCpuPct = other; x.gpuPct = gpu; x.mainCpuPct = cpu["app"]
+        x.thermal = thermal; x.memPressure = "normal"; x.swapMB = gpu; x.onBattery = battery
+        return x
+    }
+    let feat = PerfCallTotal.encode(["type": "sales", "recording": true, "title": "Call with Mike and Emily", "path": "/Users/example/x", "queue": 3])
+    expect(feat == #"{"queue":3,"recording":true,"type":"sales"}"#, "perf wave 2: only a yes or no, a number or a code word gets into the call's facts, got \(feat)")
+    var total = PerfCallTotal(features: feat, began: 1000)
+    expect(total.line(at: Date(), now: 1002) == nil, "perf wave 2: a call with no reading leaves no line")
+    total.add(reading(["app": 10, "recorder": 100], other: 200, gpu: 40, thermal: "nominal", battery: false))
+    total.add(reading(["app": 30, "recorder": 140, "evidence": 60], other: 400, gpu: 80, thermal: "serious", battery: true))
+    total.add(reading(["app": 20, "recorder": 120], other: 300, gpu: 60, thermal: "fair", battery: true))
+    total.add(reading(["app": 20, "recorder": 120], other: 300, gpu: 60, thermal: "nominal", battery: true))
+    let end = PerfCallTotal.encode(["asr_rtf": 0.4567, "lines": 212, "minutes": 99, "note": "Not A Code"])
+    guard let tl = total.line(extra: end, at: Date(timeIntervalSince1970: 0), now: 1000 + 600),
+          let t = (try? JSONSerialization.jsonObject(with: Data(tl.utf8))) as? [String: Any], let tr = t["roles"] as? [String: [String: Any]] else {
+        expect(false, "perf wave 2: the call's total is one JSON line"); return
+    }
+    expect(!tl.contains("\n") && (t["minutes"] as? Double) == 10 && (t["samples"] as? Int) == 4, "perf wave 2: minutes and samples of the call (the end's facts never replace them)")
+    expect((tr["recorder"]?["cpu_avg"] as? Double) == 120 && (tr["recorder"]?["cpu_max"] as? Double) == 140 && (tr["recorder"]?["mem_max_mb"] as? Int) == 1400,
+           "perf wave 2: a role's average, peak and largest memory")
+    expect((tr["evidence"]?["cpu_avg"] as? Double) == 15 && (tr["evidence"]?["share"] as? Double) == 0.3 && (tr["evidence"]?["cpu_max"] as? Double) == 60,
+           "perf wave 2: a part that ran a quarter of the call is averaged over the whole call and says its share")
+    expect((t["pacenote_cpu_avg"] as? Double) == 155 && (t["pacenote_cpu_max"] as? Double) == 230 && (t["other_cpu_avg"] as? Double) == 300
+           && (t["other_cpu_max"] as? Double) == 400, "perf wave 2: Pacenote next to the rest of the Mac")
+    expect((t["gpu_avg"] as? Int) == 60 && (t["gpu_max"] as? Int) == 80 && (t["main_cpu_avg"] as? Double) == 20 && (t["main_cpu_max"] as? Double) == 30,
+           "perf wave 2: GPU and main thread, average and peak")
+    expect((t["thermal_worst"] as? String) == "serious" && (t["battery_share"] as? Double) == 0.8 && (t["swap_max_mb"] as? Int) == 80,
+           "perf wave 2: the worst thermal state, the share on battery, the largest swap")
+    expect(((t["features"] as? [String: Any])?["type"] as? String) == "sales" && (t["asr_rtf"] as? Double) == 0.46 && (t["lines"] as? Int) == 212
+           && t["note"] == nil && !tl.contains("Mike"), "perf wave 2: the call's facts are in the line, free text is not")
+
+    // 4. the files: an app-wide sampler writes the call's lines, its total, goes on after the call, then falls quiet
+    let dir = NSTemporaryDirectory() + "perf2-" + UUID().uuidString
+    let file = dir + "/logs/" + PerfSampler.fileName, calls = dir + "/logs/" + PerfSampler.callsFileName
+    func lines(_ p: String) -> [[String: Any]] {
+        ((try? String(contentsOfFile: p, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+    }
+    let live = PerfSampler(interval: 0.2, idleInterval: 0.2, afterCall: 0.7, idleCpu: 1_000_000)      // another Pacenote on this Mac never makes a busy minute
+    live.runInBackground(file: { file }, calls: { calls })
+    Thread.sleep(forTimeInterval: 0.5)
+    let quiet = lines(file)
+    expect(quiet.count <= 1 && quiet.allSatisfy { ($0["phase"] as? String) == "idle" }, "perf wave 2: outside a call at most the baseline line, got \(quiet.count)")
+    live.start(file: { file }, features: ["type": "general", "recording": false])
+    Thread.sleep(forTimeInterval: 1.0)
+    live.stop(summary: ["lines": 7])
+    Thread.sleep(forTimeInterval: 0.3)
+    let inCall = lines(file)
+    expect(inCall.contains { ($0["event"] as? String) == "call_start" && (($0["features"] as? [String: Any])?["type"] as? String) == "general" },
+           "perf wave 2: a call opens with one line of what was on")
+    expect(inCall.filter { ($0["phase"] as? String) == "call" }.count >= 3, "perf wave 2: lines every interval in the call")
+    let totals = lines(calls)
+    expect(totals.count == 1 && (totals.first?["lines"] as? Int) == 7 && ((totals.first?["samples"] as? Int) ?? 0) >= 3
+           && (totals.first?["roles"] as? [String: Any])?["app"] != nil, "perf wave 2: End call writes the call's one line to perf-calls.jsonl")
+    Thread.sleep(forTimeInterval: 1.2)
+    let later = lines(file)
+    expect(later.contains { ($0["phase"] as? String) == "after_call" }, "perf wave 2: the lines go on after End call (the notes and the analysis)")
+    let settled = later.count
+    Thread.sleep(forTimeInterval: 0.8)
+    expect(lines(file).count == settled, "perf wave 2: after that a quiet app writes nothing")
+    live.stop()
+    expect(lines(calls).count == 1, "perf wave 2: a stop outside a call writes no total")
+    try? FileManager.default.removeItem(atPath: dir)
+    expect(PerfSampler.maxBytes * Int64(PerfSampler.keep + 1) <= 20_000_000 && PerfSampler.maxBytes >= 2_000_000,
+           "perf wave 2: perf.jsonl keeps about a day of calls and stays under the export's size")
+
+    // 5. source guards: the app starts it at launch with the main thread, the call tells what was on and how it ended
+    let dirApp = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    func src(_ n: String) -> String { (try? String(contentsOf: dirApp.appendingPathComponent(n), encoding: .utf8)) ?? "" }
+    let menu = src("MenuBar.swift")
+    expect(menu.contains("PerfSampler.shared.setMainThread(pthread_mach_thread_np(pthread_self()))") && menu.contains("PerfSampler.shared.runInBackground(file:")
+           && menu.contains("PerfSampler.callsFileName"), "perf wave 2: the app starts the sampler at launch and names the main thread")
+    let engine = src("CallEngine.swift")
+    expect(engine.contains("features: [\"type\": Analytics.callType(") && engine.contains("perfEnd[\"asr_rtf\"]"),
+           "perf wave 2: the call gives its facts at the start and at the end")
 }

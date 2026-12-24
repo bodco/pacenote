@@ -479,7 +479,12 @@ final class CallEngine {
         }
         recorder = p
         CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])     // PB-274: call_ended on_battery and energy_mw
-        PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) })     // PB-344: logs/perf.jsonl every 5 s
+        // PB-344: logs/perf.jsonl every 5 s; 0.36.2: with what was on in this call (code words and yes or no only)
+        PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) },
+                                 features: ["type": Analytics.callType(request["call_type"] as? String), "tips": Analytics.provider(route: tipsRoute),
+                                            "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
+                                            "brief": CallBriefSignal.chosen(request), "recording": c.recording.auto,
+                                            "resumed": resume != nil, "ready": startReady])
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
@@ -2139,7 +2144,12 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             let power = CallEnergy.shared.end()       // PB-274: on_battery and energy_mw of this call, before a next start
-            PerfSampler.shared.stop()                 // PB-344
+            // PB-344; 0.36.2: the call's one line in logs/perf-calls.jsonl, with how the speech model kept up
+            var perfEnd: [String: Any] = ["lines": lines, "on_battery": power?.onBattery ?? false]
+            if let r = lastAsrRtf { perfEnd["asr_rtf"] = r }
+            if let q = lastQueuePeak { perfEnd["queue_peak"] = q }
+            if let mw = power?.milliwatts { perfEnd["energy_mw"] = mw }
+            PerfSampler.shared.stop(summary: perfEnd)
             if let power { AppLog.app(PerfSampler.energyLine(power)) }      // PB-344: the same energy in app.log
             // PB-130: the quality facts and the judge of a continued part read the whole call's minutes (call_ended: this part's)
             let callMins = resumed > 0 ? ResumableCall.wholeCallMinutes(partSeconds: Date().timeIntervalSince(s), priorSeconds: priorSeconds)

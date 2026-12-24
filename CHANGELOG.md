@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac diagnostics: what loads the computer, in a call and outside it.** The performance log (`logs/perf.jsonl`) used to run only during a call. Now it also covers the 5 minutes after End call (the notes and the analysis) and, the rest of the time, every minute in which Pacenote uses 15% of a core or more. Each line also says how busy the whole Mac is and how much of that is not Pacenote (no other program is named), the GPU's load, the app's main thread alone, and per part of Pacenote the disk traffic, the wakeups and the energy. Every call leaves one line in `logs/perf-calls.jsonl` with its averages and peaks, what was on and how the speech model kept up; it stays long after the 5 s lines have rotated away. Numbers and fixed words only, as before: no titles, names or paths. `tools/perf_report.py` turns an export into one report. Windows follows with its performance log.
+
 ## 0.36.1 (2026-12-24)
 
 - **Mac: the window no longer freezes every 10 minutes with project memory on.** The app read every page of each project's Notion copy on the main thread at each 10 minute check, at launch and before each memory update: 0.4 to 2.9 s without a reaction to clicks. The read is in the background now.

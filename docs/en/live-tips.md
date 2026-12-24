@@ -4925,6 +4925,17 @@ memory pressure. Only fixed part names and numbers: never a process name, a fold
 size and goes into the export. At End call app.log says the call's average energy (`call: energy 450 mW average ...`),
 and when the app stays unresponsive for more than 30 s it writes the top frames of its main thread once
 (`stall: main thread stalled for 30 s, top frames: ...`; code names only).
+Since 0.36.2 the performance log also runs outside a call: the 5 s lines go on for 5 minutes after End call (the notes
+and the analysis), and the rest of the time Pacenote reads itself once a minute and writes a line only when all of its
+parts together use 15% of a core or more, plus one line an hour. Every line names its phase (call, after_call, idle) and
+also has the whole Mac's CPU and the part of it that is not Pacenote (so a slow call caused by the meeting app or the
+browser is told apart from one caused by Pacenote; no other program is ever named), the GPU's load in percent, the
+app's main thread alone, and per part the disk traffic, the wakeups and the energy. A call starts with one line of what
+was on (call type, AI route, recording, as code words and yes or no) and ends with one line in logs/perf-calls.jsonl:
+the call's averages and peaks per part, the worst thermal state and memory pressure, and how the speech model kept up.
+That file stays for thousands of calls, while perf.jsonl holds about a day of call time. `tools/perf_report.py <export>`
+turns an export (the folder or the zip) into one report: the Mac, a table of calls, each call in detail, what ran right
+after calls and outside them, the speech model's work and the main thread's stalls.
 Copy diagnostics is one click away in Settings > About and Settings > Components, next to Retry on every failed component, on the System check screen, in Help and in the menu bar panel; after a click it says what was copied and that it can be pasted into the bug report. It puts a short redacted text on the clipboard instead: app version, macOS, Mac model, the minimum macOS of the audio helpers, the permissions, what the Mac calendars (EventKit) report as an access status with the number of sources and calendars (never their names), and the last lines of logs/recorder.log and logs/app.log. It holds no keys, no transcript lines and no call or meeting titles: recorder.log lines are kept only when they are a run header, a helper failure or an exit, and the call id in a header is replaced.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
