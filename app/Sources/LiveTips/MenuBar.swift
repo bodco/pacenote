@@ -961,6 +961,8 @@ final class StartCallModel: ObservableObject {
     /// PB-266: when `language` was set (a series entry or a saved Up Next call: when that was saved), so a later pick in
     /// the tips window for this project wins at the start.
     var languageAt = Date()
+    /// PB-381: the brief language picked by hand for this call (nil: the call's first language); kept with the call in Up Next.
+    var briefLanguage: String?
     @Published var note = ""
     /// 2026-10-26 (owner): a template instead of an empty field; empty lines of it are not sent.
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
@@ -1204,7 +1206,7 @@ final class StartCallModel: ObservableObject {
         return PrepRunner.Request(title: effectiveTitle, date: callDate, projectName: targetName,
                                   slug: project?.slug ?? workspace?.name.lowercased() ?? "", root: root,
                                   config: project?.config ?? "", audience: audience, callType: callType, hiringRole: hiringRole,
-                                  languages: startLanguages, context: context,   // PB-315: the ones the call starts with
+                                  languages: startLanguages, briefLanguage: briefLanguage, context: context,   // PB-315: the ones the call starts with
                                   workspaceRoot: (ws?.root == root) ? "" : (ws?.root ?? ""), folders: folders,
                                   useProjectFolder: useProjectFolder && workspace?.name != ProjectRegistry.defaultWorkspaceName, callID: id,   // 0.9.0: never read the app folder
                                   deck: callType == "presentation" && deck.info != nil ? deck : nil,

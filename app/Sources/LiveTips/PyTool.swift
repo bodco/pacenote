@@ -118,7 +118,7 @@ struct TranscriptLine: Identifiable, Hashable {
 
     static func read(_ file: String, me: String) -> [TranscriptLine] {
         guard let s = try? String(contentsOfFile: file, encoding: .utf8) else { return [] }
-        let rx = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\]\\s+(.+?)(?:\\s+\\[(S\\d+)\\])?\\s+\\((\\w{2})\\):\\s?(.*)$")
+        let rx = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\]\\s+(.+?)(?:\\s+\\[(S\\d+)\\])?\\s+\\((yue|haw|\\w{2})\\):\\s?(.*)$")
         var out: [TranscriptLine] = []
         for ln in s.split(separator: "\n", omittingEmptySubsequences: true) {
             let l = String(ln)

@@ -174,7 +174,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       const rows = await b.evaluate(`Array.from(document.querySelectorAll('#langMenu .lpick')).map((x) => x.dataset.c + ':' + x.getAttribute('aria-checked'))`);
       assert.deepStrictEqual(rows.slice(0, 2), ['en:true', 'uk:false'], 'the call and the project languages first');
       assert.strictEqual(rows.length, 100, 'every language of the speech model, each once'); assert.strictEqual(new Set(rows).size, 100);
-      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#langMenu .tipsin').length`), 0, 'no Tips in row for a one-language call');
+      assert.deepStrictEqual(await b.evaluate(`Array.from(document.querySelectorAll('#langMenu .tipsin button')).map((x) => x.dataset.l || x.dataset.act)`), ['en', 'lang-tips-open'], 'PB-381: a one-language call has Tips in too: its language and More');
       await b.evaluate(`document.querySelector('#langMenu .lpick[data-c="uk"]').click(); true`); await sleep(100);
       assert.deepStrictEqual(await posted(), [], 'a tick alone sends nothing');
       await b.evaluate(`document.getElementById('langDone').click(); true`); await sleep(150);
@@ -196,7 +196,8 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.strictEqual(await b.evaluate(`document.getElementById('langBtn').getAttribute('aria-busy')`), null, 'echo cleared the pending state');
       assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'EN+UA');
       await b.evaluate(`document.getElementById('langBtn').click(); true`); await sleep(150);
-      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#langMenu .tipsin button').length`), 2);
+      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#langMenu .tipsin [data-l]').length`), 2);
+      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#langMenu .tipsin [data-act="lang-tips-open"]').length`), 1, 'and More for the whole list');
       await b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`); await sleep(100);
       assert.strictEqual(await b.evaluate(`document.getElementById('langMenu').hidden`), true, 'Esc closes the menu');
       assert.strictEqual(await b.evaluate(`document.activeElement.id`), 'langBtn', 'focus returns to the chip');
@@ -282,6 +283,42 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     const find = (v) => b.evaluate(`(() => { const f = document.getElementById('langFind'); f.focus(); f.value = ${JSON.stringify(v)}; f.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
     const found = () => b.evaluate(`Array.from(document.querySelectorAll('#langMenu .lpick')).map((x) => x.dataset.c)`);
     const key = (k) => b.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true })); true`);
+    // PB-381 (owner 24.12): the tips language is any of the list, for a one-language call too
+    await openQ(1100, '?call_lang=en');
+    await test('PB-381: an English call gets tips in Polish through More and the search; the call language and Done leave it', async () => {
+      const act = (a) => b.evaluate(`document.querySelector('#langMenu [data-act="${a}"]').click(); true`);
+      const tips = () => b.evaluate(`Array.from(document.querySelectorAll('#langMenu .tipsin [data-l]')).map((x) => x.dataset.l + ':' + x.getAttribute('aria-checked'))`);
+      await b.evaluate(`document.getElementById('langBtn').click(); true`); await act('lang-tips-open'); await sleep(100);
+      assert.strictEqual(await b.evaluate(`document.getElementById('langHead').textContent`), 'Tips language');
+      assert.strictEqual(await b.evaluate('document.activeElement.id'), 'langFind', 'the search is ready to type');
+      const all = await found(); assert.strictEqual(all.length, 100); assert.strictEqual(new Set(all).size, 100); assert.strictEqual(all[0], 'en', 'the call language on top');
+      assert.deepStrictEqual(await ticked(), ['en'], 'the default is the call language');
+      await find('polish'); await key('Enter'); await sleep(100);
+      assert.deepStrictEqual(await posted(), ['tips_lang=pl'], 'only the tips language is sent');
+      assert.deepStrictEqual(await tips(), ['en:false', 'pl:true'], 'back on the call languages, the pick shows as a button');
+      await b.evaluate(`window.addItems([{ t: '10:00:00', kind: 'ack', key: 'tips_lang', value: 'pl' }]); true`); await sleep(200);
+      await b.evaluate(`document.getElementById('langDone').click(); true`); await sleep(200);
+      assert.deepStrictEqual(await posted(), ['tips_lang=pl'], 'Done does not put the tips back to English');
+      await only('uk'); await sleep(100);
+      await b.evaluate(`window.setStatus({ state: 'recording', call_lang: 'uk', me_lang: 'uk', langs: ['uk'] }); true`); await sleep(300);
+      assert.deepStrictEqual(await posted(), ['tips_lang=pl', 'call_lang=uk'], 'a new call language leaves the hand pick');
+    });
+    await test('PB-381: without a setTipsLang from the shell (Windows) the ack confirms the pick', async () => {
+      await openQ(1100, '?call_lang=en');
+      await b.evaluate(`LiveTips.setTipsLang(null); window.setStatus({ state: 'recording', call_lang: 'en', me_lang: 'en', langs: ['en'] }); document.getElementById('langBtn').click(); document.querySelector('#langMenu [data-act="lang-tips-open"]').click(); document.querySelector('#langMenu .lpick[data-c="de"]').click(); true`);
+      await b.evaluate(`window.addItems([{ t: '10:00:00', kind: 'ack', key: 'tips_lang', value: 'de' }]); true`); await sleep(4400);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#langMenu [data-l="de"]').getAttribute('aria-checked')`), 'true');
+      assert.ok(!/Try again/.test(await b.evaluate(`document.getElementById('toast').textContent`)), 'no failure message');
+    });
+    await test('PB-381: Esc and Back leave the tips list without a change, and the ticks stay', async () => {
+      await openQ(1100, '?call_lang=en');
+      await b.evaluate(`document.getElementById('langBtn').click(); document.querySelector('#langMenu .lpick[data-c="uk"]').click(); true`);
+      for (const leave of [() => key('Escape'), () => b.evaluate(`document.getElementById('langDone').click(); true`)]) {
+        await b.evaluate(`document.querySelector('#langMenu [data-act="lang-tips-open"]').click(); true`); await leave(); await sleep(50);
+        assert.strictEqual(await b.evaluate(`document.getElementById('langMenu').hidden`), false, 'the menu stays open');
+        assert.deepStrictEqual(await ticked(), ['en', 'uk']); assert.deepStrictEqual(await posted(), []);
+      }
+    });
     await openQ(1100, '?call_lang=en');
     await test('language menu: search by the English name, the own name or the code; the text and focus survive a redraw; Enter ticks', async () => {
       await b.evaluate(`document.getElementById('langBtn').click(); true`); await sleep(100);

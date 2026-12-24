@@ -9,10 +9,19 @@ enum Languages {
     static let all: [(code: String, name: String)] = CallLanguage.all
     static func englishName(_ code: String) -> String { all.first { $0.code == code }?.name ?? code }
     /// The language name in the interface language (macOS knows them all), English as the fallback.
+    /// Each name is looked up once per interface language: the lists and their search ask for all of them on every key press.
     static func name(_ code: String) -> String {
-        guard L10n.lang != "en", let n = Locale(identifier: L10n.lang).localizedString(forLanguageCode: code), !n.isEmpty else { return englishName(code) }
-        return n.prefix(1).uppercased() + n.dropFirst()
+        let ui = L10n.lang, key = ui + ":" + code
+        if let known = namesLock.withLock({ knownNames[key] }) { return known }
+        var out = englishName(code)
+        if ui != "en", let n = Locale(identifier: ui).localizedString(forLanguageCode: code), !n.isEmpty {
+            out = n.prefix(1).uppercased() + String(n.dropFirst())
+        }
+        namesLock.withLock { knownNames[key] = out }
+        return out
     }
+    private static let namesLock = NSLock()
+    nonisolated(unsafe) private static var knownNames: [String: String] = [:]
     static func label(_ codes: [String]) -> String {
         guard !codes.isEmpty else { return L("lang.choose") }
         if codes.count > 2 { return L("lang.more", ["name": name(codes[0]), "n": "\(codes.count - 1)"]) }
@@ -123,7 +132,7 @@ struct LanguageOnePicker: View {
         VStack(alignment: .leading, spacing: day ? 10 : 6) {
             search
             ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
+                LazyVStack(alignment: .leading, spacing: 1) {
                     if q.isEmpty {
                         if let empty { row("", empty) }
                         ForEach(order.top, id: \.self) { c in row(c, Languages.name(c)) }

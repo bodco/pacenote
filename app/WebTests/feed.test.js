@@ -1055,11 +1055,11 @@ test('PB-49: a language-switch marker line becomes a divider, not a spoken line'
   assert.deepStrictEqual(t[2].langs, ['uk']);
 });
 
-test('PB-49: the call-language chip and menu come from the status echo, the tips switch only for a mixed call', () => {
+test('PB-49: the call-language chip and menu come from the status echo, the tips switch is there for every call', () => {
   const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
   const body = src.slice(src.indexOf('function callLangNow'), src.indexOf('function renderMeetEnd'));
   assert.ok(/st\.langs/.test(body) && /st\.me_lang/.test(body), 'main language and set come from the recorder status echo');
-  assert.ok(/l\.langs\.length >= 2/.test(body), 'the Tips in segment needs a mixed call');
+  assert.ok(/l\.main && !d\.tips/.test(body) && /lang-tips-open/.test(body), 'PB-381: Tips in for any call, More opens the whole list');
   assert.ok(/call: \['uk','en'\]/.test(src) && /langs: Array\.isArray\(t\.langs\)/.test(src), 'setTipsLang carries the call languages');
   assert.ok(/key: 'call_lang'/.test(body), 'the chip sends call_lang');
   assert.ok(/langIndex\.rows/.test(body) && /LANG_ALL/.test(body), 'the menu lists every language (23.12)');

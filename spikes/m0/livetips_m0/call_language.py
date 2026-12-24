@@ -57,8 +57,10 @@ CLIENT_HINTS = (("ukrain", "uk"), ("україн", "uk"), ("english", "en"), ("�
                 ("español", "es"), ("german", "de"), ("deutsch", "de"), ("french", "fr"), ("polish", "pl"),
                 ("polsk", "pl"))
 
-_TAG = re.compile(r"^\[\d\d:\d\d:\d\d\][^\n(]*\(([a-z]{2})\):", re.M)
-_HEADER = re.compile(r"^- (?:Languages|Мови):[^\n=]*=\s*([a-z]{2})", re.M)
+# A language code in a transcript: two letters, or a three-letter code of the list (yue, haw), never "(you)" or "(all)".
+CODE_RX = "(?:" + "|".join(sorted(_LONG_CODES)) + "|[a-z]{2})"
+_TAG = re.compile(r"^\[\d\d:\d\d:\d\d\][^\n(]*\((" + CODE_RX + r")\):", re.M)
+_HEADER = re.compile(r"^- (?:Languages|Мови):[^\n=]*=\s*(" + CODE_RX + r")\b", re.M)
 
 
 def normalize(code) -> Optional[str]:

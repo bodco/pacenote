@@ -224,6 +224,22 @@ def test_user_edits_stay(prepared):
     assert _fact(after, "my_focus", "Opening")["text"] == "My own opening"
 
 
+@pytest.mark.parametrize("code,name", [("pl", "Polish"), ("de", "German"), ("uk", "Ukrainian"), ("", "English")])
+def test_the_update_is_written_in_the_language_of_the_sheet(prepared, code, name):
+    """PB-381: a Polish or German sheet is updated in Polish or German, not in English."""
+    root, sheet_path = prepared
+    sheet = json.loads(sheet_path.read_text(encoding="utf-8"))
+    sheet["language"] = code
+    sheet_path.write_text(json.dumps(sheet), encoding="utf-8")
+    seen = {}
+
+    def responder(system, user):
+        seen["system"] = system
+        return json.dumps({"changed": [], "added": [], "dropped": []})
+    res, _ = _run(root, sheet_path, responder)
+    assert res["done"] is True and name in seen["system"], res
+
+
 def test_the_prompt_stays_under_the_cost_cap(prepared):
     root, sheet_path = prepared
     live = root / "live"

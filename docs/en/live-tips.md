@@ -579,8 +579,10 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   call is in English" with **Change** and a close button (the compact card shows it too). A pick changes only what is transcribed, from the next phrase; the
   call's output language still follows the language mostly spoken. The picked languages become the default for the
   next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
-  English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
-  "Tips in" (every language of a mixed call, PB-381); switching to one language also moves the tips to it, once the recorder confirms (the message
+  English client starts with English first and keeps your other Settings languages. The menu also has "Tips in" (PB-381)
+  for every call: the call's languages as buttons, and **More** for every language with the same search. It changes the
+  tips only, and a language picked there that is not one of the call's stays when you change the call language. Without
+  such a pick the tips are in the call's main language; switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). Below 760 px the strip has two rows.
 - **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
   (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
@@ -1941,7 +1943,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   follow-up current even if you change the call’s output language. Write again asks before replacing your draft.
   The draft includes thanks, decisions, next steps for both sides and open questions. Edit it, then Copy or Open in Mail. Nothing is sent.
 - **Call memory.** Home > Search calls (Command-F): choose the project, ask in plain words ("what did we agree about
-  the export?"). The answer is 1-2 sentences, a quote and "Jump to 12:34", which opens the transcript at that moment.
+  the export?"). The answer, in the language of the calls it comes from (PB-381), is 1-2 sentences, a quote and "Jump to 12:34", which opens the transcript at that moment.
   Only the chosen folder is read: the transcripts and summaries of a project's calls (its local index, or a word search
   when the index has none or is older than the call), or, for a workspace, its own calls (including its "General"
   folder) and those of its projects.
@@ -1969,7 +1971,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   config when none is chosen) only after you confirm.
 - **Rehearsal.** For a presentation with a preparation (outline or slides): Rehearse on Home or in the call form.
   Nothing is recorded: the steps run with their timers, then Claude asks 4 client questions, you answer in writing
-  and get a score and one better first sentence for each answer.
+  and get a score and one better first sentence for each answer. All of it is in the language of the preparation (PB-381).
 - **A recorded rehearsal stays out of the project's memory.** A call whose title starts or ends with "Rehearsal"
   (for example "Rehearsal: scope call with Mike") is a practice run with an AI playing the client. Its notes are
   written as usual, but nothing from it goes to the commitments register, the decision register, project memory,
@@ -3465,9 +3467,10 @@ from the sheet. A brief made before 0.10.0 stays readable on its call's page, ma
 
 **Language.** The sheet and the brief are written in the call language: the first language chosen in Start call, not
 the interface language. Step 1 always shows **Brief language** (PB-381): a search over every language, the call's
-languages on top, then the ones you picked recently, then all. The choice applies to this call only and stays when you
-change the call's languages. **Call language** stands next to it and changes the languages of the call itself. The
-project wizard offers every language for the project and the client language too. Content (the brief, tips, notes,
+languages on top, then the ones you picked recently, then all. The choice applies to this call only and is kept with
+it: when you change the call's languages, open the preparation again or press Prepare again. **Call language** stands next to it and changes the languages of the call itself. The
+project wizard offers every language for the project and the client language too; a new project starts with the first
+language of Settings > Transcription. Content (the brief, tips, notes,
 call analysis) can be in any of these languages; fixed labels that exist only in English and Ukrainian show in English.
 
 The upcoming call's page has the tabs **Setup**, **Meeting Sheet**, **Readiness**, **Sources**, **Versions**,

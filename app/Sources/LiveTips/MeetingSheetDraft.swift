@@ -103,9 +103,11 @@ final class SheetDraft: ObservableObject {
     @Published var candidateNote = ""
     @Published var goal = ""
     @Published var special = ""
-    /// PB-32 (FB2, D56): the PM's choice for this call; never remembered. PB-381 (owner 24.12): any language of the list,
-    /// offered for every call, kept for this call when the call's languages change.
-    @Published var outputLanguage: String?
+    /// PB-32 (FB2, D56): the PM's choice for this call only. PB-381 (owner 24.12): any language of the list, offered for
+    /// every call, kept with the call: when its languages change and when the preparation is opened again.
+    @Published var outputLanguage: String? {
+        didSet { model.briefLanguage = outputLanguage; UpNext.shared.touch(model) }
+    }
     /// The language the Sheet is written in: the choice, else the call language (not the interface language, not the series).
     var language: String { PrepRunner.outputLanguage(callLanguages, explicit: outputLanguage) }
     var callLanguages: [String] { CallLanguage.toggleLanguages(nil, startLangs: model.language.split(separator: "+").map(String.init), afterCall: false) }
@@ -157,6 +159,7 @@ final class SheetDraft: ObservableObject {
     /// the earlier sheet); without it (screenshot mode) the cached lookups answer as before.
     init(model: StartCallModel, preload: SheetCache.Preload? = nil) {
         self.model = model
+        outputLanguage = model.briefLanguage
         let mem = SheetSeriesMemory.shared.lookup(model)
         if EvidenceService.shared.on, let e = mem?.evidence {
             evidenceOff = e.off == true

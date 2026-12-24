@@ -56,8 +56,11 @@ public enum CallLanguage {
         normalize(meLang) ?? codes(langs).first ?? normalize(settings) ?? defaultCode
     }
 
-    /// PB-381: the languages the tips window may switch between: every language of a call with two or three of them
-    /// (none for a one-language call).
+    /// PB-381: a new project's language: the first one of Settings > Transcription, else English; never the interface language.
+    public static func projectDefault(settings: String) -> String { CallLanguageDefaults.codes(settings).first ?? defaultCode }
+
+    /// PB-381: the call's languages the tips window puts next to "Tips in" as buttons (two or three; none for a one-language
+    /// call). Its More button opens the whole list for every call.
     public static func tipsLanguages(_ langs: [String]) -> [String] {
         let out = Array(codes(langs).prefix(maxLanguages))
         return out.count >= 2 ? out : []
@@ -112,8 +115,9 @@ public enum CallLanguage {
         }
     }
 
-    private static let tagRE = try! NSRegularExpression(pattern: #"^\[\d\d:\d\d:\d\d\][^\n(]*\(([a-z]{2})\):"#, options: .anchorsMatchLines)
-    private static let headerRE = try! NSRegularExpression(pattern: #"^- (?:Languages|Мови):[^\n=]*=\s*([a-z]{2})"#, options: .anchorsMatchLines)
+    // A code in a transcript: two letters or a three-letter code of the list (PB-381), never "(you)" or "(all)".
+    private static let tagRE = try! NSRegularExpression(pattern: #"^\[\d\d:\d\d:\d\d\][^\n(]*\((yue|haw|[a-z]{2})\):"#, options: .anchorsMatchLines)
+    private static let headerRE = try! NSRegularExpression(pattern: #"^- (?:Languages|Мови):[^\n=]*=\s*(yue|haw|[a-z]{2})\b"#, options: .anchorsMatchLines)
 
     private static func firstGroup(_ re: NSRegularExpression, _ text: String) -> [String] {
         let ns = text as NSString
