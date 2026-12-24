@@ -5470,6 +5470,40 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   Pacenote server does not answer in time, the row says so and Retry finishes the job later, also after the call
   itself is gone and its files on this Mac are in the Trash.
 
+### 14.1z21 Apps that use your AI routes: Settings > Account > Apps (PB-162, beta, Mac)
+
+An app you make or use, such as the phone app, can ask a question through your Pacenote. The question runs on this Mac,
+on a route you already set up in Settings > AI. Everything here is **off until you turn it on**. The screen is in
+Settings > Account > Advanced > Apps. The first time you open it, one window explains what leaves the computer: the
+question and the answer travel through the Pacenote server encrypted, so the server cannot read them, and this Mac passes
+the question to the provider of the route that answers. The window comes up once.
+
+- **Let apps use my AI routes.** The main switch, off by default. Turning it on also tells the Pacenote server, which
+  relays nothing for a person whose switch is off. If your organization turned the feature off, the switch says so and
+  stays off. Turning it off stops the next ask at once.
+- **Your plan accounts.** One switch each for your Claude account (Claude Code) and your ChatGPT account (Codex), both off
+  by default. A plan route runs on this Mac through the official command line tool you signed in to. Pacenote never reads,
+  copies or sends that sign-in. Apps use your plan limits only for asks you make from your own apps with a token you made,
+  and you stay within your provider's terms. A switch is greyed out when the version you run does not offer that route.
+  There is no switch for Gemini: a Google account is not offered to apps, and Gemini works with an API key.
+- **Apps may use my API keys.** Off by default. An app can switch to a route that costs money only when this is on, its
+  ask says so, and its token has a monthly ceiling above $0.
+- **App tokens.** Make a token with a name (Touch ID or your Mac password confirms it). The token string is shown once, in a
+  window, with a Copy button: paste it into your app. It is not saved anywhere and cannot be shown again. For each token you
+  choose the routes it may use and its **monthly ceiling in USD** for key routes (0 means it spends no money, and a key
+  route can be ticked only with a ceiling above 0). A new token may use the model on this Mac only. Revoke deletes the
+  token's key on this Mac first and then tells the server; if the server cannot be reached the token is already dead here,
+  you see a note and press Revoke again.
+- **Your key spending limit.** The monthly limits you set for your Claude, OpenAI and Gemini keys count what **this Mac**
+  spends. Another computer using the same key has its own limit.
+- **Asks in the last 24 hours.** Time, token, route, result, tokens and cost of each ask. Never the text of a question or
+  an answer.
+
+In Settings > Usage, when apps are in use, **Clear holds** removes the small holds an ask puts on your monthly limit while it
+runs. A crash can leave a hold that otherwise stays until the month ends; clear holds only when no ask is running.
+This screen holds your choices and your tokens on this Mac, in `state/apps-settings.json` (switches, route names and a
+dollar ceiling per token id; never a token, a key or any text).
+
 ### 14.2 After the call: the meeting page in Notion
 
 After every call the app writes full call notes next to the transcript (`<call>.notes.md` in the

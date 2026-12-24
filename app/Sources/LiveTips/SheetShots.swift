@@ -394,6 +394,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         s += deleteCallScenes()    // PB-6 T10a: the Delete call window (SheetShotsDelete.swift)
         s += storageScenes()       // PB-122 app-T4: storage first-start screen, wizard step, banner (SheetShotsStorage.swift)
         s += storageSettingsScenes()    // PB-122 app-T5a: Settings > Storage (SheetShotsStorageSettings.swift)
+        s += appsScenes()               // PB-162 T16: Settings > Account > Apps (SheetShotsApps.swift)
         s += projectStorageScenes()     // PB-122 app-T5b: the project's Storage page (SheetShotsProjectStorage.swift)
         s += storageMigrationScenes()   // PB-122 app-T7: the migration screen (StorageMigrationView.swift)
         s += d3Scenes()

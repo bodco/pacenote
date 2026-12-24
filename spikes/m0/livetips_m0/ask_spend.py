@@ -214,3 +214,23 @@ class SpendBook:
             except BookUnreadable:
                 return
             _write_reservations(self.res_path, [r for r in rs if r.get("id") != hold])
+
+
+def main(argv=None) -> int:
+    """`python -m livetips_m0.ask_spend clear <state_dir>`: the Settings > Usage button (PB-162 T16). One JSON line."""
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) != 2 or argv[0] != "clear" or not argv[1]:
+        sys.stderr.write("usage: python -m livetips_m0.ask_spend clear <state_dir>\n")
+        return 2
+    try:
+        clear_reservations(argv[1])
+    except (OSError, TimeoutError, ValueError):
+        sys.stdout.write(json.dumps({"ok": False}) + "\n")
+        return 1
+    sys.stdout.write(json.dumps({"ok": True}) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

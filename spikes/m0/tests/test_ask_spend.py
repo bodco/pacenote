@@ -354,3 +354,19 @@ def test_app_jobs_are_unchanged(tmp_path):
     assert c.route == "api" and api.calls == 1
     assert [(r["job"], "token" in r) for r in ledger(tmp_path)] == [("prep", False)]
     assert reservations(tmp_path) == []
+
+
+def test_the_usage_button_clears_holds_through_the_module_entry(tmp_path):
+    """PB-162 T16: Settings > Usage runs `python -m livetips_m0.ask_spend clear <state folder>`."""
+    held = {"reservations": [{"id": "r1", "route": "api", "provider": "claude", "token": "tok_01", "usd": 9.0,
+                              "month": time.strftime("%Y-%m")}]}
+    (tmp_path / "ai-reservations.json").write_text(json.dumps(held), encoding="utf-8")
+    cmd = [sys.executable, "-m", "livetips_m0.ask_spend"]
+    r = subprocess.run(cmd + ["clear", str(tmp_path)], cwd=PKG_ROOT, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and json.loads(r.stdout) == {"ok": True}
+    assert reservations(tmp_path) == []
+    bad = subprocess.run(cmd + ["clear"], cwd=PKG_ROOT, capture_output=True, text=True, timeout=60)
+    assert bad.returncode == 2 and bad.stdout == ""
+    (tmp_path / "afile").write_text("x", encoding="utf-8")          # a state folder that is a file: nothing to clear in
+    gone = subprocess.run(cmd + ["clear", str(tmp_path / "afile")], cwd=PKG_ROOT, capture_output=True, text=True, timeout=60)
+    assert gone.returncode == 1 and json.loads(gone.stdout) == {"ok": False}

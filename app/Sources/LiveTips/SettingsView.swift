@@ -1074,7 +1074,7 @@ struct SettingsView: View {
                 .settingsAnchor("mod.tracker")
             }
         }.formStyle(.grouped).toggleStyle(.pnSwitch)
-        case "usage": ScrollView { VStack(alignment: .leading, spacing: 16) { WeekSummaryView(); WeekStats(); AIUsageView() }.padding(20) }   // 0.9.3: AI through API keys
+        case "usage": ScrollView { VStack(alignment: .leading, spacing: 16) { WeekSummaryView(); WeekStats(); AIUsageView(); AppsReservationsCard() }.padding(20) }   // 0.9.3: AI through API keys
         case "help": ScrollView { VStack(alignment: .leading, spacing: 12) {
             AskAboutSection(model: model)      // PB-178
             Button(L("settings.how.title")) { model.tab = "how" }.buttonStyle(.pnSecondary)
