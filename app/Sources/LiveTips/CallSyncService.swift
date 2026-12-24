@@ -821,7 +821,7 @@ final class CallSyncService: ObservableObject {
         let owner = await ownerNow(st, orgID: st.orgID)
         if owner == "" { return L("call.delete.serverOtherAccount") }
         let out = await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path,
-                                         userID: owner, transcript: t)
+                                         files: serverFiles(for: t), userID: owner, transcript: t)
         switch out.result {
         case .busy: return L("call.delete.serverBusy")
         case .failed(let why):
@@ -841,9 +841,40 @@ final class CallSyncService: ObservableObject {
     /// `running` set: a call that is syncing is `busy` at once (no wait: the sync may wait for the delete queue), and a
     /// sync asked for meanwhile runs after it, where the ledger gate stops it. `transcript`: the call's transcript when
     /// the caller knows it (the key of `running`); else it is found by the state path among the records.
-    func deleteServerCopy(callID: String, orgID: String, statePath: String, userID: String?, transcript: String? = nil,
-                          abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
+    /// PB-361: `files` (M2, M3) also deletes every revision of the call's files on the server, with the upload pass held.
+    /// PB-361: the call's files in a project kept on the server (M2, M3): the project's slug in the registry and the
+    /// path match. `files` nil: the key could not be told, so nothing is said deleted.
+    struct ServerFiles: Sendable {
+        var project: String
+        var files: ServerCallFiles?
+    }
+
+    /// PB-361 (6): "Delete from server…" deletes the call's files too where the project is kept on the server.
+    private func serverFiles(for t: String) -> ServerFiles? {
+        guard let p = PyTool.project(of: t).project, mode(of: p).onServer else { return nil }
+        return ServerFiles(project: p.slug, files: ServerCallFiles.of(transcript: t))
+    }
+
+    func deleteServerCopy(callID: String, orgID: String, statePath: String, files: ServerFiles? = nil, userID: String?,
+                          transcript: String? = nil, abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
         let t = transcript ?? CallHistory.shared.records.first { CallSync.statePath(transcript: $0.file) == statePath }?.file ?? statePath
+        // PB-361: a project on the server whose call cannot be matched to its files is never reported deleted
+        if let sf = files, sf.files == nil { return ServerDeleteOutcome(result: .failed(CallDeleteServer.filesLeft)) }
+        let filesIO = files.flatMap { sf in sf.files.map { match in
+            CallDeleteServer.FilesIO(
+                files: match,
+                serverProject: { @MainActor in
+                    if let id = SX3ProjectIDs.shared.id(slug: sf.project) { return id }
+                    guard let p = ProjectRegistryStore.shared.registry.projects.first(where: { $0.slug == sf.project }) else { return "" }
+                    return try await SX3Service.shared.serverProjectID(for: p)
+                },
+                readObjects: { path in
+                    let (d, c) = try await PacenoteAccount.shared.api("GET", path)
+                    return (c, d)
+                },
+                holdUploadPass: { @MainActor in await CallDeleteUploadHold.holdWaiting(seconds: 30, abandoned: abandoned) },
+                freeUploadPass: { @MainActor in CallDeleteUploadHold.unhold() })
+        } }
         let io = CallDeleteServer.IO(
             claimCall: { await self.claimDelete(t) },
             release: { await self.releaseDelete(t) },
@@ -852,7 +883,7 @@ final class CallSyncService: ObservableObject {
                 let (d, c) = try await PacenoteAccount.shared.api("DELETE", path)
                 return (c, await CallSyncService.problemText(d, c))
             },
-            abandoned: abandoned)
+            abandoned: abandoned, files: filesIO)
         let out = await CallDeleteServer.run(callID: callID, orgID: orgID, userID: userID, statePath: statePath, io: io)
         if case .written(let saved)? = out.state { cacheState(saved, for: t) }
         if out.state == .failed { AppLog.app("sync: call state not saved after the server delete") }
