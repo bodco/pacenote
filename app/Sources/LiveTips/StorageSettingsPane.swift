@@ -22,8 +22,9 @@ struct StorageSettingsData {
     /// PB-122-int-C: the files in Replaced versions (absolute paths), newest first, at most `overwrittenShown`.
     var overwrittenFiles: [String] = []
     var flagged: [StorageFlaggedFile] = []
-    /// PB-372: how many projects wait for a move after "Use this for all my projects".
-    var moveListCount = 0
+    /// PB-372: the move of "Use this for all my projects" for the appshots (the app reads StorageMoveBatch).
+    var moveBatch: StorageMoveList.Batch?
+    var moveBatchProject: String?
 }
 
 struct StorageSettingsPane: View {
@@ -38,9 +39,9 @@ struct StorageSettingsPane: View {
     @State private var askDeleteVoices = false
     /// PB-331: projects that wait for the person's choice of mode, or whose last move stopped.
     @State private var waiting: [StorageWaitRow] = []
-    /// PB-372: the saved first-start list, counted the way the list screen counts it.
-    @State private var listCount = 0
-    private var moveListCount: Int { preview?.moveListCount ?? listCount }
+    /// PB-372: the background move of all projects (progress and failures) and why its window could not open now.
+    @ObservedObject private var moves = StorageMoveBatch.shared
+    @State private var moveListNote: String?
     @ObservedObject private var pending = WorkspacePending.shared     // PB-122-int-C: "Waiting for the server: N"
 
     init(model: SettingsModel, preview: StorageSettingsData? = nil, onRetryFlagged: (() -> Void)? = nil) {
@@ -71,19 +72,12 @@ struct StorageSettingsPane: View {
                         Button(L("storage.allSame")) { askAll() }.buttonStyle(.pnSecondary)
                             .disabled(!StorageApplyAllPlan.make(target: accountDefault, projects: projects).needsDialog)
                     }
-                }
-            }
-            if moveListCount > 0 {
-                // PB-372: one quiet line, never a window by itself; the list opens from the button
-                Section {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(L("storage.moveList.line", ["n": "\(moveListCount)"])).font(PN.Font.caption)
-                        Spacer(minLength: 8)
-                        Button(L("storage.moveList.open")) { if preview == nil { StorageSwitchWindow.openMoveList() } }.buttonStyle(.pnSecondary).fixedSize()
-                        Button(L("storage.moveList.stop")) { if preview == nil { StorageSwitchWindow.stopAsking() } }.buttonStyle(.pnTertiary).fixedSize()
+                    if let moveListNote {
+                        Text(moveListNote).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
+            moveSection
             if !waiting.isEmpty {
                 // PB-331: the one prompt for a move that waits for the person (or stopped), one button per project
                 Section {
@@ -171,7 +165,6 @@ struct StorageSettingsPane: View {
         .onChange(of: model.registry.projects) { _, _ in if preview == nil { data.projects = Self.rows(model); loadWaiting() } }
         .onReceive(NotificationCenter.default.publisher(for: StorageServerSyncService.requestsChanged)) { _ in loadWaiting() }
         .onReceive(NotificationCenter.default.publisher(for: StorageSwitchWindow.changed)) { _ in loadWaiting() }
-        .onReceive(NotificationCenter.default.publisher(for: StorageSwitchWindow.pendingChanged)) { _ in loadWaiting() }
         .alert(L("storage.allSame"), isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }), presenting: plan) { p in
             Button(L("common.continue")) { keep(p.decision); plan = nil }
             Button(L("common.cancel"), role: .cancel) { plan = nil }
@@ -194,10 +187,55 @@ struct StorageSettingsPane: View {
         return L("storage.failed.line", ["project": r.name, "mode": mode, "step": L(f.textKey), "code": f.reason])
     }
 
+    /// PB-372: the move of all projects: its progress while it runs, Continue after a quit, then what moved and what did not.
+    @ViewBuilder private var moveSection: some View {
+        let running = preview == nil ? moves.batch : preview?.moveBatch
+        let name = preview == nil ? moves.currentName : preview?.moveBatchProject
+        if let b = running {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("storage.moveList.progress", StorageMoveList.progressArgs(b, name: name))).font(PN.Font.caption)
+                    ProgressView(value: b.total > 0 ? Double(b.done) / Double(b.total) : 0).progressViewStyle(.linear)
+                    if moves.waitingForCall && preview == nil {
+                        Text(L("storage.moveList.waitCall")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    }
+                    moveFailures(b)
+                    Button(L("storage.moveList.stop")) { if preview == nil { moves.stop("the person stopped it") } }.buttonStyle(.pnTertiary)
+                }
+            }
+        } else if let b = moves.interrupted, preview == nil {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("storage.moveList.interrupted", ["n": "\(b.total - b.done)", "total": "\(b.total)"]))
+                        .font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button(L("common.continue")) { moves.resumeSaved() }.buttonStyle(.pnSecondary)
+                        Button(L("storage.moveList.stop")) { moves.stop("the person dropped the saved move") }.buttonStyle(.pnTertiary)
+                    }
+                }
+            }
+        } else if let b = moves.last, preview == nil {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L("storage.moveList.ended", ["moved": "\(b.moved.count)", "n": "\(b.total)"])).font(PN.Font.caption)
+                    moveFailures(b)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func moveFailures(_ b: StorageMoveList.Batch) -> some View {
+        ForEach(b.failed.keys.sorted(), id: \.self) { slug in
+            let name = model.registry.project(slug: slug)?.name ?? slug
+            let why = b.failed[slug].map { L($0.key, $0.args) } ?? ""
+            Text(L("storage.moveList.failed", ["project": name, "reason": why])).font(PN.Font.caption)
+                .foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     /// The account's requests and the failed moves, read again after each pass and each switch.
     private func loadWaiting() {
         guard preview == nil else { return }
-        listCount = StorageSwitchWindow.moveRows().count
         waiting = StorageWaitRow.rows(projects: model.registry.projects, requests: StorageServerSyncService.requests,
                                       failures: StorageSwitchWindow.failures)
     }
@@ -217,7 +255,8 @@ struct StorageSettingsPane: View {
         UserDefaults.standard.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey)
         if changed {
             UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.pendingMoveKey)
-            StorageMoveListWindow.close()      // PB-372: the list on screen was for the old default
+            StorageMoveListWindow.close()                              // PB-372: the window on screen was for the old default
+            StorageMoveBatch.shared.stop("the default changed")        // the rest of a running move is not moved to the old one
         }
         StorageServerSyncService.accountDefaultChosen(m)      // PB-282
         loadWaiting()
@@ -237,6 +276,9 @@ struct StorageSettingsPane: View {
         StorageServerSyncService.accountDefaultChosen(d.defaultMode)      // PB-282
         loadWaiting()
         AppLog.app("sx3 storage settings: all projects to \(d.defaultMode.rawValue), \(d.moveSlugs.count) to move, \(d.skippedSlugs.count) skipped")
+        // PB-372: the one window for all of them (asked once); when it cannot open now, the reason shows under the button
+        UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.moveAskedKey)
+        moveListNote = d.moveSlugs.isEmpty ? nil : StorageSwitchWindow.openMoveList().map { L($0) }
     }
 
     /// A call recording or finishing: the recorder would write the voice library back (checked again when the delete runs).

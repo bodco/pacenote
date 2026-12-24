@@ -41,6 +41,25 @@ extension SheetShots {
         s.append(Scene(name: "storage-banner-ask", size: NSSize(width: 520, height: 110), make: {
             piece(OrgNoLocalBanner(project: "Northwind Sales", state: .mustChoose))
         }, still: true))
+        // PB-372: the one window for all listed projects (all ticked, totals, a Google Drive warning, one that cannot move)
+        s.append(Scene(name: "storage-move-list", size: NSSize(width: 560, height: 520), make: {
+            let rows = [StorageMoveList.Row(slug: "orbit", name: "Orbit", from: .local, target: .server),
+                        StorageMoveList.Row(slug: "northwind-sales", name: "Northwind Sales", from: .local, target: .server),
+                        StorageMoveList.Row(slug: "atlas", name: "Atlas", from: .local, target: .server)]
+            let dry = MigrationDryRun(files: 1_284, bytes: 2_400_000_000, recordingBytes: 2_100_000_000,
+                                      excluded: [MigrationExcludedRule(rule: "*.zip", files: 2, bytes: 140_000_000)],
+                                      removeFiles: 940, removeBytes: 2_250_000_000)
+            let plain = StorageMigrationScreen(project: "Orbit", target: .server, folder: .notSynced, dryRun: dry)
+            let drive = StorageMigrationScreen(project: "Northwind Sales", target: .server, folder: .synced(.googleDrive),
+                                               dryRun: MigrationDryRun(files: 312, bytes: 380_000_000, recordingBytes: 300_000_000))
+            let m = StorageMoveListModel(rows: rows, states: ["orbit": .ready(.migration(plain)), "northwind-sales": .ready(.migration(drive)),
+                                                              "atlas": .cannot(StorageSwitchRefusal.noPlan.text)])
+            m.ticked = ["orbit", "northwind-sales"]
+            return AnyView(StorageMoveListView(model: m).background(Color(nsColor: .windowBackgroundColor)))
+        }, still: true))
+        s.append(Scene(name: "storage-move-delete", size: NSSize(width: 520, height: 240), make: {
+            AnyView(StorageMoveDeleteView(count: 940, bytes: 2_250_000_000, projects: 2).background(Color(nsColor: .windowBackgroundColor)))
+        }, still: true))
         return s
     }
 }

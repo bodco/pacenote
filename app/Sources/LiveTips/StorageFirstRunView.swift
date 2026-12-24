@@ -126,9 +126,9 @@ struct OrgNoLocalBanner: View {
 /// that closes the screen is not treated as an existing user next time (the first-start steps set `onboardingDone`).
 /// Confirm keeps the chosen mode as the account default on this Mac (the new project wizard preselects it) and the
 /// projects "all my projects" lists for the migration (app-T5a, app-T7); no project changes here. The listed projects
-/// wait in a list (PB-372, StorageMoveListWindow): it opens once right after Confirm and later only from the line in
-/// Settings > Storage, never by itself at a start; the person ticks the projects to go on with, each gets its switch
-/// window, and each moves only after the person confirms it in that window.
+/// are asked about ONCE (PB-372, StorageMoveListWindow): one window with all of them right after Confirm, and one button
+/// that moves the ticked ones in the background (StorageMoveBatch). Not now or a close ends the asking; a start opens the
+/// window only for a list nobody was asked about yet (an older version's list), and only once.
 @MainActor
 enum StorageFirstRunWindow {
     static var window: NSWindow?
@@ -141,8 +141,10 @@ enum StorageFirstRunWindow {
     /// gave it (another Mac's choice). Without it the cached `defaultKey` is not a choice and is never sent.
     static let defaultConfirmedKey = "pn.sx3.accountDefaultConfirmed"
     /// The slugs "Use this for all my projects" asked to move (PB-372: a plain array of slugs, as older versions saved it);
-    /// the list screen shows them and drops each one once it really moved. Stop asking clears the key.
+    /// the one window shows them and any answer (Move, Not now, a close) clears the key.
     static let pendingMoveKey = "pn.sx3.firstRunPendingMove"
+    /// PB-372: set when the window for the saved list was shown; a start never opens it again. A new list clears it.
+    static let moveAskedKey = "pn.sx3.moveListAsked"
 
     static var onboarded: Bool { UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded") }
     /// The raw cache, whoever wrote it (PB-311: read it only to decide; everything else reads `savedDefault`).
@@ -172,7 +174,9 @@ enum StorageFirstRunWindow {
     /// From every start once Home is open; `MenuBar.launchWindows` calls it after What's new.
     static func showAtStart() {
         StorageServerSyncService.start()      // PB-282: the account default and the project modes from the server (the cache follows it)
-        // PB-372: no move window opens by itself at start; the projects still listed wait in Settings > Storage (one quiet line)
+        // PB-372: a batch that a quit stopped is shown in Settings > Storage (Continue), never resumed by itself
+        StorageMoveBatch.shared.loadSaved()
+        askSavedListOnce()
         let settings = SettingsWindow.model
         let projects = StorageFirstRun.own(settings.registry.projects, policyFor: StorageServerSyncService.policy(for:))
         showIfNeeded(flagOn: SX3Flag.on(settings.config), signedIn: PacenoteAccount.shared.signedIn,
@@ -215,10 +219,24 @@ enum StorageFirstRunWindow {
         d.set(true, forKey: confirmedKey)
         StorageServerSyncService.accountDefaultChosen(dec.defaultMode)      // PB-282: the server keeps the default, this key is a cache
         AppLog.app("sx3 first-start screen: confirmed \(dec.defaultMode.rawValue), \(dec.moveSlugs.count) to move, \(dec.skippedSlugs.count) skipped")
-        NotificationCenter.default.post(name: StorageSwitchWindow.pendingChanged, object: nil)
-        // PB-372: the person just asked for this, so the list (never a move window) opens once, after this window has closed
+        // PB-372: a new list, asked about once in the one window, after this window has closed
+        d.removeObject(forKey: moveAskedKey)
         if !dec.moveSlugs.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { StorageSwitchWindow.openMoveList() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { _ = StorageSwitchWindow.openMoveList() } }
         }
+    }
+
+    /// PB-372: at a start the saved list is asked about only when nobody was asked yet (an older version saved it, or a
+    /// call kept the window from opening), and only once. An answered or shown list never opens again: it is cleared.
+    static func askSavedListOnce() {
+        let d = UserDefaults.standard
+        let pending = d.stringArray(forKey: pendingMoveKey) ?? []
+        guard !pending.isEmpty else { return }
+        guard StorageMoveList.askAtStart(pending: pending, asked: d.bool(forKey: moveAskedKey)) else {
+            d.removeObject(forKey: pendingMoveKey)      // shown before and not answered (a quit): the asking has ended
+            return
+        }
+        // after Home and What's new; a call, signed out or the flag off keep it for the next start (still not asked)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { MainActor.assumeIsolated { _ = StorageSwitchWindow.openMoveList() } }
     }
 }
