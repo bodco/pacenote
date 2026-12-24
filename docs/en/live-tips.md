@@ -1705,6 +1705,13 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   does not wait for a pass. The write-ahead log is checkpointed between files and groups of vectors (and kept under
   64 MB once it restarts) instead of growing to 1 GB. On the Mac `logs/evidence.log` gets a start line, at most one
   progress line a minute (phase, n of N, CPU seconds, budget left) and an end line with the reason; no file names.
+- **A project memory update never outlives the app (PB-382).** An update started by an earlier run of the app kept
+  running after the app was gone, held the store for a day and kept newer updates out. Now the app ends such leftover
+  updates of its own data folder at launch and before the next update (stop, then force after 10 s, one line in
+  `logs/app.log`), never one of another running app, and ends its own updates when it quits or installs an update. An
+  update also ends itself within a second or two when its app is gone, and a call, the time limit or the app being gone
+  now stops even a single long database step. Relabeling a store no longer scans the whole store once per piece. While
+  another update holds the store, the project memory page shows "Changes waiting, updates soon".
 - **A data file is kept only up to a limit (PB-359).** A project with large data exports (an 11 GB store, 96% of its
   text from .csv files) was chunked and indexed like documents and one pass ran for days. Now project memory keeps a
   table or data file (.csv, .tsv, .json, .jsonl, .xlsx, .xls, .log, .txt) up to 200 000 characters and any other file of

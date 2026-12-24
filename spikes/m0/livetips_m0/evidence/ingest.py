@@ -507,9 +507,10 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     universe = CS.label_universe(root)
     old_uni = set(store.meta_json("label_universe", []) or [])
     added = sorted(set(universe) - old_uni)
-    rep_relabel = relabel(store, set(universe), added) if added and old_uni is not None else {}
-    ctx = Ctx(store, root, universe, CS.labels(root), embedder, observed, valid_from, between, limits)
     halt = (lambda: bool(limits.stop())) if limits is not None else (lambda: False)
+    # PB-382: stopped between revisions at a hold or the budget; the next pass relabels the rest
+    rep_relabel = relabel(store, set(universe), added, stop=halt) if added and old_uni is not None else {}
+    ctx = Ctx(store, root, universe, CS.labels(root), embedder, observed, valid_from, between, limits)
     found = walk(root, web_dirs)
     now = time.time()
     # in-progress transcripts wait for the next pass (spec section 5.2 item 7)
@@ -624,8 +625,10 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
         embed_missing(ctx)              # stops at a hold or the budget too; the vectors left are caught up later
     with store.conn:
         # the relabel at the start is done: the universe is kept even after a stop, so it never runs twice
-        store.set_meta("label_universe", json.dumps(sorted(universe)))
-        store.set_meta("label_tree_hash", S.sha("\n".join(sorted(universe))))
+        # (PB-382: a relabel stopped part way keeps the old universe, so the next pass relabels the rest)
+        if not rep_relabel.get("left"):
+            store.set_meta("label_universe", json.dumps(sorted(universe)))
+            store.set_meta("label_tree_hash", S.sha("\n".join(sorted(universe))))
         store.set_meta("labels", json.dumps(sorted(ctx.labels)))
         store.set_meta("root_hint", root)
         if not stopped:                 # every file was read (vectors still missing are not a stale store)
@@ -1811,7 +1814,7 @@ def write_override(store: S.Store, p: dict) -> None:
 
 # ---------------------------------------------------------------- relabel on an added label (spec section 5.2)
 
-def relabel(store: S.Store, universe: set, added: List[str]) -> dict:
+def relabel(store: S.Store, universe: set, added: List[str], stop: Optional[Callable[[], bool]] = None) -> dict:
     """Split stored snippets where the invariant now asks for a cut, from snippet.text alone (superseded revisions
     included): new rows with ord renumbered, their marks, and every evidence row re-anchored by its offset inside the
     old snippet to the new piece that holds the whole quote. A quote that crosses a new cut is dropped. Claims, edges
@@ -1823,7 +1826,10 @@ def relabel(store: S.Store, universe: set, added: List[str]) -> dict:
         "SELECT DISTINCT sn.revision_id FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
         " ON s.id=rv.source_id WHERE s.kind NOT IN ('register','tracker')")]
     labels = set(store.meta_json("labels", []) or [])
-    for rid in revs:
+    for n, rid in enumerate(revs):
+        if stop is not None and stop():
+            rep["left"] = len(revs) - n         # PB-382: the universe stays old, the next pass goes on from here
+            return rep
         rows = store.q("SELECT * FROM snippet WHERE revision_id=? ORDER BY ord", (rid,))
         if not any(add & CS._names(r["text"]) for r in rows):
             continue
@@ -1839,6 +1845,17 @@ def relabel(store: S.Store, universe: set, added: List[str]) -> dict:
                 pieces = LK.chunks_at(r["text"], universe, width=10 ** 9)
                 path = [list(p) for p in loc.get("path") or []]
                 plan.append((r, loc, l0, c0, pieces, path))
+            # PB-382: a new piece takes the vector of a snippet with the same text of the same file (any revision),
+            # read in one go per revision. It was one lookup by text per piece over the whole snippet table: no
+            # index has the text, so each was a full read of the store (hours on an 11 GB store, inside one step).
+            wanted = {pc["text"] for _r, _l, _a, _b, pieces, _p in plan if len(pieces) > 1 for pc in pieces}
+            known: Dict[str, bytes] = {}
+            if wanted:
+                for t, v in store.conn.execute("SELECT sn.text, sn.vec FROM revision rv JOIN snippet sn"
+                                               " ON sn.revision_id=rv.id WHERE rv.source_id=? AND sn.vec IS NOT NULL",
+                                               (sid,)):
+                    if t in wanted and t not in known:
+                        known[t] = v
             for r, *_rest in plan:
                 store.conn.execute("UPDATE snippet SET ord=-ord-1 WHERE id=?", (r["id"],))
             ordn = 0
@@ -1859,9 +1876,8 @@ def relabel(store: S.Store, universe: set, added: List[str]) -> dict:
                         (rid, ordn, pc["text"], json.dumps(nloc, ensure_ascii=False), r["heading"], r["speaker"], r["said_at"],
                          _client_set(set(pmarks) | {n for ms in pc["marks"].values() for n in ms}, labels))).lastrowid
                     ordn += 1
-                    same = store.one("SELECT vec FROM snippet WHERE text=? AND vec IS NOT NULL LIMIT 1", (pc["text"],))
-                    if same:
-                        store.conn.execute("UPDATE snippet SET vec=? WHERE id=?", (same[0], nid))
+                    if pc["text"] in known:
+                        store.conn.execute("UPDATE snippet SET vec=? WHERE id=?", (known[pc["text"]], nid))
                     _remark(store, nid, pmarks, path, pc["text"], l0 + pc["lines"][0] - 1, universe)
                     if store.fts:
                         store.conn.execute("INSERT INTO snippet_fts(rowid, text, heading) VALUES (?,?,?)",

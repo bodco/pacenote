@@ -206,6 +206,7 @@ class ChildHandle(Handle):
                                      env=env or dict(os.environ), encoding="utf-8")
         self.out: Optional[str] = None
         self.cancelled = False
+        _LIVE.add(self)
         self.t = threading.Thread(target=self._talk, args=(json.dumps(req, ensure_ascii=False),), daemon=True)
         self.t.start()
 
@@ -214,6 +215,8 @@ class ChildHandle(Handle):
             self.out, _ = self.proc.communicate(data)
         except Exception:  # noqa: BLE001
             self.out = ""
+        finally:
+            _LIVE.discard(self)
 
     def done(self) -> bool:
         return not self.t.is_alive()
@@ -237,6 +240,15 @@ class ChildHandle(Handle):
             return json.loads((self.out or "").strip().split("\n")[-1])
         except ValueError:
             return {"error": "request: no answer"}
+
+
+_LIVE: set = set()          # PB-382: the request children running now (each in a session of its own)
+
+
+def cancel_requests() -> None:
+    """PB-382: the app that started the pass is gone: every request child ends with it (it would outlive the pass)."""
+    for h in list(_LIVE):
+        h.cancel()
 
 
 class ChildTransport:

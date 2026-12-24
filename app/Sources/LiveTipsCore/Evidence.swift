@@ -287,6 +287,8 @@ public enum EvidenceCommand {
 
     public static func status(_ t: Target) -> [String] { base("status", t) }
     public static func delete(_ t: Target) -> [String] { base("delete", t) }
+    /// PB-382: at launch, the passes of this data folder (its config.json) whose app is gone are ended.
+    public static func reap(config: String) -> [String] { ["-m", "livetips_m0.evidence", "reap", "--config", config] }
 
     /// "notion:<32 hex>" from a page id with or without dashes, or one already prefixed.
     public static func notionKey(_ id: String) -> String {
@@ -633,6 +635,26 @@ public struct EvidencePrefs: Codable, Equatable {
     /// What the engine gets (LT_EVIDENCE_LIMITS): the mode, whether an AI may read a meeting's documents, and lazy
     /// topic summaries. No ceiling: the engine uses the fixed daily allowance.
     public var limits: [String: Any] { ["mode": "on_demand", "extract": useAI, "topics": "lazy"] }
+}
+
+/// PB-382: passes an earlier run of the app left behind (`evidence reap` at launch, or a pass that found worker.lock
+/// taken by one), and a store held by another update.
+public enum EvidenceOrphans {
+    /// How many passes the engine ended: `ended` of `evidence reap`, `reaped` of a pass.
+    public static func ended(_ o: [String: Any]) -> Int {
+        (o["ended"] as? NSNumber)?.intValue ?? (o["reaped"] as? NSNumber)?.intValue ?? 0
+    }
+
+    /// The one app.log line, or nil when nothing was ended. Counts only, never a path or a project name.
+    public static func logLine(_ o: [String: Any]) -> String? {
+        let n = ended(o)
+        guard n > 0 else { return nil }
+        return "project memory: ended \(n) memory update\(n == 1 ? "" : "s") left running by an earlier run of the app"
+    }
+
+    /// The pass ran nothing: another update holds the store (its worker or project lock). The page then says that
+    /// changes wait instead of "Up to date", until a pass runs again.
+    public static func held(_ o: [String: Any]) -> Bool { (o["status"] as? String) == "busy" }
 }
 
 /// PB-158: the words of Settings > AI > Project memory as i18n keys with values, so the formatter is tested without

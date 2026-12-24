@@ -812,6 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         CallRecorder.shared.stopAndWait()              // 0.9.5: a recording is saved before the app quits
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
+        MainActor.assumeIsolated { EvidenceService.shared.endForQuit() }   // PB-382: no memory pass outlives the app (an update installs on quit too)
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
         NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
