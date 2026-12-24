@@ -20,7 +20,7 @@ struct ProjectColourRow: View {
     /// Project colours are drawn in Daybook only, so the row is offered there only (team decision, PB-373).
     var body: some View { if t.style == .daybook { row } }
 
-    private var row: some View {
+    @ViewBuilder private var row: some View {
         let chosen = day.colours.isChosen(key), now = day.colours.slot(key)
         LabeledContent(L("proj.colour")) {
             HStack(spacing: 8) {
