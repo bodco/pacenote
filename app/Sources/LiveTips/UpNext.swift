@@ -251,7 +251,9 @@ final class UpNext: ObservableObject {
 
     /// Prepare now: starts at once, or waits in line behind the preparation that is running.
     /// Returns an error line, or nil.
-    func prepare(_ m: StartCallModel) -> String? {
+    /// PB-363: `unattended` (a preparation asked for on the phone) starts it as a queued run: nobody is there to ask, so a
+    /// route that cannot run is switched and reported, never asked about.
+    func prepare(_ m: StartCallModel, unattended: Bool = false) -> String? {
         guard let r = m.prepRequest() else { return L("call.chooseProjectFirst") }
         m.prepFailed = false; m.prepFailReason = nil
         AIRoute.checkCredit("preparation")      // PB-132 fix round 5: a queued preparation checks now (PrepRunner.start too)
@@ -261,7 +263,10 @@ final class UpNext: ObservableObject {
             queue.append(m)
             return nil
         }
-        return runner.start(r)
+        runner.startQueued = unattended
+        let err = runner.start(r)
+        if err != nil { runner.startQueued = false }      // started (nil): the runner takes the flag when it starts the sheet
+        return err
     }
 
     /// PB-163: why a preparation failed, for the call's card (one line from PrepRunner, no secret values).
@@ -277,11 +282,16 @@ final class UpNext: ObservableObject {
 
     func unqueue(_ m: StartCallModel) { queue.removeAll { $0 === m } }
 
+    /// PB-363: how the latest preparation of each call ended, numbered, so a phone request waits for the end of its own
+    /// run, not an older `prepBase` or another call's run (PhonePrep.Finishes). In memory only.
+    private(set) var finishes = PhonePrep.Finishes()
+
     /// Called by PrepRunner when a preparation ends (done, failed or stopped): remember the result on its
     /// call and start the next one in line.
     func prepFinished(id: UUID?, base: String?, ok: Bool, stopped: Bool = false) {
         LivePrep.prepFinished(id: id, ok: ok)         // 0.9.x: a correction's prep that failed restores the agenda
         if let id = id {
+            finishes.note(id, ok: ok, stopped: stopped)
             let owners = items.filter { $0.id == id } + queue.filter { $0.id == id }
             for m in owners {
                 if ok, let b = base {

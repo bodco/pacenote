@@ -58,6 +58,21 @@ final class PhoneCalendarSync {
         }
     }
 
+    /// PB-363: a sync now, for a preparation asked for on the phone: waits for one that is running, then syncs and waits
+    /// for it. The sheet goes through the same pass as always (`PhoneCalendar.run`), so its record is kept and a later
+    /// switch-off or sign-out revokes it.
+    func syncNow() async {
+        await inflight?.value
+        sync()
+        await inflight?.value
+    }
+
+    /// PB-363: the hash of this event's sheet the server took from this Mac (the record of this account), nil when none.
+    func sheetHash(eventKey: String) -> String? {
+        let who = PacenoteAccount.shared.session?.email ?? ""
+        return loadState(who).sheets[eventKey]
+    }
+
     func soon() {
         guard started else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { PhoneCalendarSync.shared.sync() } }

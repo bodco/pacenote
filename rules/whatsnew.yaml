@@ -663,3 +663,9 @@ items:
     title_uk: "Легший режим для завантаженого компʼютера"
     body_en: "Settings > Components > Load mode. When the transcript falls behind, the window says by how much."
     body_uk: "Налаштування > Компоненти > Режим навантаження. Коли транскрипт відстає, вікно каже, на скільки."
+  - id: perf_log_always
+    version: 0.36.2
+    title_en: "Diagnostics show what loads the Mac"
+    title_uk: "Діагностика показує, що навантажує Mac"
+    body_en: "The performance log now also runs outside a call and names Pacenote's share next to the rest of the Mac. Help > Export diagnostics."
+    body_uk: "Журнал продуктивності тепер працює і поза дзвінком та показує частку Pacenote поруч з рештою Mac. Help > Експорт діагностики."
