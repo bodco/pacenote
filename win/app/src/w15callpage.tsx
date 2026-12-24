@@ -13,7 +13,7 @@ import "./w15.css";
 export type Draft = { title: string; sections: string[]; text: string; notes: boolean };
 export type Selection = { key: string; files: string[]; folder: string | null; bytes: number; mode?: string };
 
-const COPY_WHY = new Set(["offline", "server", "busy", "copy_unreadable", "not_signed_in", "locked"]);
+const COPY_WHY = new Set(["offline", "server", "busy", "copy_unreadable", "not_signed_in", "locked", "list_failed", "server_left"]);
 
 /** G8 (SX3Delete.needsChoice): the server holds the only copy (M2) or the copy here follows it (M3). */
 export function needsChoice(mode: string | undefined): boolean {

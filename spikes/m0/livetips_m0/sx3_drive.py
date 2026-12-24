@@ -543,7 +543,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     if op == "delete_call":
         if cur != "server_copy":
             return {"ok": False, "error": "not_m3", "mode": cur}
-        return delete_call(api, data, p, sid, Path(str(args.get("file") or "")))
+        return delete_call(api, data, p, sid, Path(str(args.get("file") or "")), uid=str((me or {}).get("user_id") or ""))
     return {"ok": False, "error": "unknown op"}
 
 
@@ -615,7 +615,41 @@ def _call_rels(entries: Dict[str, dict], root: Path, k: str) -> List[str]:
     return out
 
 
-def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: float = DELETE_WAIT_S) -> dict:
+def _call_objects(api, sid: str, root: Path, k: str, uid: str) -> Optional[set]:
+    """Every object of the call the server still lists, every revision (`current_only=false`, all pages), the person's
+    own only; matched by rel_path with the copy's rule (`_call_rels`: another call of the folder, a `-2` call or a
+    preparation never matches). None when the list could not be read whole (no network, a refusal, cut at OBJECT_PAGES):
+    then nothing is deleted. QA on Dev (7736983c): the copy manifest has only the newest revision, so the replaced
+    `.work.zip` (call text) and the older revisions stayed alive after Delete everywhere."""
+    import urllib.parse
+    ids: set = set()
+    cursor = None
+    for _ in range(OBJECT_PAGES):
+        q = [("project_id", sid), ("current_only", "false"), ("limit", "500")] + ([("cursor", cursor)] if cursor else [])
+        try:
+            page = SS.get_json(api, "/v1/objects?" + urllib.parse.urlencode(q))
+        except (CS.Offline, CS.ServerError, SS.StepError, ValueError):
+            return None
+        items = page.get("items") if isinstance(page, dict) else None
+        if not isinstance(items, list):
+            return None
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            rel = str(it.get("rel_path") or "")
+            owner = it.get("owner_id")
+            if owner is not None and uid and not CS.same_account(str(owner), uid):
+                continue                                        # a colleague's object is never the person's to delete
+            oid = str(it.get("object_id") or it.get("id") or "")
+            if oid and _call_rels({rel: {}}, root, k):
+                ids.add(oid)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return ids
+    return None
+
+
+def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: float = DELETE_WAIT_S, uid: str = "") -> dict:
     from . import call_files as F
     from . import filelock
     from .sx3.migrate import MigrationManifest
@@ -636,7 +670,10 @@ def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: 
         except Exception:  # noqa: BLE001 (an unreadable copy manifest deletes nothing)
             return {"ok": False, "error": "copy_unreadable"}
         rels = _call_rels(entries, root, k)
-        oids = sorted({str(entries[r]["object_id"]) for r in rels if entries[r].get("object_id")})
+        listed = _call_objects(api, sid, root, k, uid)
+        if listed is None:                                       # the server's list is not whole: nothing goes yet
+            return {"ok": False, "error": "list_failed", "objects": 0}
+        oids = sorted({str(entries[r]["object_id"]) for r in rels if entries[r].get("object_id")} | listed)
         for oid in oids:
             try:
                 code, _ = api.call("DELETE", "/v1/objects/" + oid)
@@ -646,6 +683,13 @@ def delete_call(api, data: Path, p: dict, sid: str, md: Path, trash=None, wait: 
                 return {"ok": False, "error": "server", "objects": oids.index(oid)}
             if code not in (200, 204, 404, 410):
                 return {"ok": False, "error": "server", "status": code, "objects": oids.index(oid)}
+        # read the list again: success only when nothing of the call is left (a revision an upload added meanwhile
+        # would show here; the copy's run lock held above keeps this PC's own uploads of the copy out until the end)
+        again = _call_objects(api, sid, root, k, uid)
+        if again is None:
+            return {"ok": False, "error": "list_failed", "objects": len(oids)}
+        if again:
+            return {"ok": False, "error": "server_left", "objects": len(oids), "left": len(again)}
         if rels:
             try:
                 with man.txn() as doc:

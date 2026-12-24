@@ -432,7 +432,10 @@ on this PC is empty takes that mode at once, as on the Mac; otherwise it waits u
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
 on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
 server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in
-the list with the reason; close what uses it and choose Delete everywhere again. To see what the server still keeps,
+the list with the reason; close what uses it and choose Delete everywhere again. Every version of the call's files goes,
+older ones too: Pacenote reads the server's whole list first and again at the end, and removes the files here only when
+nothing of the call is left there; when the list cannot be read, nothing is deleted. A colleague's files and the
+preparations of the meeting stay. To see what the server still keeps,
 choose What the server keeps under Where this project is kept (Settings > Projects): it lists every call that still has files on the server
 and counts the project's other files; a deleted call is not in the list. It only reads and changes nothing.
 

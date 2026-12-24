@@ -179,7 +179,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     <fieldset data-testid={`storage-${slug}`}>
       <legend>{t("storage.title")}</legend>
       {MODES.map((m) => (
-        <label key={m} className="block">
+        <label key={m} className="option" data-testid={`storage-option-${m}`}>
           <input type="radio" name={`storage-${slug}`} checked={m === mode} disabled={busy || inCall || !orgAllows(org, mode, m)}
             onChange={() => m !== mode && check(m)} />
           {" "}<b>{t(`storage.${NAME[m]}.name`)}</b>

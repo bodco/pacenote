@@ -49,16 +49,30 @@ def world(tmp_path):
 
 
 class Api:
-    def __init__(self, answers=None):
+    """DELETE /v1/objects/{id} and GET /v1/objects (every revision with current_only=false; `listing` holds the live
+    objects, a delete takes one out). `pages` splits the list; `list_fails` answers the list with that exception."""
+
+    def __init__(self, answers=None, listing=None, pages=1, list_fails=None):
         self.deleted, self.answers = [], answers or {}
+        self.listing, self.pages, self.list_fails, self.lists = list(listing or []), pages, list_fails, []
 
     def call(self, method, path, body=None, **kw):
+        if method == "GET":
+            assert path.startswith("/v1/objects?") and "current_only=false" in path
+            self.lists.append(path)
+            if self.list_fails is not None:
+                raise self.list_fails
+            n = max(1, -(-len(self.listing) // self.pages))
+            i = int(path.split("cursor=")[1].split("&")[0]) if "cursor=" in path else 0
+            nxt = i + n if i + n < len(self.listing) else None
+            return 200, json.dumps({"items": self.listing[i:i + n], "next_cursor": str(nxt) if nxt else None}).encode()
         assert method == "DELETE" and path.startswith("/v1/objects/")
         oid = path.rsplit("/", 1)[-1]
         a = self.answers.get(oid, 204)
         if isinstance(a, Exception):
             raise a
         self.deleted.append(oid)
+        self.listing = [x for x in self.listing if x["object_id"] != oid]
         return a, b""
 
 
@@ -281,3 +295,77 @@ def test_a_folder_of_this_call_alone_goes_as_one_item_after_the_recording(tmp_pa
     out = D.delete_call(Api(), data, p, SID, md, trash=lambda x: (order.append(Path(x).name), move(x)))
     assert out["ok"] and order == [f"{KEY}.recording.json", "2026-12-23-delete-test-a"]
     assert mirror_pass(tmp_path, root, man, Api(["o-arch", "o-t", "o-n", "o-rec"]), entries) == []
+
+
+# --- QA on Dev (7736983c): older revisions of the call stayed on the server after Delete everywhere ------------------
+
+def revisions():
+    """What the server lists for the call and its neighbours: the newest revisions are in the copy manifest; the
+    replaced `.work.zip` and both revisions of the recording record's lock have no call id and are not."""
+    f = "live/2026-12-23-delete-test-a"
+    return [{"object_id": "o-t", "rel_path": f"{f}/{KEY}.app.md", "kind": "transcript"},
+            {"object_id": "o-t-r1", "rel_path": f"{f}/{KEY}.app.md", "kind": "transcript"},
+            {"object_id": "o-arch", "rel_path": f"{f}/{KEY}.work.zip", "kind": "work_archive"},
+            {"object_id": "o-arch-r1", "rel_path": f"{f}/{KEY}.work.zip", "kind": "work_archive"},
+            {"object_id": "o-lock-r1", "rel_path": f"video/{KEY}.recording.json.lock", "kind": "project_file"},
+            {"object_id": "o-lock-r2", "rel_path": f"video/{KEY}.recording.json.lock", "kind": "project_file"},
+            {"object_id": "o-other", "rel_path": f"{f}/{OTHER}.app.md", "kind": "transcript"},
+            {"object_id": "o-two", "rel_path": f"live/2026-12-23-delete-test-a-2/{KEY}-2.app.md", "kind": "transcript"},
+            {"object_id": "o-prep", "rel_path": f"live/prep-{KEY}.md", "kind": "project_file"},
+            {"object_id": "o-mate", "rel_path": f"{f}/{KEY}.app.notes.md", "kind": "notes", "owner_id": "b" * 32}]
+
+
+def test_every_revision_of_the_call_goes_and_the_list_is_empty_before_the_files_leave(tmp_path):
+    data, root, p, man, md = world(tmp_path)
+    api, bin_ = Api(listing=revisions(), pages=3), []
+    out = D.delete_call(api, data, p, SID, md, trash=trash_into(bin_), uid="a" * 32)
+    assert out["ok"], out
+    assert {"o-t-r1", "o-arch-r1", "o-lock-r1", "o-lock-r2"} <= set(api.deleted)
+    assert not {"o-other", "o-two", "o-prep", "o-mate"} & set(api.deleted)       # neighbours, a colleague's object
+    left_ids = {x["object_id"] for x in api.listing}
+    assert left_ids == {"o-other", "o-two", "o-prep", "o-mate"} and md.name in bin_
+
+
+@pytest.mark.parametrize("fail", [CS.Offline("no network"), CS.ServerError(503, "busy")])
+def test_a_list_that_cannot_be_read_deletes_nothing(tmp_path, fail):
+    data, root, p, man, md = world(tmp_path)
+    before = left(man)
+    api, bin_ = Api(listing=revisions(), list_fails=fail), []
+    out = D.delete_call(api, data, p, SID, md, trash=trash_into(bin_), uid="a" * 32)
+    assert out == {"ok": False, "error": "list_failed", "objects": 0}
+    assert api.deleted == [] and md.exists() and bin_ == [] and left(man) == before
+
+
+def test_a_list_cut_at_the_page_limit_deletes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(D, "OBJECT_PAGES", 2)
+    data, root, p, man, md = world(tmp_path)
+    api, bin_ = Api(listing=revisions(), pages=5), []
+    out = D.delete_call(api, data, p, SID, md, trash=trash_into(bin_), uid="a" * 32)
+    assert out["error"] == "list_failed" and api.deleted == [] and md.exists()
+
+
+def test_an_object_still_listed_after_the_deletes_keeps_the_files_and_a_second_run_finishes(tmp_path):
+    data, root, p, man, md = world(tmp_path)
+    api, bin_ = Api(listing=revisions(), answers={"o-arch-r1": 404}), []
+    keep = dict(api.listing[3])                                  # the server says 404 but still lists it
+    real = api.call
+
+    def call(method, path, body=None, **kw):
+        r = real(method, path, body, **kw)
+        if method == "DELETE" and path.endswith("o-arch-r1") and not getattr(call, "once", False):
+            call.once = True
+            api.listing.append(keep)
+        return r
+    api.call = call
+    out = D.delete_call(api, data, p, SID, md, trash=trash_into(bin_), uid="a" * 32)
+    assert out["ok"] is False and out["error"] == "server_left" and md.exists() and bin_ == []
+    out = D.delete_call(api, data, p, SID, md, trash=trash_into(bin_), uid="a" * 32)
+    assert out["ok"] and md.name in bin_
+
+
+def test_the_lock_of_a_recording_record_is_never_uploaded():
+    from livetips_m0.sx3 import migrate as M
+    assert M.is_work_lock(f"video/{KEY}.recording.json.lock")
+    assert M.is_work_lock(f"orbit/video/{KEY}.recording.json.lock")           # a workspace rel
+    assert not M.is_work_lock("video/yarn.lock") and not M.is_work_lock("yarn.lock")
+    assert not M.is_work_lock(f"video/{KEY}.recording.json")

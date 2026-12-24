@@ -91,7 +91,7 @@ function Rows({ t, offered, selected, suggested, pick, name }:
   return (
     <>
       {(["local", "server", "server_copy"] as Mode[]).map((m) => (
-        <label key={m} className="block">
+        <label key={m} className="option" data-testid={`storage-option-${m}`}>
           <input type="radio" name={name} checked={m === selected} disabled={!offered.includes(m)} onChange={() => pick(m)} />
           {" "}<b>{w(`storage.${NAME[m]}.name`)}</b>
           {m === suggested && <span className="note"> {t("storage.firstRun.suggested")}</span>}
