@@ -596,3 +596,28 @@ def test_the_index_knows_whether_a_call_has_its_notes(tmp_path):
     (md.parent / ".work" / (STEM + ".app.notes.md")).write_text("## Notes\n", encoding="utf-8")
     W.register(data, md)
     assert W.read_index(data)["calls"][MD]["notes"] is True
+
+
+@pytest.mark.parametrize("up", [{"event": "error", "code": "offline"}, {"event": "pending", "files": 5, "confirmed": 0, "stopped": "offline"}, None])
+def test_a_late_call_whose_upload_failed_is_never_removed(tmp_path, monkeypatch, up):
+    # never a workspace file that the server has not confirmed: nothing is confirmed, so nothing goes
+    D, data, md, key, _ = _late_setup(tmp_path, monkeypatch, {
+        "upload_pending": up, "copy_catch_up": {"event": "catch_up", "status": "done", "written": 0},
+        "mirror_check": {"event": "mirror", "status": "done"}})
+    out = _after(D, data, key)
+    assert md.exists() and not (out.get("workspace") or {}).get("wiped")
+    assert all(e["state"] != "confirmed" for e in Workspace(W.ws_root(data)).entries().values())
+
+
+def test_a_switch_check_counts_only_the_projects_own_waiting_files(tmp_path, monkeypatch):
+    # QA live (0.36.1): one call waiting in another project's workspace refused every move as pending_unknown
+    D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {"switch_plan": {"event": "switch_plan", "blockers": []}})
+
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        seen["ops"] = ops
+        return [{"event": "switch_plan", "blockers": []}]
+    monkeypatch.setattr(D, "drive", fake_drive)
+    monkeypatch.setattr(D, "org_storage", lambda api, sid: {"org_mode": None, "unknown": False})
+    D.step(None, {"op": "plan", "slug": "orbit", "dedup_key": key, "args": {"to": "local"}}, "https://api.invalid", data)
+    assert seen["ops"][0]["op"] == "switch_plan"
+    assert seen["ops"][0]["workspace"] == str(W.project_dir(data, {"slug": "orbit"}))
