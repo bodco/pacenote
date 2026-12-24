@@ -13,6 +13,14 @@ runs the language detector on every segment before the decode, as the recorder d
 --deadline-s N stops after N seconds of wall time and still prints the numbers (stopped_early, segments_done,
 behind_at_end_s), so a run that falls far behind is measured instead of killed by a time limit.
 
+One command for the gate or a person, no WAV needed (Windows): it builds a synthetic reference call with the system's
+text-to-speech (neutral invented text, no real call content, in a temp folder) and runs the three setups one after the
+other, each in its own process, then prints their JSON lines and a summary line:
+
+    <data>/venv/Scripts/python.exe spikes/m0/tests/perf_pb356_measure.py --hub <data>/models --all
+
+It takes about 3 x (300 s + model load), 16 to 22 minutes; --ref-s 120 gives a short run of about 7 to 9 minutes.
+
 --threads 0 is main's behaviour (the library default, 4 threads in CTranslate2), cap is the call rule of this branch
 (physical cores minus 2, at least 2), 2 is what a 4-core PC gets. One JSON line goes to stdout with numbers only, never
 text of the call. It starts no audiocap and no window: capture gaps and webview CPU need a live call.
@@ -23,7 +31,9 @@ import argparse
 import json
 import os
 import queue
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import wave
@@ -93,9 +103,102 @@ def read_wav(path: Path) -> np.ndarray:
         return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 
 
+REF_TEXT = (
+    "Mike: Good morning, Emily. Let us go through the release plan for next week. "
+    "Emily: Sure. The build is ready, the tests are green, and the documentation needs one more pass. "
+    "Mike: What about the customer demo on Thursday? Do we have the slides and the sample data? "
+    "Emily: The slides are done. The sample data is generated, so there is nothing private in it. "
+    "Mike: Good. The main risk I see is the server migration, it could take longer than one day. "
+    "Emily: Then we move the migration to Monday and keep Friday as a buffer. I will write it down as a decision. "
+    "Mike: Agreed. One more thing, the support team asked for a short summary of the changes. "
+    "Emily: I can send it tomorrow after lunch, with the list of fixed issues and the known limits. "
+)
+
+# The setups of the before and after table, in the order they run.
+SETUPS = [("main", ["--threads", "0", "--priority", "normal"]),
+          ("branch", ["--threads", "cap", "--priority", "below"]),
+          ("four_core_pc", ["--threads", "2", "--priority", "below"])]
+
+
+def tile_to(audio: np.ndarray, seconds: float) -> np.ndarray:
+    """Repeat (or cut) the speech to exactly this many seconds, so every run plays the same reference call."""
+    n = int(seconds * FW.SR)
+    if len(audio) == 0:
+        raise SystemExit("the text-to-speech output is empty")
+    reps = -(-n // len(audio))
+    return np.tile(audio, reps)[:n]
+
+
+def write_wav(path: Path, audio: np.ndarray) -> Path:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(FW.SR)
+        w.writeframes((np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes())
+    return path
+
+
+def tts_command(text_file: Path, out: Path) -> list[str]:
+    """Windows text-to-speech (System.Speech) straight to a 16 kHz mono 16-bit WAV."""
+    ps = ("Add-Type -AssemblyName System.Speech; "
+          "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+          "$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, "
+          "[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); "
+          f"$s.SetOutputToWaveFile('{out}', $f); "
+          f"$s.Speak([System.IO.File]::ReadAllText('{text_file}')); $s.Dispose()")
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps]
+
+
+def make_ref_wav(folder: Path, seconds: float) -> Path:
+    """The synthetic reference call: REF_TEXT spoken by the system voice, repeated to `seconds`. Windows only."""
+    if sys.platform != "win32":
+        raise SystemExit("--wav is required off Windows (the reference call uses Windows text-to-speech)")
+    txt, raw = folder / "ref.txt", folder / "ref-tts.wav"
+    txt.write_text(REF_TEXT, encoding="utf-8")
+    subprocess.run(tts_command(txt, raw), check=True, timeout=600)
+    return write_wav(folder / "ref.wav", tile_to(check_speech(read_wav(raw)), seconds))
+
+
+def check_speech(audio: np.ndarray) -> np.ndarray:
+    """A silent or tiny reference would give flattering queue numbers: refuse it."""
+    if len(audio) < 10 * FW.SR or float(np.sqrt(np.mean(audio ** 2))) < 0.01:
+        raise SystemExit("the text-to-speech output is shorter than 10 s or silent: no valid reference call")
+    return audio
+
+
+def _child(argv: list[str]) -> str:
+    """One setup in its own process, so threads, priority and CPU time of one run never leak into the next.
+    A failed setup prints its error and gives an error row, so the other setups still run."""
+    r = subprocess.run([sys.executable, str(Path(__file__).absolute()), *argv], capture_output=True, text=True)
+    lines = r.stdout.strip().splitlines()
+    if r.returncode != 0 or not lines:
+        sys.stderr.write(r.stderr)
+        return json.dumps({"error": f"exit {r.returncode}"})
+    return lines[-1]
+
+
+def run_all(a, rest: list[str]) -> int:
+    with tempfile.TemporaryDirectory(prefix="pb356-") as tmp:
+        wav = a.wav or str(make_ref_wav(Path(tmp), a.ref_s))
+        # a run that falls far behind still ends and reports; a given file keeps the given limit (0 = none)
+        deadline = a.deadline_s if (a.wav or a.deadline_s) else a.ref_s + 120.0
+        rows = {}
+        for name, setup in SETUPS:
+            line = _child(["--wav", wav, *rest, *setup, "--deadline-s", str(deadline)])
+            rows[name] = json.loads(line)
+            print(json.dumps({"setup": name, **rows[name]}), flush=True)
+    keys = ("cpu_threads", "cpu_pct_of_machine", "cpu_pct_of_one_core", "process_threads_peak", "queue_peak_segments",
+            "queue_peak_s", "fell_behind", "behind_at_end_s", "lag_after_end_s")
+    print(json.dumps({"summary": {n: {k: r.get(k) for k in keys} for n, r in rows.items()},
+                      "reference": "file" if a.wav else f"synthetic text-to-speech, {a.ref_s:g} s"}))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--wav", required=True)
+    ap.add_argument("--wav", default="", help="16 kHz mono WAV; with --all it may be left out (synthetic reference)")
+    ap.add_argument("--all", action="store_true", help="run the three setups (main, branch, 4-core PC) one by one")
+    ap.add_argument("--ref-s", type=float, default=300.0, help="length of the synthetic reference call for --all")
     ap.add_argument("--threads", default="cap", help="0 (library default, main), cap (this branch) or a number")
     ap.add_argument("--priority", choices=["normal", "below"], default="below")
     ap.add_argument("--repo", default="Systran/faster-whisper-small")
@@ -107,6 +210,11 @@ def main(argv=None) -> int:
                     help="stop after this many seconds of wall time and report what was done (0 = no limit); a run "
                          "that falls far behind then still gives its numbers instead of being killed")
     a = ap.parse_args(argv)
+    if a.all:
+        rest = ["--repo", a.repo, "--langs", a.langs, "--seg-s", str(a.seg_s), "--max-s", str(a.max_s)]
+        return run_all(a, rest + (["--hub", a.hub] if a.hub else []))
+    if not a.wav:
+        ap.error("--wav is required without --all")
 
     prio = set_priority(a.priority)
     threads = FW.call_threads() if a.threads == "cap" else int(a.threads)

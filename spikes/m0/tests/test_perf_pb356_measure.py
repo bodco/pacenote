@@ -82,3 +82,45 @@ def test_deadline_stops_a_run_that_falls_far_behind_and_still_reports(monkeypatc
     assert out["segments_total"] == 6 and 1 <= out["segments_done"] < 6
     assert out["behind_at_end_s"] > 0.5
     assert out["wall_s"] < 8.0            # without the deadline this run takes about 13 s
+
+
+def test_reference_is_tiled_to_the_exact_length():
+    a = np.arange(10, dtype=np.float32)
+    out = M.tile_to(a, 25 / M.FW.SR)
+    assert len(out) == 25 and out[10] == 0 and out[24] == 4
+    assert len(M.tile_to(np.ones(M.FW.SR * 3, dtype=np.float32), 1.0)) == M.FW.SR
+
+
+def test_reference_text_is_neutral_and_the_tts_writes_16k_mono(tmp_path):
+    assert "Mike" in M.REF_TEXT and "Emily" in M.REF_TEXT and chr(0x2014) not in M.REF_TEXT
+    cmd = M.tts_command(tmp_path / "t.txt", tmp_path / "o.wav")
+    assert cmd[0] == "powershell.exe" and "SpeechAudioFormatInfo(16000" in cmd[-1] and "::Mono" in cmd[-1]
+    assert str(tmp_path / "o.wav") in cmd[-1]
+
+
+def test_a_silent_or_tiny_reference_is_refused():
+    import pytest
+    with pytest.raises(SystemExit):
+        M.check_speech(np.zeros(M.FW.SR * 20, dtype=np.float32))
+    with pytest.raises(SystemExit):
+        M.check_speech(np.full(M.FW.SR * 5, 0.3, dtype=np.float32))
+    speech = np.sin(np.arange(M.FW.SR * 12) / 8.0).astype(np.float32) * 0.3
+    assert len(M.check_speech(speech)) == M.FW.SR * 12
+
+
+def test_all_runs_main_branch_and_four_core_setups_in_order(monkeypatch, tmp_path, capsys):
+    calls = []
+
+    def child(argv):
+        calls.append(argv)
+        return json.dumps({"cpu_threads": 0 if "0" in argv else 6, "queue_peak_segments": 1, "fell_behind": False})
+
+    monkeypatch.setattr(M, "_child", child)
+    wav = str(_wav(tmp_path / "d.wav", 1.0))
+    assert M.main(["--all", "--wav", wav, "--hub", str(tmp_path)]) == 0
+    lines = [json.loads(x) for x in capsys.readouterr().out.strip().splitlines()]
+    assert [x.get("setup") for x in lines[:3]] == ["main", "branch", "four_core_pc"]
+    assert set(lines[3]["summary"]) == {"main", "branch", "four_core_pc"} and lines[3]["reference"] == "file"
+    for argv, (_, setup) in zip(calls, M.SETUPS):
+        assert argv[:2] == ["--wav", wav] and argv[-6:-2] == setup and "--hub" in argv
+        assert argv[-2:] == ["--deadline-s", "0.0"]      # a given file keeps no limit

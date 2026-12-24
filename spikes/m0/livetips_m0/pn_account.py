@@ -541,7 +541,9 @@ def account_and_rights(srv: Server, data: Path, keys: dict, access: str, s: dict
     except OSError:
         pass
     c = read_cache(data)
-    if due(c, now, {g["id"]: g["etag"] for g in me["orgs"]}):
+    # a fresh cache of the last sign-in (it ended without Sign out) is signed for another device or person: read again
+    ours = resolve(c, s.get("user_id"), s.get("device_id"), now, keys)["basis"] in ("live", "stale")
+    if not ours or due(c, now, {g["id"]: g["etag"] for g in me["orgs"]}):
         c = fetch_entitlements(srv, data, keys, access, c, s, now)
     # G7: the default organization and the team names, for the analytics policy when the window asks offline (op rights)
     names = {g["id"]: g["name"] for g in me["orgs"] if g["kind"] != "personal" and g["name"]}
