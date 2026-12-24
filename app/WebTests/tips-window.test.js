@@ -352,7 +352,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     const day = async (w, qs) => { await openQ(w, qs); await b.evaluate(`window.LiveTips.setStyle('daybook'); true`); await sleep(150); };
     const seen = (sel) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== 'hidden'; })()`);
     const go = async (t) => { await b.evaluate(`document.querySelector('#dayTabs [data-tab="${t}"]').click(); true`); await sleep(120); };
-    for (const w of [300, 520, 1100]) {
+    for (const w of [300, 520, 700]) {   // PB-376: from 768 px the window has two panes (tested below)
       await day(w, '?speech=1&call_lang=uk+en');
       await test(`Daybook ${w} px: the tabs show one view at a time and the controls stay in the head`, async () => {
         const views = { tips: '#hero', speech: '#daySpeech', brief: '#pane .brief', transcript: '#pane .tl', onme: '#pane .onme-item' };
@@ -389,6 +389,195 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       await b.evaluate(`document.getElementById('askInput').value = 'Who tests?'; document.getElementById('ask').requestSubmit(); true`); await sleep(150);
       assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [aria-selected=true]').dataset.tab`), 'questions'); assert.ok(await seen('#pane .th-wait'));
       assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
+    });
+    // PB-376 (owner 24.12): two panes in a wide window (each side keeps 380 px: the breakpoint is 768 px)
+    const resize = async (w) => { await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: 820, deviceScaleFactor: 1, mobile: false }); await sleep(300); };
+    const box = (sel) => b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width) }; })()`);
+    const forget = () => b.evaluate(`['day_tab', 'day_right_off', 'day_split'].forEach((k) => localStorage.removeItem('pacenote.' + k)); true`);
+    const prefPosts = (k) => b.evaluate(`window.__posts.filter((m) => m.action === 'pref' && m.k === ${JSON.stringify(k)}).map((m) => m.v)`);
+    const manyCards = (n) => Array.from({ length: n }, (_, i) => ({ id: 'e' + i, kind: 'answer', who: 'Emily C.', question: 'Question ' + i + '?', say: 'Answer ' + i, at: Date.now() - (n - i + 5) * 60000, state: 'done', raw: {} }));
+    const manyLines = (n) => Array.from({ length: n }, (_, i) => ({ speakerId: i % 2 ? 'me' : 'S1', text: 'Line number ' + i + ' of the call, long enough to take a row of its own in the transcript.' }));
+    await forget();
+    await day(1100, '?speech=1&call_lang=uk+en');
+    await test('Daybook 1100 px: tips stay on the left, Speech, Brief, Transcript and Tasks are tabs on the right, no Tips tab', async () => {
+      const tabs = await b.evaluate(`Array.from(document.querySelectorAll('#dayTabs [data-tab]')).map((x) => x.dataset.tab)`);
+      assert.deepStrictEqual(tabs, ['speech', 'brief', 'transcript', 'onme']);
+      assert.ok(await b.evaluate(`document.getElementById('dayR').contains(document.getElementById('dayTabs'))`), 'the tab strip is over the right side');
+      assert.strictEqual(await b.evaluate(`document.getElementById('app').classList.contains('two')`), true);
+      const views = { speech: '#daySpeech', brief: '#pane .brief', transcript: '#pane .tl', onme: '#pane .onme-item' };
+      for (const t of Object.keys(views)) {
+        await go(t);
+        assert.ok(await seen('#hero') && await seen('#earlier .row') && await seen('#next, #stream'), `tips in sight on ${t}`);
+        for (const [k, sel] of Object.entries(views)) assert.strictEqual(await seen(sel), k === t, `${k} while ${t} is picked`);
+        const L = await box('#dayL'), Rr = await box('#dayR'), hero = await box('#hero'), tab = await box('#dayTabs');
+        assert.ok(L.w >= 380 && Rr.w >= 380, `each side keeps 380 px (${L.w}, ${Rr.w})`);
+        assert.ok(hero.r <= L.r && tab.l >= L.r, 'tips left, tabs right');
+      }
+      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#earlier .dayfold').length`), 0, 'the earlier tips are listed, not folded');
+      assert.strictEqual(await b.evaluate(`document.querySelectorAll('#earlier .row').length > 0`), true);
+      // the head, the question field and Help stay one row for the whole window
+      const ask = await box('#ask'), L = await box('#dayL'), Rr = await box('#dayR'), head = await box('header.bar'), help = await box('#helpBtn'), inp = await box('#askInput');
+      assert.ok(ask.w >= 1080 && ask.t >= Math.max(L.b, Rr.b) - 1, `the question row spans the window (${ask.w})`);
+      assert.ok(Math.abs(help.t - inp.t) < 30 && help.r <= ask.r, 'the question field and Help share a row');
+      assert.ok(head.w >= 1090 && head.b <= L.t + 1 && head.b <= Rr.t + 1, 'one head over both sides');
+      for (const id of ['timer', 'langBtn', 'micBtn', 'pauseBtn', 'bulbBtn', 'recCtl', 'moreBtn', 'endBtn', 'askInput', 'helpBtn', 'dayRtog']) assert.ok(await seen('#' + id), id);
+      assert.ok(await b.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'no horizontal overflow');
+      assert.deepStrictEqual(jsErrors(b, await b.evaluate(SNAPSHOT)), []);
+    });
+    await test('Daybook: the breakpoint is 768 px, below it the tabs are as before with Tips', async () => {
+      await resize(768); assert.strictEqual(await b.evaluate(`document.getElementById('app').classList.contains('two')`), true, '768 px is two panes');
+      const L = await box('#dayL'), Rr = await box('#dayR'); assert.ok(L.w >= 380 && Rr.w >= 380, `${L.w} and ${Rr.w} at 768`);
+      await resize(767); assert.strictEqual(await b.evaluate(`document.getElementById('app').classList.contains('two')`), false, '767 px is one view');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [data-tab="tips"]') !== null && document.getElementById('dayTabs').parentNode.id === 'shell'`), true);
+      await resize(1100);
+    });
+    await test('Daybook: crossing the breakpoint keeps the tab, the transcript scroll, the typed text and the focus', async () => {
+      await b.evaluate(`window.LiveTips.setState({ transcript: ${JSON.stringify(manyLines(60))} }); true`);
+      await go('transcript');
+      // the divider is placed so that the right side is 700 px wide: the same as the one-view pane at 700 px, so the lines wrap alike
+      await b.evaluate(`(() => { const d = document.getElementById('dayDiv'); d.setPointerCapture = () => {}; const a = document.getElementById('app').getBoundingClientRect().left;
+        d.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true, cancelable: true, clientX: a + 396 }));
+        d.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, bubbles: true, clientX: a + 396 }));
+        d.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true })); return true; })()`);
+      assert.strictEqual((await box('#dayR')).w, 700);
+      await b.evaluate(`(() => { const p = document.querySelector('#pane .panebody'); p.scrollTop = 140; p.dispatchEvent(new Event('scroll')); const i = document.getElementById('askInput'); i.focus(); i.value = 'Mike asked about'; return true; })()`); await sleep(120);
+      const before = await b.evaluate(`document.querySelector('#pane .panebody').scrollTop`); assert.ok(before > 100, 'the transcript is scrolled up: ' + before);
+      // the line at the top of the view (the lines re-wrap in a wider or narrower side, so the pixels move, the reading place does not)
+      const topLine = `(() => { const p = document.querySelector('#pane .panebody'), pr = p.getBoundingClientRect(), ls = Array.from(p.querySelectorAll('.tl')); return ls.findIndex((e) => e.getBoundingClientRect().bottom > pr.top + 1); })()`;
+      const line0 = await b.evaluate(topLine); assert.ok(line0 > 0);
+      try {
+        for (const w of [700, 1100, 520, 1000]) {
+          await resize(w);
+          const s = await b.evaluate(`({ tab: document.querySelector('#dayTabs [aria-selected=true]').dataset.tab, typed: document.getElementById('askInput').value, focus: document.activeElement.id })`);
+          assert.strictEqual(s.tab, 'transcript', `tab at ${w}`); assert.strictEqual(s.typed, 'Mike asked about', `typed text at ${w}`);
+          assert.strictEqual(s.focus, 'askInput', `focus at ${w}`);
+          if (w === 700 || w === 1100) assert.strictEqual(await b.evaluate(`document.querySelector('#pane .panebody').scrollTop`), before, `scroll position at ${w}`);
+          else assert.ok(Math.abs((await b.evaluate(topLine)) - line0) <= 3, `the reading place at ${w}`);
+        }
+      } finally { await resize(1100); await b.evaluate(`document.getElementById('dayDiv').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); true`); await forget(); }
+      await go('brief'); await resize(700);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [aria-selected=true]').dataset.tab`), 'brief', 'a tab picked in two panes stays in one view');
+      await resize(1100); assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [aria-selected=true]').dataset.tab`), 'brief');
+      await b.evaluate(`document.getElementById('askInput').value = ''; true`);
+    });
+    await test('Daybook: a new tip never moves the transcript, a new line never moves the tips, each side scrolls on its own', async () => {
+      await resize(1100); await b.evaluate(`window.LiveTips.setState({ cards: ${JSON.stringify(manyCards(40))} }); true`); await go('transcript');
+      await b.evaluate(`(() => { const p = document.querySelector('#pane .panebody'); p.scrollTop = 140; p.dispatchEvent(new Event('scroll')); document.getElementById('stream').scrollTop = 200; return true; })()`); await sleep(100);
+      const s0 = await b.evaluate(`({ pane: document.querySelector('#pane .panebody').scrollTop, stream: document.getElementById('stream').scrollTop, hero: document.getElementById('hero').textContent })`);
+      assert.ok(s0.pane > 100 && s0.stream > 100, JSON.stringify([s0.pane, s0.stream]));
+      await b.evaluate(`window.LiveTips.setState({ cards: [{ id: 'fresh1', kind: 'answer', who: 'Emily C.', question: 'Fresh tip?', say: 'A brand new tip', at: Date.now(), state: 'active', raw: {} }].concat(${JSON.stringify(manyCards(40))}) }); true`); await sleep(150);
+      const s1 = await b.evaluate(`({ pane: document.querySelector('#pane .panebody').scrollTop, hero: document.getElementById('hero').textContent })`);
+      assert.notStrictEqual(s1.hero, s0.hero, 'the new tip is in the hero'); assert.strictEqual(s1.pane, s0.pane, 'the transcript did not move');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .panebody').scrollHeight > document.querySelector('#pane .panebody').clientHeight`), true);
+      const st = await b.evaluate(`document.getElementById('stream').scrollTop;`);
+      await b.evaluate(`window.LiveTips.setState({ transcript: ${JSON.stringify(manyLines(70))} }); true`); await sleep(150);
+      assert.strictEqual(await b.evaluate(`document.getElementById('stream').scrollTop`), st, 'the tips did not move');
+      assert.strictEqual(await b.evaluate(`document.querySelector('#pane .panebody').scrollTop`), s0.pane, 'a transcript that is not followed stays');
+      await b.evaluate(`document.querySelector('#pane [data-act="follow"]').click(); true`); await sleep(120);
+      assert.strictEqual(await b.evaluate(`(() => { const p = document.querySelector('#pane .panebody'); return Math.abs(p.scrollHeight - p.clientHeight - p.scrollTop) < 3; })()`), true, 'Jump to latest still works');
+    });
+    await test('Daybook: the divider moves with the mouse and the arrow keys, double click resets, the place is remembered', async () => {
+      await forget(); await day(1100, '');
+      const dv = await b.evaluate(`(() => { const d = document.getElementById('dayDiv'); return { role: d.getAttribute('role'), o: d.getAttribute('aria-orientation'), tab: d.tabIndex, label: d.getAttribute('aria-label'), now: +d.getAttribute('aria-valuenow'), min: +d.getAttribute('aria-valuemin'), max: +d.getAttribute('aria-valuemax') }; })()`);
+      assert.deepStrictEqual([dv.role, dv.o, dv.tab, dv.min], ['separator', 'vertical', 0, 380]); assert.ok(dv.label && dv.max >= 700);
+      const half = (await box('#dayL')).w; assert.ok(Math.abs(half - 546) <= 2, 'half and half at the start: ' + half); assert.strictEqual(dv.now, half);
+      const key = (k) => b.evaluate(`document.getElementById('dayDiv').dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true })); true`);
+      await key('ArrowRight'); await sleep(60); assert.strictEqual((await box('#dayL')).w, half + 24);
+      assert.strictEqual(await b.evaluate(`+document.getElementById('dayDiv').getAttribute('aria-valuenow')`), half + 24);
+      await key('ArrowLeft'); await key('ArrowLeft'); await sleep(60); assert.strictEqual((await box('#dayL')).w, half - 24);
+      for (let i = 0; i < 30; i++) await key('ArrowLeft'); await sleep(60);
+      assert.strictEqual((await box('#dayL')).w, 380, 'the left side keeps 380 px'); assert.ok((await box('#dayR')).w >= 380);
+      for (let i = 0; i < 60; i++) await key('ArrowRight'); await sleep(60);
+      assert.ok((await box('#dayR')).w >= 380, 'the right side keeps 380 px: ' + (await box('#dayR')).w);
+      assert.strictEqual(await b.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+      // the mouse
+      await b.evaluate(`(() => { const d = document.getElementById('dayDiv'); d.setPointerCapture = () => {}; const a = document.getElementById('app').getBoundingClientRect().left;
+        d.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, bubbles: true, cancelable: true, clientX: a + 500 }));
+        d.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, bubbles: true, clientX: a + 450 }));
+        d.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true })); return true; })()`); await sleep(80);
+      assert.ok(Math.abs((await box('#dayL')).w - 446) <= 2, 'dragged to 446: ' + (await box('#dayL')).w);
+      assert.strictEqual((await prefPosts('day_split')).pop(), String((await box('#dayL')).w), 'the place goes to the prefs');
+      // a window narrower than the saved place clamps it, a reload keeps it
+      await openQ(1100, ''); await b.evaluate(`window.LiveTips.setStyle('daybook'); true`); await sleep(200);
+      assert.ok(Math.abs((await box('#dayL')).w - 446) <= 2, 'remembered after a reload: ' + (await box('#dayL')).w);
+      await resize(800); assert.ok((await box('#dayL')).w >= 380 && (await box('#dayR')).w >= 380, 'clamped in a narrower window');
+      await resize(1100);
+      await b.evaluate(`document.getElementById('dayDiv').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); true`); await sleep(80);
+      assert.ok(Math.abs((await box('#dayL')).w - 546) <= 2, 'double click: half and half'); assert.strictEqual((await prefPosts('day_split')).pop(), '');
+      assert.ok(await b.evaluate(`document.getElementById('dayDiv').tabIndex === 0`));
+      await forget();
+    });
+    await test('Daybook: one button hides and shows the right side, the last tab and Close are remembered', async () => {
+      await forget(); await day(1100, '');
+      await go('onme'); assert.deepStrictEqual(await prefPosts('day_tab'), ['onme']);
+      const tog = () => b.evaluate(`(() => { const t = document.getElementById('dayRtog'); return { e: t.getAttribute('aria-expanded'), l: t.getAttribute('aria-label'), c: t.getAttribute('aria-controls') }; })()`);
+      const t0 = await tog(); assert.deepStrictEqual([t0.e, t0.c], ['true', 'dayR']);
+      await b.evaluate(`document.getElementById('dayRtog').click(); true`); await sleep(120);
+      assert.strictEqual(await seen('#dayR'), false); assert.strictEqual(await seen('#pane'), false);
+      const t1 = await tog(); assert.strictEqual(t1.e, 'false'); assert.notStrictEqual(t1.l, t0.l);
+      assert.ok((await box('#dayL')).w >= 1000, 'the tips take the window: ' + (await box('#dayL')).w);
+      assert.deepStrictEqual(await prefPosts('day_right_off'), ['1']);
+      // nothing is drawn for the hidden side
+      const muts = await b.evaluate(`(async () => { let n = 0; const o = new MutationObserver((m) => { n += m.length; }); ['pane', 'daySpeech', 'dayTabs'].forEach((id) => o.observe(document.getElementById(id), { childList: true, subtree: true, characterData: true, attributes: true }));
+        for (let i = 0; i < 6; i++) { window.LiveTips.setState({ transcript: ${JSON.stringify(manyLines(5))}.concat([{ speakerId: 'me', text: 'x'.repeat(i + 1) }]) }); await new Promise((r) => setTimeout(r, 30)); } o.disconnect(); return n; })()`);   // the agenda strip is drawn as in any view; the panel, the speech and the tabs are not
+      assert.strictEqual(muts, 0, 'the hidden side was redrawn ' + muts + ' times');
+      // a question opens Questions and shows the side again
+      await b.evaluate(`document.getElementById('askInput').value = 'Who tests?'; document.getElementById('ask').requestSubmit(); true`); await sleep(150);
+      assert.strictEqual(await seen('#dayR'), true); assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [aria-selected=true]').dataset.tab`), 'questions');
+      assert.deepStrictEqual((await prefPosts('day_right_off')).slice(-1), ['']);
+      // Cmd+Shift+T closes the open transcript view (hides the side) and opens it again
+      const T = `document.dispatchEvent(new KeyboardEvent('keydown', { key: 't', metaKey: true, shiftKey: true, bubbles: true })); true`;
+      await go('transcript'); await b.evaluate(T); await sleep(100); assert.strictEqual(await seen('#dayR'), false, 'closed');
+      await b.evaluate(T); await sleep(100); assert.strictEqual(await seen('#pane .tl'), true, 'opened again'); assert.ok(await seen('#hero'));
+      // the last tab is remembered: a new page opens on it
+      await openQ(1100, ''); await b.evaluate(`window.LiveTips.setStyle('daybook'); true`); await sleep(200);
+      assert.strictEqual(await b.evaluate(`document.querySelector('#dayTabs [aria-selected=true]').dataset.tab`), 'transcript');
+      await forget();
+    });
+    await test('Daybook: two panes cost no more to draw than one view (Dark and Light, English and Ukrainian too)', async () => {
+      await forget(); await day(1100, '?speech=1');
+      const run = (w) => b.evaluate(`(async () => { const n = []; for (let i = 0; i < 40; i++) { const t0 = performance.now(); window.LiveTips.setState({ transcript: ${JSON.stringify(manyLines(30))}.concat([{ speakerId: 'me', text: 'tick ' + i }]) }); n.push(performance.now() - t0); } n.sort((a, c) => a - c); return n[20]; })()`);
+      await go('transcript'); const two = await run(1100);
+      await resize(700); await go('transcript'); const one = await run(700);
+      assert.ok(two <= one * 1.5 + 4, `two panes ${two.toFixed(2)} ms vs one view ${one.toFixed(2)} ms`);
+      await resize(1100);
+      for (const [theme, lang] of [['dark', 'uk'], ['light', 'uk'], ['dark', 'en'], ['light', 'en']]) {
+        await b.evaluate(`window.LiveTips.setTheme('${theme}'); window.LiveTips.setLang('${lang}'); true`); await sleep(150);
+        assert.strictEqual(await b.evaluate(`document.documentElement.dataset.theme`), theme);
+        for (const id of ['#dayRtog', '#dayDiv', '#dayTabs', '#pane']) assert.ok(await seen(id), id + ' in ' + theme + ' ' + lang);
+        assert.ok((await box('#dayL')).w >= 380 && ((await seen('#hero')) || (await seen('#empty')) || (await seen('#earlier .row'))), 'the left side in ' + theme + ' ' + lang);   // setLang makes the feed draw its own cards again
+        assert.ok((await b.evaluate(`document.getElementById('dayRtog').getAttribute('aria-label')`)).length > 3);
+        if (lang === 'uk') assert.ok(/[а-яіїє]/i.test(await b.evaluate(`document.getElementById('dayDiv').getAttribute('aria-label')`)));
+      }
+      await b.evaluate(`window.LiveTips.setTheme('auto'); window.LiveTips.setLang('en'); true`);
+    });
+    await test('Daybook: a failed preparation shows its strip over the right side, and Help keeps a brief edit', async () => {
+      await forget(); await day(1100, '');
+      await b.evaluate(`window.LiveTips.setState({ call: { state: 'live', tipsOff: false, prep: 'failed', prepInfo: {} } }); true`); await go('transcript'); await sleep(120);
+      assert.strictEqual(await seen('#briefBar'), true, 'the strip of a failed preparation on the Transcript tab');
+      await b.evaluate(`window.LiveTips.setState({ call: { state: 'live', tipsOff: false, prep: 'none', prepInfo: {} } }); true`); await sleep(120);
+      assert.strictEqual(await seen('#briefBar'), false, 'no strip on Transcript otherwise'); await go('brief');
+      assert.strictEqual(await seen('#briefBar'), true, 'the strip belongs to Brief');
+      await b.evaluate(`document.getElementById('dayRtog').click(); true`); await sleep(100);
+      assert.strictEqual(await seen('#briefBar'), false, 'hidden with the right side'); await b.evaluate(`document.getElementById('dayRtog').click(); true`); await sleep(100);
+      const ed = await b.evaluate(`(() => { const e = document.querySelector('#pane [data-act="brief-edit"]'); if (e) e.click(); return !!e; })()`); await sleep(100);
+      if (ed) {
+        await b.evaluate(`document.getElementById('helpBtn').click(); true`); await sleep(100);
+        assert.strictEqual(await b.evaluate(`!!document.querySelector('#pane textarea, #pane [contenteditable="true"], #pane [data-edit]')`), true, 'Help kept the brief edit');
+      }
+      await forget();
+    });
+    await test('Daybook: the presentation split and the card view stay as they are at 1100 px', async () => {
+      await openQ(1100, '?mode=presentation'); await b.evaluate(`window.LiveTips.setStyle('daybook'); true`); await sleep(200);
+      assert.strictEqual(await b.evaluate(`document.getElementById('app').classList.contains('two')`), true);
+      await b.evaluate(`document.querySelector('[data-act="dk-split"]').click(); true`); await sleep(300);
+      assert.deepStrictEqual(await b.evaluate(`[document.getElementById('app').classList.contains('pm-split'), document.getElementById('app').classList.contains('two')]`), [true, false], 'the split view has no two panes');
+      assert.ok(await seen('#present'));
+      await b.evaluate(`document.querySelector('[data-act="dk-split"]').click(); true`); await sleep(300);
+      assert.deepStrictEqual(await b.evaluate(`[document.getElementById('app').classList.contains('pm-split'), document.getElementById('app').classList.contains('two')]`), [false, true]);
+      await openQ(1100, '?mode=card'); await b.evaluate(`window.LiveTips.setStyle('daybook'); true`); await sleep(200);
+      assert.deepStrictEqual(await b.evaluate(`[document.body.classList.contains('card'), document.getElementById('app').classList.contains('two'), !!document.getElementById('dayL')]`), [true, false, false]);
+      assert.ok(await seen('#tcard'));
     });
     await test('Daybook: another style puts every part back where it was', async () => {
       await day(1100, ''); await go('transcript'); await b.evaluate(`window.LiveTips.setStyle('broadsheet'); true`); await sleep(150);

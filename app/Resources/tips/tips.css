@@ -1203,8 +1203,8 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"] .app.day .main{width:100%}
 [data-style="daybook"] .app.day .pane,[data-style="daybook"] .app.day.pm-split .pane{display:none!important}
 [data-style="daybook"] .app.day:not([data-daytab="speech"]) :is(.agenda,.dayspeech){display:none}
-[data-style="daybook"] .app.day:not([data-daytab="brief"]) .projbar,[data-style="daybook"] .app.day:not([data-daytab="brief"]):not([data-prep="failed"]) .briefbar,[data-style="daybook"] .app.day:not([data-daytab="brief"]):not([data-daytab="tips"]) .briefbar{display:none}
-[data-style="daybook"] .app.day:not([data-daytab="tips"]) :is(.critmap,.empty,.after,.stream,.next),[data-style="daybook"] .app.day:not(.pm-split):not([data-daytab="tips"]) .present{display:none}
+[data-style="daybook"] .app.day:not([data-daytab="brief"]) .projbar,[data-style="daybook"] .app.day:not([data-daytab="brief"]):not([data-prep="failed"]) .briefbar,[data-style="daybook"] .app.day:not(.two):not([data-daytab="brief"]):not([data-daytab="tips"]) .briefbar{display:none}
+[data-style="daybook"] .app.day:not(.two):not([data-daytab="tips"]) :is(.critmap,.empty,.after,.stream,.next),[data-style="daybook"] .app.day:not(.two):not(.pm-split):not([data-daytab="tips"]) .present{display:none}
 [data-style="daybook"] .app.day:is([data-daytab="brief"],[data-daytab="transcript"],[data-daytab="onme"],[data-daytab="questions"],[data-daytab="deal"]) .pane{display:flex!important;flex-direction:column;flex:1;min-height:0;width:auto;min-width:0;max-width:none;border:0;background:transparent}
 [data-style="daybook"] .app.day .pane>:is(.tabs,.close){display:none}
 [data-style="daybook"] .app.day .pane:not([data-tab="transcript"]) .spkbar{display:none}
@@ -1213,7 +1213,7 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"] .app.day.afterview .ask{display:none!important}
 [data-style="daybook"] .app.day.afterview .pane{padding-bottom:8px}
 /* a wide window: a readable column in the middle */
-[data-style="daybook"] .app.day:not(.pm-split) .main>:not(.next,.present,.after){width:100%;max-width:820px;margin-left:auto;margin-right:auto;box-sizing:border-box}
+[data-style="daybook"] .app.day:not(.two):not(.pm-split) :is(.main,.dayL,.dayR)>:not(.dayL,.dayR,.daydiv,.next,.present,.after){width:100%;max-width:820px;margin-left:auto;margin-right:auto;box-sizing:border-box}
 [data-style="daybook"] .app.day .hero{margin:4px 12px 0;padding:18px 20px 12px}
 [data-style="daybook"] .app.day .hero .q{font-size:15px}
 [data-style="daybook"] .app.day .hero .acts .ghost:not(.rbtn):not([data-act="said"]):not([data-act="hero-min"]){opacity:0}
@@ -1236,8 +1236,9 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"] .app.day .help{background:var(--pn-ink);border-color:var(--pn-ink);color:var(--pn-bg)}
 [data-style="daybook"] .app.day .help:hover{background:var(--pn-ink2);border-color:var(--pn-ink2)}
 [data-style="daybook"] .dayhead .bar .recstart .ring i{background:currentColor}
-[data-style="daybook"] .app.day:not(.pm-split) .main>:is(.next,.present,.after){align-self:center;box-sizing:border-box;width:calc(100% - 24px);max-width:796px}
+[data-style="daybook"] .app.day:not(.two):not(.pm-split) :is(.main,.dayL,.dayR)>:is(.next,.present,.after){align-self:center;box-sizing:border-box;width:calc(100% - 24px);max-width:796px}
 [data-style="daybook"] .shell:not(:has(.pm-split)) .daytabs{padding-left:max(10px,calc(50% - 400px));padding-right:max(10px,calc(50% - 400px))}
+[data-style="daybook"] .shell:not(:has(.pm-split)) .dayR>.daytabs{padding-left:10px;padding-right:10px}
 [data-style="daybook"] .app.day .empty{padding-top:16px}
 [data-style="daybook"] .app.day .briefbar{padding:8px 12px 8px 20px;border:0}
 [data-style="daybook"] .app.day .projbar{padding:6px 20px;border:0}
@@ -1266,3 +1267,37 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"][data-theme="dark"] .who-chip .dot.client{background:#DA93C8}
 @media (prefers-color-scheme:dark){[data-style="daybook"]:not([data-theme="light"]) .who.client{color:#DA93C8}
 [data-style="daybook"]:not([data-theme="light"]) .who-chip .dot.client{background:#DA93C8}}
+
+/* PB-376 (owner 24.12): two panes in a wide window. The window keeps one row for the head and one for the question field and Help;
+   the tips (the current one, the earlier ones, what they need) are on the left all the time, the right side has the tabs.
+   Narrower than 2 x 380 px + the divider (JS: .two) nothing here applies and the wrappers are display:contents, so the
+   window is the one-view-at-a-time layout as before. */
+[data-style="daybook"] .app.day .dayL,[data-style="daybook"] .app.day .dayR{display:contents}
+[data-style="daybook"] .app.day .daydiv,[data-style="daybook"] .app.day .daytog{display:none}
+[data-style="daybook"] .app.day.two .main{display:grid;grid-template-columns:var(--day-l,minmax(380px,1fr)) 8px minmax(380px,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;min-height:0}
+[data-style="daybook"] .app.day.two.rhide .main{grid-template-columns:minmax(0,1fr)}
+[data-style="daybook"] .app.day.two :is(.dayL,.dayR){display:flex;flex-direction:column;min-height:0;min-width:0;grid-row:3}
+[data-style="daybook"] .app.day.two .dayL{grid-column:1}
+[data-style="daybook"] .app.day.two .dayR{grid-column:3}
+[data-style="daybook"] .app.day.two.rhide .dayR,[data-style="daybook"] .app.day.two.rhide .daydiv{display:none}
+[data-style="daybook"] .app.day.two .briefbar{grid-column:1/-1;grid-row:1}
+[data-style="daybook"] .app.day.two .projbar{grid-column:1/-1;grid-row:2}
+[data-style="daybook"] .app.day.two .ask{grid-column:1/-1;grid-row:4}
+[data-style="daybook"] .app.day.two.rhide:not([data-prep="failed"]) .briefbar,[data-style="daybook"] .app.day.two.rhide .projbar{display:none}
+[data-style="daybook"] .app.day.two :is(.dayL,.dayR){contain:layout}
+[data-style="daybook"] .app.day.two .daydiv{display:block;grid-column:2;grid-row:3;position:relative;cursor:col-resize;touch-action:none;outline:0}
+[data-style="daybook"] .app.day.two .daydiv::before{content:"";position:absolute;left:3px;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--pn-rule)}
+[data-style="daybook"] .app.day.two .daydiv::after{content:"";position:absolute;left:-4px;right:-4px;top:0;bottom:0}
+[data-style="daybook"] .app.day.two .daydiv:hover::before,[data-style="daybook"] .app.day.two.resizing .daydiv::before{background:var(--pn-accent)}
+[data-style="daybook"] .app.day.two .daydiv:focus-visible::before{background:var(--pn-accent);width:4px;left:2px}
+[data-style="daybook"] .app.day.two .daytog{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border:1px solid var(--pn-rule-strong);border-radius:var(--pn-radius-button);background:var(--pn-surface);color:var(--pn-ink)}
+[data-style="daybook"] .app.day.two .daytog:hover{background:var(--pn-surface2)}
+[data-style="daybook"] .app.day.two .daytog[aria-expanded="false"]{color:var(--pn-ink3)}
+[data-style="daybook"] .app.day.two .dayR>.daytabs{order:-1}
+[data-style="daybook"] .app.day.two :is(.dayL,.dayR)>*{max-width:none}
+[data-style="daybook"] .app.day.two .dayL>.stream{flex:1}
+[data-style="daybook"] .app.day.two .dayL>.next{margin-left:12px;margin-right:12px}
+[data-style="daybook"] .app.day.two .dayR>.dayspeech{flex:0 1 auto}
+[data-style="daybook"] .app.day.two .dayR>.agenda{flex:0 1 auto}
+[data-style="daybook"] .app.day.two[data-daytab="speech"] .ask{margin-top:0}
+[data-style="daybook"] .app.day :is(.panebody,.stream,.dayspeech){overflow-anchor:none}   /* the page restores the scroll places itself; the browser's anchoring must not move them while the window is resized across 768 px */
