@@ -36,6 +36,7 @@ func sx3T9RefusedChangesNothing() {
         ("pending elsewhere unknown", t9Facts(.server, elsewhere: nil), .local, t9Plan, .unknown),
         ("pending here", t9Facts(.serverCopy, here: true), .local, t9Plan, .pendingHere),
         ("pending here unknown", t9Facts(.serverCopy, here: nil), .local, t9Plan, .unknown),
+        ("pending here, a copy from the server", t9Facts(.server, here: true), .serverCopy, t9Plan, .pendingHere),
         ("no plan", t9Facts(.server), .serverCopy, nil, .noPlan),
         ("plan blocked", t9Facts(.server), .local, StorageSwitchPlan(count: 0, bytes: 0, blockers: ["server_unreadable"]), .noPlan),
         ("same mode", t9Facts(.serverCopy), .serverCopy, t9Plan, .sameMode),
@@ -57,7 +58,8 @@ func sx3T9RefusedChangesNothing() {
     expect(StorageSwitchRefusal.otherMacPending(t9Emily).text == MigrationText("storage.switch.refused.otherMac", ["mac": t9Emily]),
            "SX3 T9: the other Mac is named")
     expect(StorageSwitchRefusal.otherMacPending("").text.key == "storage.switch.refused", "SX3 T9: no empty Mac name in a text")
-    for r in [StorageSwitchRefusal.pendingHere, .unknown, .noPlan, .busy, .sameMode, .engine("bad_mode")] {
+    expect(StorageSwitchRefusal.pendingHere.text.key == "storage.switch.refused.pendingHere", "SX3 T9: the waiting files are said")
+    for r in [StorageSwitchRefusal.unknown, .noPlan, .busy, .sameMode, .engine("bad_mode")] {
         expect(r.text.key == "storage.switch.refused", "SX3 T9: \(r) reads as a plain refusal")
     }
 

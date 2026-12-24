@@ -119,6 +119,7 @@ public enum StorageSwitchRefusal: Equatable {
         case .orgForbidsLocal: return MigrationText("storage.orgNoLocal")
         case .otherMacPending(let mac) where !mac.isEmpty: return MigrationText("storage.switch.refused.otherMac", ["mac": mac])
         case .keptOnAnotherMac(let mac) where !mac.isEmpty: return MigrationText("storage.otherMac", ["mac": mac])
+        case .pendingHere: return MigrationText("storage.switch.refused.pendingHere")
         default: return MigrationText("storage.switch.refused")
         }
     }
@@ -197,6 +198,8 @@ public struct StorageSwitchFlow: Equatable {
             guard let here = facts.pendingHere else { return .unknown }
             if here { return .pendingHere }
         }
+        // server alone to server with a copy: a call still waiting here would be left out of the copy (24.12)
+        if kind == .copyFromServer, facts.pendingHere == true { return .pendingHere }
         if needPlan && !kind.usesMigration {      // the migration kinds use the app-T7 dry run instead of a plan
             guard let plan, plan.blockers.isEmpty else { return .noPlan }
         }

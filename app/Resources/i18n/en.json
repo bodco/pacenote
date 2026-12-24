@@ -5571,6 +5571,7 @@
  "storage.driveFetch.m": "{file} is no longer on this Mac. Pacenote is fetching it from your Google Drive to upload it. Nothing is deleted in Google Drive.",
  "storage.driveFetch.failed": "Could not get {file} from Google Drive. It stays in the list and Pacenote will try again.",
  "storage.switch.refused.otherMac": "Not now: another Mac ({mac}) still has files of this project waiting for the server. Nothing was changed.",
+ "storage.switch.refused.pendingHere": "Not now: files of this project still wait to be sent to the server from this Mac. Nothing was changed; try again once they are sent.",
  "storage.switch.refused": "This change cannot start now. Nothing was changed.",
  "storage.switch.interrupted": "The change was interrupted. The project is still in its old mode and nothing was deleted. Continue?",
  "storage.switch.checksumFailed": "A downloaded file did not match the server. Nothing was deleted from the server.",
