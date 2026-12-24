@@ -1107,6 +1107,7 @@ impl Live {
         };
         let state = self.data.join("state");
         let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        tips::carry_over_spend(&self.data, &chrono_now().chars().take(7).collect::<String>());
         let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
         // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
         match settings::run(python, core, &self.data, "sidecar", None) {
@@ -3370,7 +3371,7 @@ async fn pn_stats(
         let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
         let cap = settings::read(&data).pointer("/budget/monthlyHardUSD").and_then(|v| v.as_f64()).unwrap_or(100.0);
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_stats");
-        c.args(["--period", &period, "--me", &me, "--cap", &cap.to_string()]).arg("--ledger").arg(data.join("state").join("spend-ledger.jsonl"));
+        c.args(["--period", &period, "--me", &me, "--cap", &cap.to_string()]).arg("--ledger").arg(data.join("state").join(tips::SPEND_FILE));
         for (flag, v) in [("--from", &from), ("--to", &to), ("--day", &day)] {
             if let Some(v) = v {
                 c.args([flag, v]);
