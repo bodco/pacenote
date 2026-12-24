@@ -105,8 +105,9 @@ gentle:
 # and stops for a call; a snippet a claim, an edge or an alias quotes stays. Once nothing is over the limit and at
 # least compact_free_ratio of the file is free (and compact_min_free_bytes), the store is compacted once with
 # SQLite VACUUM while no call is on: readers never wait (WAL), a writer waits for the copy of the live data (a few
-# seconds for a few hundred MB); never with more than compact_max_live_bytes live data, and only with free disk for
-# the copy and its WAL (twice the live data plus compact_disk_margin_bytes), else it waits and logs one line.
+# seconds for a few hundred MB, 100 s for the 1 GB left of a 10.7 GB store on a Mac); never with more than
+# compact_max_live_bytes live data, and only with free disk for the copy and its WAL (twice the live data plus
+# compact_disk_margin_bytes), else it waits and logs one line.
 evidence_sources:
   data_chars: 200000
   prose_chars: 2000000
@@ -114,5 +115,5 @@ evidence_sources:
   heal_batch: 500
   compact_free_ratio: 0.5
   compact_min_free_bytes: 67108864
-  compact_max_live_bytes: 1073741824
+  compact_max_live_bytes: 2147483648
   compact_disk_margin_bytes: 268435456

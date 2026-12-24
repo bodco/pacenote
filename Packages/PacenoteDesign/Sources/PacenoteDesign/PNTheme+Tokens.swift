@@ -184,7 +184,7 @@ extension PNTheme {
         bg: 0x212329, surface: 0x292C33, surface2: 0x17181D, frame: 0x343741,
         ink: 0xF3F3F6, ink2: 0xC4C7D2, ink3: 0xA8ACB9,
         rule: 0x343741, ruleStrong: 0x4A4E5B, field: 0x8B8FA0, focus: 0x292C33,
-        accent: 0x526DBA, onAccent: 0xFFFFFF, actEdge: 0x526DBA, link: 0xA8BCF5,
+        accent: 0x4465AD, onAccent: 0xFFFFFF, actEdge: 0x4465AD, link: 0xA8BCF5,
         hlBg: nil, hlFg: 0xF3F3F6,
         markBg: nil, markFg: 0xF3F3F6, markDot: 0x8FA5E7, spDot: 0x8FA5E7,
         ready: 0x22C55E, readyText: 0x4ADE80,
@@ -279,4 +279,8 @@ public enum PNProjectPalette {
     /// The tint and the edge of a block, Light and Dark.
     public static let light: [UInt32] = [0x4465AD, 0x0A7A62, 0xBD6440, 0x9C5589, 0x3284A8, 0x9A7500, 0x5D8420, 0x8F5A3A]
     public static let dark: [UInt32] = [0x8FA5E7, 0x3CC7A5, 0xEE9972, 0xDA93C8, 0x71BCDF, 0xE0B93A, 0xA4CC5C, 0xD3A182]
+    /// PB-373: the slots given automatically and offered in Settings, in this order (the others stay for old files).
+    public static let automatic: [Int] = [0, 1, 2, 3, 5, 7]
+    /// The name of each slot (the key of its text is proj.colour.<name>).
+    public static let names: [String] = ["blue", "green", "terracotta", "plum", "teal", "mustard", "olive", "brown"]
 }

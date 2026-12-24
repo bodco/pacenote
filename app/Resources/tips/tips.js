@@ -21,7 +21,7 @@
         hint: 'Kept with the call, never sent to an AI',
         armTitle: 'Record this call', armOff: 'Off', armSound: 'Sound', armScreen: 'Sound and screen', armChange: 'Change', armChoose: 'Choose what to record',
         armStarts: 'Starts with Start listening. Pacenote\'s own windows are never recorded.', armSoundNote: 'The call\'s sound and your microphone, starts with Start listening.' },
-      micStalled: 'The microphone stopped', cantHear: "Can't hear the other side", asrBehind: (o) => `Transcription is ${o.n} s behind`, translateOff: 'Live translation is unavailable: lines stay in the language heard',
+      micStalled: 'The microphone stopped', cantHear: "Can't hear the other side", asrBehind: (o) => `Transcript is ${o.n} s behind`, lightOn: (o) => `Light mode is on: ${o.why}`, lightBenchmark: 'this computer transcribes slower than the bar', lightBattery: 'battery under 20%', lightThermal: 'the computer is running hot', lightMemory: 'memory is running low', translateOff: 'Live translation is unavailable: lines stay in the language heard',
       engineDeaf: 'Tips are not coming: end the call and start again',
       onMe: 'On me', more: 'More', earlier: 'Earlier', allTips: 'Tips', showHero: 'Show the main card',
       agenda: (a, b) => `Agenda ${a} of ${b}`, notRaised: 'Not raised yet:', moreItems: (n) => `+${n} more in the agenda`, allRaised: 'All agenda items raised',
@@ -61,7 +61,7 @@
         ref: 'Answer in the Questions tab', newMark: 'new answer' },
       vb: { show: 'Show text', hide: 'Hide text', failed: (w) => `Not copied: ${w}`, aria: (t) => `${t}, verbatim text`,   // PB-102
             empty: (w) => `Nothing found: ${w}`, ariaCustom: (t) => `${t}, custom block` },   // PB-101
-      newVoice: 'New voice:', name: 'Name', client: 'Client', team: 'Team', speakersH: 'Speakers', spkCount: (o) => o.u ? `${o.n}, ${o.u} to name` : `${o.n}`, spkShow: 'Show the speakers', spkHide: 'Hide the speakers', namedOf: (o) => `${o.n} of ${o.m} named`, notNamed: 'not named yet',
+      newVoice: 'New voice:', name: 'Name', client: 'Client', team: 'Team', speakersH: 'Speakers', spkCount: (o) => o.u ? `${o.n}, ${o.u} to name` : `${o.n}`, spkShow: 'Show the speakers', spkHide: 'Hide the speakers', spkWait: 'Voices are named later so that transcription comes first. You can say who said a line now.',namedOf: (o) => `${o.n} of ${o.m} named`, notNamed: 'not named yet',
       toName: 'to name', mins: (o) => o.m < 1 ? '<1 min' : `${o.m} min`, secsSpoken: (o) => `${o.s} s of speech`, noClip: 'No clip to play: Pacenote never keeps the call audio. The last line helps tell who it is.', soundsLike: (o) => `${o.name} · sounds like ${o.p}%`,
       whoGroups: { voice: 'Sounds like', call: 'On this call', invited: 'Invited to this call', project: 'Project people', library: 'Voice library' }, whoMore: (o) => `${o.n} more from your voice library`, whoWhy: 'Why these names: the voice match, who is on this call, the invitation, then the project and your voice library.',
       whoHint: 'Pick a person and a side: it saves at once.', whoNeedName: 'Pick or type a name first.',
@@ -120,7 +120,7 @@
         autoTt: 'Slides turn by the schedule, with a beep', compTt: 'Hide the "can skip" paragraphs', swap: 'Swap the slides and tips sides',
         expand: 'Expand', collapse: 'One window', expandTt: 'Slides next to the tips: the window gets twice as wide', collapseTt: 'Back to one window: the slide on top, the tips below' },
       doneQ: 'Done?', markDone: 'Mark done', onThemKind: 'On them', closed: 'Closed',
-      day: { aria: 'In this call', tips: 'Tips', speech: 'Speech', tasks: 'Tasks', addTask: 'Add a task for me', newTip: 'new', noSpeech: 'No speech or agenda for this call.', home: 'Home', ai: 'AI status' }, noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', tipsIn: 'Tips in', find: 'Find a language', all: 'All languages', main: 'main', makeMain: 'Make main', only: 'Only this', none: 'No such language.', max: (n) => `Up to ${n} languages at once.`, done: 'Done', pickOne: 'Tick at least one language.', pick: 'Language', now: (n) => `This call is in ${n}`, change: 'Change', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
+      day: { aria: 'In this call', tips: 'Tips', speech: 'Speech', tasks: 'Tasks', addTask: 'Add a task for me', newTip: 'new', noSpeech: 'No speech or agenda for this call.', home: 'Home', ai: 'AI status', hideSide: 'Hide the side panel', showSide: 'Show the side panel', splitLabel: 'Resize the tips and the side panel', splitTip: 'Drag to resize, or use the arrow keys. Double-click: default width' }, noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', tipsIn: 'Tips in', tipsHead: 'Tips language', tipsMore: 'More…', tipsMoreAria: 'Tips in: all languages', tipsFoot: 'Tips only. The call language stays.', back: 'Back', find: 'Find a language', all: 'All languages', main: 'main', makeMain: 'Make main', only: 'Only this', none: 'No such language.', max: (n) => `Up to ${n} languages at once.`, done: 'Done', pickOne: 'Tick at least one language.', pick: 'Language', now: (n) => `This call is in ${n}`, change: 'Change', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
       readyStatus: 'Waiting', readyTitle: 'Waiting for the call', readySub: 'Recording starts when someone speaks', meAsk: 'You are speaking, start recording?', startListening: 'Start listening', openBrief: 'Open brief',
       listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Transcribed on this Mac',
       searched: (o) => `You searched: ${o.q}`, heardMeta: (o) => `Heard${o.who ? ' from ' + o.who : ''}, searching the project`, heardAnswer: (o) => `${o.who ? o.who + ' asked' : 'Asked'}: ${o.q}`, shorterMeta: 'Shorter', applied: 'Settings applied', prepReady: 'The brief is ready',
@@ -138,7 +138,7 @@
         hint: 'Зберігається з дзвінком, ніколи не йде в AI' ,
         armTitle: 'Записати цей дзвінок', armOff: 'Ні', armSound: 'Звук', armScreen: 'Звук і екран', armChange: 'Змінити', armChoose: 'Обрати, що записувати',
         armStarts: 'Почнеться разом із «Почати слухати». Вікна Pacenote ніколи не записуються.', armSoundNote: 'Звук дзвінка і ваш мікрофон, почнеться разом із «Почати слухати».' },
-      micStalled: 'Мікрофон зупинився', cantHear: 'Не чую іншу сторону', asrBehind: (o) => `Транскрипція відстає на ${o.n} с`, translateOff: 'Живий переклад недоступний: рядки лишаються мовою, якою їх почули',
+      micStalled: 'Мікрофон зупинився', cantHear: 'Не чую іншу сторону', asrBehind: (o) => `Транскрипт відстає на ${o.n} с`, lightOn: (o) => `Увімкнено легкий режим: ${o.why}`, lightBenchmark: 'цей компʼютер розпізнає мовлення повільніше за поріг', lightBattery: 'заряд батареї нижче 20%', lightThermal: 'компʼютер перегрівається', lightMemory: 'бракує памʼяті', translateOff: 'Живий переклад недоступний: рядки лишаються мовою, якою їх почули',
       engineDeaf: 'Підказки не надходять: заверши дзвінок і почни знову',
       onMe: 'На мені', more: 'Більше', earlier: 'Раніше', allTips: 'Підказки', showHero: 'Показати основну картку',
       agenda: (a, b) => `Агенда ${a} з ${b}`, notRaised: 'Ще не підняли:', moreItems: (n) => `ще ${n} в агенді`, allRaised: 'Усі пункти агенди підняті',
@@ -177,7 +177,7 @@
         ref: 'Відповідь у вкладці Питання', newMark: 'нова відповідь' },
       vb: { show: 'Показати текст', hide: 'Сховати текст', failed: (w) => `Не скопійовано: ${w}`, aria: (t) => `${t}, дослівний текст`,   // PB-102
             empty: (w) => `Нічого не знайдено: ${w}`, ariaCustom: (t) => `${t}, власний блок` },   // PB-101
-      newVoice: 'Новий голос:', name: 'Назвати', client: 'Клієнт', team: 'Команда', speakersH: 'Спікери', spkCount: (o) => o.u ? `${o.n}, ${o.u} без імені` : `${o.n}`, spkShow: 'Показати спікерів', spkHide: 'Сховати спікерів', namedOf: (o) => `названо ${o.n} з ${o.m}`, notNamed: 'ще без імені',
+      newVoice: 'Новий голос:', name: 'Назвати', client: 'Клієнт', team: 'Команда', speakersH: 'Спікери', spkCount: (o) => o.u ? `${o.n}, ${o.u} без імені` : `${o.n}`, spkShow: 'Показати спікерів', spkHide: 'Сховати спікерів', spkWait: 'Голоси назвуться пізніше, щоб розпізнавання мови йшло першим. Хто сказав рядок, можна вказати вже зараз.',namedOf: (o) => `названо ${o.n} з ${o.m}`, notNamed: 'ще без імені',
       toName: 'назвати', mins: (o) => o.m < 1 ? '<1 хв' : `${o.m} хв`, secsSpoken: (o) => `${o.s} с мовлення`, noClip: 'Кліпу немає: Pacenote не зберігає звук дзвінка. Остання фраза допомагає зрозуміти, хто це.', soundsLike: (o) => `${o.name} · схоже на ${o.p}%`,
       whoGroups: { voice: 'Схожий голос', call: 'Уже на цьому дзвінку', invited: 'Запрошені на дзвінок', project: 'Люди проєкту', library: 'Бібліотека голосів' }, whoMore: (o) => `Ще ${o.n} з бібліотеки голосів`, whoWhy: 'Звідки ці імена: схожість голосу, хто вже на дзвінку, запрошення, потім проєкт і ваша бібліотека голосів.',
       whoHint: 'Оберіть людину і сторону: зберігається одразу.', whoNeedName: 'Спершу оберіть або впишіть імʼя.',
@@ -233,7 +233,7 @@
         slide: 'Слайд', title: 'Назва', plan: 'План', fact: 'Факт', diff: 'Різниця',
         autoTt: 'Слайди гортаються самі за розкладом, з сигналом', compTt: 'Сховати абзаци «можна пропустити»', swap: 'Поміняти місцями слайди і підказки',
         expand: 'Розгорнути', collapse: 'Одне вікно', expandTt: 'Слайди поруч із підказками: вікно стає вдвічі ширшим', collapseTt: 'Назад в одне вікно: слайд зверху, підказки внизу' },
-      day: { aria: 'У цьому дзвінку', tips: 'Підказки', speech: 'Виступ', tasks: 'Задачі', addTask: 'Додати задачу мені', newTip: 'нове', noSpeech: 'Для цього дзвінка немає виступу чи агенди.', home: 'Додому', ai: 'Стан ШІ' }, noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', tipsIn: 'Підказки', find: 'Знайти мову', all: 'Усі мови', main: 'основна', makeMain: 'Зробити основною', only: 'Лише ця', none: 'Такої мови немає.', max: (n) => `До ${n} мов одночасно.`, done: 'Готово', pickOne: 'Позначте хоча б одну мову.', pick: 'Мова', now: (n) => `Мова цього дзвінка: ${n}`, change: 'Змінити', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
+      day: { aria: 'У цьому дзвінку', tips: 'Підказки', speech: 'Виступ', tasks: 'Задачі', addTask: 'Додати задачу мені', newTip: 'нове', noSpeech: 'Для цього дзвінка немає виступу чи агенди.', home: 'Додому', ai: 'Стан ШІ', hideSide: 'Сховати бічну панель', showSide: 'Показати бічну панель', splitLabel: 'Змінити ширину підказок і бічної панелі', splitTip: 'Перетягніть або скористайтеся стрілками. Подвійний клац: ширина за замовчуванням' }, noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', tipsIn: 'Підказки', tipsHead: 'Мова підказок', tipsMore: 'Більше…', tipsMoreAria: 'Підказки: усі мови', tipsFoot: 'Лише підказки. Мова дзвінка не зміниться.', back: 'Назад', find: 'Знайти мову', all: 'Усі мови', main: 'основна', makeMain: 'Зробити основною', only: 'Лише ця', none: 'Такої мови немає.', max: (n) => `До ${n} мов одночасно.`, done: 'Готово', pickOne: 'Позначте хоча б одну мову.', pick: 'Мова', now: (n) => `Мова цього дзвінка: ${n}`, change: 'Змінити', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
       readyStatus: 'Чекаю', readyTitle: 'Чекаю на дзвінок', readySub: 'Запис почнеться, коли хтось заговорить', meAsk: 'Ви говорите, почати запис?', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
       listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Розпізнається на цьому Mac',
       searched: (o) => `Ви шукали: ${o.q}`, heardMeta: (o) => `Почув${o.who ? ' від ' + o.who : ''}, шукаю в проєкті`, heardAnswer: (o) => `${o.who ? o.who + ' питав' : 'Питання'}: ${o.q}`, shorterMeta: 'Коротше', applied: 'Налаштування застосовано', prepReady: 'Бриф готовий',
@@ -685,7 +685,7 @@
     eb.title = endingNow ? t.ending : t.endCallTip;
 
     $('app').classList.toggle('pane-off', !!S.ui.paneOff && !isDay());
-    guard('pane', () => renderPane($('pane'), S.ui.paneTab, false));
+    if (!(isDay() && S.ui.dayTwo && S.ui.dayHide)) guard('pane', () => renderPane($('pane'), S.ui.paneTab, false));   // PB-376: a hidden right side is not drawn
     // A sheet opened in a narrow window becomes the side pane when the window gets wide (no double tabs).
     if (S.ui.sheet && isWide()) { S.ui.paneTab = S.ui.sheet; S.ui.sheet = null; }
     if (S.ui.sheet) { $('sheet').hidden = false; guard('sheet', () => renderPane($('sheet'), S.ui.sheet, true)); } else $('sheet').hidden = true;
@@ -921,35 +921,161 @@
   // The same nodes as in the other styles, regrouped: tabs under the head pick what shows (Tips, Speech, Brief, Transcript,
   // Tasks; Questions and Deal when the call has them), and the side panel's body is that view. Nothing here runs in another
   // style; switching the style away puts every node back.
+  // PB-376 (owner 24.12, replaces "one view at a time" for wide windows): when each side keeps at least 380 px, the tips
+  // (the current one, the earlier ones, what they need) stay on the left and Speech, Brief, Transcript, Tasks (Questions,
+  // Deal) are tabs on the right. The head, the question field and Help stay one row. The columns are CSS only (two
+  // wrappers that are `display: contents` in a narrow window), so crossing the breakpoint moves no node and keeps every
+  // scroll position and typed text. The place of the divider, the last tab and the hidden side are kept in the prefs
+  // (the Mac stores them; the Windows shell ignores 'pref', so they are mirrored in localStorage too).
   const DAY_PANE = ['brief', 'transcript', 'onme', 'questions', 'deal'];
+  const DAY_RIGHT = ['speech', 'brief', 'transcript', 'onme', 'questions', 'deal'];
+  const DAY2_MIN = 380, DAY2_GAP = 8;   // each side keeps 380 px, so the breakpoint is 2 x 380 + the divider
+  function dayStore(k) {
+    let v = PREFS[k];
+    if (v == null || v === '') { try { v = localStorage.getItem('pacenote.' + k); } catch (e) { v = ''; } }
+    return v == null ? '' : String(v);
+  }
+  function daySave(k, v) {
+    v = String(v); PREFS[k] = v; post('pref', { k, v });
+    try { if (v) localStorage.setItem('pacenote.' + k, v); else localStorage.removeItem('pacenote.' + k); } catch (e) { /* no storage */ }
+  }
+  S.ui.dayRight = DAY_RIGHT.includes(dayStore('day_tab')) ? dayStore('day_tab') : '';   // the last tab of the right side
+  S.ui.dayHide = dayStore('day_right_off') === '1';                                    // the right side is hidden
+  S.ui.dayLeft = parseInt(dayStore('day_split'), 10) || 0;                              // the left side's width in px, 0 = half
+  S.ui.dayTwo = false;                                                                 // set by dayLayout()
   function isDay() { return S.style === 'daybook' && S.view !== 'card'; }
+  // The window's width comes from the resize observer, so a redraw never forces a layout just to read it.
+  let dayW = 0;
+  function dayAppW() { return dayW || $('app').clientWidth; }
+  /** Two panes: Daybook, the window view, no presentation split, not the page after the call, and room for 2 x 380 px. */
+  function dayWantsTwo() {
+    return isDay() && !$('app').classList.contains('pm-split') && !(S.call.state === 'ended' && !!S.after) && dayAppW() >= 2 * DAY2_MIN + DAY2_GAP;
+  }
+  /** The tab of the right side in two panes: the tab picked last (never Tips). */
+  function dayRightTab() {
+    let v = S.ui.dayTab && S.ui.dayTab !== 'tips' ? S.ui.dayTab : S.ui.dayRight;
+    if (v === 'deal' && !S.deal) v = '';
+    return DAY_RIGHT.includes(v) ? v : 'transcript';
+  }
   function dayTab() {
+    if (S.ui.dayTwo) return dayRightTab();
     const v = S.ui.dayTab || 'tips';
     return v === 'deal' && !S.deal ? 'tips' : v;
   }
+  function dayPick(v) { if (DAY_RIGHT.includes(v) && S.ui.dayRight !== v) { S.ui.dayRight = v; daySave('day_tab', v); } }
+  function daySide(hide) {
+    hide = !!hide; if (!!S.ui.dayHide === hide) return;
+    if (hide && $('dayR') && $('dayR').contains(document.activeElement) && $('dayRtog')) $('dayRtog').focus();   // focus must not fall to the page
+    S.ui.dayHide = hide; daySave('day_right_off', hide ? '1' : '');
+  }
   function dayGo(v) {
-    S.ui.dayTab = v; S.ui.briefEdit = false; S.ui.heroOverride = null;
+    if (v === 'tips' && S.ui.dayTwo) { S.ui.heroOverride = null; render(); return; }   // the tips are always in sight: the right tab stays, a brief edit too
+    S.ui.briefEdit = false; S.ui.heroOverride = null;
+    S.ui.dayTab = v; dayPick(v);
+    if (S.ui.dayTwo) daySide(false);                          // asking for a view shows the right side
     if (DAY_PANE.indexOf(v) >= 0) S.ui.paneTab = v;
     if (v === 'speech') S.ui.agendaOpen = true;
     render();
   }
+  // The divider: the left side's width. Kept in px, clamped so both sides keep 380 px; no value = half and half.
+  function daySplitClamp(w, W) { return Math.round(Math.max(DAY2_MIN, Math.min(w, W - DAY2_MIN - DAY2_GAP))); }
+  function daySplitApply(W) {
+    const app = $('app'), dv = $('dayDiv'); if (!dv) return;
+    if (!S.ui.dayTwo) { app.style.removeProperty('--day-l'); delete dv.dataset.k; return; }
+    W = W || dayAppW();
+    const lw = S.ui.dayLeft ? daySplitClamp(S.ui.dayLeft, W) : Math.round((W - DAY2_GAP) / 2), key = (S.ui.dayLeft ? 'p' : 'h') + lw + '/' + W;
+    if (dv.dataset.k === key) return;
+    dv.dataset.k = key;
+    if (S.ui.dayLeft) app.style.setProperty('--day-l', lw + 'px'); else app.style.removeProperty('--day-l');
+    dv.setAttribute('aria-valuemin', String(DAY2_MIN)); dv.setAttribute('aria-valuemax', String(W - DAY2_MIN - DAY2_GAP)); dv.setAttribute('aria-valuenow', String(lw));
+  }
+  function daySplitSet(w, save) {
+    const W = dayAppW();
+    S.ui.dayLeft = w ? daySplitClamp(w, W) : 0; daySplitApply(W);
+    if (save) daySave('day_split', S.ui.dayLeft || '');
+  }
+  function daySplitBind(dv) {
+    dv.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault(); dv.setPointerCapture(ev.pointerId); const app = $('app'); app.classList.add('resizing');
+      const left = app.getBoundingClientRect().left;
+      const move = (e) => daySplitSet(e.clientX - left - DAY2_GAP / 2, false);
+      const up = () => { app.classList.remove('resizing'); dv.removeEventListener('pointermove', move); dv.removeEventListener('pointerup', up); dv.removeEventListener('pointercancel', up); daySave('day_split', S.ui.dayLeft || ''); };
+      dv.addEventListener('pointermove', move); dv.addEventListener('pointerup', up); dv.addEventListener('pointercancel', up);
+    });
+    dv.addEventListener('dblclick', () => daySplitSet(0, true));
+    dv.addEventListener('keydown', (e) => {
+      const cur = Math.round($('dayL').getBoundingClientRect().width);
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { daySplitSet(cur + (e.key === 'ArrowLeft' ? -24 : 24), true); e.preventDefault(); }
+      else if (e.key === 'Home') { daySplitSet(0, true); e.preventDefault(); }
+    });
+  }
+  /** The head of the two-pane window: the divider's and the hide button's words, in the window's language. */
+  function dayChrome() {
+    const b = $('dayRtog'), dv = $('dayDiv'), d = T().day, two = !!S.ui.dayTwo; if (!b || !dv) return;
+    b.hidden = !two; dv.hidden = !two;
+    if (!two) return;
+    const label = S.ui.dayHide ? d.showSide : d.hideSide;
+    if (b.dataset.l !== label) { b.dataset.l = label; b.setAttribute('aria-label', label); b.title = label; }
+    b.setAttribute('aria-expanded', String(!S.ui.dayHide));
+    if (dv.dataset.l !== d.splitLabel) { dv.dataset.l = d.splitLabel; dv.setAttribute('aria-label', d.splitLabel); dv.title = d.splitTip; }
+  }
+  /** Crossing the breakpoint re-creates the boxes of the sides: the browser may drop the scroll offsets, so they are put back. */
+  function dayScrollKeep() {
+    const els = [$('stream'), $('daySpeech')].concat(Array.from(document.querySelectorAll('#pane .panebody, #pane .vb-text')));
+    const tops = els.map((e) => (e ? e.scrollTop : 0));
+    return () => els.forEach((e, i) => { if (e && tops[i] && e.scrollTop !== tops[i]) e.scrollTop = tops[i]; });
+  }
+  /** A resize or the split view may cross the breakpoint: draw again only then. */
+  function dayFit() {
+    if (!isDay()) return;
+    if (dayWantsTwo() !== !!S.ui.dayTwo) render(); else if (S.ui.dayTwo) daySplitApply();
+  }
   function dayLayout() {
     const app = $('app'), main = app.querySelector('.main'); let nav = $('dayTabs');
     if (!isDay()) {
+      S.ui.dayTwo = false;
       if (!nav) return;
-      nav.remove(); $('daySpeech').remove(); app.appendChild($('pane')); app.classList.remove('day'); delete app.dataset.daytab;
+      // every part goes back to where the other styles have it: the main column in its old order, the panel last in the app
+      const ask = $('ask');
+      ['critMap', 'agenda', 'empty', 'after', 'present', 'stream', 'next'].forEach((id) => {
+        const e = $(id); if (e && e.parentNode && (e.parentNode.id === 'dayL' || e.parentNode.id === 'dayR')) main.insertBefore(e, ask);
+      });
+      nav.remove(); $('daySpeech').remove(); app.appendChild($('pane'));
+      ['dayL', 'dayR', 'dayDiv', 'dayRtog'].forEach((id) => { const e = $(id); if (e) e.remove(); });
+      app.classList.remove('day', 'two', 'rhide'); delete app.dataset.daytab; app.style.removeProperty('--day-l');
       document.body.classList.remove('dayhead');
       return;
     }
     if (!nav) {
       nav = document.createElement('div'); nav.id = 'dayTabs'; nav.className = 'daytabs'; nav.setAttribute('role', 'tablist');
-      app.parentNode.insertBefore(nav, app);
       const sp = document.createElement('section'); sp.id = 'daySpeech'; sp.className = 'dayspeech';
-      main.insertBefore(sp, $('agenda')); main.insertBefore($('pane'), $('next'));
+      // the two sides: the tips on the left; the speech, the agenda and the panel on the right (the tab strip joins them in two panes)
+      const L = document.createElement('div'), R = document.createElement('div'), dv = document.createElement('div'), tog = document.createElement('button');
+      L.id = 'dayL'; L.className = 'dayL'; R.id = 'dayR'; R.className = 'dayR';
+      dv.id = 'dayDiv'; dv.className = 'daydiv'; dv.setAttribute('role', 'separator'); dv.setAttribute('aria-orientation', 'vertical'); dv.tabIndex = 0; dv.hidden = true;
+      tog.id = 'dayRtog'; tog.type = 'button'; tog.className = 'icon-btn daytog'; tog.dataset.act = 'day-side'; tog.setAttribute('aria-controls', 'dayR'); tog.hidden = true;
+      tog.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8"/><path d="M9.6 2.8v10.4"/></svg>';
+      const ask = $('ask'); ask.appendChild(tog);
+      main.insertBefore(L, ask); main.insertBefore(dv, ask); main.insertBefore(R, ask);
+      ['critMap', 'empty', 'after', 'present', 'stream', 'next'].forEach((id) => { const e = $(id); if (e && e.parentNode === main) L.appendChild(e); });
+      R.appendChild(sp); R.appendChild($('agenda')); R.appendChild($('pane'));
+      daySplitBind(dv);
+      app.parentNode.insertBefore(nav, app);
       app.classList.add('day'); document.body.classList.add('dayhead');
       if (S.ui.paneGrown) { S.ui.paneGrown = false; post('transcript', { on: false }); }
     }
-    if (S.ui.sheet) { S.ui.dayTab = S.ui.sheet; S.ui.sheet = null; }
+    if (S.ui.sheet) { S.ui.dayTab = S.ui.sheet; dayPick(S.ui.sheet); S.ui.sheet = null; }
+    // the breakpoint: the tab strip sits over the right side in two panes, over the whole window otherwise
+    const two = dayWantsTwo(), keep = two !== !!S.ui.dayTwo ? dayScrollKeep() : null; S.ui.dayTwo = two;
+    const R2 = $('dayR');
+    if (two ? nav.parentNode !== R2 : nav.parentNode === R2) {
+      const act = document.activeElement;
+      if (two) R2.insertBefore(nav, R2.firstChild); else app.parentNode.insertBefore(nav, app);
+      if (act && nav.contains(act)) act.focus();
+    }
+    app.classList.toggle('two', two); app.classList.toggle('rhide', two && !!S.ui.dayHide);
+    if (keep) keep();
+    daySplitApply(); dayChrome();
     const v = dayTab();
     if (DAY_PANE.indexOf(v) >= 0) S.ui.paneTab = v;
     app.dataset.daytab = v;
@@ -957,11 +1083,14 @@
   }
   function dayTabs(hero) {
     const nav = $('dayTabs'); if (!nav || !isDay()) return;
+    const two = !!S.ui.dayTwo;
+    if (two && S.ui.dayHide) { if (hero) S.ui.dayTipSeen = hero.id; return; }   // a hidden side costs nothing
     const t = T(), d = t.day, v = dayTab(), open = openOnMeCount();
-    if (v === 'tips') S.ui.dayTipSeen = hero ? hero.id : '';
+    if (v === 'tips' || two) S.ui.dayTipSeen = hero ? hero.id : '';   // in two panes the tip is always in sight: no dot after a narrower window
     const fresh = !!hero && v !== 'tips' && hero.id !== S.ui.dayTipSeen;
     const list = [['tips', d.tips, fresh ? '<i class="dot"></i>' : '', fresh ? d.newTip : ''], ['speech', d.speech], ['brief', t.tabs.brief], ['transcript', t.tabs.transcript],
       ['onme', d.tasks, open ? `<sup>${open}</sup>` : '', open ? String(open) : '']];
+    if (two) list.shift();   // two panes: no Tips tab, the tips are on the left
     if ((S.threads || []).length || v === 'questions') { const un = v !== 'questions' && threadsUnseen(); list.push(['questions', t.tabs.questions(0), un ? '<i class="dot"></i>' : '', un ? d.newTip : '']); }
     if (S.deal) list.push(['deal', t.deal.tab]);
     nav.setAttribute('aria-label', d.aria);
@@ -987,15 +1116,17 @@
 
   function renderEarlier(list) {
     const t = T(), el = $('earlier');
-    if (!list.length) { el.innerHTML = ''; return; }
+    // PB-376: the list is drawn only when its text changed (in two panes it is always in sight and may be long)
+    const put = (h) => { if (el.dataset.html !== h) { el.innerHTML = h; el.dataset.html = h; } };
+    if (!list.length) { put(''); return; }
     const off = heroHidden();
-    if (isDay() && !$('hero').hidden && !S.ui.dayEarlier) {   // Daybook: one tip in sight, the earlier ones a click away
-      el.innerHTML = `<button class="dayfold" type="button" data-act="day-earlier" aria-expanded="false"><span>${esc(t.earlier)}</span><span>${list.length} ▾</span></button>`;
+    if (isDay() && !S.ui.dayTwo && !$('hero').hidden && !S.ui.dayEarlier) {   // Daybook: one tip in sight, the earlier ones a click away
+      put(`<button class="dayfold" type="button" data-act="day-earlier" aria-expanded="false"><span>${esc(t.earlier)}</span><span>${list.length} ▾</span></button>`);
       return;
     }
-    const fold = isDay() && !$('hero').hidden ? `<button class="dayfold" type="button" data-act="day-earlier" aria-expanded="true"><span>${esc(t.earlier)}</span><span>${list.length} ▴</span></button>` : '';
-    el.innerHTML = fold || `<div class="h"><b>${esc(off ? t.allTips : t.earlier)}</b>${off ? `<button class="ghost showhero" type="button" data-act="hero-show">${esc(t.showHero)}</button>` : ''}<span>${list.length}</span></div>`;
-    el.innerHTML += list.map((c) => {
+    const fold = isDay() && !S.ui.dayTwo && !$('hero').hidden ? `<button class="dayfold" type="button" data-act="day-earlier" aria-expanded="true"><span>${esc(t.earlier)}</span><span>${list.length} ▴</span></button>` : '';
+    const headHtml = fold || `<div class="h"><b>${esc(off ? t.allTips : t.earlier)}</b>${off ? `<button class="ghost showhero" type="button" data-act="hero-show">${esc(t.showHero)}</button>` : ''}<span>${list.length}</span></div>`;
+    const rowsHtml = list.map((c) => {
       if (c.kind === 'threadref') return `<div class="row threadref" role="button" tabindex="0" data-act="open-thread" data-thread="${esc(c.thread)}"><span class="kind k-threadref">${esc(kindLabel(c))}</span><span class="t"><span class="rq">${esc(c.question)}</span> · ${esc(t.th.ref)}</span><span class="m">${esc(rel(c.at))}</span></div>`;
       const text = c.commit ? `${t.doneQ} ${c.say}` : c.kind === 'decision_conflict' && (c.items || []).length ? `${c.say} · ${c.items[0]}` : c.kind === 'agreement_mismatch' ? [c.question].concat((c.items || []).slice(0, 2)).join(' · ') : c.state === 'done' && c.question ? `${c.question}${c.say ? ' · ' + c.say : ''}` : (c.say || c.question || '');
       return `<div class="row ${c.state === 'done' ? 'done' : ''}" role="button" tabindex="0" data-act="promote" data-id="${esc(c.id)}">
@@ -1006,6 +1137,7 @@
         <span class="hover-acts"><button class="ghost" type="button" data-act="pin" data-id="${esc(c.id)}">${esc(c.pinned ? t.unpin : t.pin)}</button><button class="ghost" type="button" data-act="hide" data-id="${esc(c.id)}">${esc(t.hide)}</button></span>
       </div>`;
     }).join('');
+    put(headHtml + rowsHtml);
   }
 
   function stepElapsed() { const p = S.ui.present; return p.running ? Math.floor((Date.now() - p.stepStart) / 1000) : 0; }
@@ -1257,6 +1389,7 @@
     if (want === DK.isSplit) return false;
     DK.isSplit = want;
     app.classList.toggle('pm-split', want);
+    setTimeout(dayFit, 0);   // PB-376: the split view has no two panes
     if (want) app.insertBefore(el, app.firstChild); else $('stream').parentNode.insertBefore(el, $('stream'));
     post('split', { on: want, grow: DK.swap ? 'right' : 'left' });
     if (want) setTimeout(() => dkShowCard(DK.idx), 350);
@@ -1324,7 +1457,8 @@
     const all = (feed && feed.acks) || {}, seen = S.ackSeen || (S.ackSeen = {});
     Object.keys(all).forEach((k) => {
       const a = all[k]; if (seen[k] === a.n) return; seen[k] = a.n;
-      if (k !== 'tips_lang' || !S.tipsLang) return;
+      if (k !== 'tips_lang') return;
+      if (!S.tipsLang) S.tipsLang = { meeting: '', langs: [], current: '' };   // PB-381: Windows sends no setTipsLang, the engine's ack is the truth there too
       S.tipsLang.current = String(a.value);
       if (S.ui.tipsPending && S.ui.tipsPending.l === S.tipsLang.current) S.ui.tipsPending = null;
     });
@@ -1426,6 +1560,18 @@
     const d = S.ui.langDraft; if (!d || d.langs.indexOf(c) < 0) return;
     d.langs = [c].concat(d.langs.filter((x) => x !== c)); renderLangMenu();
   }
+  // PB-381 (owner 24.12): "Tips in" opens the same list and search for the tips language alone, for any call
+  /** The tips language shown now: a pick on its way, else the confirmed one, else the call's main language. */
+  function tipsShown(l) { const p = S.ui.tipsPending; return (p && Date.now() - p.at < 4000 ? p.l : tipsConfirmed()) || l.main; }
+  function langTipsMode(on) {
+    const d = S.ui.langDraft; if (!d) return;
+    d.tips = on; d.q = ''; $('langFind').value = ''; renderLangMenu(); $('langList').scrollTop = 0;
+    const f = on ? $('langFind') : $('langTips').querySelector('[data-act="lang-tips-open"]'); if (f) f.focus();
+  }
+  function tipsRow(c, cur) {
+    const on = c === cur;
+    return `<div class="lrow"><button type="button" class="lpick one" role="radio" aria-checked="${on}" data-act="lang-tips-pick" data-c="${c}"><span class="bx" aria-hidden="true">${on ? '✓' : ''}</span><span>${esc(capFirst(langName(c)))}</span></button></div>`;
+  }
   let langIndex = null;   // what the search reads: the name in the interface language, in English and in the language itself, the code
   function langFind(q) {
     const key = S.lang;
@@ -1450,8 +1596,8 @@
     l = l || langShown();
     const d = S.ui.langDraft;
     if (m.dataset.lang !== S.lang) {   // the frame is drawn once, so the search keeps its text and caret while the call redraws the window
-      m.dataset.lang = S.lang; m.setAttribute('aria-label', t.head);
-      m.innerHTML = `<div class="mh" role="presentation">${esc(t.head)}</div><input id="langFind" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t.find)}" aria-label="${esc(t.find)}">`
+      m.dataset.lang = S.lang; 
+      m.innerHTML = `<div class="mh" role="presentation" id="langHead"></div><input id="langFind" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t.find)}" aria-label="${esc(t.find)}">`
         + '<div class="llist" id="langList"></div><div id="langTips"></div><div class="lfoot"><span class="foot" id="langFoot"></span><button type="button" class="ldone" data-act="lang-done" id="langDone"></button></div>';
       $('langFind').value = d.q;
     }
@@ -1461,25 +1607,32 @@
       el.innerHTML = html; el.dataset.html = html; el.scrollTop = top;
       if (key) { const f = el.querySelector(`[data-act="${key[0]}"][data-c="${key[1]}"],[data-act="${key[0]}"][data-l="${key[1]}"]`) || el.querySelector(`[data-c="${key[1]}"]`); if (f) f.focus(); }
     } };
-    const q = d.q.trim(), found = langFind(q);
-    const rows = q ? found.map((c) => langRow(c, true)).join('') || `<p class="lnone">${esc(t.none)}</p>`
+    m.setAttribute('aria-label', d.tips ? t.tipsHead : t.head); $('langHead').textContent = d.tips ? t.tipsHead : t.head;
+    const q = d.q.trim(), found = langFind(q), curTips = tipsShown(l);
+    const near = l.langs.concat(curTips || [], d.top).filter((c, i, a) => a.indexOf(c) === i);
+    const rows = d.tips ? (q ? found.map((c) => tipsRow(c, curTips)).join('') || `<p class="lnone">${esc(t.none)}</p>`
+      : near.map((c) => tipsRow(c, curTips)).join('') + `<div class="lhead">${esc(t.all)}</div>` + found.filter((c) => near.indexOf(c) < 0).map((c) => tipsRow(c, curTips)).join(''))
+      : q ? found.map((c) => langRow(c, true)).join('') || `<p class="lnone">${esc(t.none)}</p>`
       : d.top.map((c) => langRow(c, true)).join('') + `<div class="lhead">${esc(t.all)}</div>` + found.filter((c) => d.top.indexOf(c) < 0).map((c) => langRow(c, false)).join('');
     put($('langList'), rows);
     let tipsHtml = '';
-    if (l.langs.length >= 2) {
-      const tl = S.tipsLang, tips = l.langs.filter((c) => c === 'uk' || c === 'en'), curTips = (S.ui.tipsPending && Date.now() - S.ui.tipsPending.at < 4000 ? S.ui.tipsPending.l : (tl && tl.current)) || l.main;
-      if (tips.length >= 2) tipsHtml = `<div class="tipsin" role="radiogroup" aria-label="${esc(t.tipsIn)}"><span>${esc(t.tipsIn)}</span>` + tips.map((c) => `<button type="button" role="radio" aria-checked="${curTips === c}" data-act="tips-lang-set" data-l="${c}">${c.toUpperCase()}</button>`).join('') + '</div>';
+    if (l.main && !d.tips) {
+      // PB-381 (owner 24.12): any call: its languages (up to 3) and the picked one as buttons, More opens the whole list
+      const tips = l.langs.slice(0, 3).concat(curTips).filter((c, i, a) => a.indexOf(c) === i);
+      tipsHtml = `<div class="tipsin" role="radiogroup" aria-label="${esc(t.tipsIn)}"><span>${esc(t.tipsIn)}</span>` + tips.map((c) => `<button type="button" role="radio" aria-checked="${curTips === c}" data-act="tips-lang-set" data-l="${c}">${c.toUpperCase()}</button>`).join('') + `<button type="button" class="tmore" data-act="lang-tips-open" aria-label="${esc(t.tipsMoreAria)}">${esc(t.tipsMore)}</button></div>`;
     }
     put($('langTips'), tipsHtml);
-    $('langFoot').textContent = !d.langs.length ? t.pickOne : d.langs.length >= MAX_CALL_LANGS ? t.max(MAX_CALL_LANGS) : t.foot;
-    $('langDone').textContent = t.done; $('langDone').disabled = !d.langs.length;
+    $('langList').setAttribute('role', d.tips ? 'radiogroup' : 'group'); $('langList').setAttribute('aria-label', d.tips ? t.tipsHead : t.head);
+    $('langFoot').textContent = d.tips ? t.tipsFoot : !d.langs.length ? t.pickOne : d.langs.length >= MAX_CALL_LANGS ? t.max(MAX_CALL_LANGS) : t.foot;
+    $('langDone').textContent = d.tips ? t.back : t.done; $('langDone').disabled = !d.tips && !d.langs.length;
     const r = $('langBtn').getBoundingClientRect(), room = window.innerHeight - Math.round(r.bottom + 6) - 8;
     m.style.top = Math.round(r.bottom + 6) + 'px';
     m.style.maxHeight = Math.max(80, Math.min(room, 440)) + 'px';   // short windows: the list scrolls, the search and Done stay
     m.style.left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - m.offsetWidth - 8)) + 'px';
   }
   /** A tips language pick shows at once, but the native acknowledgement (setTipsLang) decides; after 4 s an unanswered pick goes back. */
-  function tipsLangSet(c) {
+  function tipsLangSet(c, byHand) {
+    if (byHand) S.ui.tipsHand = c;
     S.ui.tipsPending = { l: c, at: Date.now() };
     post('setting', { key: 'tips_lang', value: c });
     setTimeout(render, 4100);
@@ -1492,7 +1645,9 @@
       S.ui.langQueued = v; render(); const b = $('langBtn'); if (b && !b.hidden) b.focus(); return;
     }
     const same = sameLangs(langs, cl.langs) && main === cl.main && !S.ui.langPending;
-    if (same && langs.length === 1 && (main === 'uk' || main === 'en') && tipsConfirmed() !== main && !S.ui.tipsPending) {   // reselecting the current language retries a tips switch that failed
+    // PB-381: a tips language picked by hand outside the call's languages is the PM's own choice: the call language never resets it
+    const own = !!S.ui.tipsHand && S.ui.tipsHand === tipsWanted() && cl.langs.indexOf(S.ui.tipsHand) < 0;
+    if (same && !own && langs.length === 1 && main && tipsConfirmed() !== main && !S.ui.tipsPending) {   // reselecting the current language retries a tips switch that failed
       S.ui.comboWait = { names: langNames(langs), tips: main, at: Date.now() };
       tipsLangSet(main);
     }
@@ -1500,13 +1655,13 @@
       S.ui.langPending = { value: v, langs, main, at: Date.now() };
       S.ui.comboWait = null;   // a superseded switch must not toast when its late tips ack arrives
       post('setting', { key: 'call_lang', value: v });
-      // tips follow the main language of a one-language call; a mixed call keeps its tips language
-      if (langs.length === 1 && (main === 'uk' || main === 'en') && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
+      // tips follow the main language of a one-language call; a mixed call keeps its tips language, and so does a hand pick outside the call
+      if (!own && langs.length === 1 && main && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
       setTimeout(render, 4100);
     }
     render(); const b = $('langBtn'); if (b && !b.hidden) b.focus();
   }
-  function transcriptShown() { if (isDay()) return dayTab() === 'transcript'; return S.ui.sheet === 'transcript' || !!((paneShown() || S.ui.paneGrown) && S.ui.paneTab === 'transcript'); }
+  function transcriptShown() { if (isDay()) return dayTab() === 'transcript' && !(S.ui.dayTwo && S.ui.dayHide); return S.ui.sheet === 'transcript' || !!((paneShown() || S.ui.paneGrown) && S.ui.paneTab === 'transcript'); }
   function toggleTranscript() {
     if (S.view === 'card') { cardTranscript(); return; }
     if (S.ui.sheet === 'transcript') { S.ui.sheet = null; render(); return; }
@@ -2174,7 +2329,7 @@
     render();
   }
   function closePane() {
-    if (isDay()) { dayGo('tips'); return; }
+    if (isDay()) { if (S.ui.dayTwo) { daySide(true); render(); } else dayGo('tips'); return; }   // two panes: Close hides the right side
     S.ui.paneOff = true;
     if (S.ui.paneGrown) { S.ui.paneGrown = false; post('transcript', { on: false }); }
     render();
@@ -2276,6 +2431,7 @@
       }
       case 'agenda-undo': post('agenda-undo', {}); break;
       case 'day-tab': dayGo(b.dataset.tab); return;
+      case 'day-side': daySide(!S.ui.dayHide); break;
       case 'day-earlier': S.ui.dayEarlier = !S.ui.dayEarlier; break;
       case 'agenda-toggle': if (isDay() && dayTab() !== 'speech') { dayGo('speech'); return; } S.ui.agendaOpen = !S.ui.agendaOpen; break;
       case 'sheetq': if (feed && feed.toggleQuestion) feed.toggleQuestion(id); break;   // 0.10.0: the PM ticks a sheet question
@@ -2434,12 +2590,14 @@
       case 'lang-set': pickLang(b.dataset.v); return;
       case 'lang-tog': langToggle(b.dataset.c); return;
       case 'lang-main': langMakeMain(b.dataset.c); return;
-      case 'lang-done': { const d = S.ui.langDraft; if (d && d.langs.length) pickLang(d.langs.join('+')); return; }
+      case 'lang-tips-open': langTipsMode(true); return;
+      case 'lang-tips-pick': tipsLangSet(b.dataset.c, true); langTipsMode(false); return;
+      case 'lang-done': { const d = S.ui.langDraft; if (d && d.tips) { langTipsMode(false); return; } if (d && d.langs.length) pickLang(d.langs.join('+')); return; }
       case 'lang-line-close': S.ui.langLineClosed = S.call.startedAt; render(); return;
       case 'lang-line-change': S.ui.langLineClosed = S.call.startedAt;
         if (S.view === 'card') { S.ui.pendingLang = true; post('expand'); } else showLangMenu();
         return;
-      case 'tips-lang-set': tipsLangSet(b.dataset.l); render(); return;
+      case 'tips-lang-set': tipsLangSet(b.dataset.l, true); render(); return;
       case 'card-transcript': cardTranscript(); return;
       case 'ask-b': answerAsk(b.dataset.b); return;
       case 'lang-offer': answerLangOffer(b.dataset.b); return;   // PB-267
@@ -2527,8 +2685,9 @@
       it[(i + (e.key === 'ArrowDown' ? 1 : -1) + it.length) % it.length].focus(); return;
     }
     if (e.key === 'Enter' && e.target && e.target.id === 'langFind' && !e.isComposing) {   // Enter ticks the first language found
-      e.preventDefault(); const f = e.target.value.trim() && $('langList').querySelector('.lpick:not(:disabled)'); if (f) langToggle(f.dataset.c); return;
+      e.preventDefault(); const f = e.target.value.trim() && $('langList').querySelector('.lpick:not(:disabled)'); if (f) { if (S.ui.langDraft && S.ui.langDraft.tips) f.click(); else langToggle(f.dataset.c); } return;
     }
+    if (e.key === 'Escape' && S.ui.langMenu && S.ui.langDraft && S.ui.langDraft.tips) { e.preventDefault(); langTipsMode(false); return; }   // back to the call languages
     if (e.key === 'Escape' && S.ui.langMenu) { e.preventDefault(); closeLangMenu(false); const lb = $('langBtn'); if (lb) lb.focus(); return; }
     if (e.metaKey && e.key === ',') { e.preventDefault(); post('menu', { item: 'settings' }); return; }
     const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
@@ -2627,6 +2786,7 @@
     else if (!narrow && inRow1) ex.forEach((x) => bar.appendChild(x));
   }
   if (window.ResizeObserver && $('app')) new ResizeObserver(syncBarOrder).observe($('app'));
+  if (window.ResizeObserver && $('app')) new ResizeObserver((en) => { const w = en && en[0] && en[0].contentRect ? Math.round(en[0].contentRect.width) : 0; if (w) dayW = w; dayFit(); }).observe($('app'));   // PB-376: render only when the breakpoint is crossed
   syncBarOrder();
 
   // ---------- Public API ----------

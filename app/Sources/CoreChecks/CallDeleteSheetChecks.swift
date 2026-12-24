@@ -313,7 +313,9 @@ func callDeleteSheetPB6() {
     for name in entries {
         expect(decls.contains { (($0.owner.isEmpty ? "" : $0.owner + ".") + $0.name) == name && !$0.nested }, "PB-6 T10a: the guard indexes \(name)")
     }
-    for h in MainThreadCallGraph.hits(sources: tree, roots: entries) {
+    // PB-361: the end of a delete may ask for the upload pass (a later turn), which reads the cached settings and
+    // registry; their cold reads are left out here as in the PB-164 guard, which checks them at run time.
+    for h in MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.coldReads, roots: entries) {
         expect(false, "PB-6 T10a: \(h.root) touches the file system on the main thread: \(h.path)")
     }
     for h in MainThreadCallGraph.hits(sources: tree, roots: entries, primitives: MainThreadCallGraph.blockingPrimitives) {

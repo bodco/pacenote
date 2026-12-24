@@ -11,10 +11,20 @@ from pathlib import Path
 
 import yaml
 
+from . import call_layout, call_language
 from .oneshot import ask_json, emit
 from .rules import DEFAULT_RULES
 
-LANGS = {"en": "English", "uk": "Ukrainian"}
+
+def lang_name(base: str, lang: str = "en") -> str:
+    """PB-381: the name of the language the preparation is written in (its Meeting Sheet says it), else of `lang`, the
+    call's language the app sends; any language of the list."""
+    try:
+        sheet = json.loads(Path(call_layout.sidecar(base, ".sheet.json")).read_text(encoding="utf-8"))
+        own = call_language.normalize(sheet.get("language"))
+    except (OSError, ValueError, AttributeError):
+        own = None
+    return call_language.language_name(own or lang)
 
 
 def rules() -> dict:
@@ -45,7 +55,7 @@ def questions(base: str, lang: str = "en", model: str = "claude-sonnet-5-5", pro
     r = rules()
     n = int(r.get("questions", 4))
     system = r.get("questions_prompt", "Ask {N} hard client questions about this presentation.").format(
-        N=n, LANG=LANGS.get(lang, "English"), WHO=who or "the client")
+        N=n, LANG=lang_name(base, lang), WHO=who or "the client")
     obj, usd = ask_json(system, material(base), model, 1400, provider)
     items = []
     for q in (obj or {}).get("questions") or []:
@@ -59,7 +69,7 @@ def questions(base: str, lang: str = "en", model: str = "claude-sonnet-5-5", pro
 
 def score(base: str, answers: list, lang: str = "en", model: str = "claude-sonnet-5-5", provider=None) -> dict:
     r = rules()
-    system = r.get("score_prompt", "Score each answer 1-5 with one line of feedback.").format(LANG=LANGS.get(lang, "English"))
+    system = r.get("score_prompt", "Score each answer 1-5 with one line of feedback.").format(LANG=lang_name(base, lang))
     user = material(base) + "\n\nQUESTIONS AND THE PM'S WRITTEN ANSWERS:\n" + "\n\n".join(
         "Q{}: {}\nA{}: {}".format(i + 1, a.get("q", ""), i + 1, a.get("a", "") or "(no answer)") for i, a in enumerate(answers))
     obj, usd = ask_json(system, user, model, 1500, provider)

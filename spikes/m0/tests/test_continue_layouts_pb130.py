@@ -59,6 +59,13 @@ def test_every_call_page_header_has_continue():
                 if menu:
                     at = next(k for k, x in enumerate(lines) if re.search(r"^\s*" + menu + r"\(", x))
                     near = "\n".join(lines[max(0, at - WINDOW):at + WINDOW])
+                # PB-379: the Ask row of the Daybook menu is built in CallPage.swift (dayMoreItems) and shown by the
+                # page's dayMore menu: look around the place in DayCallPage.swift that shows that menu
+                if line.strip().startswith("case .ask:"):
+                    page = (SRC / "Daybook" / "DayCallPage.swift").read_text(encoding="utf-8").splitlines()
+                    assert any("dayMoreItems(" in x for x in page)
+                    at = next(k for k, x in enumerate(page) if re.search(r"^\s*dayMore\(", x))
+                    near = "\n".join(page[max(0, at - WINDOW):at + WINDOW])
                 assert "continueOffer(page:" in near, \
                     f"{f.relative_to(SRC)}:{i + 1}: a call page header has Ask without Continue call"
     assert found >= 1

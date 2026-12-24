@@ -202,17 +202,13 @@ struct OutputLanguageBar: View {
     }
 
     var body: some View {
-        if model.isMulti {
+        // PB-381 (owner 24.12): shown for every call, every language of the list, the call's spoken languages on top
+        Group {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
                     Text(L("call.outlang.label")).font(t.homeText(13)).foregroundStyle(PN.C.text2)
-                    PrepMenuField(value: CallLanguage.name(model.current)) {
-                        ForEach(model.languages, id: \.self) { c in
-                            Button(CallLanguage.name(c)) { model.choose(c) }
-                        }
-                    }
-                    .disabled(model.running)
-                    .accessibilityLabel(L("call.outlang.label"))
+                    LanguageOneButton(code: model.current, call: model.languages, label: L("call.outlang.label")) { model.choose($0) }
+                        .disabled(model.running)
                     if model.running || job.running {
                         PNSpinner(size: 18)
                         Text(L("call.outlang.running")).font(t.homeText(13)).foregroundStyle(PN.C.text2)

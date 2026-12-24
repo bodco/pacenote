@@ -91,7 +91,9 @@ struct RehearsalView: View {
     @State private var busy = false
     @State private var error = ""
 
-    private var lang: String { FollowUpWindow.language(of: CallLayout.sidecar(base, ".brief.md")) }
+    /// PB-381: the brief language picked for the call, else the call's first language, else Settings > Transcription; the tool
+    /// puts the language of the prepared sheet first.
+    private var lang: String { PrepRunner.outputLanguage(call?.startLanguages ?? [], explicit: call?.briefLanguage) }
     private var plan: Int { steps.reduce(0) { $0 + $1.secs } }
     private var colleague: String { TalkFiles.slides(base).first { ($0["who"] as? String) == "other" }?["speaker"] as? String ?? "" }
     /// The client Claude plays: a named participant, else a client from the project config, else nobody named.
@@ -254,7 +256,7 @@ struct RehearsalView: View {
         let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pacenote-rehearsal-\(UUID().uuidString).json")
         let list = items.enumerated().map { i, it -> [String: Any] in ["q": it["q"] ?? "", "a": answers[safe: i] ?? "", "slide": it["slide"] ?? NSNull()] }
         if let d = try? JSONSerialization.data(withJSONObject: list) { try? d.write(to: URL(fileURLWithPath: tmp)) }
-        PyTool.run("rehearse", ["score", "--base", base, "--answers", tmp, "--lang", L10n.lang, "--model", c.models.tip]) { r in
+        PyTool.run("rehearse", ["score", "--base", base, "--answers", tmp, "--lang", lang, "--model", c.models.tip]) { r in
             try? FileManager.default.removeItem(atPath: tmp)
             if (r["ok"] as? Bool) == true {
                 scored = (r["answers"] as? [[String: Any]]) ?? []; overall = r["overall"] as? String ?? ""

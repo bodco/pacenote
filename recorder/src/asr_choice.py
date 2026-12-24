@@ -493,6 +493,26 @@ def target(state: dict, rules: dict | None = None) -> str:
     return pick((state or {}).get("measured") or {}, True, r)
 
 
+def light_missing(state: dict, is_installed=None, rules: dict | None = None) -> str | None:
+    """PB-354: the lightest verified model, when Light is chosen by hand, no model is and no lighter one is here (a fast
+    Mac has only the default): Settings > Components > Load mode offers it and install:whisper downloads it."""
+    r = rules or RULES
+    st = state or {}
+    if st.get("load_mode") != "light" or (st.get("choice") or "auto") != "auto":
+        return None
+    have = is_installed or installed
+    light = [m["repo"] for m in r["models"] if m.get("verified", True) and m["repo"] != default_repo(r)]
+    return light[-1] if light and not any(have(x) for x in light) else None
+
+
+def fetch_light(state: dict, hub: Path, r: dict, out=print) -> None:
+    repo = light_missing(state, lambda x: installed(x, hub), r)
+    if repo:
+        out(f"Downloading the {label_of(repo, r)} speech model for Light...")
+        from huggingface_hub import snapshot_download  # type: ignore
+        snapshot_download(repo, cache_dir=str(hub))
+
+
 # ---------------------------------------------------------------- behind: secondary work waits (PB-271)
 
 # Set while transcription is far behind (rules backlog pause_secondary_over): secondary work (live translation, the
@@ -652,6 +672,7 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
     batt = on_battery()
     path = Path(root) / STATE_NAME
     state = load_state(path)
+    fetch_light(state, hub, r, out)
     with tempfile.TemporaryDirectory() as td:
         clips = [c for c in (_say_clip(t, Path(td) / f"c{i}.wav") for i, t in enumerate(BENCH_TEXT)) if c is not None]
     if not clips:

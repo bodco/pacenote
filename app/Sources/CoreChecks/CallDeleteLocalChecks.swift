@@ -206,7 +206,7 @@ func callDeleteLocalSidecarsPB6(tmp: String) {
     let pinned: Set<String> = [
         ".actions.jsonl", ".brief.md", ".brief.orig.md", ".brief.prev.md", ".cards.json", ".crm-log.json", ".crm.json",
         ".crm.md", ".deck.json", ".digest.md", ".drive.json", ".edits.jsonl", ".facts.json", ".inbox.jsonl", ".meet.md",
-        ".named.md", ".notes.md", ".notion-blocks.json", ".notion.json", ".outline.json", ".phone-notes.json", ".prep.json", ".quality.json",
+        ".named.md", ".notes-owed", ".notes.md", ".notion-blocks.json", ".notion.json", ".outline.json", ".phone-notes.json", ".prep.json", ".quality.json",
         ".sales.json", ".sheet-check.json", ".sheet.json", ".sheet.request.json",
         ".sheet.v\\(max(verMax + 1, curMaxVer + 1)).json", ".slides.json", ".slides.prev.json", ".speakers.json",
         ".sync.json", ".timing.jsonl", ".tips.jsonl", ".verify.json",

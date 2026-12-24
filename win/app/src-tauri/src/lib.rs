@@ -35,6 +35,7 @@ pub mod notices;
 pub mod callkind;
 pub mod calllang;
 pub mod transcribe;
+pub mod perf;
 pub mod power;
 pub mod prep;
 pub mod meeting;
@@ -1203,6 +1204,7 @@ impl Live {
         };
         let state = self.data.join("state");
         let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        tips::carry_over_spend(&self.data, &chrono_now().chars().take(7).collect::<String>());
         let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
         // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
         match settings::run(python, core, &self.data, "sidecar", None) {
@@ -1716,6 +1718,10 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         child.wait().map_err(|e| e.to_string())
     });
     let path = tips::find_notes(&md).map(|p| p.display().to_string());
+    if matches!(&r, Ok(s) if tips::notes_busy(s.code())) {
+        tips::log_window(data, "notes: another run writes this call's notes");
+        return path.is_some();
+    }
     let ok = matches!(&r, Ok(s) if s.success()) && path.is_some();
     let error = (!ok).then(|| match r {
         Err(e) => e,
@@ -3645,7 +3651,7 @@ async fn pn_stats(
         let me = cfg.get("me_label").and_then(|v| v.as_str()).unwrap_or("Me").to_string();
         let cap = settings::read(&data).pointer("/budget/monthlyHardUSD").and_then(|v| v.as_f64()).unwrap_or(100.0);
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_stats");
-        c.args(["--period", &period, "--me", &me, "--cap", &cap.to_string()]).arg("--ledger").arg(data.join("state").join("spend-ledger.jsonl"));
+        c.args(["--period", &period, "--me", &me, "--cap", &cap.to_string()]).arg("--ledger").arg(data.join("state").join(tips::SPEND_FILE));
         for (flag, v) in [("--from", &from), ("--to", &to), ("--day", &day)] {
             if let Some(v) = v {
                 c.args([flag, v]);
@@ -3831,6 +3837,7 @@ async fn pn_ask_about(bundled: State<'_, Bundled>, question: String, lang: Strin
 /// word match finds the passages, Claude (the key or Claude Code) answers with one quote; `id` names the call.
 #[tauri::command]
 async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, lang: String) -> Result<serde_json::Value, String> {
+    let _ = lang; // PB-381: the answer is in the language of the calls found, not the window's
     let q: String = q.trim().chars().take(300).collect();
     if q.chars().count() < 3 {
         return Err("Type a question".into());
@@ -3842,7 +3849,7 @@ async fn pn_calls_ask(app: AppHandle, bundled: State<'_, Bundled>, q: String, la
         // C6: the project index finds the passages first when the project has one (`--lt`), the word match fills in
         let lt = evidence::ask_lt(&core.python, &core.root, &data, &project);
         let mut c = aijobs::command(&core.python, &core.root, &data, "livetips_m0.memory", key.as_deref(), "prep", "memory");
-        c.arg("--root").arg(&project).args(["--q", &q, "--lang", if lang == "uk" { "uk" } else { "en" }]).args(&lt);
+        c.arg("--root").arg(&project).args(["--q", &q, "--lang", "auto"]).args(&lt);
         let mut v = one_shot(c)?;
         let id = v.get("file").and_then(|f| f.as_str()).and_then(|f| std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()));
         if let Some(o) = v.as_object_mut() {
@@ -4157,6 +4164,9 @@ pub fn run() {
             // W15 (H14): the stall watch, a probe a second to the main thread, stalls and a heartbeat in logs/app.log
             if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
                 let h = app.handle().clone();
+                // PB-380 (H14b): logs/perf.jsonl every 5 s while a call runs, its CPU line in app.log at the end
+                let hc = h.clone();
+                perf::watch(data.clone(), move || hc.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(false)).unwrap_or(false));
                 stall::watch(data, move |f| h.run_on_main_thread(f).is_ok());
             }
             notices::start_timer(app.handle().clone());

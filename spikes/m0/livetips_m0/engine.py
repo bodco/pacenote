@@ -1336,7 +1336,13 @@ class Engine:
         return None
 
     def _tips_code(self) -> str:
-        return "uk" if self._ui_uk() else "en"
+        """PB-381: the tips language as its code, any language of the list (call_language.NAMES), "uk" when unset.
+        Fixed labels still ask _ui_uk() (Ukrainian or else English); what the model writes follows this code."""
+        return call_language.normalize(self.cfg.get("tips_lang") or self.meta().get("tips_lang")) or "uk"
+
+    def _tips_name(self) -> str:
+        """PB-381: the tips language as a model is told it ("Polish")."""
+        return call_language.language_name(self._tips_code())
 
     def _lang_spec(self) -> str:
         """The language words for a lookup's prompt: the tips language, and the phrase's own when it differs."""
@@ -4199,10 +4205,10 @@ class Engine:
                     return "reflect_same_topic"
                 self.cd_reflect_at = now
                 self.cd_reflect_topics.append(topic)
-            span["event"] = codriver.event_for("reflect", who=who, lang="Ukrainian" if self._ui_uk() else "English")
+            span["event"] = codriver.event_for("reflect", who=who, lang=self._tips_name())
             return None
         text = " ".join(h.text for h in self._after_tail(line))
-        span["event"] = codriver.event_for("question_any", who=who, passages=self._quick_passages(text), lang="Ukrainian" if self._ui_uk() else "English")
+        span["event"] = codriver.event_for("question_any", who=who, passages=self._quick_passages(text), lang=self._tips_name())
         cb = self._company_block(text)                  # PB-118 (SX9): auto tips look in the Company playbook too
         if cb:
             span["event"] += "\n\n" + cb
@@ -4291,7 +4297,7 @@ class Engine:
 
     def _run_primer(self, line: Line, topic: str, span: dict) -> None:
         span["event"] = codriver.event_for("topic_primer", topic=topic, passages=self._quick_passages(topic),
-                                           lang="Ukrainian" if self._ui_uk() else "English")
+                                           lang=self._tips_name())
         cb = self._company_block(topic, only_found=True)    # PB-118: a primer gets the playbook only when it holds the topic
         if cb:
             span["event"] += "\n\n" + cb
@@ -4796,7 +4802,7 @@ class Engine:
     def _situation_system(self) -> str:
         import datetime as _dt
         meta = self.meta()
-        lang = "Ukrainian" if (self.cfg.get("tips_lang") or meta.get("tips_lang", "uk")) == "uk" else "English"
+        lang = self._tips_name()        # PB-381: any language of the list, not only Ukrainian or English
         sysmsg = SITUATION_SYS.format(me=meta.get("me_label", "Me"), aliases=", ".join(meta.get("name_aliases", [])) or "-",
                                       projects=", ".join(meta.get("pm_projects") or [meta.get("project", "")]) or "-",
                                       people=", ".join(meta.get("participants") or []) or "unknown",
@@ -4971,7 +4977,7 @@ class Engine:
         if facts or found:      # PB-251: something prepared or found to contradict; the key last and short (max_tokens)
             keys.append('"contested": [{"id": "<fact id or A<n>>", "who": "<name or PM>", "t": "<HH:MM:SS>", '
                         '"what": "<claim>", "said": "<against it>", "say": "<honest sentence>"}]')
-            lang = "Ukrainian" if self._ui_uk() else "English"
+            lang = self._tips_name()
             rules.append("- " + " ".join(str(_contested_cfg_of(self).get("model_rule") or "").split()).replace("{lang}", lang))
         return "\nAlso return these keys in the same JSON object: {}.\n{}".format(", ".join(keys), "\n".join(rules))
 

@@ -268,10 +268,12 @@ struct TeamView: View {
         HStack(spacing: 10) {
             Text(L("team.tab")).font(PN.sys(15, .semibold)).foregroundStyle(PN.C.text)
             if TeamStore.orgs.count > 1 {
-                Picker("", selection: Binding(get: { store.orgID }, set: { id in Task { await store.switchOrg(id) } })) {
-                    ForEach(TeamStore.orgs, id: \.id) { Text($0.name).tag($0.id) }
+                AppPicker(L("team.org"), selection: Binding<String>(get: { store.orgID }, set: { id in Task { await store.switchOrg(id) } }), options: TeamStore.orgs.map { ($0.id, $0.name) }) {
+                    Picker("", selection: Binding(get: { store.orgID }, set: { id in Task { await store.switchOrg(id) } })) {
+                        ForEach(TeamStore.orgs, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    .labelsHidden().fixedSize().accessibilityLabel(L("team.org"))
                 }
-                .labelsHidden().fixedSize().accessibilityLabel(L("team.org"))
             }
             Text(L(store.people?.wholeOrg == true ? "team.note.org" : "team.note.lead")).font(PN.Font.caption)
                 .foregroundStyle(PN.C.text2).lineLimit(1)
@@ -289,46 +291,59 @@ struct TeamView: View {
     var filters: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Picker(L("team.f.period"), selection: $store.period) {
-                    Text(L("team.p.7")).tag(TeamCalls.Period.days7)
-                    Text(L("team.p.30")).tag(TeamCalls.Period.days30)
-                    Text(L("team.p.90")).tag(TeamCalls.Period.days90)
-                    Text(L("team.p.quarter")).tag(TeamCalls.Period.quarter)
-                    Text(L("team.p.custom")).tag(TeamCalls.Period.custom)
+                AppPicker(L("team.f.period"), selection: $store.period, options: [
+                    (TeamCalls.Period.days7, L("team.p.7")), (.days30, L("team.p.30")), (.days90, L("team.p.90")),
+                    (.quarter, L("team.p.quarter")), (.custom, L("team.p.custom"))
+                ]) {
+                    Picker(L("team.f.period"), selection: $store.period) {
+                        Text(L("team.p.7")).tag(TeamCalls.Period.days7)
+                        Text(L("team.p.30")).tag(TeamCalls.Period.days30)
+                        Text(L("team.p.90")).tag(TeamCalls.Period.days90)
+                        Text(L("team.p.quarter")).tag(TeamCalls.Period.quarter)
+                        Text(L("team.p.custom")).tag(TeamCalls.Period.custom)
+                    }
+                    .fixedSize()
                 }
-                .fixedSize()
                 if store.period == .custom {
                     DatePicker("", selection: $store.customFrom, displayedComponents: .date).labelsHidden().fixedSize()
                         .accessibilityLabel(L("team.f.from"))
                     DatePicker("", selection: $store.customTo, displayedComponents: .date).labelsHidden().fixedSize()
                         .accessibilityLabel(L("team.f.to"))
                 }
-                Picker(L("team.f.person"), selection: $store.person) {
-                    Text(L("team.f.everyone")).tag("")
-                    ForEach(store.people?.people ?? []) { Text($0.label).tag($0.id) }
-                }
-                .fixedSize()
-                if (store.people?.teams.count ?? 0) > 1 {
-                    Picker(L("team.f.team"), selection: $store.team) {
-                        Text(L("team.f.allTeams")).tag("")
-                        ForEach(store.people?.teams ?? []) { Text($0.name).tag($0.id) }
+                AppPicker(L("team.f.person"), selection: $store.person, options: [("", L("team.f.everyone"))] + (store.people?.people ?? []).map { ($0.id, $0.label) }) {
+                    Picker(L("team.f.person"), selection: $store.person) {
+                        Text(L("team.f.everyone")).tag("")
+                        ForEach(store.people?.people ?? []) { Text($0.label).tag($0.id) }
                     }
                     .fixedSize()
+                }
+                if (store.people?.teams.count ?? 0) > 1 {
+                    AppPicker(L("team.f.team"), selection: $store.team, options: [("", L("team.f.allTeams"))] + (store.people?.teams ?? []).map { ($0.id, $0.name) }) {
+                        Picker(L("team.f.team"), selection: $store.team) {
+                            Text(L("team.f.allTeams")).tag("")
+                            ForEach(store.people?.teams ?? []) { Text($0.name).tag($0.id) }
+                        }
+                        .fixedSize()
+                    }
                 }
                 Spacer()
             }
             HStack(spacing: 10) {
                 if store.mode == .calls {
-                    Picker(L("team.f.project"), selection: $store.project) {
-                        Text(L("team.f.allProjects")).tag("")
-                        ForEach(store.projects) { Text($0.name).tag($0.id) }
+                    AppPicker(L("team.f.project"), selection: $store.project, options: [("", L("team.f.allProjects"))] + store.projects.map { ($0.id, $0.name) }) {
+                        Picker(L("team.f.project"), selection: $store.project) {
+                            Text(L("team.f.allProjects")).tag("")
+                            ForEach(store.projects) { Text($0.name).tag($0.id) }
+                        }
+                        .fixedSize()
                     }
-                    .fixedSize()
-                    Picker(L("team.f.type"), selection: $store.type) {
-                        Text(L("team.f.allTypes")).tag("")
-                        ForEach(store.types, id: \.self) { Text($0).tag($0) }
+                    AppPicker(L("team.f.type"), selection: $store.type, options: [("", L("team.f.allTypes"))] + store.types.map { ($0, $0) }) {
+                        Picker(L("team.f.type"), selection: $store.type) {
+                            Text(L("team.f.allTypes")).tag("")
+                            ForEach(store.types, id: \.self) { Text($0).tag($0) }
+                        }
+                        .fixedSize()
                     }
-                    .fixedSize()
                     Toggle(L("team.f.recorded"), isOn: $store.recordedOnly).toggleStyle(.pnCheckbox)
                     if !store.series.isEmpty {
                         Button { store.series = "" } label: { Label(L("team.f.seriesOff"), systemImage: "xmark.circle") }

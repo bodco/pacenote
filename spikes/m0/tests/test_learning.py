@@ -73,8 +73,10 @@ def test_tips_lang_switch():
     e = E()
     live.handle_setting(e, "tips_lang", "en")
     assert e.cfg["tips_lang"] == "en" and e.prompt.fmt["tips_lang"] == "en"
-    live.handle_setting(e, "tips_lang", "de")
+    live.handle_setting(e, "tips_lang", "auto")      # PB-381: no language is ignored; any language of the list is taken
     assert e.cfg["tips_lang"] == "en" and e.out_tips.items[0]["key"] == "tips_lang"
+    live.handle_setting(e, "tips_lang", "de")
+    assert e.cfg["tips_lang"] == "de" and e.prompt.fmt["tips_lang"] == "de"
 
 
 def test_tip_ratings_become_tip_lessons():

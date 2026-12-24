@@ -609,6 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.liveLine = failing ? L("menubar.status.audioFailing") : [liveProj, callLine].filter { !$0.isEmpty }.joined(separator: " · ")
         m.liveProject = liveProj           // 0.10.1 (A3)
         m.liveCallLine = callLine
+        m.asrBehind = st.state == "recording" ? LoadMode.lagShown(st.asrLagS) : nil      // PB-354: over 10 s
         m.liveFile = ce.isRunning ? ce.lastFile : nil
         let calls = AheadCall.list(isLive: live).map { a -> MenuBarModel.Call in
             let target = a.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
@@ -812,6 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         CallRecorder.shared.stopAndWait()              // 0.9.5: a recording is saved before the app quits
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
+        MainActor.assumeIsolated { EvidenceService.shared.endForQuit() }   // PB-382: no memory pass outlives the app (an update installs on quit too)
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
         NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
@@ -832,7 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  cancelled: { NSApp.reply(toApplicationShouldTerminate: false) }) { _ in
                 // the stop file ends an orphan recorder too; it saves its transcript on its own
                 if AskRules.isLive(running: CallEngine.shared.isRunning, state: EngineStatus.load(path: CallEngine.shared.statusPath).state) {
-                    CallEngine.shared.stop {
+                    CallEngine.shared.stop(quitting: true) {
                         NSApp.reply(toApplicationShouldTerminate: true)
                     }
                 } else {
@@ -959,6 +961,8 @@ final class StartCallModel: ObservableObject {
     /// PB-266: when `language` was set (a series entry or a saved Up Next call: when that was saved), so a later pick in
     /// the tips window for this project wins at the start.
     var languageAt = Date()
+    /// PB-381: the brief language picked by hand for this call (nil: the call's first language); kept with the call in Up Next.
+    var briefLanguage: String?
     @Published var note = ""
     /// 2026-10-26 (owner): a template instead of an empty field; empty lines of it are not sent.
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
@@ -1202,7 +1206,7 @@ final class StartCallModel: ObservableObject {
         return PrepRunner.Request(title: effectiveTitle, date: callDate, projectName: targetName,
                                   slug: project?.slug ?? workspace?.name.lowercased() ?? "", root: root,
                                   config: project?.config ?? "", audience: audience, callType: callType, hiringRole: hiringRole,
-                                  languages: startLanguages, context: context,   // PB-315: the ones the call starts with
+                                  languages: startLanguages, briefLanguage: briefLanguage, context: context,   // PB-315: the ones the call starts with
                                   workspaceRoot: (ws?.root == root) ? "" : (ws?.root ?? ""), folders: folders,
                                   useProjectFolder: useProjectFolder && workspace?.name != ProjectRegistry.defaultWorkspaceName, callID: id,   // 0.9.0: never read the app folder
                                   deck: callType == "presentation" && deck.info != nil ? deck : nil,

@@ -191,8 +191,7 @@ final class DayTeamStore: ObservableObject {
 
     /// The colour a project has on my own day, by its name; a project I do not have gets one for this session only.
     func colour(_ project: String) -> Int? {
-        guard !project.isEmpty else { return nil }
-        let k = ProjectRegistryStore.shared.registry.projects.first { $0.name == project }.map { "project:" + $0.slug } ?? "name:" + project
+        guard let k = DayModel.colourKey(project) else { return nil }
         if let s = DayModel.shared.colours.slot(k) { return s }
         var c = colours ?? DayModel.shared.colours
         c.assign([k]); colours = c

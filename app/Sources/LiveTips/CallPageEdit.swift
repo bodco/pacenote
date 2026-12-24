@@ -357,7 +357,7 @@ struct EditableRow<Leading: View, Trailing: View>: View {
             ForEach(hoverActions) { a in icon(a) }
             icon(PageRowAction(title: L("callEdit.edit"), icon: "pencil", run: { _ in begin() }))
             if let c = copy { icon(PageRowAction(title: L("callEdit.copyText"), icon: "doc.on.doc", run: { _ in Self.copyText(c) })) }
-            Menu { menuContent } label: { Image(systemName: "ellipsis") }
+            AppMenu(name: L("callEdit.more")) { menuContent } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help(L("callEdit.more")).accessibilityLabel(L("callEdit.more"))
         }

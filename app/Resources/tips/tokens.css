@@ -701,9 +701,9 @@
   --pn-rule-strong:#4A4E5B;
   --pn-field:#8B8FA0;
   --pn-focus:#292C33;
-  --pn-accent:#526DBA;
+  --pn-accent:#4465AD;
   --pn-on-accent:#FFFFFF;
-  --pn-act-edge:#526DBA;
+  --pn-act-edge:#4465AD;
   --pn-link:#A8BCF5;
   --pn-hl-bg:transparent;
   --pn-hl-fg:#F3F3F6;
@@ -768,7 +768,7 @@
   --text-2:#C4C7D2;
   --text-3:#A8ACB9;
   --accent:#A8BCF5;
-  --accent-fill:#526DBA;
+  --accent-fill:#4465AD;
   --brand:#8FA5E7;
   --rec:#D9334B;
   --danger-text:#FF8B9C;

@@ -39,6 +39,8 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var topics: [CallNotes.Topic] = []
     @Published private(set) var nextCall: [String] = []
     @Published private(set) var hasNotesFile = false
+    /// PB-377: the notes were tried NotesOwed.maxTries times after the app closed and are still missing (read off the main thread).
+    @Published private(set) var notesOwedFailed = false
     /// PB-122-int-G (BUG H): the transcript file is there (read off the main thread); false while an M2 call's files are wiped.
     @Published private(set) var transcriptOnDisk = true
     @Published private(set) var notesStale = false
@@ -94,6 +96,7 @@ final class CallPageModel: ObservableObject {
             AppLog.app(SwitchTiming.line(ms: SwitchTiming.ms(changed: changed, appeared: appeared, shown: appeared), cached: true))
         }
         let logFirst = timed && !loaded
+        let owedPath = CallEngine.shared.notesOwedPath
         BackgroundIO.workQueue.async { [weak self] in
             let outcome = CallOutcome.read(transcript: path) ?? CallOutcome()
             let agenda = StartCallModel.agenda(transcript: path)
@@ -103,6 +106,8 @@ final class CallPageModel: ObservableObject {
             let topics = CallNotes.topics(path)
             let nextCall = CallNotes.nextCall(path)
             let hasNotesFile = FileManager.default.fileExists(atPath: CallNotes.path(path))
+            let notesTime = (try? FileManager.default.attributesOfItem(atPath: CallNotes.path(path)))?[.modificationDate] as? Date
+            let owedFailed = NotesOwed.failed(NotesOwed.load(path: owedPath), file: path, notesWritten: notesTime)
             let notesStale = NotesRewrite.stale(path)
             let stem = path.hasSuffix(".md") ? String(path.dropLast(3)) : path
             let salesPath = CallLayout.sidecar(stem, ".sales.json")
@@ -135,6 +140,7 @@ final class CallPageModel: ObservableObject {
                     self.topics = topics
                     self.nextCall = nextCall
                     self.hasNotesFile = hasNotesFile
+                    self.notesOwedFailed = owedFailed
                     self.transcriptOnDisk = onDisk
                     // PB-122-int-G (BUG D): the page has the call's files (opened from the server): keep what Home rows say
                     if onDisk, CallSyncService.shared.onServer(path) {
@@ -938,6 +944,10 @@ struct CallPageView: View {
                 Text(t.cased(L("page.mn.noneTitle"))).font(t.homeDisplay(34, t.heroWeight)).tracking(t.dTrack * 34).foregroundStyle(PN.C.text)
                 Text(L(hasNotes ? "page.mn.none" : "page.mn.noneNoNotes")).font(t.homeText(17)).foregroundStyle(PN.C.text2)
                     .frame(maxWidth: 560, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                if page.notesOwedFailed {       // PB-377: the tries after the app closed did not write them
+                    Text(L("page.mn.owedFailed", ["n": "\(NotesOwed.maxTries)"])).font(t.homeText(15)).foregroundStyle(PN.C.notreadyText)
+                        .frame(maxWidth: 560, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 14) {
                     Button(making ? L("page.mn.making") : L("page.mn.make")) { makeMeeting() }
                         .buttonStyle(PNHeroButtonStyle()).disabled(making)
@@ -1944,7 +1954,7 @@ struct TranscriptView: View {
             }
             let others = sp.speakers.filter { $0.id != sid }
             if !others.isEmpty {
-                Menu(L("tr.samePerson")) {
+                AppSubMenu(L("tr.samePerson")) {
                     ForEach(others) { o in Button(o.display) { apply(.merge(sid, into: o.id)) } }
                 }
             }
@@ -1955,7 +1965,7 @@ struct TranscriptView: View {
             } else {
                 Button(L("transcript.spk.noVoicesShort")) {}.disabled(true)
             }
-            Menu(L("transcript.spk.side")) {
+            AppSubMenu(L("transcript.spk.side")) {
                 Toggle(L("transcript.spk.team"), isOn: Binding(get: { s.side == "team" }, set: { if $0 { apply(.side(sid, "team")) } }))
                 Toggle(L("transcript.spk.client"), isOn: Binding(get: { s.side == "client" }, set: { if $0 { apply(.side(sid, "client")) } }))
             }
@@ -1966,7 +1976,7 @@ struct TranscriptView: View {
     @ViewBuilder func lineMenu(_ l: CallSpeakers.Line) -> some View {
         if canEdit {
             let cur = sp.owner(l)
-            Menu(L("transcript.spk.saidBy")) {
+            AppSubMenu(L("transcript.spk.saidBy")) {
                 ForEach(sp.speakers.filter { $0.id != cur }) { s in Button(s.display) { apply(.lineTo(l.t, sid: s.id)) } }
                 let named = Set(sp.speakers.compactMap { $0.name?.lowercased() })
                 let people = team.filter { !named.contains($0.lowercased()) }
@@ -2518,5 +2528,63 @@ enum NothingRecordedNote {
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let r = o["reason"] as? String,
               ["model_loading", "not_started", "silence"].contains(r) else { return nil }
         return r
+    }
+}
+
+// MARK: the three-dot menu of the Daybook page (PB-379)
+
+extension CallPageView {
+    /// The actions of barMenu, in groups: go to a part of the notes; ask and the series; open or copy; this call; last, in
+    /// the danger colour, the deletes. The groups and where the lines go come from DayMorePlan (CoreChecks). barMenu keeps
+    /// its own order for the other styles. Without a CRM there is no "Connect HubSpot" row here.
+    @ViewBuilder func dayMoreItems(_ proj: Project?, places: [(String, String)]) -> some View {
+        let groups = DayMorePlan.layout(dayMoreSet(places: places))
+        ForEach(Array(groups.enumerated()), id: \.offset) { gi, group in
+            if gi > 0 { Divider() }
+            ForEach(group, id: \.self) { item in dayMoreRow(item, proj, places: places) }
+        }
+    }
+
+    private func dayMoreSet(places: [(String, String)]) -> Set<DayMorePlan.Item> {
+        var s: Set<DayMorePlan.Item> = [.ask, .copyLink, .finder, .transcript, .reassign]
+        if !places.isEmpty { s.insert(.place) }
+        if let r = record {
+            if nth != nil { s.insert(.nth) }
+            s.insert(.seriesPick); s.insert(.deleteCall)
+            if Self.series(of: r).count > 1 { s.insert(.callSeries) }
+            if r.notionURL.flatMap({ URL(string: $0) }) != nil { s.insert(.notion) }
+            else if r.source == nil, r.end != nil, NotionGate.tooShort(lines: r.lines) { s.insert(.notionNote) }
+            if GoogleService.shared.accounts.contains(where: { $0.has(GoogleScopes.meet) }) { s.insert(.meet) }
+        }
+        if serverSync.project(for: file) != nil, serverSync.offersSkip(file) { s.insert(.syncSkip) }
+        if serverSync.canDelete(file) { s.insert(.deleteServer) }
+        if CRMService.shared.connected { s.insert(.crmUpdate) }
+        return s
+    }
+
+    @ViewBuilder private func dayMoreRow(_ item: DayMorePlan.Item, _ proj: Project?, places: [(String, String)]) -> some View {
+        switch item {
+        case .place:
+            ForEach(places, id: \.0) { k, name in Button(name) { tab = k; dayTalk = false } }
+        case .ask: Button(L("page.ask")) { MemoryWindow.show(project: proj?.root ?? folderRoot) }
+        case .nth: if let r = record, let n = nth { Button(L("day.page.nth", ["nth": n])) { SeriesWindow.show(record: r) } }
+        case .seriesPick: Button(L("page.seriesPick")) { if ModuleGate.allow("series") { seriesPicking = true } }
+        case .callSeries:
+            if let r = record { Button(L("call.page.series", ["n": "\(Self.series(of: r).count)"])) { SeriesWindow.show(record: r) } }
+        case .notion:
+            if let u = record?.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        case .notionNote: Text(L("notion.tooShort")).foregroundStyle(PN.C.text2)
+        case .copyLink: Button(L("callLink.copy")) { copyCallLink() }
+        case .finder: Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
+        case .transcript: Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
+        case .meet: if let r = record { Button(L("meet.get")) { getMeet(r) } }
+        case .reassign: Button(L("reassign.menu")) { reassigning = true }
+        case .syncSkip:
+            let skipped = serverSync.isSkipped(file)
+            Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
+        case .crmUpdate: Button(L("crm.update.title", ["crm": "HubSpot"])) { CRMUpdateWindow.show(file: file) }
+        case .deleteCall: Button(L("call.delete.menu"), role: .destructive) { DeleteCallPanel.show(file: file) }
+        case .deleteServer: Button(L("sync.call.delete"), role: .destructive) { confirmServerDelete = true }
+        }
     }
 }

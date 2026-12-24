@@ -18,6 +18,9 @@ pub fn command(python: &Path, core: &Path, data: &Path, op: &str, out: Option<&P
 }
 
 pub fn facts(version: &str, key: bool, claude_code: bool, core_root: &Path, line: &str) -> Value {
+    // PB-380 (H14b): the core prints `line=<line>` in the header of versions.txt; the hardware line rides on its next row
+    // until the core reads a `hardware` fact itself (see NEEDS in the task).
+    let line = format!("{line}\n{}", crate::perf::hardware_line());
     json!({"app_version": version, "key": key, "claude_code": claude_code, "core_root": core_root.display().to_string(), "line": line})
 }
 
@@ -49,6 +52,8 @@ mod tests {
         assert_eq!(fix_target("ms-settings:anything"), None);
         let f = facts("0.2.0", true, false, Path::new("C:\\core"), "dev");
         assert_eq!(f["key"], true);
+        let l = f["line"].as_str().unwrap();
+        assert!(l.starts_with("dev\nhardware: model="), "versions.txt gets the hardware line right after the line name: {l}");
         assert!(f.get("api_key").is_none());
     }
 }

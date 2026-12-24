@@ -272,6 +272,7 @@ final class PrepRunner: ObservableObject {
         var callType: String
         var hiringRole: String
         var languages: [String]
+        var briefLanguage: String? = nil    // PB-381: the brief language picked by hand for this call
         var context: String
         var workspaceRoot: String
         var folders: [String] = []          // "Add folder" in Start call: read these first, they may be outside the project
@@ -408,7 +409,7 @@ final class PrepRunner: ObservableObject {
         let crmLine = !CRMService.shared.connected ? "" : "## From CRM: " + (FileManager.default.fileExists(atPath: CallLayout.sidecar(base, ".crm.md")) ? "Read \(CallLayout.sidecar(base, ".crm.md")) (a CRM snapshot; say how old it is from its Taken line)." : "There is no CRM snapshot.") + "\n"
         return """
 
-        SALES CALL (method: \(m), see rules/sales.yaml in the skill for its criteria). \(CallLanguage.promptLine(outputLanguage(r.languages))) Add these sections to the brief, in this order:
+        SALES CALL (method: \(m), see rules/sales.yaml in the skill for its criteria). \(CallLanguage.promptLine(outputLanguage(r.languages, explicit: r.briefLanguage))) Add these sections to the brief, in this order:
         ## Company: \(web ? "what they do, size, news of the last 90 days, with links. Use WebSearch and WebFetch ONLY with the company's name or domain (\(r.company.isEmpty ? r.projectName : r.company)); never put anything from the project files, the context or people's names into a search. End the section with the line: \"Searched the web for: \(r.company.isEmpty ? r.projectName : r.company). Nothing from your files was sent.\"" : "from the project files only (web search is off in Settings > AI).")
         \(crmLine)## Where we are: what is known and unknown for each criterion of the method, from earlier calls of this series\(crmLine.isEmpty ? "" : " and the CRM"), who said what. Also the stakeholders (name, role, stance) and the open steps of the mutual action plan (owner, date) of those calls: read their <stem>.sales.json files next to the transcripts in the live folder (the PM's edits on the call page are in them).
         ## Likely objections: 3 to 5, each with a short answer; use <project>/pacenote/answer-cards.md when it has a match.
@@ -555,7 +556,7 @@ final class PrepRunner: ObservableObject {
 
         Call: "\(title)", \(h.string(from: r.date)). Project: \(r.projectName) (slug \(r.slug)). Project folder: \(r.root). \
         Project config: \(r.config.isEmpty ? "none" : r.config). Audience: \(r.audience). Meeting type: \(r.callType)\
-        \(r.callType == "interview" ? ", role " + r.hiringRole : ""). Call languages: \(r.languages.joined(separator: "+")). \(CallLanguage.promptLine(Self.outputLanguage(r.languages)))
+        \(r.callType == "interview" ? ", role " + r.hiringRole : ""). Call languages: \(r.languages.joined(separator: "+")). \(CallLanguage.promptLine(Self.outputLanguage(r.languages, explicit: r.briefLanguage)))
 
         Before choosing questions, reconcile THIS call's participants, their roles, goal and named source document with the latest PM context. A repeated title does not imply the same interviewee. Explicit current corrections override older calls and saved instructions. If sources conflict and no current correction resolves them, put a prominent "Needs confirmation" section before the checklist; state both alternatives and do not silently reuse either interviewee's questions. Start with a "Live essentials" section: the goal, interviewee and role, primary document, 3-5 key facts/red lines and unresolved confirmations. Keep that section below 180 words; preserve the detailed brief below it.
 
@@ -624,7 +625,7 @@ final class PrepRunner: ObservableObject {
         Refresh an existing Live Tips preparation (the live-tips skill's sweep.md, section "Refresh"). Work with local \
         files only: no Notion or Jira APIs, no MCP tools, no web, no subagents. \(PrepSecurity.dataRule)
 
-        Call: "\(title)", \(h.string(from: r.date)). Project: \(r.projectName) (slug \(r.slug)). Project folder: \(r.root). \(CallLanguage.promptLine(Self.outputLanguage(r.languages)))
+        Call: "\(title)", \(h.string(from: r.date)). Project: \(r.projectName) (slug \(r.slug)). Project folder: \(r.root). \(CallLanguage.promptLine(Self.outputLanguage(r.languages, explicit: r.briefLanguage)))
         The brief:\(CallLayout.sidecar(base, ".brief.md")) (the PM's original is \(CallLayout.sidecar(base, ".brief.orig.md")) when it exists: lines that differ are the \
         PM's edits and stay). Facts: \(CallLayout.sidecar(base, ".facts.json")), cards: \(CallLayout.sidecar(base, ".cards.json")).
         Files changed since the brief was made (newest first; read only these, fully):
@@ -760,7 +761,7 @@ final class PrepRunner: ObservableObject {
             "config": r.config, "audience": r.audience, "call_type": r.callType, "languages": r.languages, "context": r.context,
             "files": r.folders.filter { !StartCallModel.isDir($0) }, "folders": r.folders.filter { StartCallModel.isDir($0) },
             "live": live, "notion": notion, "skill": skill, "base": base, "lt": [c.engine.python, lt], "model": runModel,
-            "url": Self.ollamaURL, "use_project_folder": r.useProjectFolder, "brief_lang": Self.outputLanguage(r.languages),
+            "url": Self.ollamaURL, "use_project_folder": r.useProjectFolder, "brief_lang": Self.outputLanguage(r.languages, explicit: r.briefLanguage),
             "openai_model": c.ai.openaiPrep, "gemini_model": c.ai.geminiPrep]
         if isPacked, let sp = seriesPrep { req.merge(sp.request) { a, _ in a } }      // PB-109: the packed ways read the same series
         if r.deck?.info != nil, FileManager.default.fileExists(atPath: CallLayout.sidecar(base, ".deck.json")) {
@@ -790,7 +791,7 @@ final class PrepRunner: ObservableObject {
             if let pa = pa, paVerify {
                 let req = PrepAgent.verifyRequest(pa, base: base, root: r.root, extra: extraDirs, lt: [c.engine.python, lt], claude: exe,
                                                   route: route, stateDir: stateDir, python: c.engine.sidecarPython,
-                                                  engineDir: c.engine.sidecarDir, lang: Self.outputLanguage(r.languages))
+                                                  engineDir: c.engine.sidecarDir, lang: Self.outputLanguage(r.languages, explicit: r.briefLanguage))
                 let reqPath = (stateDir as NSString).appendingPathComponent("prepverify-request.json")
                 if let d = try? JSONSerialization.data(withJSONObject: req) { try? d.write(to: URL(fileURLWithPath: reqPath)) }
                 digestEnv["LT_VERIFY"] = reqPath

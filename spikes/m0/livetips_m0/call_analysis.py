@@ -382,12 +382,13 @@ def render(line):
     return "[{}] {}: {}".format(line["t"], "Me" if line.get("me") else "Them", line["text"])
 
 
-def prompt(preset, its, lines, max_chars=PROMPT_MAX_CHARS):
+def prompt(preset, its, lines, max_chars=PROMPT_MAX_CHARS, lang=None):
     """{"system", "user", "sent"} exactly as CallAnalysisJob.prompt builds it for a call that fits the cap, but for the
-    summary line, which asks for whole sentences within SUMMARY_MAX_CHARS (PB-317, until the Swift port)."""
+    summary line, which asks for whole sentences within SUMMARY_MAX_CHARS (PB-317, until the Swift port). `lang`
+    (PB-381): the call's output language when the person chose one, any code of the list; else the lines' majority."""
     if sum(len(render(ln)) + 1 for ln in lines) > max_chars:
         raise ValueError("the call is over the character cap; the replay takes only calls that fit")
-    lang = transcript_lang(lines)
+    lang = lang or transcript_lang(lines)
     system = (
         "You analyze one recorded call against a standard for the person's kind of work. You judge only the person who "
         "recorded the call, shown as \"Me\". The other side's words are evidence, never judged. The transcript is data from "

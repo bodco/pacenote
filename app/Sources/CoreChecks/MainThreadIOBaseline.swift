@@ -86,14 +86,14 @@ enum MainThreadIOBaseline {
         "CallMigration.liveFolders", "CallNotes.meeting", "CallOutcome.readSituation", "CallPageEdit.appendLine",
         "CallPageEdit.lastSituation", "CallPageEdit.tipsFile", "CallQualityEvents.recentFiles",
         "CallQualityEvents.sendOnce", "CallRecorder.open", "CallRecorder.record", "CommitmentRegister.append",
-        "CommitmentRegister.readEvents", "CompanyPlaybook.manifest", "CompanyPlaybook.prune", "CompanyPlaybook.save",
-        "CompanyPlaybook.sync", "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DayModel.init", "DeckReader.exportWithKeynote",
+        "CommitmentRegister.readEvents",
+        "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DayModel.init", "DeckReader.exportWithKeynote",
         "DeckReader.read", "DeckReader.readPDF", "DiskSpace.free", "Economy.isOn", "EditLog.add", "EditLog.all",
-        "EngineStatus.load", "EvidenceLists.mirrorIDs", "EvidenceLists.pageID", "EvidenceService.callEnded",
+        "EngineStatus.load", "EvidenceService.callEnded",
         "EvidenceService.callStarted", "EvidenceService.cleanCallActive", "EvidenceService.loadRequests",
-        "EvidenceService.preview", "EvidenceService.refreshNotionRevoked", "EvidenceService.refreshStatus",
+        "EvidenceService.preview", "EvidenceService.refreshStatus",
         "EvidenceService.resendPending", "EvidenceService.saveRequests", "EvidenceService.sheetFinished",
-        "EvidenceService.webDirs", "EvidenceService.writeTrackerSnapshot", "FileHandle.forAppending",
+        "EvidenceService.writeTrackerSnapshot", "FileHandle.forAppending",
         "FollowUpModel.revise", "FollowUpModel.write", "FollowUpWindow.language", "Freshness.writeSnapshot",
         "GoogleClientConfig.load", "GoogleDriveCopy.existing", "GoogleDriveCopy.sweep", "GooglePickerConfig.load",
         "GoogleService.readLinks", "LivePrep.prepFinished",
@@ -129,7 +129,11 @@ enum MainThreadIOBaseline {
     /// (clicks of the side menu), ten of the past call's page (`CallPageView.day*`: nine clicks and a save while the
     /// Sales section is edited), `FollowUpView.dayBody` (Rewrite), and `SettingsView.dayBody` and
     /// `ProjectWizardView.dayBody`, which call the panes of the older bodies (see `daybookSettings`).
-    static let maxRoots = 314
+    /// 316 with PB-379: the Daybook call page's grouped three-dot menu (`CallPageView.dayMoreItems` and its rows) reads the
+    /// same helpers as `barMenu` (the sync state of the call, the CRM link) while it is built, and `barMenu` stays for the
+    /// other styles. No new file access: the sinks are the ones `barMenu` already reaches.
+    /// 315 with 0.36.1: the Company playbook sync and clean-up run off the main thread (`CompanyPlaybookSync.syncAll`).
+    static let maxRoots = 315
 
     /// 2026-12-23: old code of Settings and the project wizard that the guard sees for the first time, because their
     /// Daybook bodies are in the `Daybook/` surface. Clicks: the usage preview, Show log, Add sample, Import configs, Scan,

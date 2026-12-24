@@ -496,7 +496,10 @@ model, with one label for the other side.
 When transcription on this PC needs more than 0.3 s per second of speech (usual for the Small model on a CPU), voices are not told
 apart during the call, so transcription keeps the processor: after End call, once the end of the call is
 transcribed (the voice prints take at most 25 s after End call), the other side's lines get their speakers before the
-notes; a voice the library knows is named by itself, the others on the call page (PB-355).
+notes; a voice the library knows is named by itself, the others on the call page (PB-355). When transcription gets
+faster again during the call (the last minute of speech at 0.25 s or under), the voices come back and the waiting
+lines get their speakers in order; while they wait, the Speakers bar says why and "Who said this?" offers the invited
+people (PB-378).
 
 ## Local AI
 
@@ -633,6 +636,15 @@ On battery the window checks things 5 times less often (the AI way, the calendar
 tray's status line while no call runs), and nothing is checked while the window is hidden or minimized; it catches up
 as soon as you open it. Calls themselves are never slowed.
 
+## Load mode
+
+Settings > Load mode: Automatic (the default), Full or Light. A call keeps the mode it started with. Light: no search by
+meaning over the call's lines during the call, the voices are named after the call and longer phrases are transcribed at once; the speech
+model stays the same. Automatic turns Light on at the start of a call when this PC transcribed slower than the bar, on
+battery under 20% or when Windows reports a memory load of 90% or more, and the tips window says so once. Full:
+everything live. Pacenote writes the battery and memory readings to `state\power.json` in its data folder (numbers and
+fixed words only). When the transcript is more than 10 s behind, the tips window says "Transcript is N s behind".
+
 ## Settings
 
 The Search box on top of Settings (Ctrl+F) keeps only the cards with every word you type; Return goes to the first
@@ -676,7 +688,8 @@ Settings > Help and diagnostics:
 - Copy diagnostics puts a short text on the clipboard: versions, the check and the last lines of the logs. Save a support
   bundle writes `Pacenote-diagnostics-<date>.zip` (the logs and the state files) to `Documents` and shows it in
   Explorer. Both cut your user folder and anything that looks like a key, hold no transcript and no call, and are never
-  sent: you choose whom to give them.
+  sent: you choose whom to give them. The first row after the header names this PC (model, processor, memory, cores,
+  Battery Saver), and at the end of a call `logs\app.log` gets one line with the call's CPU time.
 - What's new lists what each version brought to Windows. After an update, Home shows what is new since the version
   you last saw, once; Got it puts it away. A first start shows nothing.
 
@@ -909,7 +922,10 @@ the menu's other items and the other team views. See docs/parity.md for the plan
 ## Files and logs
 
 `%APPDATA%\LiveTips` (Dev: `LiveTips-dev`): `logs\recorder.log`, `logs\tips-engine.log`, `logs\notes.log`,
-`logs\quality.log`, `logs\prep.log` (the preparation's errors), `logs\window.log` (the tips window's messages), `state\status.json` (the running call),
+`logs\quality.log`, `logs\prep.log` (the preparation's errors), `logs\window.log` (the tips window's messages),
+`logs\perf.jsonl` (during a call only, a line every 5 s: CPU and memory per part of Pacenote, the load, the power source and
+the memory load, numbers and fixed part names only, never a process name or a path; 1 MB, 3 older copies; in
+the support bundle; the Mac writes the same line shape, with the thermal state and the swap left empty here), `state\status.json` (the running call),
 `state\shortcuts.json` (your call shortcuts), `state\strip.json` (where the call strip sits),
 `state\mic-holders.json` (the apps holding the microphone during a call, names only), `state\meeting.json` (the two
 Meetings settings),

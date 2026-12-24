@@ -355,17 +355,17 @@ struct SpeakersSection: View {
                         HStack {
                             Text(v.name)
                             Spacer()
-                            Menu(v.side == "team" ? L("set.sideTeam") : (v.side == "client" ? L("set.sideClient") : L("set.sideUnknown"))) {
-                                Button { model.setVoiceSide(v.name, "team") } label: { v.side == "team" ? Label(L("set.teamOurs"), systemImage: "checkmark") : Label(L("set.teamOurs"), systemImage: "person.2") }
-                                Button { model.setVoiceSide(v.name, "client") } label: { v.side == "client" ? Label(L("set.clientSide"), systemImage: "checkmark") : Label(L("set.clientSide"), systemImage: "building.2") }
+                            AppMenu(v.side == "team" ? L("set.sideTeam") : (v.side == "client" ? L("set.sideClient") : L("set.sideUnknown"))) {
+                                AppMenuTick(L("set.teamOurs"), on: v.side == "team") { model.setVoiceSide(v.name, "team") } old: { v.side == "team" ? Label(L("set.teamOurs"), systemImage: "checkmark") : Label(L("set.teamOurs"), systemImage: "person.2") }
+                                AppMenuTick(L("set.clientSide"), on: v.side == "client") { model.setVoiceSide(v.name, "client") } old: { v.side == "client" ? Label(L("set.clientSide"), systemImage: "checkmark") : Label(L("set.clientSide"), systemImage: "building.2") }
                             }
                             .menuStyle(.borderlessButton).fixedSize().font(PN.Font.caption)
                             .foregroundStyle(v.side == "team" ? Color.accentColor : .primary)
                             .disabled(CallEngine.shared.isRunning)
                             .help(L("set.whichSideThisPerson"))
-                            Menu(SettingsModel.whereLabel(v.wherer)) {
+                            AppMenu(SettingsModel.whereLabel(v.wherer)) {
                                 ForEach(model.voiceWheres, id: \.tag) { sc in
-                                    Button { model.toggleVoiceWhere(v.name, sc.tag) } label: {
+                                    AppMenuTick(sc.label, on: v.wherer.contains(sc.tag)) { model.toggleVoiceWhere(v.name, sc.tag) } old: {
                                         if v.wherer.contains(sc.tag) { Label(sc.label, systemImage: "checkmark") } else { Text(sc.label) }
                                     }
                                 }
@@ -374,7 +374,7 @@ struct SpeakersSection: View {
                             .disabled(CallEngine.shared.isRunning)
                             .help(L("set.theCallsThisVoice"))
                             Text("\(v.calls) call\(v.calls == 1 ? "" : "s")").font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                            Menu(L("set.mergeInto")) {
+                            AppMenu(L("set.mergeInto")) {
                                 ForEach(model.voices.filter { $0.name != v.name }) { o in
                                     Button(o.name) { model.mergeAsk = .init(a: v.name, b: o.name) }
                                 }

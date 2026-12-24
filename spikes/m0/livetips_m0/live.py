@@ -17,6 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import call_language
 from . import call_layout
 
 from .commitments import norm_text
@@ -135,12 +136,14 @@ def _deal_fix(eng, value) -> None:
 
 
 def _tips_lang(eng, value) -> None:
-    """0.8.5 (rules/meeting.yaml > tips_language): the window's language switch for tips and cards."""
-    v = str(value or "").strip().lower()
-    if v in ("uk", "en"):
+    """0.8.5 (rules/meeting.yaml > tips_language): the window's language switch for tips and cards. PB-381: any
+    language of the list (call_language.NAMES), not only uk and en; something that is no language is ignored."""
+    v = call_language.normalize(str(value or ""))
+    if v:
         eng.cfg["tips_lang"] = v
         if getattr(eng, "prompt", None) is not None and hasattr(eng.prompt, "fmt"):
             eng.prompt.fmt["tips_lang"] = v
+            eng.prompt.fmt["tips_lang_name"] = call_language.prompt_name(v)
 
 
 def _tips(eng, value) -> None:

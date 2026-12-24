@@ -21,7 +21,7 @@ extension TeamCallPage {
             VStack(alignment: .leading, spacing: 0) {
                 back
                 if let d = detail {
-                    dayTeamHead(d).padding(.horizontal, 12)
+                    DayColoursWatch { dayTeamHead(d) }.padding(.horizontal, 12)      // a new colour of the project shows at once
                     if d.isPrivate && d.title == nil {
                         Text(L("team.private.page")).font(t.homeText(15)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 560, alignment: .leading).padding(24)
@@ -94,7 +94,7 @@ extension TeamCallPage {
         if let u = d.transcript { Button(L("day.team.transcript")) { drive(u, "open_drive_transcript") }.buttonStyle(DayHeroButtonStyle()).help(L("team.drive.transcript") + "\n" + L("team.drive.note")) }
         DayAccessButton(share: share)
         if !places(d).isEmpty || (!remotePicks.isEmpty && !remoteDown) {
-            Menu {
+            DayMenu {
                 ForEach(places(d), id: \.self) { k in Button(L("team.sec." + k)) { section = k } }
                 if !remotePicks.isEmpty && !remoteDown {
                     Section(L("day.team.files")) { ForEach(remotePicks) { p in Button(p.item.name) { remoteOpen(p) } } }

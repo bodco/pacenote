@@ -419,7 +419,7 @@ struct SheetBlockCard: View, Equatable {
                         // PB-111 (SX4): with the call known, a pick changes the sheet and the call's method (Sales
                         // on), so prep, tips and summary agree; without it (an old version) the method is only shown
                         if let onMethod, pickable {
-                            Menu(L("sheet.ui.method", ["m": SalesMethods.shared.label(block.method ?? SalesMethod.defaultKey)])) {   // S1: names, not keys
+                            AppMenu(L("sheet.ui.method", ["m": SalesMethods.shared.label(block.method ?? SalesMethod.defaultKey)])) {   // S1: names, not keys
                                 ForEach(lib.methods, id: \.self) { m in
                                     Button(SalesMethods.shared.label(m)) { doc.change { SheetEdit.setMethod(&$0, blockID: block.id, method: m) }; onMethod(m) }
                                 }
@@ -496,7 +496,7 @@ struct SheetBlockCard: View, Equatable {
     }
 
     private var menu: some View {
-        Menu {
+        AppMenu(name: L("sheet.ui.block.menu")) {
             if block.type != .verbatim {   // PB-102: a copy is never edited here; Refresh of the sheet reads it again
                 Button(L("sheet.ui.fact.add")) { adding = true }
                 Button(L("sheet.ui.block.regenerate")) { SheetActions.refresh(doc: doc, blocks: [block.id]); onRefresh() }
@@ -1174,7 +1174,7 @@ enum SheetViewWindow {
         let w = NSWindow(contentViewController: host)
         w.tabbingMode = .disallowed
         w.styleMask.insert(.resizable)
-        w.title = L("sheet.ui.window", ["title": m.effectiveTitle])
+        w.title = L("sheet.ui.tab.sheet") + ": " + m.effectiveTitle
         w.setContentSize(NSSize(width: 900, height: 780))
         w.isReleasedWhenClosed = false
         windows[path] = w

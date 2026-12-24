@@ -96,6 +96,7 @@ public enum SettingsSearch {
         .init("comp.disk", "components", title: "cmp.disk", words: "disk space size storage free gb місце диск розмір вільно"),
         .init("comp.optional", "components", title: "settings.tab.components", words: "components remove uninstall delete add-on ollama gemma local model agent yt-dlp компоненти видалити прибрати додаткові модель агент"),
         .init("comp.speech", "components", title: "cmp.speech.title", words: "speech model whisper turbo small slow behind battery speed модель мовлення розпізнавання повільно відстає батарея швидкість"),
+        .init("comp.load", "components", title: "cmp.load.title", words: "load mode light full automatic fan hot battery slow режим навантаження легкий повний вентилятор гарячий батарея"),   // PB-354
         .init("comp.required", "components", title: "cmp.repair", words: "repair reinstall whisper speech required відновити перевстановити мовлення обовʼязкові"),
         .init("help.whatsnew", "help", title: "wn.history", words: "what's new changes release notes update що нового зміни оновлення"),
         // after Components: "видалити" / "remove" open Components first

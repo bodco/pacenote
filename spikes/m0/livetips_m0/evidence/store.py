@@ -258,6 +258,8 @@ class Store:
         self.conn = conn
         self.readonly = readonly
         self.fts = True
+        # PB-382: puts the pass-wide progress handler back after a statement that set its own (compact); None: off
+        self.progress_restore = None
 
     # ------------------------------------------------------------ open
     @classmethod
@@ -415,7 +417,10 @@ class Store:
                 return dict(out, why="hold")
             raise
         finally:
-            self.conn.set_progress_handler(None, 0)
+            if self.progress_restore is not None:
+                self.progress_restore(self.conn)
+            else:
+                self.conn.set_progress_handler(None, 0)
         self.checkpoint("TRUNCATE")         # waits at most the busy timeout for a writer; readers never wait
         after = c("PRAGMA page_count") * page
         secs = time.monotonic() - t0
@@ -457,7 +462,10 @@ class Store:
         return _flock(Path(str(self.base) + ".lock"), timeout)
 
     def worker_lock(self, timeout: float = 0.0):
-        return _flock(self.path.parent / "worker.lock", timeout)
+        f = _flock(self.path.parent / "worker.lock", timeout)
+        if f:
+            write_owner(self.path.parent)
+        return f
 
     @property
     def log_path(self) -> Path:
@@ -708,10 +716,45 @@ def apply_extraction(store: Store, revision_id: int, items: dict, run_id: Option
     return counts
 
 
+OWNER_FILE = "worker.lock.owner"
+
+
+def write_owner(folder: Path) -> None:
+    """PB-382: who holds worker.lock, next to it (a reader cannot read a locked byte on Windows): this process and
+    the app that started it, so a later app finds a pass its earlier run left behind (evidence/orphans.py)."""
+    p = Path(folder) / OWNER_FILE
+    tmp = p.with_name(p.name + ".{}.tmp".format(os.getpid()))
+    try:
+        tmp.write_text(json.dumps({"pid": os.getpid(), "app": os.getppid(), "at": now_utc()}), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def read_owner(folder: Path) -> dict:
+    try:
+        d = json.loads((Path(folder) / OWNER_FILE).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _drop_owner(lock_file) -> None:
+    p = Path(getattr(lock_file, "name", "") or "")
+    if p.name != "worker.lock":
+        return
+    try:
+        if int(read_owner(p.parent).get("pid") or 0) == os.getpid():
+            (p.parent / OWNER_FILE).unlink()
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 @contextlib.contextmanager
 def held(lock_file):
     try:
         yield lock_file
     finally:
         if lock_file:
+            _drop_owner(lock_file)
             lock_file.close()

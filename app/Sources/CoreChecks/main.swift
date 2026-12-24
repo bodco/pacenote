@@ -7975,6 +7975,52 @@ func ollamaCleanupRechecksLatePartials() async throws {
 }
 try await ollamaCleanupRechecksLatePartials()
 
+/// PB-381 (owner 24.12): every place a content language is chosen offers the whole list. The tips language keeps pl and de
+/// (never a fixed pair), the tips switch lists every language of a mixed call, a one-language choice orders the call's
+/// languages, then the recent ones, then all; a code of three letters of the list is a language, "ukr" is not.
+func allLanguagesPB381() {
+    expect(CallLanguage.all.count == 100 && CallLanguage.names["pl"] == "Polish" && CallLanguage.names["ja"] == "Japanese", "pb381: the whole list")
+    expect(CallLanguage.tipsLanguage(meLang: "pl", langs: ["en"]) == "pl", "pb381: tips keep pl")
+    expect(CallLanguage.tipsLanguage(meLang: nil, langs: ["de", "en"]) == "de", "pb381: tips default to the call's first language")
+    expect(CallLanguage.tipsLanguage(meLang: "auto", langs: [], settings: nil) == "en", "pb381: no language: English")
+    expect(CallLanguage.tipsLanguages(["pl", "de"]) == ["pl", "de"], "pb381: the switch lists pl and de")
+    expect(CallLanguage.tipsLanguages(["pl"]).isEmpty, "pb381: a one-language call has no switch")
+    let o = CallLanguage.singleChoiceOrder(call: ["de", "en"], recent: ["pl", "en", "xx-bad"])
+    expect(o.top == ["de", "en", "pl"], "pb381: call, then recent, once each: \(o.top)")
+    expect(o.rest.count == 97 && !o.rest.contains("de") && o.rest.contains("uk"), "pb381: then every other language")
+    expect(CallLanguage.normalize("yue") == "yue" && CallLanguage.normalize("ukr") == nil, "pb381: three-letter codes of the list only")
+    expect(CallLanguage.name("ja") == "Japanese", "pb381: a model is told the name")
+    // Cantonese and Hawaiian lines carry a three-letter tag; a word in brackets is not a tag
+    for c in ["pl", "yue", "haw"] {
+        expect(CallLanguage.spoken(transcript: "[10:00:01] Mike (\(c)): Ready.\n").dominant == c, "pb381: a line tagged \(c)")
+        expect(CallLanguage.spoken(transcript: "- Languages: main = \(c)\n").dominant == c, "pb381: a header with \(c)")
+    }
+    for w in ["you", "all", "ukr"] {
+        expect(CallLanguage.spoken(transcript: "[10:00:01] Mike (\(w)): Ready.\n").dominant == nil, "pb381: (\(w)) is not a language")
+    }
+    expect(CallLanguage.projectDefault(settings: "pl+en") == "pl" && CallLanguage.projectDefault(settings: "") == "en",
+           "pb381: a new project starts with the first language of Settings > Transcription")
+    // the wiring in the app target (not built into CoreChecks)
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    func has(_ file: String, _ text: String, _ note: String) {
+        let s = (try? String(contentsOf: src.appendingPathComponent(file), encoding: .utf8)) ?? ""
+        expect(s.contains(text), "pb381: " + note)
+    }
+    has("MeetingSheetDraft.swift", "didSet { model.briefLanguage = outputLanguage; UpNext.shared.touch(model) }", "the brief language is kept with the call")
+    has("MeetingSheetDraft.swift", "        outputLanguage = model.briefLanguage\n", "and is there when the preparation is opened again")
+    has("MenuBar.swift", "briefLanguage: briefLanguage,", "every preparation of the call gets it")
+    has("UpNext.swift", "m.briefLanguage = CallLanguage.normalize(s.briefLanguage)", "and after a restart")
+    has("SheetRunner.swift", "PrepRunner.outputLanguage(r.languages, explicit: r.briefLanguage)", "the sheet is written in it")
+    let prep = (try? String(contentsOf: src.appendingPathComponent("PrepRunner.swift"), encoding: .utf8)) ?? ""
+    expect(!prep.isEmpty && !prep.contains("outputLanguage(r.languages)"), "pb381: no brief prompt forgets the picked language")
+    has("ProjectWizard.swift", "language = CallLanguage.projectDefault(settings: settings.config.callLanguage)", "the project default is not the interface language")
+    has("Memory.swift", "\"--lang\", \"auto\"", "project memory answers in the calls' language")
+    has("Rehearsal.swift", "\"--answers\", tmp, \"--lang\", lang,", "a rehearsal is scored in the call's language")
+    has("OrgCardViews.swift", "LanguageMenu(codes: languageCodes)", "the organization card has the whole list")
+    has("Languages.swift", "LazyVStack(alignment: .leading, spacing: 1)", "the list draws only the rows in sight")
+    has("PyTool.swift", "(yue|haw|", "the call page reads Cantonese and Hawaiian lines")
+}
+
 /// PB-32 S1 (FB2, D56, rules/output_language.yaml): the output language resolver gives the same answers as the Python one
 /// on the shared fixture table (Fixtures/output_language_cases.json); the per-call sidecar.
 func outputLanguageS1() {
@@ -8007,7 +8053,7 @@ func outputLanguageS1() {
         let w = (c["artifacts"] as? [String: String]) ?? [:]
         expect(CallLanguage.staleArtifacts(w, outputLanguage: str(c["output"])) == list(c["expect"]), "outlang stale: \(c["artifacts"] ?? "")")
     }
-    expect(CallLanguage.name("uk") == "Ukrainian" && CallLanguage.name("sv") == "sv" && CallLanguage.name(nil) == "English", "outlang: names")
+    expect(CallLanguage.name("uk") == "Ukrainian" && CallLanguage.name("sv") == "Swedish" && CallLanguage.name("xx") == "xx" && CallLanguage.name(nil) == "English", "outlang: names")
     expect(!CallLanguage.isMulti(["uk"]) && CallLanguage.isMulti(["uk", "en"]), "outlang: one language shows no control")
 
     // the sidecar: absent = nothing chosen, round trip in .work/, a half-written file is nothing
@@ -8137,6 +8183,7 @@ func outputLanguageS1() {
     expect(!CallLanguage.followUpMayWrite(busy: true, hasDraft: false, replacingDraft: true), "outlang follow-up: never while one runs")
 }
 outputLanguageS1()
+allLanguagesPB381()
 
 /// PB-64 (round 7): the Notion page write takes Regenerate's launcher from the task (RegenerateLaunch.$scoped), as
 /// PyTool.run does: resolved when the run is asked for, then carried into the deferred launch after the token check.
@@ -8341,6 +8388,7 @@ tailReaderPB30()
 evidenceS5PB88()
 evidenceLivePB54()
 evidenceAfterPB55()
+evidenceOrphansPB382()
 evidencePrepS3PB53()
 
 /// PB-91 (CQ2): the call's quality file and the window's hide/pin list are service files of the call: in .work/ of a
@@ -9621,12 +9669,14 @@ callDeletePacenotePB6()
 await callDeleteGateCRMPB6()
 await callDeleteHubSpotPlacePB6()
 await callDeleteServerPlacePB6()
+await callDeleteServerFilesPB361()   // PB-361: Delete everywhere also deletes the call's files on the server (M2, M3)
 callOwnerChecks0342()
 pb328Checks()          // PB-328: a member's own wiped call of an organization project stays listed
 await callDeleteExtrasRunPB6()
 callDeleteSheetPB6()
 calendarEmptyPB209()
 dayPlanChecks()
+dayMenuChecks()
 callAxisChecks()
 teamBoardChecks()
 callSharingChecks()
@@ -9652,6 +9702,7 @@ appsRoutesPB162()
 sheetSyncPB270()
 heardSuggestionsPB255()
 batteryModePB274()
+loadModePB354()
 perfSamplerPB344()
 telemetryQueuePB338()
 notionConnectFlowPB297()
@@ -9659,5 +9710,6 @@ spendLedgerPB341()
 l10nThreads()
 systemAudioHealthPB357()
 slowSpeechNoticePB343()
+notesOwedPB377()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

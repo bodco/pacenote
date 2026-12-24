@@ -5,31 +5,23 @@ import SwiftUI
 /// English and Ukrainian on top, then every language with a search, several at once).
 enum Languages {
     static let top = ["en", "uk"]
-    static let all: [(code: String, name: String)] = [
-        ("af", "Afrikaans"), ("sq", "Albanian"), ("am", "Amharic"), ("ar", "Arabic"), ("hy", "Armenian"), ("as", "Assamese"),
-        ("az", "Azerbaijani"), ("ba", "Bashkir"), ("eu", "Basque"), ("be", "Belarusian"), ("bn", "Bengali"), ("bs", "Bosnian"),
-        ("br", "Breton"), ("bg", "Bulgarian"), ("my", "Burmese"), ("yue", "Cantonese"), ("ca", "Catalan"), ("zh", "Chinese"),
-        ("hr", "Croatian"), ("cs", "Czech"), ("da", "Danish"), ("nl", "Dutch"), ("en", "English"), ("et", "Estonian"),
-        ("fo", "Faroese"), ("fi", "Finnish"), ("fr", "French"), ("gl", "Galician"), ("ka", "Georgian"), ("de", "German"),
-        ("el", "Greek"), ("gu", "Gujarati"), ("ht", "Haitian Creole"), ("ha", "Hausa"), ("haw", "Hawaiian"), ("he", "Hebrew"),
-        ("hi", "Hindi"), ("hu", "Hungarian"), ("is", "Icelandic"), ("id", "Indonesian"), ("it", "Italian"), ("ja", "Japanese"),
-        ("jw", "Javanese"), ("kn", "Kannada"), ("kk", "Kazakh"), ("km", "Khmer"), ("ko", "Korean"), ("lo", "Lao"),
-        ("la", "Latin"), ("lv", "Latvian"), ("ln", "Lingala"), ("lt", "Lithuanian"), ("lb", "Luxembourgish"), ("mk", "Macedonian"),
-        ("mg", "Malagasy"), ("ms", "Malay"), ("ml", "Malayalam"), ("mt", "Maltese"), ("mi", "Maori"), ("mr", "Marathi"),
-        ("mn", "Mongolian"), ("ne", "Nepali"), ("no", "Norwegian"), ("nn", "Norwegian Nynorsk"), ("oc", "Occitan"), ("ps", "Pashto"),
-        ("fa", "Persian"), ("pl", "Polish"), ("pt", "Portuguese"), ("pa", "Punjabi"), ("ro", "Romanian"), ("ru", "Russian"),
-        ("sa", "Sanskrit"), ("sr", "Serbian"), ("sn", "Shona"), ("sd", "Sindhi"), ("si", "Sinhala"), ("sk", "Slovak"),
-        ("sl", "Slovenian"), ("so", "Somali"), ("es", "Spanish"), ("su", "Sundanese"), ("sw", "Swahili"), ("sv", "Swedish"),
-        ("tl", "Tagalog"), ("tg", "Tajik"), ("ta", "Tamil"), ("tt", "Tatar"), ("te", "Telugu"), ("th", "Thai"),
-        ("bo", "Tibetan"), ("tr", "Turkish"), ("tk", "Turkmen"), ("uk", "Ukrainian"), ("ur", "Urdu"), ("uz", "Uzbek"),
-        ("vi", "Vietnamese"), ("cy", "Welsh"), ("yi", "Yiddish"), ("yo", "Yoruba"),
-    ]
+    /// PB-381: the list lives in LiveTipsCore (CallLanguage.all), so the core's rules and CoreChecks see the same languages.
+    static let all: [(code: String, name: String)] = CallLanguage.all
     static func englishName(_ code: String) -> String { all.first { $0.code == code }?.name ?? code }
     /// The language name in the interface language (macOS knows them all), English as the fallback.
+    /// Each name is looked up once per interface language: the lists and their search ask for all of them on every key press.
     static func name(_ code: String) -> String {
-        guard L10n.lang != "en", let n = Locale(identifier: L10n.lang).localizedString(forLanguageCode: code), !n.isEmpty else { return englishName(code) }
-        return n.prefix(1).uppercased() + n.dropFirst()
+        let ui = L10n.lang, key = ui + ":" + code
+        if let known = namesLock.withLock({ knownNames[key] }) { return known }
+        var out = englishName(code)
+        if ui != "en", let n = Locale(identifier: ui).localizedString(forLanguageCode: code), !n.isEmpty {
+            out = n.prefix(1).uppercased() + String(n.dropFirst())
+        }
+        namesLock.withLock { knownNames[key] = out }
+        return out
     }
+    private static let namesLock = NSLock()
+    nonisolated(unsafe) private static var knownNames: [String: String] = [:]
     static func label(_ codes: [String]) -> String {
         guard !codes.isEmpty else { return L("lang.choose") }
         if codes.count > 2 { return L("lang.more", ["name": name(codes[0]), "n": "\(codes.count - 1)"]) }
@@ -74,6 +66,7 @@ struct LanguagePicker: View {
             Text(note).font(day ? t.homeText(13) : PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
         .padding(day ? 16 : 12).frame(width: day ? 330 : 300, height: day ? 430 : 380)
+        .popoverInk()
         .onAppear { top = Languages.suggested(including: codes) }
     }
 
@@ -109,6 +102,99 @@ struct LanguagePicker: View {
                 Text(L("lang.makeMain")).font(f).foregroundStyle(PN.C.text2).padding(.trailing, 6).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel(L("lang.makeMain") + ": " + Languages.name(code))
+        }
+    }
+}
+
+/// PB-381 (owner 24.12): one language from the whole list, for what is written in one language (the brief, the project
+/// and client language): search, the call's languages on top, then the person's recent ones, then every other language.
+struct LanguageOnePicker: View {
+    let code: String
+    let call: [String]
+    /// A first row for "no language of its own" (the client language "same as the project"); nil: no such row.
+    var empty: String? = nil
+    let pick: (String) -> Void
+    @State private var q = ""
+    @Environment(\.pnTheme) private var t
+
+    private var day: Bool { t.style == .daybook }
+
+    private var order: (top: [String], rest: [String]) {
+        CallLanguage.singleChoiceOrder(call: call, recent: Languages.recent())
+    }
+
+    private var found: [String] {
+        let s = q.lowercased()
+        return Languages.all.filter { l in l.name.lowercased().contains(s) || Languages.name(l.code).lowercased().contains(s) || l.code == s }.map(\.code)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: day ? 10 : 6) {
+            search
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    if q.isEmpty {
+                        if let empty { row("", empty) }
+                        ForEach(order.top, id: \.self) { c in row(c, Languages.name(c)) }
+                        if !order.top.isEmpty || empty != nil { Divider().padding(.vertical, 4) }
+                        ForEach(order.rest, id: \.self) { c in row(c, Languages.name(c)) }
+                    } else {
+                        ForEach(found, id: \.self) { c in row(c, Languages.name(c)) }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(day ? 16 : 12).frame(width: day ? 330 : 300, height: day ? 430 : 380)
+    }
+
+    @ViewBuilder private var search: some View {
+        let field = TextField("", text: $q, prompt: Text(L("lang.findALanguage"))).accessibilityLabel(L("lang.findALanguage"))
+        if day { field.dayField() } else { field.textFieldStyle(.roundedBorder) }
+    }
+
+    private func row(_ c: String, _ name: String) -> some View {
+        let on = c == code
+        return Button { pick(c); if !c.isEmpty { Languages.rememberOne(c) } } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").opacity(on ? 1 : 0).foregroundStyle(day ? PN.C.text : Color.accentColor)
+                Text(name).font(day ? t.homeText(15) : nil)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6).padding(.vertical, day ? 6 : 4).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// PB-381: the current language as a chip (Daybook) or a pop-up button; a click opens LanguageOnePicker.
+struct LanguageOneButton: View {
+    let code: String
+    let call: [String]
+    let label: String
+    var empty: String? = nil
+    let pick: (String) -> Void
+    @State private var open = false
+    @Environment(\.pnTheme) private var t
+
+    private var text: String { code.isEmpty ? (empty ?? L("lang.choose")) : Languages.name(code) }
+
+    var body: some View {
+        Button { open = true } label: {
+            if t.style == .daybook { DayChipLabel(text: text, menu: true) }
+            else {
+                HStack(spacing: 5) {
+                    Text(text)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(PN.C.text3)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: LT.radius).fill(PN.C.surface2)).contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain).fixedSize()
+        .help(label).accessibilityLabel(label + ": " + text)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            LanguageOnePicker(code: code, call: call, empty: empty) { pick($0); open = false }
         }
     }
 }
@@ -191,6 +277,12 @@ extension Languages {
     }
 
     static func toggle(_ code: String, in codes: [String]) -> [String] { CallLanguagePick.toggle(code, in: codes) }
+
+    /// PB-381: the languages the person picked last (newest first), for a one-language choice.
+    static func recent() -> [String] { UserDefaults.standard.stringArray(forKey: recentKey) ?? [] }
+
+    /// PB-381: a one-language pick counts as recent too.
+    static func rememberOne(_ code: String) { remember([code]) }
 }
 
 /// 0.8.7 (J2): the language as a row of chips (the suggested languages) plus "More…", a popover with search.
@@ -230,7 +322,7 @@ struct LanguageMenu: View {
     @State private var more = false
 
     var body: some View {
-        Menu {
+        AppMenu(name: L("lang.callLanguage"), arrow: true) {
             ForEach(Languages.suggested(including: codes), id: \.self) { c in
                 Toggle(Languages.name(c), isOn: Binding(get: { codes.contains(c) }, set: { _ in
                     codes = Languages.toggle(c, in: codes); Languages.remember(codes) }))
@@ -341,7 +433,7 @@ struct CallLanguageRow: View {
 
     var body: some View {
         CallLanguageHost(event: ahead.event, model: ahead.model) { codes, hint, pick in
-            Menu { items(codes, pick) } label: { label(codes) }
+            AppMenu(name: L("lang.callLanguage")) { items(codes, pick) } label: { label(codes) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .help(hint).accessibilityLabel(L("lang.callLanguage") + ": " + codes.map(Languages.name).joined(separator: ", "))
                 .onAppear { top = Languages.suggested(including: codes) }
@@ -360,7 +452,7 @@ struct CallLanguageRow: View {
     @ViewBuilder private func items(_ codes: [String], _ pick: @escaping ([String]) -> Void) -> some View {
         ForEach(top, id: \.self) { c in tick(c, codes, pick) }
         Divider()
-        Menu(L("lang.other")) {
+        AppSubMenu(L("lang.other")) {
             ForEach(Languages.all.map(\.code).filter { !top.contains($0) }, id: \.self) { c in tick(c, codes, pick) }
         }
     }

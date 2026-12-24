@@ -299,7 +299,7 @@ private struct DayCommentRow: View {
     @ViewBuilder private var menu: some View {
         let answers = !reply && share.canComment && CallSharing.Draft(reply: c) != nil, deletes = CallSharing.canDelete(c, myCall: share.mine)
         if answers || c.mine || deletes {
-            Menu {
+            DayMenu {
                 if answers { Button(L("day.team.c.reply")) { if share.drafts["re:" + c.id] == nil { share.drafts["re:" + c.id] = .init(reply: c) } } }
                 if c.mine { Button(L("day.team.c.edit")) { editing = c.text } }
                 if deletes { Button(L("day.team.c.delete"), role: .destructive) { asking = true } }

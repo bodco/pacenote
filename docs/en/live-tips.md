@@ -579,8 +579,10 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   call is in English" with **Change** and a close button (the compact card shows it too). A pick changes only what is transcribed, from the next phrase; the
   call's output language still follows the language mostly spoken. The picked languages become the default for the
   next call of the same project (PB-266); for all projects, set them in Settings > Transcription. A project with an
-  English client starts with English first and keeps your other Settings languages. In a mixed call the menu also has
-  "Tips in" (UK or EN, when the call has both); switching to one language also moves the tips to it, once the recorder confirms (the message
+  English client starts with English first and keeps your other Settings languages. The menu also has "Tips in" (PB-381)
+  for every call: the call's languages as buttons, and **More** for every language with the same search. It changes the
+  tips only, and a language picked there that is not one of the call's stays when you change the call language. Without
+  such a pick the tips are in the call's main language; switching to one language also moves the tips to it, once the recorder confirms (the message
   says "Call and tips language"). Below 760 px the strip has two rows.
 - **Another language heard (PB-267):** when about 20 s of the recent speech is in a language the call does not allow
   (Ukrainian on an English-only call), a strip under the header says "Sounds like Ukrainian." with **Add Ukrainian**
@@ -764,6 +766,18 @@ apart on the Mac (sherpa-onnx with a WeSpeaker voice model) and you name them.
   no "Who is speaking?" card; a voice the library knows is still named by itself, the others on the call page. A computer never measured works as before. If the recorder quits
   before the end of the call is transcribed, that call gets no speakers. On Windows the Small model on a CPU is
   usually over 0.3, so most Windows calls name their voices after the call.
+- **Voices come back when the computer is free again** (PB-378, `rules/asr.yaml` > `speakers`, `call_measure`).
+  On the Mac voices are always named live, as in 0.35.1: the postponing above does not apply there (owner decision,
+  24.12). On Windows the call's own measure is a sliding window over the last 60 s of speech, without the decodes of the first 15 s
+  after the model loads. The voices wait only after 30 s of slow decodes while the window stays over 0.3, and they
+  come back after 60 s of decodes at 0.25 or under (a stricter bar, because live voice prints add work); the lines
+  held meanwhile are tagged in their order, one line at a time, only while no segment waits for the speech model.
+  At most 4 switches per call, and a computer that keeps changing ends with the voices waiting. A call does not
+  save its speed to `asr_model.json` when other programs kept the computer busy (the load average over 1.0 per core
+  in more than a quarter of the call; Windows has no load average, there it is saved as before), so neither the next call nor the model choice
+  starts from a figure of a busy computer, and a bad saved value is replaced by the next call on a free one. While
+  the voices wait, the Speakers bar stays with one line why, "Who said this?" offers the people of the invitation
+  at once, and a name you gave a line by hand stays in `named.md` when its voice is tagged later.
 - **"Who is speaking?"** After ~8 s of speech of a new voice, a card asks for a name, with
   the last quote and its time. The suggestions come from your local voice library (people
   you named on earlier calls, with a match dot) and from the project people (full names from
@@ -1707,6 +1721,15 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   does not wait for a pass. The write-ahead log is checkpointed between files and groups of vectors (and kept under
   64 MB once it restarts) instead of growing to 1 GB. On the Mac `logs/evidence.log` gets a start line, at most one
   progress line a minute (phase, n of N, CPU seconds, budget left) and an end line with the reason; no file names.
+- **A project memory update never outlives the app (PB-382).** An update started by an earlier run of the app kept
+  running after the app was gone, held the store for a day and kept newer updates out. Now the app ends such leftover
+  updates of its own data folder at launch and before the next update (stop, then force after 10 s, one line in
+  `logs/app.log`), never one of another running app, and ends its own updates when it quits or installs an update. An
+  update also ends itself within a second or two when its app is gone, and a call, the time limit or the app being gone
+  now stops even a single long database step. Relabeling a store no longer scans the whole store once per piece. While
+  another update holds the store, the project memory page shows "Changes waiting, updates soon".
+  Every update moves forward: a store written before the file limits is shortened first, and the relabeling of a new
+  client folder goes on after the last finished file.
 - **A data file is kept only up to a limit (PB-359).** A project with large data exports (an 11 GB store, 96% of its
   text from .csv files) was chunked and indexed like documents and one pass ran for days. Now project memory keeps a
   table or data file (.csv, .tsv, .json, .jsonl, .xlsx, .xls, .log, .txt) up to 200 000 characters and any other file of
@@ -1922,7 +1945,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   follow-up current even if you change the call’s output language. Write again asks before replacing your draft.
   The draft includes thanks, decisions, next steps for both sides and open questions. Edit it, then Copy or Open in Mail. Nothing is sent.
 - **Call memory.** Home > Search calls (Command-F): choose the project, ask in plain words ("what did we agree about
-  the export?"). The answer is 1-2 sentences, a quote and "Jump to 12:34", which opens the transcript at that moment.
+  the export?"). The answer, in the language of the calls it comes from (PB-381), is 1-2 sentences, a quote and "Jump to 12:34", which opens the transcript at that moment.
   Only the chosen folder is read: the transcripts and summaries of a project's calls (its local index, or a word search
   when the index has none or is older than the call), or, for a workspace, its own calls (including its "General"
   folder) and those of its projects.
@@ -1950,7 +1973,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   config when none is chosen) only after you confirm.
 - **Rehearsal.** For a presentation with a preparation (outline or slides): Rehearse on Home or in the call form.
   Nothing is recorded: the steps run with their timers, then Claude asks 4 client questions, you answer in writing
-  and get a score and one better first sentence for each answer.
+  and get a score and one better first sentence for each answer. All of it is in the language of the preparation (PB-381).
 - **A recorded rehearsal stays out of the project's memory.** A call whose title starts or ends with "Rehearsal"
   (for example "Rehearsal: scope call with Mike") is a practice run with an AI playing the client. Its notes are
   written as usual, but nothing from it goes to the commitments register, the decision register, project memory,
@@ -2191,6 +2214,18 @@ than 20 phrases wait during a call, live translation pauses until the queue is b
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
 as buckets (`asr_rtf`, `queue_peak`).
 
+**Load mode (PB-354, rules/asr.yaml > load_mode).** Settings > Components > Load mode: Automatic (the default), Full or
+Light, kept in `asr_model.json` > `load_mode`. The recorder decides once at the start of a call and the call keeps it.
+Light: no search by meaning over the call's lines during the call, and a short pause closes a phrase only after 10 s instead of 6 s, so fewer, longer pieces are transcribed. The voices stay live on the Mac in every mode (PB-378).
+Light chosen by hand also
+takes the lightest verified speech model on this Mac (one you chose yourself in Speech model stays); when none is downloaded, the card offers it. Automatic turns
+Light on, with the speech model it measured, when this Mac transcribed slower than the bar, on battery under 20%, when
+macOS reports a serious or critical thermal state, or under memory pressure; the tips window says so once, for 30 s
+("Light mode is on: battery under 20%"). Automatic never switches to a lighter model by itself (owner rule: quality
+first, the transcript may lag). The app writes these signals to `state/power.json` at launch and when they change. Full:
+everything live, as before. When the transcript is more than 10 s behind, the tips window's status line and the menu
+bar panel say "Transcript is N s behind".
+
 **What's new (0.16.0).** After an update, once, Pacenote shows what changed since the version you last saw, only
 what applies to you (for example, your AI provider), and a setup step you have not done yet, such as choosing the
 optional add-ons right in the window. Remind me later shows it at the next launch; it never opens during a call or
@@ -2254,7 +2289,8 @@ Tasks, Team when you have it and Search, and below a line at the bottom Console,
 stays there on every screen. With more than one organization its square on top chooses whose calls Calls shows; the day always
 shows every call. A low window puts Console and Platform behind More. Next to it is the week
 (Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
-its project's colour, given once and kept; a call without a project is grey. A tick means the brief is ready or the call is
+its project's colour, given once and kept (you can choose it in Settings > Projects > the project > Colour: blue, green,
+terracotta, plum, mustard or brown, or Automatic; the choice shows at once for past and coming calls, and another project that had this colour automatically moves to a free one); a call without a project is grey. A tick means the brief is ready or the call is
 recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when
 the pointer rests on a call. The arrows open other weeks, and a click on a call opens it on the right:
 
@@ -2300,6 +2336,15 @@ appear when the pointer is on the tip), **Speech** (your prepared speech, the te
 appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
 tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
 
+**A wide tips window has two panes.** When the window is wide enough for both sides (each keeps at least 380 px, so from 768 px),
+the tips stay on the left all the time: the current tip, the earlier ones listed under it and what they need. Speech, Brief,
+Transcript and Tasks (Questions and Deal when the call has them) are the tabs on the right, and there is no Tips tab. The head, the
+question field and Help stay one row across the whole window. Each side scrolls on its own: a new tip never moves the transcript,
+and Follow live and Jump to latest work as before. Drag the divider, or focus it and use the left and right arrow keys; a double
+click puts it back in the middle. The button next to Help hides and shows the right side. The place of the divider, the last tab
+and the hidden side are remembered. In a narrower window the tabs work exactly as described above, and crossing 768 px keeps the
+tab, the scroll position and what you typed. The presentation split view and the compact card keep their layout.
+
 **The page of a past call** has the notes on the left and the conversation on the right, with the player at the bottom. A click on
 a time or a line plays it from there. A heading with an arrow opens that part in place: next steps, what was decided, what was
 discussed, the risks. The player stops when a call starts and works again after it.
@@ -2308,6 +2353,8 @@ discussed, the risks. The player stops when a call starts and works again after 
 numbers and the minutes by day. **A series** has the next call on top and what is left open under it. In **Settings**, the new
 project window and the first launch an explanation is behind the "?" next to a name; texts about money, privacy and consent stay
 on the page.
+
+**Menus in Daybook** (the three dots, filters, the project and kind chips) open under their button in Daybook's own look instead of the system menu: your ground and text colour, rows at least 32 px high, a soft hover, thin lines between groups and one soft shadow. A tick marks the chosen value, a row with an arrow opens a submenu, and a long list scrolls. They close on a choice, on Esc, on a click outside and when another window takes the keyboard, and work with Up, Down, Home, End, Tab, Return, Space and VoiceOver; a submenu also opens when the pointer rests on its row, and a long title wraps; the focus goes back to the button. The three dots of a call page are grouped: parts of the notes; ask and series; open or copy (Notion, link, Finder, transcript, Google Meet record); this call (project, sync, HubSpot update); and last, in red, Delete call and Delete from server. A Connect HubSpot row is not shown there when no CRM is connected. The menus of a call's speakers, of a task, of the preparation, of the Meeting Sheet, of the menu bar panel and of the buttons in Settings look the same way. A right-click menu stays the system one, and so do the plain lists in the forms of Settings.
 
 The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
@@ -3421,9 +3468,12 @@ replaces the brief: every call type except Transcript is prepared this way, and 
 from the sheet. A brief made before 0.10.0 stays readable on its call's page, marked "Prepared before Meeting Sheet".
 
 **Language.** The sheet and the brief are written in the call language: the first language chosen in Start call, not
-the interface language. There is no language field for a one-language call. For a call with two or three languages,
-step 1 shows **Brief language** with those languages; the choice applies to this call only. **Call language** stands
-next to it for every call and changes the languages of the call itself.
+the interface language. Step 1 always shows **Brief language** (PB-381): a search over every language, the call's
+languages on top, then the ones you picked recently, then all. The choice applies to this call only and is kept with
+it: when you change the call's languages, open the preparation again or press Prepare again. **Call language** stands next to it and changes the languages of the call itself. The
+project wizard offers every language for the project and the client language too; a new project starts with the first
+language of Settings > Transcription. Content (the brief, tips, notes,
+call analysis) can be in any of these languages; fixed labels that exist only in English and Ukrainian show in English.
 
 The upcoming call's page has the tabs **Setup**, **Meeting Sheet**, **Readiness**, **Sources**, **Versions**,
 **Tasks** and **Earlier**. The header shows the readiness pill and the buttons for the state: Get ready and Start
@@ -4234,6 +4284,8 @@ screen; Pacenote never sets it for you (PB-311). One case follows the server wit
 another Mac and its folder on this Mac is empty, this Mac takes the server mode too. Nothing is uploaded at that moment (the folder is empty), and from then on
 the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
 the server; it shows "Update Pacenote".
+
+**Moving all your projects at once (PB-372).** When you choose "same mode for all my projects" (first-start screen or Settings > Storage), Pacenote asks once, in one window, "Move your projects to ...". It lists every project that would change mode, all ticked. Each project is checked first without changing anything (the same dry run as the project's own move): the window shows the total number of projects, files and size, what your rules leave out, and a note under a project where it matters, for example a folder synced by Google Drive (Pacenote never deletes there) or what a move back to this Mac removes from the server. A project that cannot move now is shown with the reason and is not ticked. Untick any project you want to leave as it is. **Move N projects** moves all ticked projects one after another in the background, with no question per project; Settings > Storage shows the progress ("Moving your projects: 3 of 17 done"), waits while a call runs, and lists the projects that did not move with the reason (a stopped move also gets Try again there). If Pacenote quits in the middle, Settings > Storage offers Continue; it never resumes by itself. After the last project, if files can be removed from this Mac because the Pacenote server now keeps them, Pacenote asks once for all moved projects; Keep or closing that window removes nothing. **Not now** or closing the window ends the asking for good: nothing opens again at a start, and "Use this for all my projects" in Settings > Storage opens the window again. A list saved by an older version is asked about once the same way. Changing the account default stops the projects that have not started yet.
 
 **Where a project is kept (storage modes).** You choose for each project (with an account default and a one-click
 "same mode for all my projects"; an organization can forbid the first mode for its projects): **on this Mac only** (as
@@ -5394,6 +5446,12 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   there deletes the call for good (a read-only copy in the project folder, if the project has one, is removed with
   it), and the sheet shows what exists and offers Export first. The call disappears from your account at once; its files are removed from the storage and its backups within 30 days. Your
   own files in your project folders are not touched.
+  The server step deletes every saved version of the call's files there too: the transcript, the notes, the brief,
+  the recordings and the archive of its service files. Only files whose names start with this call's date, time and
+  title are taken, so another call of the same day, a preparation and the project's own files stay. While it runs,
+  no upload of the project starts. If the list of files cannot be read in full, a file cannot be deleted, or the
+  Pacenote server does not answer in time, the row says so and Retry finishes the job later, also after the call
+  itself is gone and its files on this Mac are in the Trash.
 
 ### 14.2 After the call: the meeting page in Notion
 
@@ -5402,6 +5460,18 @@ project's `live/` folder), with or without Notion; later preparations read them.
 Integrations > Notion > Meeting pages > Write a meeting page after each call** on, it also writes the
 wrap-up into Notion by itself when you end the call. You can also send the last call later from the
 menu bar: **Send last call to Notion**.
+
+If Pacenote quits during a call, or quits or crashes after End call and before the notes are written, the next
+start writes them (since PB-377): once the transcript is complete, one call at a time and never during a live call, with the
+project's AI permission and After the call way as they are then. A project with the AI off gets no
+notes; with no After the call way, or while the project folder is not there (a disk not mounted yet), they wait
+for a later start. A failed try is repeated at the next start, at most 3 times; then the call page says so
+and **Make meeting notes** writes them. The same holds for a continued call and for a call whose recorder was
+lost. A call of a project kept on the Pacenote server alone stays on this Mac until its notes are written, and the
+notes then go to the server with the call. Calls that ended before this version are left as they are.
+A call has one notes run at a time, also across a restart: when a run from before the quit still writes them, the next
+start waits for it instead of asking the AI again, and **Make meeting notes** and Rewrite notes say that the notes are
+being written. A call with no line in its finished transcript gets no notes.
 
 1. The page carries the call's Meeting notes (14.1t): Summary, What happened, decisions, action items, open
    questions, risks and topics. Decisions, action items and risks are the call page's own lists, word for word (your

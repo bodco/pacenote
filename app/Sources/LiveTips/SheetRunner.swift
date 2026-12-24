@@ -297,7 +297,7 @@ final class SheetRunner: ObservableObject {
             "meeting": meeting,
             "participants": people,
             "preset": Self.preset(callType: r.callType, audience: r.audience, sales: r.salesMethod != nil, title: r.title, earlier: earlier),
-            "language": PrepRunner.outputLanguage(r.languages), "languages": r.languages, "route": j.route, "model": model,
+            "language": PrepRunner.outputLanguage(r.languages, explicit: r.briefLanguage), "languages": r.languages, "route": j.route, "model": model,
             "project": ["slug": r.slug, "root": r.root, "config": r.config],
             "call_type": r.callType, "audience": r.audience, "context": r.context,
             "sources": sources, "folders": [String](), "options": ["folder_days": SheetPrefs.storedFolderDays],

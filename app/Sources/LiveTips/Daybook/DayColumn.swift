@@ -4,6 +4,15 @@
 import SwiftUI
 import LiveTipsCore
 
+/// PB-373: draws its content again when the colour of a project changes. For a screen that reads DayModel.shared.colours
+/// without being a view of its own (the content is read when this body is drawn, never earlier).
+struct DayColoursWatch<Content: View>: View {
+    @ObservedObject private var m = DayModel.shared
+    let content: () -> Content
+    init(@ViewBuilder _ content: @escaping () -> Content) { self.content = content }
+    var body: some View { _ = m.colours; return content() }
+}
+
 /// The colours of a call's block and hero.
 enum DayInk {
     static let tintLight = 0.16, tintDark = 0.20        // test_theme_daybook.py checks the text on them

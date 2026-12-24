@@ -15,11 +15,12 @@ def test_budget_ledger(tmp_path):
     g.add(0.5)
     assert g.call_spent == 1.1 and g.state() == "soft" and abs(g.month_spent() - 1.1) < 1e-9
     led.write_text("{bad", encoding="utf-8")
-    assert g.month_spent() == 0.0
+    assert abs(g.month_spent() - 1.1) < 1e-9        # PB-360: an unreadable file is kept as it is, the count stays in memory
     g.add(0.25)
-    assert json.loads(led.read_text(encoding="utf-8")) == {g._month(): 0.25}
+    assert led.read_text(encoding="utf-8") == "{bad"
     g.add(1.0)
     assert g.state() == "hard"
+    led.write_text(json.dumps({g._month(): 3.5}), encoding="utf-8")
     h = BudgetGuard(str(led), 10, 10, 1.0)
     assert h.state() == "hard"                      # the month is over its cap
 

@@ -332,7 +332,7 @@ struct CRMCallRow: View {
                 Image(systemName: "briefcase").foregroundStyle(PN.C.text3)
                 Text(line).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(1)
                 if !deals.isEmpty {
-                    Menu {
+                    AppMenu(name: L("crm.changeDeal")) {
                         ForEach(deals) { d in Button(d.name) { setDeal(d.id, d.name) } }
                         Divider()
                         Button(L("crm.noDeal")) { setDeal("none", "") }

@@ -357,7 +357,7 @@ struct NotionTasksSection: View {
         ForEach(rows, id: \.key) { r in
             let sel = nt.projectMap[r.key] ?? []
             LabeledContent(r.name) {
-                Menu {
+                AppMenu(name: r.name, arrow: true) {
                     ForEach(choices, id: \.value) { c in
                         Toggle(c.name, isOn: Binding(get: { sel.contains(c.value) }, set: { on in
                             var v = model.config.notionTasks.projectMap[r.key] ?? []

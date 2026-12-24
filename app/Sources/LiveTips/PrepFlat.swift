@@ -128,7 +128,7 @@ struct PrepMenuField<Items: View>: View {
     @ViewBuilder var items: () -> Items
     @Environment(\.pnTheme) private var t
     var body: some View {
-        Menu { items() } label: {
+        AppMenu(name: value) { items() } label: {
             Text(value + " ▾").font(t.homeText(15, .medium)).foregroundStyle(PN.C.text).lineLimit(1)
                 .padding(.horizontal, 10).frame(height: 34)
                 .background(PN.C.surface)

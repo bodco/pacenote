@@ -320,6 +320,16 @@
   limits: {en: "You can install or remove components only when no call is live. Repair never touches the optional ones.", uk: "Встановлювати чи прибирати компоненти можна лише коли немає живого дзвінка. Відновлення не чіпає необовʼязкові."}
   words: {en: ["components", "disk", "space", "remove", "uninstall", "repair", "reinstall", "storage"], uk: ["компоненти", "диск", "місце", "видалити", "прибрати", "відновити", "перевстановити"]}
 
+- id: "load-mode"
+  setting_ids: ["comp.load"]
+  anchor: {en: "141i-pacenote-087-integrations-editable-call-page-sales-mode-hubspot", uk: "141i-pacenote-087-integrations-редагована-сторінка-дзвінка-режим-продажу-hubspot"}
+  title: {en: "Load mode: when the computer is slow or hot", uk: "Режим навантаження: коли компʼютер повільний чи гарячий"}
+  what: {en: "Says how much work Pacenote does during a call: Full does everything live, Light saves the processor and the battery. Automatic picks Light when the computer cannot keep up.", uk: "Визначає, скільки роботи Pacenote робить під час дзвінка: повний режим робить усе наживо, легкий береже процесор і батарею. Автоматичний вмикає легкий, коли компʼютер не встигає."}
+  how: {en: "Choose Automatic, Full or Light. Light chosen by hand also uses the lighter speech model on a Mac, if it is installed.", uk: "Оберіть Автоматично, Повний або Легкий. Легкий, обраний вручну, на Mac бере ще й легшу модель мовлення, якщо вона встановлена."}
+  where: {en: "Settings > Components (Mac), Settings > Load mode (Windows)", uk: "Налаштування > Компоненти (Mac), Налаштування > Режим навантаження (Windows)"}
+  limits: {en: "In Light, tips do not search the call by meaning and lines can come a little later. On a Mac the speakers stay live in every mode, on Windows they are named after the call.", uk: "У легкому режимі підказки не шукають по дзвінку за змістом, а репліки можуть приходити трохи пізніше. На Mac спікери визначаються наживо в кожному режимі, на Windows - після дзвінка."}
+  words: {en: ["load mode", "light", "automatic", "slow", "hot", "fan", "battery", "behind"], uk: ["режим навантаження", "легкий", "повільно", "гарячий", "вентилятор", "батарея", "відстає"]}
+
 - id: "whats-new"
   setting_ids: ["help.whatsnew"]
   anchor: {en: "14-pacenote-app-beta", uk: "14-застосунок-pacenote-бета"}

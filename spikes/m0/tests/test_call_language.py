@@ -65,7 +65,8 @@ def test_the_interface_language_is_not_an_input():
 
 def test_language_names():
     assert CL.language_name("uk") == "Ukrainian" and CL.language_name("UK-ua") == "Ukrainian"
-    assert CL.language_name("sv") == "sv"          # no name: written as the code, no crash
+    assert CL.language_name("sv") == "Swedish"     # PB-381: every language of the pickers has a name
+    assert CL.language_name("xx") == "xx"          # no name: written as the code, no crash
     assert CL.language_name(None) == "English"
 
 
@@ -84,7 +85,7 @@ def test_swift_resolver_carries_the_same_tables():
     for key, code in CL.CLIENT_HINTS:
         assert f'("{key}", "{code}")' in s
     for code, name in CL.NAMES.items():
-        assert f'"{code}": "{name}"' in s
+        assert f'("{code}", "{name}")' in s        # PB-381: CallLanguage.all, the pickers' list
     assert f"spokenMinShare = {CL.SPOKEN_MIN_SHARE}" in s and f"maxLanguages = {CL.MAX_LANGUAGES}" in s
     assert 'suffix = ".outlang.json"' in s
 

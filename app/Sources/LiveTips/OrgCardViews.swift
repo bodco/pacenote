@@ -111,6 +111,10 @@ struct OrgCardSection: View {
         return c
     }
 
+    private var languageCodes: Binding<[String]> {
+        Binding(get: { OrgCard.languages(languages) }, set: { languages = $0.joined(separator: ", ") })
+    }
+
     private var dirty: Bool { base.map { !OrgCard.edited(base: $0.card, draft: draft).isEmpty } ?? false }
 
     var body: some View {
@@ -129,7 +133,7 @@ struct OrgCardSection: View {
                 TextField(L("orgcard.people"), text: $people, prompt: setPrompt(L("orgcard.peoplePrompt")), axis: .vertical).lineLimit(1...6)
                 TextField(L("wiz.card.glossary"), text: $glossary, prompt: setPrompt(L("orgcard.glossaryPrompt")), axis: .vertical).lineLimit(1...6)
                 TextField(L("orgcard.rules"), text: $rules, prompt: setPrompt(L("orgcard.rulesPrompt")), axis: .vertical).lineLimit(1...6)
-                TextField(L("orgcard.languages"), text: $languages, prompt: setPrompt("en, uk"))
+                LabeledContent(L("orgcard.languages")) { LanguageMenu(codes: languageCodes).fixedSize() }     // PB-381: the whole list
                 TextField(L("orgcard.audience"), text: $audience, prompt: setPrompt(L("orgcard.audiencePrompt")))
                 if !b.members.isEmpty {
                     LabeledContent(L("orgcard.members")) {

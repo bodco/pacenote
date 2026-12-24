@@ -148,20 +148,20 @@ struct CallAnalysisSectionView: View {
         let res = service.resolution(file)
         HStack(spacing: 14) {
             if !sw.isEmpty {
-                Menu {
+                AppMenu(name: L("analysis.runs"), arrow: true) {
                     ForEach(sw, id: \.id) { i in
                         let line = L(i.label(name: rules.preset(i.preset) == nil ? i.preset : L(i.nameKey), time: Self.time(i.at)))
-                        Button { picked = i.latest ? nil : i.id } label: {
+                        AppMenuTick(line, on: i.id == shownID) { picked = i.latest ? nil : i.id } old: {
                             if i.id == shownID { Label(line, systemImage: "checkmark") } else { Text(line) }
                         }
                     }
                 } label: { Text(L("analysis.runs")) }
                 .menuStyle(.borderlessButton).fixedSize()
             }
-            Menu {
+            AppMenu(name: L(CallAnalysisSection.menuTitle(hasRuns: !runs.isEmpty)), arrow: true) {
                 ForEach(CallAnalysisSection.menu(resolved: res.resolved, teamPresets: res.teamPresets, rules: rules), id: \.preset) { m in
                     let line = m.note.map { L(m.nameKey) + ", " + L($0) } ?? L(m.nameKey)
-                    Button { service.again(file: file, preset: m.preset) } label: {
+                    AppMenuTick(line, on: m.current) { service.again(file: file, preset: m.preset) } old: {
                         if m.current { Label(line, systemImage: "checkmark") } else { Text(line) }
                     }
                 }

@@ -24,6 +24,11 @@ final class EvidenceService: ObservableObject {
     private var queue = EvidenceQueue()
     private var stateQueue = EvidenceStateQueue()
     private var busy = false
+    /// PB-382: every engine process running now, so the app ends them when it quits (an update installs on quit too).
+    private var procs: [Int32: Process] = [:]
+    /// PB-382: projects whose last pass found the store held by another update; their line says changes wait.
+    private var held: Set<String> = []
+    private var reaped = false
 
     /// The settings in memory (the Settings model keeps config.json and itself in step), so a folder event with the
     /// flag off costs no file read.
@@ -56,16 +61,36 @@ final class EvidenceService: ObservableObject {
     /// forget of every deleted call a project does not list yet, also when the flag comes back on in the same session.
     func startWorker() {
         guard on else { return }
+        reapOrphans()
         Self.resendForgotten()
         guard timer == nil else { return }
         ensureUIDs()
         for p in projects() {
-            refreshNotionRevoked(p)                       // Notion pages lost while the app was closed
-            resendPending(p, all: true)
+            // Notion pages lost while the app was closed, then the requests with the lists that hold them
+            refreshNotionRevoked(p) { [weak self] _, _ in self?.resendPending(p, all: true) }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("evidence")); defer { span.end() }
             MainActor.assumeIsolated { EvidenceService.shared.tick() }
         }
+    }
+
+    /// PB-382: once per launch, the passes of this data folder an earlier run left running (parent gone) are ended by
+    /// the engine (TERM, KILL after 10 s, off the main thread); one app.log line when it ended any.
+    private func reapOrphans() {
+        guard !reaped, !SheetShots.active else { return }
+        reaped = true
+        run(EvidenceCommand.reap(config: AppPaths.config.path), env: [:], uid: "", nice: false) { o in
+            if let line = EvidenceOrphans.logLine(o) { AppLog.app(line) }
+        }
+    }
+
+    /// PB-382: the app quits (also to install an update): every engine process it started ends now (TERM; SQLite
+    /// keeps what was committed). Never waits: a pass also ends by itself once it sees its app gone.
+    func endForQuit() {
+        let running = procs.values.filter { $0.isRunning }
+        for p in running { p.terminate() }
+        if !running.isEmpty { AppLog.app("project memory: ended \(running.count) engine run(s) at quit") }
+        procs = [:]
     }
 
     nonisolated static var callActivePath: String { CallActive.path(statePath: AIRoute.statePath) }
@@ -151,14 +176,15 @@ final class EvidenceService: ObservableObject {
 
     /// PB-158: a folder change or a queued update waits.
     func waiting(_ uid: String) -> Bool {
-        queue.entries.contains { $0.uid == uid } || lastChange[uid].map { c in lastPass(uid).map { c > $0 } ?? true } == true
+        held.contains(uid) || queue.entries.contains { $0.uid == uid }
+            || lastChange[uid].map { c in lastPass(uid).map { c > $0 } ?? true } == true
     }
 
     /// PB-158: updated at least once, no update runs, the last did not fail and none waits (EvidenceText.upToDate).
     func upToDate(_ uid: String) -> Bool {
         EvidenceText.upToDate(lastPass: lastPass(uid), lastChange: lastChange[uid], running: running.contains(uid),
                               failed: failed.contains(uid))
-            && !queue.entries.contains { $0.uid == uid }
+            && !queue.entries.contains { $0.uid == uid } && !held.contains(uid)
     }
 
     private func tick() {
@@ -192,15 +218,31 @@ final class EvidenceService: ObservableObject {
         // the main thread, no-op when Local AI does not use the built-in engine) so the pass gets its vectors
         LocalAIService.shared.ensureInBackground()
         writeTrackerSnapshot(p)
-        refreshNotionRevoked(p)                           // the pass carries the current revoked list
+        progress[next.uid] = 0
+        // the pass carries the current revoked list, read off the main thread first
+        refreshNotionRevoked(p) { [weak self] changed, web in self?.startPass(next, p, t, webDirs: web, lostPages: changed) }
+    }
+
+    /// The second half of `drain`, once the mirror is read. A call that began meanwhile (or project memory turned off)
+    /// puts the pass back: the queue starts it when the call ends.
+    private func startPass(_ next: EvidenceQueue.Entry, _ p: Project, _ t: EvidenceCommand.Target, webDirs: [String],
+                           lostPages: Bool) {
+        guard on, !Self.callActiveNow, !IndexGentle.holdsMemory(IndexService.shared.holdReasons) else {
+            busy = false
+            running.remove(next.uid)
+            progress[next.uid] = nil
+            if on { queue.add(next.uid, next.trigger, running: running) }
+            // the lists are saved already, so no later check would see them change: the lost pages leave memory now
+            if lostPages { stateRequest(p, .exclude(hidden: false, revoked: true)) }
+            return
+        }
         let c = config
         let passed = (hidden: hiddenCalls(p), revoked: loadRequests(next.uid).revoked)
-        let args = EvidenceCommand.pass(t, hidden: passed.hidden, revoked: passed.revoked, webDirs: webDirs(p),
+        let args = EvidenceCommand.pass(t, hidden: passed.hidden, revoked: passed.revoked, webDirs: webDirs,
                                         tracker: TrackerSnapshot.path(statePath: AIRoute.statePath, uid: next.uid))
         var env = AIRoute.env(job: AIChain.evidenceJob, config: c)
         if let d = try? JSONSerialization.data(withJSONObject: (c.evidencePrefs ?? EvidencePrefs()).limits),
            let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
-        progress[next.uid] = 0
         run(args, env: env, uid: next.uid, nice: true, line: { [weak self] l in
             if let v = (l["progress"] as? NSNumber)?.doubleValue { self?.progress[next.uid] = v }
         }) { [weak self] o in
@@ -213,6 +255,9 @@ final class EvidenceService: ObservableObject {
             // the hourly idle pass counts from here, except when the engine was busy (its worker lock held, e.g. by the
             // skill): then nothing ran and the next idle check tries again
             if EvidenceSchedule.countsAsPass(o) { self.lastPassAt[next.uid] = Date() }
+            // PB-382: a store held by another update shows that changes wait; a pass that ended a leftover says so once
+            if EvidenceOrphans.held(o) { self.held.insert(next.uid) } else { self.held.remove(next.uid) }
+            if let line = EvidenceOrphans.logLine(o) { AppLog.app(line) }
             self.busy = false
             // A hide, unhide or revoke that landed between reading the lists here and the pass applying them was
             // overwritten by them: the lists that changed go again (spec section 13.1).
@@ -300,27 +345,39 @@ final class EvidenceService: ObservableObject {
     func mirrorFinished() {
         guard on else { return }
         ensureUIDs()
-        for p in projects() where target(p) != nil && refreshNotionRevoked(p) {
-            stateRequest(p, .exclude(hidden: false, revoked: true))
+        for p in projects() where target(p) != nil {
+            refreshNotionRevoked(p) { [weak self] changed, _ in
+                if changed { self?.stateRequest(p, .exclude(hidden: false, revoked: true)) }
+            }
         }
     }
 
-    /// The project's revoked list after reading the mirror (its `lost` map and this project's `_notion/` files);
-    /// true when it changed. Local reads only. Also run before every pass and at launch, so a mirror the PM runs with
-    /// their own job is picked up too.
-    @discardableResult
-    private func refreshNotionRevoked(_ p: Project) -> Bool {
-        guard let uid = p.evidenceUid else { return false }
-        let notionDir = ((p.root as NSString).expandingTildeInPath as NSString).appendingPathComponent("_notion")
-        let ids = EvidenceLists.mirrorIDs(notionDir: notionDir)
-        let state = (NotionMirrorService.dir(workRoot: config.workRoot) as NSString).appendingPathComponent("state/state.json")
-        let lost = config.workRoot.isEmpty ? [] : EvidenceLists.mirrorLost(state: FileManager.default.contents(atPath: state))
-        var reqs = loadRequests(uid)
-        let next = EvidenceLists.notionRevoked(current: reqs.revoked, lost: lost, archived: ids.archived, live: ids.live)
-        guard next != reqs.revoked else { return false }
-        reqs.revoked = next
-        saveRequests(uid, reqs)
-        return true
+    /// One reader at a time, so an older reading of a mirror never lands after a newer one.
+    nonisolated private static let mirrorQueue = DispatchQueue(label: "pacenote.evidence.mirror", qos: .utility)
+
+    /// The project's revoked list after reading the mirror (its `lost` map and this project's `_notion/` files), then
+    /// `then(changed, webDirs)` on the main thread. Local reads only, but one per page of the mirror and one per
+    /// prepared sheet: on the main thread they froze the window for 0.4 to 2.9 s every 10 minutes, so they run on
+    /// `mirrorQueue`. Also run before every pass and at launch, so a mirror the PM runs with their own job is picked up.
+    private func refreshNotionRevoked(_ p: Project, then: @escaping @MainActor (_ changed: Bool, _ webDirs: [String]) -> Void) {
+        guard let uid = p.evidenceUid else { then(false, []); return }
+        let root = p.root, workRoot = config.workRoot, webBase = (SheetCLI.stateDir as NSString).appendingPathComponent("web")
+        let mirrorState = (NotionMirrorService.dir(workRoot: workRoot) as NSString).appendingPathComponent("state/state.json")
+        Self.mirrorQueue.async {
+            let ids = EvidenceLists.mirrorIDs(notionDir: ((root as NSString).expandingTildeInPath as NSString).appendingPathComponent("_notion"))
+            let lost = workRoot.isEmpty ? [] : EvidenceLists.mirrorLost(state: FileManager.default.contents(atPath: mirrorState))
+            let web = Self.webDirs(root: root, webBase: webBase)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let s = EvidenceService.shared
+                    var reqs = s.loadRequests(uid)
+                    let next = EvidenceLists.notionRevoked(current: reqs.revoked, lost: lost, archived: ids.archived, live: ids.live)
+                    let changed = next != reqs.revoked
+                    if changed { reqs.revoked = next; s.saveRequests(uid, reqs) }
+                    then(changed, web)
+                }
+            }
+        }
     }
 
     /// The supersede click: the override only after `decision_notion.py --supersede` returned ok (spec section 7.1).
@@ -655,15 +712,15 @@ final class EvidenceService: ObservableObject {
     }
 
     /// Stored page folders of this project's sheets outside its folder (`<sheet state>/web/<site>`).
-    private func webDirs(_ p: Project) -> [String] {
-        let live = (p.root as NSString).appendingPathComponent("live")
+    nonisolated private static func webDirs(root: String, webBase: String) -> [String] {
+        let live = (root as NSString).appendingPathComponent("live")
         var sources: [[String: Any]] = []
         for f in CallLayout.prepFiles(live: live, suffix: ".sheet.json") {
             guard let d = FileManager.default.contents(atPath: f), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
                   let s = o["sources"] as? [[String: Any]] else { continue }
             sources += s
         }
-        return EvidenceLists.webDirs(sources: sources, root: p.root, webBase: (SheetCLI.stateDir as NSString).appendingPathComponent("web"))
+        return EvidenceLists.webDirs(sources: sources, root: root, webBase: webBase)
     }
 
     /// The Tracker snapshot from the Notion and HubSpot items the app already holds (no new request: the Notion items
@@ -798,6 +855,8 @@ final class EvidenceService: ObservableObject {
         p.standardOutput = out
         p.standardError = FileHandle.forAppending(path: evidenceLog)
         do { try p.run() } catch { engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return }
+        let pid = p.processIdentifier
+        procs[pid] = p                                    // PB-382: ended at quit (endForQuit)
         // The output is read while the process runs, so a long one (a status with many request ids) never fills the
         // pipe and blocks the process. PB-158: each line goes to `onLine` as it comes (an update's progress); the last
         // line is the result.
@@ -825,6 +884,7 @@ final class EvidenceService: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let s = EvidenceService.shared
+                    s.procs[pid] = nil
                     if EvidenceEngine.niceMissedProgram(status: status, nice: nice) {
                         s.engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return
                     }

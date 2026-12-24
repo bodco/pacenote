@@ -14,7 +14,8 @@ import json
 import os
 import sys
 
-NAMES = {"uk": "Ukrainian", "en": "English", "ru": "Russian", "pl": "Polish", "de": "German", "fr": "French"}
+from .call_language import NAMES       # PB-381: every language of the list has a name
+
 CODES = ("not_allowed", "local_only", "route_not_usable", "request_failed", "empty_answer", "bad_input", "other")
 MODEL = "claude-haiku-5-5"      # the cheapest of the Claude models; LT_TRANSLATE_MODEL overrides it
 

@@ -240,7 +240,7 @@ struct UpcomingCallPage: View {
     }
 
     private var more: some View {
-        Menu {
+        AppMenu {
             if upnext.contains(model) { Button(L("home.removeUpNext")) { upnext.remove(model); HomeNav.shared.back() } }
             if model.calEventID != nil { Button(L("home.showInCalendar")) { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calendar.app")) } }
             Button(L("sheet.ui.quickPrep")) { getReady(.quick) }

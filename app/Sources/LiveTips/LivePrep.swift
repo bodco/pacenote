@@ -35,6 +35,24 @@ enum LivePrep {
         return m
     }
 
+    /// 24.12 (owner): "Open the Meeting Sheet" on the card of the running call opens what is ready: the call's sheet, or
+    /// its brief when only that exists. It used to open Get ready again. With nothing ready it prepares, as before.
+    static func openReady() -> String? {
+        guard let m = liveModel() else { return L("call.chooseProjectFirst") }
+        // the running call's own files first: a call recorded without a plan has nothing under the preparation's name, and
+        // the look-up by title and day can find the sheet of another call. The paths come from the status poll (read in the
+        // background), so they are checked to be of the file being recorded.
+        let live = LiveStatusStore.shared
+        if let file = live.status.file ?? CallEngine.shared.lastFile, !file.isEmpty {
+            let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+            if let p = live.liveSheetPath, p == CallLayout.sidecar(stem, ".sheet.json") { SheetViewWindow.show(path: p, model: m); return nil }
+            if let p = live.liveBriefPath, p == CallLayout.sidecar(stem, ".brief.md") { PrepDocWindow.show(path: p, title: m.effectiveTitle); return nil }
+        }
+        if let p = SheetFiles.path(for: m) ?? SheetFiles.findPath(for: m) { SheetViewWindow.show(path: p, model: m); return nil }
+        if let p = PrepDocWindow.path(for: m) { PrepDocWindow.show(path: p, title: m.effectiveTitle); return nil }
+        return openSheet()
+    }
+
     /// 0.10.1 (A4, roadmap п.8): Prepare again = Get ready. The Meeting Sheet window in live mode (Quick, its own
     /// window, no modal): goal, sources and preset can change; "Prepare again with the same setup" is its second action.
     static func openSheet() -> String? {

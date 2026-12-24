@@ -12,9 +12,11 @@ Writes <stem>.notes.md next to the transcript. Two guards against lost details:
 0.9.5.2: one more request writes ## Meeting notes (readable, grouped, every item with its time) at the top of the
 notes; --meeting writes only that section for an older call (rules/notes.yaml, schema 2).
 Prints one JSON line {"ok", "path", "coverage", "cost_usd", "error"}.
+PB-377: one run per call at a time; a second one makes no request, prints {"ok": false, "busy": true} and exits with 75.
 """
 import argparse
 import contextlib
+import hashlib
 import json
 import collections
 import os
@@ -25,7 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import call_language, call_layout, prompt_additions as PA, thread_files
+from . import call_language, call_layout, filelock, prompt_additions as PA, routing, thread_files
 from . import rehearsal_memory as RM
 from .transcript import hms_to_s, muted_spans
 from typing import Dict, List, Optional
@@ -45,10 +47,10 @@ def call_title(md, text: str = "") -> str:
 def call_lang(text: str, default: str = "uk") -> str:
     """0.9.1 (owner): the notes are written in the language the call was held in, not the app's interface language.
     The majority of the transcript lines' language tags ("[13:01:04] Я (uk): ..."), else the header's first language."""
-    tags = re.findall(r"^\[\d\d:\d\d:\d\d\][^\n(]*\(([a-z]{2})\):", text, re.M)
+    tags = call_language._TAG.findall(text)
     if tags:
         return collections.Counter(tags).most_common(1)[0][0]
-    m = re.search(r"^- (?:Languages|Мови):[^\n=]*=\s*([a-z]{2})", text, re.M)
+    m = call_language._HEADER.search(text)
     return m.group(1) if m else default
 
 def notes_lang(md: Path, text: str, lang: str = "auto", meta: dict = None) -> str:
@@ -1316,6 +1318,39 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
             "error": None, "failed_steps": failed, "steps_ms": dict(steps.ms)}
 
 
+BUSY_EXIT = 75          # PB-377: another run writes this call's notes (EX_TEMPFAIL); the apps show no failure for it
+BUSY_WAIT_S = 1.0       # the Mac app's own look at the lock holds it for a moment
+
+
+def run_lock_path(md) -> Path:
+    """PB-377: one lock file per call in the app's state folder, named by the call's tag (CallTag.of on the Mac): the
+    same for the .md and .named.md copy and after the call moves to another project, and never a file of the project."""
+    stem = re.sub(r"(\.named)?\.md$", "", Path(str(md)).name)
+    tag = hashlib.sha256(stem.encode("utf-8")).hexdigest()[:12]
+    return Path(routing.default_state_path()).parent / "notes-running" / (tag + ".lock")
+
+
+@contextlib.contextmanager
+def one_writer(md):
+    """PB-377: one run at a time writes a call's notes, across app restarts too (a run outlives an app that quit). The
+    lock is held for the whole run and goes with the process. Yields False when another run has it; a state folder that
+    cannot hold a lock never stops the notes."""
+    f = None
+    try:
+        p = run_lock_path(md)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        f = open(p, "a+", encoding="utf-8")       # noqa: SIM115 - held for the whole run, closed below
+        mine = filelock.lock(f, BUSY_WAIT_S)
+    except OSError as e:
+        print("notes lock: not available, writing without it: " + type(e).__name__, file=sys.stderr)
+        mine = True
+    try:
+        yield mine
+    finally:
+        if f is not None:
+            f.close()
+
+
 def main(argv=None) -> int:
     t_main = time.monotonic()       # PB-174: the steps' total starts here (the imports before it are not counted)
     ap = argparse.ArgumentParser()
@@ -1335,6 +1370,15 @@ def main(argv=None) -> int:
     ap.add_argument("--phone-notes", default="", choices=("", "en", "uk"),
                     help="Windows: the notes taken from the phone go back in this language after the file is written")
     a = ap.parse_args(argv)
+    with one_writer(a.md) as mine:
+        if mine:
+            return _run(a, t_main)
+    print(json.dumps({"ok": False, "busy": True, "path": None, "coverage": None, "cost_usd": None,
+                      "error": "another run is writing the notes of this call"}))
+    return BUSY_EXIT
+
+
+def _run(a, t_main: float) -> int:
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
     if os.name == "nt" and notes_file.exists() and not os.access(notes_file, os.W_OK):
         # G8: the read-only copy of a project on the server (M3); a new text would be put back from the server by its

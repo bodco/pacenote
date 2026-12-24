@@ -95,6 +95,7 @@ def test_rewrite_flag_writes_the_full_notes_over_the_old_ones(tmp_path, monkeypa
         seen["rewrite"] = rewrite
         return {"ok": True, "path": str(notes), "coverage": "", "cost_usd": 0.1, "parts": 1, "error": None}
 
+    monkeypatch.setenv("LT_AI_STATE", str(tmp_path / "state" / "ai-routes.json"))      # PB-377: the run's lock
     monkeypatch.setattr(callnotes, "make_notes", fake)
     monkeypatch.setattr(callnotes, "make_meeting_only", lambda *a, **k: {"ok": False, "error": "meeting only"})
     monkeypatch.setattr(callnotes.call_layout, "place", lambda name, folder: folder / name)

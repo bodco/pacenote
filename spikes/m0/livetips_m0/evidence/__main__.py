@@ -30,6 +30,8 @@
     vacuum    purge revoked and forgotten sources and superseded snippets nobody cites, then facts left without
               evidence
     delete    the store file, its WAL, lock, log, snapshots and ledgers
+    reap      PB-382: end the passes of this data folder (--config) whose app is gone (evidence/orphans.py); the app
+              runs it at launch, a pass runs it when worker.lock is taken
     export-batch  PB-122 graph-T10 (PB-56 section 9): the local store as batches for the server graph. --object-map
               (the app's source uri -> object, roster, id map), --out <dir> (batch files and manifest.json),
               --dry-run (counts, excluded, unmapped and predicted rejects, writes nothing), --responses <answers by
@@ -189,15 +191,60 @@ def sizes(st: S.Store, top: int = 10) -> dict:
     return out
 
 
+def _reap(a) -> dict:
+    """PB-382: passes of this data folder whose app is gone are ended (a test replaces this)."""
+    from . import orphans as ORPH
+    from .. import gentle as GT
+    try:
+        return ORPH.reap(config=a.config or "", log=GT._stderr_line)
+    except Exception as e:  # noqa: BLE001  the sweep never fails the command that asked for it
+        return {"ok": False, "ended": 0, "error": type(e).__name__}
+
+
+def cmd_reap(a) -> dict:
+    """PB-382: the app runs this at launch; one result line, the app writes one app.log line when something ended."""
+    return dict(_reap(a), ok=True)
+
+
+def _cut(e: BaseException, lim) -> bool:
+    """An interrupt the pass's own watcher caused (a hold, the wall time, the app gone), not a broken store."""
+    return isinstance(e, sqlite3.OperationalError) and bool(lim.cut) and "interrupt" in str(e).lower()
+
+
+def _watch(lim, st: S.Store) -> None:
+    """PB-382: every statement of this pass on the store's connection ends at a hold, the wall time or when the app
+    that started the pass is gone (the request child of an extraction with it)."""
+    from . import worker as W
+    lim.attach(st.conn)
+    st.progress_restore = lim.restore
+    lim.on_gone.append(W.cancel_requests)
+    lim.watch()
+
+
 def cmd_ingest(a) -> dict:
     st = _store(a)
     wl = st.worker_lock(0.0)
+    reaped = None
     if not wl:
-        return {"ok": False, "status": "busy", "why": "another pass is running"}
+        reaped = _reap(a)                       # PB-382: a pass an earlier app run left behind holds the lock
+        if reaped.get("ended"):
+            wl = st.worker_lock(5.0)
+    if not wl:
+        out = {"ok": False, "status": "busy", "why": "another pass is running"}
+        if reaped and reaped.get("ended"):
+            out["reaped"] = reaped["ended"]
+        return out
     with S.held(wl):
         pl = st.project_lock(2.0)
+        if not pl and not reaped:
+            reaped = _reap(a)                   # PB-382: an orphan may hold only the project lock (topics, meeting)
+            if reaped.get("ended"):
+                pl = st.project_lock(5.0)
         if not pl:
-            return {"ok": False, "status": "busy", "why": "the project is locked"}
+            out = {"ok": False, "status": "busy", "why": "the project is locked"}
+            if reaped and reaped.get("ended"):
+                out["reaped"] = reaped["ended"]
+            return out
         with S.held(pl):
             run = st.conn.execute("INSERT INTO run(kind, started_at, status) VALUES ('ingest', ?, 'running')",
                                   (S.now_utc(),)).lastrowid
@@ -205,56 +252,90 @@ def cmd_ingest(a) -> dict:
             st.conn.execute("UPDATE run SET status='failed', error='killed' WHERE status='running' AND id<>?", (run,))
             st.conn.commit()
             lim = _limits()         # PB-347: the hold, the wall time and the CPU budget, the evidence.log lines
+            _watch(lim, st)
             lim.start()
-            try:
-                rep = IG.ingest(st, a.root, hidden_calls=_list(a.hidden_calls) if a.hidden_calls is not None else None,
-                                revoked=_list(a.revoked) if a.revoked is not None else None, web_dirs=_list(a.web_dirs),
-                                valid_from=S.utc(a.valid_from) if a.valid_from else None,
-                                embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(limits=lim),
-                                tracker_path=a.tracker, quiet_s=float(a.quiet_seconds), slug=a.slug or "",
-                                progress=_progress if a.progress else None, settle_s=_settle_s(), limits=lim)
-            except Exception as e:
-                lim.end("failed", error=type(e).__name__)
-                raise
-            rep["compact"] = compact_pass(st, lim, rep)     # PB-359: once nothing is over the limit and most is free
+            rep: dict = {}
             ext = None
-            if lim.reason:
-                pass                        # held or out of budget: no extraction and no topics in this pass
-            elif a.cmd == "pass" and not a.no_extract:
-                from . import worker as W
-                s = dict(W.app_settings(), **_settings(a))
-                with st.conn:               # PB-158: readiness in a build (no app env) knows the app's mode
-                    st.set_meta("ai_mode", s.get("mode") or "always")
-                # "Use AI to read sources" off in the app (LT_EVIDENCE_LIMITS extract: false): like --no-extract, no
-                # run row and no request; an unreadable setting still runs the worker, which ends the pass failed
-                # PB-158: the app's default (mode on_demand) sends nothing in the background: memory is the vectors
-                # and the links ingest just wrote; documents are read before a preparation (`meeting`)
-                if (s.get("extract") is not False or s.get("limits_error")) and s.get("mode") != "on_demand":
-                    ext = W.extract_pass(st, a.root, _settings(a))
-                elif s.get("mode") == "on_demand":
-                    from . import topics as T
-                    lim.progress("topics", 0, 1)
-                    try:                        # free and deterministic; summaries are not written in this mode
-                        with lim.sql_guard(st.conn):
-                            T.detect(st, stop=lim.held)
-                    except (T.Stopped, sqlite3.OperationalError):
-                        if not lim.held():      # an interrupt is a hold; any other SQLite error stays an error
-                            raise
-                        lim.reason = "hold"
-            if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
-                st.compact_log()                # under both locks (section 13.1)
+            try:
+                try:
+                    rep = IG.ingest(st, a.root, hidden_calls=_list(a.hidden_calls) if a.hidden_calls is not None else None,
+                                    revoked=_list(a.revoked) if a.revoked is not None else None,
+                                    web_dirs=_list(a.web_dirs), valid_from=S.utc(a.valid_from) if a.valid_from else None,
+                                    embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(limits=lim),
+                                    tracker_path=a.tracker, quiet_s=float(a.quiet_seconds), slug=a.slug or "",
+                                    progress=_progress if a.progress else None, settle_s=_settle_s(), limits=lim)
+                except Exception as e:
+                    if not _cut(e, lim):
+                        lim.detach()
+                        st.progress_restore = None
+                        lim.end("failed", error=type(e).__name__)
+                        raise
+                    raise
+                rep["compact"] = compact_pass(st, lim, rep)     # PB-359: once nothing is over the limit and most is free
+                if lim.reason:
+                    pass                        # held or out of budget: no extraction and no topics in this pass
+                elif a.cmd == "pass" and not a.no_extract:
+                    from . import worker as W
+                    s = dict(W.app_settings(), **_settings(a))
+                    with st.conn:               # PB-158: readiness in a build (no app env) knows the app's mode
+                        st.set_meta("ai_mode", s.get("mode") or "always")
+                    # "Use AI to read sources" off in the app (LT_EVIDENCE_LIMITS extract: false): like --no-extract, no
+                    # run row and no request; an unreadable setting still runs the worker, which ends the pass failed
+                    # PB-158: the app's default (mode on_demand) sends nothing in the background: memory is the vectors
+                    # and the links ingest just wrote; documents are read before a preparation (`meeting`)
+                    if (s.get("extract") is not False or s.get("limits_error")) and s.get("mode") != "on_demand":
+                        lim.sql_hold = False    # the extraction waits a hold out between its requests (PB-166)
+                        try:
+                            ext = W.extract_pass(st, a.root, _settings(a))
+                        finally:
+                            lim.sql_hold = True
+                    elif s.get("mode") == "on_demand":
+                        from . import topics as T
+                        lim.progress("topics", 0, 1)
+                        try:                        # free and deterministic; summaries are not written in this mode
+                            with lim.sql_guard(st.conn):
+                                T.detect(st, stop=lim.held)
+                        except (T.Stopped, sqlite3.OperationalError) as e:
+                            if _cut(e, lim):
+                                raise
+                            if not lim.held():      # an interrupt is a hold; any other SQLite error stays an error
+                                raise
+                            lim.reason = "hold"
+                if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
+                    st.compact_log()                # under both locks (section 13.1)
+            except sqlite3.OperationalError as e:
+                if not _cut(e, lim):
+                    lim.detach()
+                    st.progress_restore = None
+                    raise
+                # PB-382: a statement ended by the watcher: what was committed stays, the rest was rolled back
+                lim.reason = lim.reason or lim.cut
+                if st.conn.in_transaction:
+                    st.conn.rollback()
+            except BaseException:
+                lim.detach()
+                st.progress_restore = None
+                raise
     integ = {"ok": True, "ran": False}
     if not lim.reason:                          # PB-347: a held or spent pass leaves the check to the next one
         lim.progress("integrity", 0, 1)
         integ = integrity_pass(st, lim)
         if integ.get("held"):
             lim.reason = "hold"
-    status = {"hold": "held", "budget": "budget"}.get(lim.reason, "done")
+    lim.detach()                                # the end writes below are never cut
+    st.progress_restore = None
+    if lim.cut and not lim.reason:
+        lim.reason = lim.cut
+    if lim.parent_gone:
+        lim.reason = "parent"
+    status = {"hold": "held", "budget": "budget", "parent": "orphan"}.get(lim.reason, "done")
     _end_run(st, run, status)                   # PB-347: done only after the topics and the integrity check
     st.checkpoint()
     lim.end(status, files=rep.get("new_revisions", 0), vectors=rep.get("embed_requests", 0), cut=rep.get("cut", 0),
             shortened=(rep.get("heal") or {}).get("files", 0))
     out = {"ok": True, "status": status, "report": rep, "integrity": integ}
+    if reaped and reaped.get("ended"):
+        out["reaped"] = reaped["ended"]
     if ext is not None:
         out.update(extract=ext, status=ext["status"] if status == "done" else status)
     return out
@@ -275,7 +356,7 @@ def compact_pass(st: S.Store, lim, rep: dict) -> dict:
         now = time.monotonic()
         if now - seen[0] >= 0.5:
             seen[:] = [now, W.call_active()]
-        return lim.held() or seen[1]
+        return bool(getattr(lim, "cut", "")) or lim.held() or seen[1]
     try:
         return st.compact(IG.source_rules(), held=held, log=lim.log)
     except sqlite3.Error as e:              # a busy or refusing store: the next pass tries again
@@ -713,7 +794,7 @@ def cmd_measure(a) -> dict:
 COMMANDS = {"status": cmd_status, "measure": cmd_measure, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
             "override": cmd_override, "forget": cmd_forget, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
-            "global": cmd_global, "meeting": cmd_meeting, "export-batch": cmd_export_batch}
+            "global": cmd_global, "meeting": cmd_meeting, "export-batch": cmd_export_batch, "reap": cmd_reap}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -805,7 +886,10 @@ def main(argv=None) -> int:
                 _OPENED.pop().close()
             except Exception:  # noqa: BLE001  already closed by the command
                 pass
-    print(json.dumps(out, ensure_ascii=False, default=str))
+    try:
+        print(json.dumps(out, ensure_ascii=False, default=str))
+    except (BrokenPipeError, OSError, ValueError):
+        pass                                    # PB-382: the app that would read it is gone
     return 0 if out.get("ok", True) else 1
 
 

@@ -5,7 +5,8 @@ import SwiftUI
 
 // PB-122-int-S (SX3, docs/specs/PB-122-int-integration.md sections 2 to 5): the window that moves one project between
 // storage modes. One small window per project, opened from Settings > Projects > the project > Storage (the mode picker)
-// and from the first-start list; opening it again while a move runs shows the same run (the pattern of DeleteCallPanel).
+// (PB-372: the projects of "Use this for all my projects" are moved by StorageMoveBatch with a host and no window, after
+// one confirmation for all of them); opening it again while a move runs shows the same run (the pattern of DeleteCallPanel).
 //
 // What it does, in order:
 // 1. the facts, read without changing anything: the organization rule and the other Macs' pending files from
@@ -39,12 +40,15 @@ final class StorageSwitchHost: ObservableObject {
 
     let project: Project
     let target: StorageMode
-    /// Opened from the first-start list: closing it moves on to the next project of the list.
+    /// PB-372: run by StorageMoveBatch for "Use this for all my projects" (no window, the person confirmed all projects at
+    /// once in StorageMoveListWindow). It stops after the move: the delete question is asked once for all by the batch.
     let firstRun: Bool
     @Published private(set) var stage: Stage = .checking
     @Published private(set) var flow: StorageSwitchFlow?
     /// A real move or a switch is going (its end is still coming).
     @Published private(set) var running = false
+    /// PB-372: set once a started run has ended and its end screen is shown (the batch waits for it).
+    @Published private(set) var runEnded = false
     var onClose: () -> Void = {}
 
     private let shot: Bool
@@ -181,7 +185,6 @@ final class StorageSwitchHost: ObservableObject {
 
     private func refuse(_ why: StorageSwitchRefusal) {
         AppLog.app("sx3 switch: \(project.slug) refused (\(why))")
-        if why == .sameMode || why == .orgForbidsLocal { answered = true }      // these do not pass by waiting
         stage = .refused(why.text)
     }
 
@@ -408,7 +411,6 @@ final class StorageSwitchHost: ObservableObject {
         StorageSwitchWindow.tell(slug, mode: f.mode)
         switch f.phase {
         case .done(let k):
-            answered = true
             StorageSwitchWindow.clearRequest(slug)
             StorageSwitchWindow.setFailure(slug, nil)
             if !firstRun { StorageServerSyncService.switchDone(slug, k.target) }
@@ -423,6 +425,7 @@ final class StorageSwitchHost: ObservableObject {
         case .confirming, .running:
             break
         }
+        runEnded = true
         StorageSwitchWindow.ended(self)
     }
 
@@ -441,29 +444,46 @@ final class StorageSwitchHost: ObservableObject {
         guard var screen = flow?.migrationScreen(dryRun: dry) else { stage = .result(done, ok: true); return }
         screen.phase = .done
         stage = .migration(screen, note: done)
-        guard screen.removesLocally else { return }
+        guard screen.removesLocally, !firstRun else { return }      // PB-372: the batch asks once for all (`batchDeleteOffer`)
+        await offerDelete(screen)
+    }
+
+    /// The engine's delete plan for the moved project and its offer on the stage; nil when nothing may be removed.
+    @discardableResult
+    private func offerDelete(_ screen: StorageMigrationScreen) async -> MigrationDeleteOffer? {
         let r = await Self.result(.deletePlan(id: SX3Service.shared.newID(), project: serverID, root: project.root))
         guard case .success(.deletePlan(let p)) = r else {
             AppLog.app("sx3 switch: \(project.slug) no delete plan (\(Self.outcome(r).reason ?? "error")), nothing removed")
-            return
+            return nil
         }
         let plan = MigrationDeletePlan(confirmCount: p.files, confirmBytes: p.bytes, planId: p.planID, blockers: p.blockers)
-        if let offer = screen.deleteOffer(plan) { stage = .deleteOffer(screen, offer) }
+        guard let offer = screen.deleteOffer(plan) else { return nil }
+        stage = .deleteOffer(screen, offer)
+        return offer
     }
 
-    /// The first-start list may drop this project: moved, declined on a confirm screen, or refused for good.
-    private var answered = false
+    // MARK: PB-372, the batch of "Use this for all my projects"
+
+    /// The checked project starts with the person's one confirmation for all: the same guards as the buttons of the
+    /// window (`startMove` on the dry run, `startSwitch` on the confirmed plan). False when it did not start.
+    func startChecked() -> Bool {
+        switch stage {
+        case .migration(let s, _) where s.phase == .dryRun: startMove()
+        case .confirmSwitch: startSwitch()
+        default: return false
+        }
+        return running
+    }
+
+    /// After a batch move to M2 in a plain local folder: the engine's delete plan, put on the stage for the one question.
+    func batchDeleteOffer() async -> MigrationDeleteOffer? {
+        guard firstRun, case .migration(let s, _) = stage, s.phase == .done, s.removesLocally else { return nil }
+        return await offerDelete(s)
+    }
 
     /// Cancel or Close. A run that goes on keeps going (the window opens on it again).
     func cancel() {
-        if !running {
-            switch stage {
-            case .confirmSwitch: answered = true
-            case .migration(let s, _) where s.phase == .dryRun: answered = true
-            default: break
-            }
-            flow?.cancel()
-        }
+        if !running { flow?.cancel() }
         onClose()
     }
 
@@ -475,8 +495,6 @@ final class StorageSwitchHost: ObservableObject {
             StorageSwitchWindow.clearRequest(project.slug)
             StorageSwitchWindow.tell(project.slug, mode: flow?.mode ?? project.storageMode)
         }
-        // a refusal that may pass (offline, busy, unknown) keeps the project listed for the next start, and stops here
-        if firstRun { StorageSwitchWindow.firstRunHandled(project.slug, drop: answered) }
     }
 
     // MARK: answers
@@ -681,36 +699,29 @@ enum StorageSwitchWindow {
         Task { @MainActor in CallHistory.shared.scan() }     // PB-122-int-I (BUG M): the history paths follow the files of the new mode
     }
 
-    // MARK: the first-start list ("Use this for all my projects", app-T4)
+    // MARK: the list of projects to move ("Use this for all my projects", app-T4, PB-372)
 
-    /// Opens the window for the next project of the first-start list, one at a time; the person confirms each move in
-    /// the window (nothing runs before "Move this project" or "Switch"). Not with the flag off, signed out, during a call,
-    /// or while another switch window is open or a run goes.
-    static func nextFirstRunMove() {
-        let settings = SettingsWindow.model
-        guard SX3Flag.on(settings.config), PacenoteAccount.shared.signedIn, !CallEngine.shared.isRunning, running == nil, windows.isEmpty,
-              let target = StorageFirstRunWindow.savedDefault else { return }
-        let d = UserDefaults.standard
-        var list = d.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? []
-        while let slug = list.first {
-            if let p = settings.registry.project(slug: slug), StorageSwitchKind.of(from: p.storageMode, to: target) != nil {
-                AppLog.app("sx3 first-start move: \(slug), \(list.count) left")
-                open(project: p, target: target, firstRun: true)
-                return
-            }
-            list.removeFirst()          // gone, or already in the chosen mode
-            d.set(list, forKey: StorageFirstRunWindow.pendingMoveKey)
-        }
+    /// The listed projects as the window shows them (the saved list, read the way older versions saved it).
+    static func moveRows() -> [StorageMoveList.Row] {
+        let known = SettingsWindow.model.registry.projects.map { StorageMoveList.Known(slug: $0.slug, name: $0.name, mode: $0.storageMode) }
+        return StorageMoveList.rows(pending: UserDefaults.standard.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? [],
+                                    projects: known, target: StorageFirstRunWindow.savedDefault)
     }
 
-    /// The window of a first-start project closed at rest. Answered (moved, declined, refused for good): dropped from the
-    /// list, then the next one. Otherwise it stays listed and the chain waits for the next start.
-    static func firstRunHandled(_ slug: String, drop: Bool) {
-        guard drop else { AppLog.app("sx3 first-start move: \(slug) kept for the next start"); return }
-        let d = UserDefaults.standard
-        var list = d.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? []
-        list.removeAll { $0 == slug }
-        d.set(list, forKey: StorageFirstRunWindow.pendingMoveKey)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { nextFirstRunMove() } }
+    /// Why the window cannot open now (nil = it can): the flag off, signed out, a call, a move already going.
+    static func moveListBlocked() -> String? {
+        let settings = SettingsWindow.model
+        guard SX3Flag.on(settings.config), PacenoteAccount.shared.signedIn else { return "storage.moveList.blocked.account" }
+        if CallEngine.shared.isRunning { return "storage.moveList.blocked.call" }
+        if running != nil || StorageMoveBatch.shared.batch != nil { return "storage.moveList.blocked.busy" }
+        return nil
+    }
+
+    /// Opens the one window for all listed projects. Returns the reason when it cannot open now (shown by the caller).
+    @discardableResult
+    static func openMoveList() -> String? {
+        if let why = moveListBlocked() { AppLog.app("sx3 move list: not opened (\(why))"); return why }
+        StorageMoveListWindow.show()
+        return nil
     }
 }

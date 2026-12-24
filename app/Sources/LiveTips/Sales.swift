@@ -83,11 +83,11 @@ struct SalesMethodPicker: View {
             HStack(spacing: 8) {
                 Text(L("sales.method")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
                     .accessibilityHidden(true)
-                Menu {
+                AppMenu(name: L("sales.method"), arrow: true) {
                     ForEach(sm.core) { m in item(m) }
                     if !sm.more.isEmpty {
                         Divider()
-                        Menu(L("sales.more")) { ForEach(sm.more) { m in item(m) } }
+                        AppSubMenu(L("sales.more")) { ForEach(sm.more) { m in item(m) } }
                     }
                 } label: { Text(cur?.name ?? selection) }
                 .fixedSize()

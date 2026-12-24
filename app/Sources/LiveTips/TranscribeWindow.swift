@@ -840,7 +840,7 @@ struct TranscribeView: View {
                         }
                     }
                     HStack(spacing: 10) {
-                        Menu(L("tr.samePerson")) {
+                        AppMenu(L("tr.samePerson")) {
                             ForEach(m.speakers.filter { $0.id != s.id }) { o in
                                 Button(o.name ?? L("tr.speakerN", ["n": String(o.id.dropFirst())])) { m.edit(["--merge", s.id + "=" + o.id]) }
                             }

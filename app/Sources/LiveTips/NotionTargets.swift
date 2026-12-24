@@ -472,7 +472,7 @@ struct NotionValuePicker: View {
                     .background(Capsule().fill(Color.secondary.opacity(0.15)))
                     .onAppear { if NotionTargets.isPageId(v) { schema.loadPage(v) } }
                 }
-                Menu {
+                AppMenu(name: p.name, arrow: true) {
                     if p.type == "relation" {
                         ForEach(schema.pages[p.relationDS] ?? [], id: \.self) { pg in
                             Toggle(pg.title.isEmpty ? L("proj.unnamedPage") : pg.title,

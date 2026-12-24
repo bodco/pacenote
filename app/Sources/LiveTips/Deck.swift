@@ -398,7 +398,7 @@ struct DeckBlock: View {
                     TextField("", text: $newSpeaker, prompt: Text(L("deck.speakerName"))).textFieldStyle(.roundedBorder).frame(width: 140)
                         .onSubmit { addSpeaker() }
                 } else {
-                    Menu {
+                    AppMenu(name: L("deck.addSpeaker"), arrow: true) {
                         ForEach(model.participants.filter { !d.speakers.contains($0) }, id: \.self) { p in Button(p) { model.deck.speakers.append(p) } }
                         Button(L("deck.otherName")) { adding = true }
                     } label: { Label(L("deck.addSpeaker"), systemImage: "plus") }

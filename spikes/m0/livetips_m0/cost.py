@@ -82,32 +82,58 @@ class BudgetGuard:
         self.call_hard = call_hard_usd
         self.monthly_hard = monthly_hard_usd
         self.call_spent = 0.0
+        self._mem = {}                         # this process's adds per month, used while the file is not a counter
         self.warned = False
         self._lock = threading.Lock()          # ask threads (07.12): parallel searches add at once (one .tmp file)
 
     def _month(self):
         return time.strftime("%Y-%m")
 
-    def _ledger(self) -> dict:
+    def _read(self):
+        """The counter {"YYYY-MM": usd}: {} when there is no file, None when the file is there but is not a counter
+        (usage lines, a broken write): such a file is never replaced (PB-360)."""
         try:
-            return json.loads(self.ledger.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            text = self.ledger.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return {}
+        except OSError:
+            return None
+        if not text.strip():
+            return {}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None
+        ok = isinstance(data, dict) and all(
+            re.fullmatch(r"\d{4}-\d{2}", str(k)) and isinstance(v, (int, float)) and not isinstance(v, bool)
+            for k, v in data.items())
+        return data if ok else None
+
+    def _ledger(self) -> dict:
+        data = self._read()
+        return {} if data is None else data
 
     def month_spent(self) -> float:
-        return float(self._ledger().get(self._month(), 0.0))
+        data = self._read()
+        if data is None:                       # not a counter: the count of this process only
+            return float(self._mem.get(self._month(), 0.0))
+        return float(data.get(self._month(), 0.0))
 
     def add(self, usd: float) -> None:
         with self._lock:
-            self._add(usd)
+            try:
+                self._add(usd)
+            except Exception:                  # a tip is never lost to the counter
+                pass
 
     def _add(self, usd: float) -> None:
         self.call_spent += usd or 0.0
-        try:                                   # an unreadable ledger stops here rather than being overwritten
-            data = json.loads(self.ledger.read_text(encoding="utf-8")) if self.ledger.exists() else {}
-        except ValueError:
-            data = {}
-        data[self._month()] = round(float(data.get(self._month(), 0.0)) + (usd or 0.0), 6)
+        month = self._month()
+        self._mem[month] = round(self._mem.get(month, 0.0) + (usd or 0.0), 6)
+        data = self._read()
+        if data is None:                       # unreadable file: keep the count in memory, never overwrite it
+            return
+        data[month] = round(float(data.get(month, 0.0)) + (usd or 0.0), 6)
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.ledger.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")

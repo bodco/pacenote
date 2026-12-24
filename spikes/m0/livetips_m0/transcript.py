@@ -6,7 +6,7 @@ from pathlib import Path
 from . import call_layout
 from typing import Dict, List, Optional
 
-LINE_RE = re.compile(r"^\[(\d\d:\d\d:\d\d)\]\s+(.+?)(?:\s+\[(S\d+)\])?\s+\((\w{2})\):\s?(.*)$")
+LINE_RE = re.compile(r"^\[(\d\d:\d\d:\d\d)\]\s+(.+?)(?:\s+\[(S\d+)\])?\s+\((yue|haw|\w{2})\):\s?(.*)$")   # PB-381: Cantonese and Hawaiian too, never "(you)"
 TR_MARK_RE = re.compile(r"\s\(\u2190 ([a-z]{2,3}|\?)\)$")   # PB-30: " (← fr)" ends a row whose speech was in another language
 
 

@@ -13,6 +13,10 @@ enum PowerWatch {
     nonisolated(unsafe) private static var source: CFRunLoopSource?
     nonisolated(unsafe) private static var level: Int?
     private static let levelLock = NSLock()
+    nonisolated(unsafe) private static var thermal: NSObjectProtocol?
+    nonisolated(unsafe) private static var memory: DispatchSourceMemoryPressure?
+    nonisolated(unsafe) private static var wrote = false
+    private static let signalsQueue = DispatchQueue(label: "pacenote.power.signals", qos: .utility)
 
     /// PB-279: the internal battery's level in percent; nil on a Mac without one or when it cannot be read.
     static var percent: Int? { levelLock.lock(); defer { levelLock.unlock() }; return level }
@@ -24,6 +28,28 @@ enum PowerWatch {
         guard let s = IOPSNotificationCreateRunLoopSource(callback, nil)?.takeRetainedValue() else { return }
         source = s
         CFRunLoopAddSource(CFRunLoopGetMain(), s, .defaultMode)
+        // PB-354: the load mode's other signals, also by notification (no polling)
+        thermal = NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil,
+                                                         queue: nil) { _ in PowerWatch.writeSignals() }
+        let m = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: signalsQueue)
+        m.setEventHandler { PowerWatch.writeSignals() }
+        m.resume()
+        memory = m
+    }
+
+    /// PB-354: <app folder>/state/power.json for the recorder's load mode (transcriber.resolve_load): on battery, the
+    /// level, the thermal state and the memory pressure, as numbers and fixed words. Written at launch and on a change.
+    static func writeSignals() {
+        let pct = percent
+        Task { @MainActor in
+            let root = CallEngine.shared.appRoot
+            signalsQueue.async {
+                let path = (root as NSString).appendingPathComponent(LoadMode.signalsFile)
+                try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                                         withIntermediateDirectories: true)
+                try? LoadMode.currentSignals(percent: pct).write(to: URL(fileURLWithPath: path), options: .atomic)
+            }
+        }
     }
 
     static func update() {
@@ -38,6 +64,7 @@ enum PowerWatch {
         if changed { AppLog.app("power: " + (PowerState.onBattery ? "battery" : "power")) }
         // PB-279: the storage worker pauses on battery under 20%: it learns of a change of the source or of the level
         if changed || moved { Task { @MainActor in SX3Service.shared.refreshConditions() } }
+        if changed || moved || !wrote { wrote = true; writeSignals() }        // PB-354: also once at launch
     }
 
     private static func readPercent() -> Int? {

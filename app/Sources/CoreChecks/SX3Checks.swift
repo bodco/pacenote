@@ -40,6 +40,7 @@ func sx3Checks() async {
     await sx3CheckPB308()
     await sx3CheckPB331()
     await sx3CheckPB332()
+    await sx3CheckPB372()
 }
 
 private func decodeProject(_ json: String) -> Project? {
@@ -167,7 +168,7 @@ func sx3Strings() {
         "storage.migrate.paused.battery", "storage.migrate.paused.metered", "storage.migrate.resume",
         "storage.driveFetch.title", "storage.driveFetch.m", "storage.driveFetch.failed",
         // app-T9: switch flows; app-T8: the M3 copy
-        "storage.switch.refused.otherMac", "storage.switch.refused", "storage.switch.interrupted", "storage.switch.checksumFailed",
+        "storage.switch.refused.otherMac", "storage.switch.refused.pendingHere", "storage.switch.refused", "storage.switch.interrupted", "storage.switch.checksumFailed",
         "storage.copy.readOnly", "storage.ownRemoved.sub", "storage.toCopyFromServer.m", "storage.toServerFromCopy.m",
         "storage.orgNoLocal.ask", "storage.firstRun.suggested", "storage.fromServerSuffix",
         // app-T10: delete, export, retention

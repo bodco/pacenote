@@ -35,6 +35,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import call_language
 from . import call_layout as CL
 from . import freshness as FR
 from . import prepcall
@@ -173,9 +174,10 @@ def request(req: dict, now: dt.datetime | None = None) -> dict:
     day = when.strftime("%Y-%m-%d")
     own = str(CL.sidecar(base, ".sheet.json"))
     early = earlier(root, title, day, own) if root else None
+    # PB-381: the brief language picked by hand ("language", any language of the list) wins over the call's first one
     out = {
         "meeting": meeting, "participants": {"ours": [], "theirs": []},
-        "preset": str(req.get("preset") or DEFAULT_PRESET), "language": langs[0], "languages": langs,
+        "preset": str(req.get("preset") or DEFAULT_PRESET), "language": call_language.normalize(req.get("language")) or langs[0], "languages": langs,
         "route": route, "model": str(req.get("model") or ""),
         "project": {"slug": str(proj.get("slug") or Path(root).name.lower()), "root": root, "config": ""},
         "call_type": str(req.get("call_type") or "auto"), "audience": str(req.get("audience") or "auto"),

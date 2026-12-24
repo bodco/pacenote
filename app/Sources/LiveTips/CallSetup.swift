@@ -229,7 +229,7 @@ struct CallSetupView: View {
                         .help(L("call.fromCalendar", ["title": e.title, "time": tf.string(from: e.start)]))
                 }
                 if !evs.isEmpty {
-                    Menu {
+                    AppMenu(name: L("call.pickFromCalendar"), arrow: true) {
                         ForEach(evs) { e in
                             Button(e.timeRange + "  " + e.title + (e.recurring ? "  ↻" : "")) { model.applyEvent(e); copied = false }
                         }
@@ -305,11 +305,15 @@ struct CallSetupView: View {
         case "interview":
             VStack(alignment: .leading, spacing: 5) {
                 fieldLabel(L("callSettings.role"))
-                Picker(L("callSettings.role"), selection: $model.hiringRole) {
-                    Text(L("callSettings.role.observer")).tag("observer")
-                    Text(L("callSettings.role.interviewer")).tag("interviewer")
-                    Text(L("callSettings.role.coach")).tag("coach")
-                }.labelsHidden().fixedSize()
+                AppPicker(L("callSettings.role"), selection: $model.hiringRole, options: [
+                    ("observer", L("callSettings.role.observer")), ("interviewer", L("callSettings.role.interviewer")), ("coach", L("callSettings.role.coach"))
+                ]) {
+                    Picker(L("callSettings.role"), selection: $model.hiringRole) {
+                        Text(L("callSettings.role.observer")).tag("observer")
+                        Text(L("callSettings.role.interviewer")).tag("interviewer")
+                        Text(L("callSettings.role.coach")).tag("coach")
+                    }.labelsHidden().fixedSize()
+                }
             }
         case "transcript":
             // rules/meeting.yaml > call_type.transcript: no tips, the summary and the follow-up after the call
@@ -566,27 +570,35 @@ struct CallSetupView: View {
             .accessibilityValue(showOptions ? L("su.opt.open") : optionsSummary)
             if showOptions {
                 optRow(L("call.record"), sub: L("su.opt.record.sub")) {
-                    Picker("", selection: $model.recording) {
-                        Text(L("call.record.off")).tag("off")
-                        Text(L("rec.kind.audio")).tag("audio")
-                        Text(L("rec.kind.video")).tag("video")
-                    }.labelsHidden().fixedSize().help(L("call.record.help"))
+                    AppPicker(L("call.record"), selection: $model.recording, options: [
+                        ("off", L("call.record.off")), ("audio", L("rec.kind.audio")), ("video", L("rec.kind.video"))
+                    ]) {
+                        Picker("", selection: $model.recording) {
+                            Text(L("call.record.off")).tag("off")
+                            Text(L("rec.kind.audio")).tag("audio")
+                            Text(L("rec.kind.video")).tag("video")
+                        }.labelsHidden().fixedSize().help(L("call.record.help"))
+                    }
                 }
                 optRow(L("call.startRecording")) {
-                    Picker("", selection: $model.standby) {
-                        Text(L("call.startRecording.whenSpeaks")).tag(true)
-                        Text(L("call.startRecording.now")).tag(false)
-                    }.labelsHidden().fixedSize()
+                    AppPicker(L("call.startRecording"), selection: $model.standby, options: [
+                        (true, L("call.startRecording.whenSpeaks")), (false, L("call.startRecording.now"))
+                    ]) {
+                        Picker("", selection: $model.standby) {
+                            Text(L("call.startRecording.whenSpeaks")).tag(true)
+                            Text(L("call.startRecording.now")).tag(false)
+                        }.labelsHidden().fixedSize()
+                    }
                 }
                 optRow(L("callSettings.mic")) {
-                    Picker("", selection: $model.micDevice) {
+                    AppPicker(L("callSettings.mic"), selection: $model.micDevice, options: micOptions) { Picker("", selection: $model.micDevice) {
                         Text(L("callSettings.mic.default") + (model.defaultInputName.map { " (\($0))" } ?? "")).tag("default")
                         Text(L("callSettings.mic.builtin")).tag("builtin")
                         ForEach(model.micInputs.filter { !$0.builtin }, id: \.uid) { d in Text(d.name).tag("uid:" + d.uid) }
                         if model.micDevice.hasPrefix("uid:") && !model.micInputs.contains(where: { "uid:" + $0.uid == model.micDevice }) {
                             Text(L("call.mic.missing", ["name": String(model.micDevice.dropFirst(4))])).tag(model.micDevice)
                         }
-                    }.labelsHidden().fixedSize()
+                    }.labelsHidden().fixedSize() }
                 }
                 optRow(L("su.opt.proactive"), sub: L("callSettings.proactive.hint")) {
                     Toggle("", isOn: proactive).labelsHidden().toggleStyle(.pnSwitch)
@@ -601,11 +613,15 @@ struct CallSetupView: View {
                 }
                 if !model.prepList.isEmpty {
                     optRow(L("call.useBrief")) {
-                        Picker("", selection: Binding(get: { model.chosenPrep ?? "" },
-                                                      set: { model.pickedPrep = $0.isEmpty ? nil : $0; model.chosenPrep = model.pickedPrep; model.scanPrep() })) {
-                            Text(L("call.useBrief.auto")).tag("")
-                            ForEach(model.prepList, id: \.file) { p in Text("\(p.heading) · \(p.made.formatted(date: .abbreviated, time: .shortened))").tag(p.file) }
-                        }.labelsHidden().fixedSize()
+                        let pick = Binding<String>(get: { model.chosenPrep ?? "" },
+                                                   set: { model.pickedPrep = $0.isEmpty ? nil : $0; model.chosenPrep = model.pickedPrep; model.scanPrep() })
+                        let briefs: [(String, String)] = [("", L("call.useBrief.auto"))]
+                            + model.prepList.map { p in (p.file, "\(p.heading) · \(p.made.formatted(date: .abbreviated, time: .shortened))") }
+                        AppPicker(L("call.useBrief"), selection: pick, options: briefs) {
+                            Picker("", selection: pick) {
+                                ForEach(briefs, id: \.0) { b in Text(b.1).tag(b.0) }
+                            }.labelsHidden().fixedSize()
+                        }
                     }
                 }
                 HStack(spacing: 14) {
@@ -620,6 +636,17 @@ struct CallSetupView: View {
                 .pageRow(10)
             }
         }
+    }
+
+    /// The microphones of the row above as a Daybook menu shows them (the same as the Picker's items).
+    private var micOptions: [(String, String)] {
+        var out: [(String, String)] = [("default", L("callSettings.mic.default") + (model.defaultInputName.map { " (\($0))" } ?? "")),
+                                       ("builtin", L("callSettings.mic.builtin"))]
+        out += model.micInputs.filter { !$0.builtin }.map { ("uid:" + $0.uid, $0.name) }
+        if model.micDevice.hasPrefix("uid:") && !model.micInputs.contains(where: { "uid:" + $0.uid == model.micDevice }) {
+            out.append((model.micDevice, L("call.mic.missing", ["name": String(model.micDevice.dropFirst(4))])))
+        }
+        return out
     }
 
     /// One row of the open Options: the label on the left (190 pt), the control and a note on the right.
@@ -871,8 +898,8 @@ struct CallSetupView: View {
     }
 
     /// A menu that looks like the boards' field: the value and ▾ in a 1.5 pt frame.
-    private func menuField<C: View>(_ value: String, @ViewBuilder _ items: () -> C) -> some View {
-        Menu { items() } label: {
+    private func menuField<C: View>(_ value: String, @ViewBuilder _ items: @escaping () -> C) -> some View {
+        AppMenu(name: value) { items() } label: {
             Text(value + " ▾").font(t.homeText(15, .medium)).foregroundStyle(PN.C.text)
                 .padding(.horizontal, 10).frame(height: 32)
                 .background(PN.C.surface)

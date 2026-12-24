@@ -64,3 +64,9 @@ items:
     title_uk: "Зміни з телефона приходять на цей комп'ютер"
     body_en: "Tick or edit a task, a decision or a risk on the phone, or add a note after a call: it shows in On you, the Tracker and the call's page. Refresh in the Tracker brings it at once."
     body_uk: "Позначте чи змініть на телефоні задачу, рішення або ризик чи додайте нотатку після дзвінка: це з'явиться у списку ваших задач, у Трекері й на сторінці дзвінка. Оновити в Трекері приносить зміни одразу."
+  - id: win_load_mode
+    version: 0.36.1
+    title_en: "Lighter work during calls"
+    title_uk: "Легша робота під час дзвінків"
+    body_en: "Settings > Load mode: Automatic, Full or Light. When the transcript falls behind, the tips window says by how much."
+    body_uk: "Налаштування > Режим навантаження: Автоматично, Повний або Легкий. Коли транскрипт відстає, вікно підказок каже, на скільки."

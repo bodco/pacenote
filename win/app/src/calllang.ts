@@ -1,6 +1,6 @@
 // The languages of a call (PB-266 on Windows, the owner 23.12): every language the speech model (Whisper) knows, several
 // at once, the first is the main one. The rules are LiveTipsCore/CallLanguageDefaults.swift, the list is
-// app/Sources/LiveTips/Languages.swift (tests/calllang.test.tsx compares the two and the core's list). The picker is
+// app/Sources/LiveTipsCore/CallLanguage.swift (CallLanguage.all; tests/calllang.test.tsx compares the two and the core's list). The picker is
 // calllangview.tsx; the shell keeps the last pick per project (src-tauri/src/calllang.rs).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Lang, T } from "./i18n";

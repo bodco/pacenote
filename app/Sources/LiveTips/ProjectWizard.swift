@@ -47,7 +47,7 @@ final class ProjectWizardModel: ObservableObject {
         self.orgID = orgID                    // 0.17.0 (5.3): from the organization setup, already there
         storageMode = StorageWizardDefault.mode(accountDefault: StorageFirstRunWindow.savedDefault, policy: self.storagePolicy)
         parent = ProjectWizardCore.parent(workRoot: settings.config.workRoot, workspaces: settings.registry.workspaces.map(\.root))
-        language = settings.config.uiLanguage.isEmpty ? "en" : settings.config.uiLanguage
+        language = CallLanguage.projectDefault(settings: settings.config.callLanguage)     // PB-381: never the interface language
     }
 
     /// PB-208: no work folder yet: make the default one before the wizard opens (not in init: that runs inside a view update).
@@ -329,16 +329,19 @@ struct ProjectWizardView: View {
             .lineLimit(3...5).textFieldStyle(.roundedBorder)
         TextField(L("wiz.card.client"), text: $m.client, prompt: setPrompt(L("wiz.card.clientPrompt"))).textFieldStyle(.roundedBorder)
         TextField(L("wiz.card.goal"), text: $m.goal, prompt: setPrompt(L("wiz.card.goalPrompt"))).textFieldStyle(.roundedBorder)
-        HStack {
-            Picker(L("wiz.card.lang"), selection: $m.language) { langs }
-            Picker(L("wiz.card.clientLang"), selection: $m.clientLanguage) { Text(L("wiz.card.same")).tag(""); langs }
+        HStack(spacing: 16) {     // PB-381 (owner 24.12): every language of the list, not only English and Ukrainian
+            HStack(spacing: 6) {
+                Text(L("wiz.card.lang"))
+                LanguageOneButton(code: m.language, call: [], label: L("wiz.card.lang")) { m.language = $0 }
+            }
+            HStack(spacing: 6) {
+                Text(L("wiz.card.clientLang"))
+                LanguageOneButton(code: m.clientLanguage, call: m.language.isEmpty ? [] : [m.language], label: L("wiz.card.clientLang"),
+                                  empty: L("wiz.card.same")) { m.clientLanguage = $0 }
+            }
         }
         TextField(L("wiz.card.glossary"), text: $m.glossary, prompt: setPrompt(L("wiz.card.glossaryPrompt"))).textFieldStyle(.roundedBorder)
         caption(L("wiz.card.sub"))
-    }
-
-    @ViewBuilder var langs: some View {
-        Text("English").tag("en"); Text("Українська").tag("uk")
     }
 
     @ViewBuilder var sourcesStep: some View {
@@ -437,6 +440,7 @@ struct ProjectCardSection: View {
                 }
             }
             TextField(L("proj.card.name"), text: field(\.name))
+            ProjectColourRow(key: "project:" + slug)      // PB-373: the colour of this project's calls, in sight at the top
             TextField(L("wiz.card.about"), text: field(\.about), axis: .vertical).lineLimit(1...5)
             TextField(L("wiz.card.client"), text: field(\.client))
             TextField(L("wiz.card.goal"), text: field(\.goal))

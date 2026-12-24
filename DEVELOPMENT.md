@@ -16,6 +16,7 @@ place, [`rules/`](rules/), which both read.
 | `spikes/m0/` | M0 spike: event-driven model calls on top of live-transcriber files, real-time replay of recorded calls, latency and cost report |
 | `tools/gen_skill_section.py` | regenerates the skill sections; `--check` fails when they are stale, `--compare SKILL.md` fails on drift |
 | `tools/check_anonymized.py` | fails on user paths, keys, IDs, long dashes and terms from a private deny list |
+| `tools/deleted_calls_left.py` | PB-368, read only (GET only, no delete option): per server project, the calls, files, revisions and bytes still on the server for calls that were deleted before PB-361, and how many files came back to the local folder (`--local <slug>=<folder>`). Proof of a deletion is 410 on `GET /v1/calls/{id}` or a tombstone in `GET /v1/sync` with a 404 on the call; anything else is "not sure". A call is its owner plus the `<date>-<hhmm>-<slug>` of its file names, left over only with exactly one proved call id in the group (a brief or sheet carries none). Token from the variable named by `--token-env` (default `PACENOTE_ACCESS_TOKEN`); output has counts and 8-character id prefixes only |
 | `Fixtures/` | synthetic demo call used by the tests |
 | `telemetry/` | the Cloudflare Worker and D1 schema behind the optional Help improve Pacenote (see Telemetry below) |
 | `docs/` | the guide in English and Ukrainian (`docs/en`, `docs/uk`, kept in step) and the team design |
