@@ -46,8 +46,8 @@ def _line(n, width=70):
 def test_88_en_and_88_uk_headings_are_aligned_and_uk_anchor_is_total(real):
     en = docs_ask.load_pieces(ROOT, "en")
     uk = docs_ask.load_pieces(ROOT, "uk")
-    assert len(en) == len(uk) == 88
-    assert len([e for e in real.entries if e["kind"] == "guide"]) == 88
+    assert len(en) == len(uk) == 89     # 89 since PB-371 added 14.1z21 (the name stays: PB-193 spec cites it)
+    assert len([e for e in real.entries if e["kind"] == "guide"]) == 89
     for e, u in zip(en, uk):
         assert docs_map.uk_anchor(e["anchor"], ROOT) == u["anchor"]
     assert docs_map.uk_aligned(ROOT) is True
@@ -59,7 +59,7 @@ def test_uk_anchor_of_an_unknown_anchor_is_itself(real):
 
 def test_parts_of_a_heading_concatenate_to_its_exact_text(real):
     pieces = docs_ask.load_pieces(ROOT, "en")
-    assert len(pieces) == 88
+    assert len(pieces) == 89
     checked = 0
     for n, p in enumerate(pieces, 1):
         gid = "s{}".format(n)
@@ -109,7 +109,7 @@ def test_every_part_of_a_large_heading_has_a_non_empty_label(real):
 
 def test_the_map_is_within_its_cap_on_the_real_guide(real):
     assert len(real.text) <= docs_map.MAP_MAX_CHARS == 24000
-    assert real.stats["headings"] == 88
+    assert real.stats["headings"] == 89
     assert real.stats["cards"] >= 60
 
 
@@ -119,7 +119,7 @@ def test_ids_are_short_positional_and_rebuilt_the_same_every_time(real):
     assert again.text == real.text and again.key == real.key
     ids = [e["id"] for e in real.entries]
     assert len(ids) == len(set(ids))
-    assert real.entries[0]["id"] == "s1" and "s88" in ids and "c1" in ids
+    assert real.entries[0]["id"] == "s1" and "s89" in ids and "c1" in ids
     assert all(re.fullmatch(r"s\d+(\.\d+)?|c\d+", i) for i in ids)
     pieces = docs_ask.load_pieces(ROOT, "en")
     for n, p in enumerate(pieces, 1):
@@ -128,7 +128,7 @@ def test_ids_are_short_positional_and_rebuilt_the_same_every_time(real):
 
 
 def test_the_map_text_does_not_carry_anchors(real):
-    for p in docs_ask.load_pieces(ROOT, "en")[:88]:
+    for p in docs_ask.load_pieces(ROOT, "en")[:89]:
         if "-" in p["anchor"] and len(p["anchor"]) > 25:
             assert p["anchor"] not in real.text
 
