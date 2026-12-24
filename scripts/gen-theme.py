@@ -196,7 +196,11 @@ def swift_projects(p):
     return ("/// The colours of projects on the Day screen; the index is the slot of ProjectColours.\npublic enum PNProjectPalette {\n"
             f"    /// A selected block; white text on it.\n    public static let fill: [UInt32] = [{row('f')}]\n"
             f"    /// The tint and the edge of a block, Light and Dark.\n    public static let light: [UInt32] = [{row('l')}]\n"
-            f"    public static let dark: [UInt32] = [{row('d')}]\n}}\n")
+            f"    public static let dark: [UInt32] = [{row('d')}]\n"
+            "    /// PB-373: the slots given automatically and offered in Settings, in this order (the others stay for old files).\n"
+            f"    public static let automatic: [Int] = [{', '.join(str(int(i) - 1) for i in p['auto'].split(','))}]\n"
+            "    /// The name of each slot (the key of its text is proj.colour.<name>).\n"
+            "    public static let names: [String] = [" + ", ".join('"' + p[f"id{i}"] + '"' for i in range(1, 9)) + "]\n}\n")
 
 
 def swift_theme(name, style, dark, t):

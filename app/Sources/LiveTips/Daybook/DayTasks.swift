@@ -227,12 +227,7 @@ private struct DayTasks: View {
         .onChange(of: screen.model.items.count) { colour() }
     }
 
-    private func key(_ r: TrackerItem) -> String? {
-        guard !r.project.isEmpty else { return nil }
-        let reg = ProjectRegistryStore.shared.registry
-        if let p = reg.projects.first(where: { $0.name == r.project }) { return "project:" + p.slug }
-        return (reg.workspaces.contains { $0.name == r.project } ? "workspace:" : "name:") + r.project
-    }
+    private func key(_ r: TrackerItem) -> String? { DayModel.colourKey(r.project) }
 
     private func colour() { m.colour(Array(Set(screen.allItems.compactMap(key))).sorted()) }
 

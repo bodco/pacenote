@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "sourceSha256": "7fa5b26f528b76c09d9547f0321ce46913f720b6ba1f34716e1820af18b822cb",
+  "sourceSha256": "b6b00066404b3f24e86cad085bc4c4bfafdd6f170acf64ecc41cdf2f5a263c3a",
   "spacing": {
     "1": 4,
     "2": 8,
@@ -347,5 +347,5 @@
       }
     }
   },
-  "version": "1.2.1"
+  "version": "1.3.0"
 }

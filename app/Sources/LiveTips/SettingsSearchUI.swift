@@ -243,6 +243,7 @@ struct ProjectSettingsPage: View {
                         OrgHistorySection(project: p)
                     }
                     Section {
+                        ProjectColourRow(key: "project:" + slug)          // PB-373: the colour of this project's calls
                         Toggle(L("proj.offer"), isOn: Binding(get: { model.registry.project(slug: slug)?.status != "archived" },
                                                               set: { v in _ = model.registry.update(slug: slug) { $0.status = v ? "active" : "archived" } }))
                             .help(L("set.activeOfferedInStart"))

@@ -29,6 +29,7 @@ private struct DayTeamPlate: ViewModifier {
     let radius: CGFloat
     @State private var hover = false
     @Environment(\.pnTheme) private var t
+    @ObservedObject private var colours = DayModel.shared      // PB-373: a colour chosen in Settings shows at once
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius), slot = e.isPrivate ? nil : DayTeamStore.shared.colour(e.projectName)
         let past = e.end < ShotDemo.now, missed = past && e.callID == nil

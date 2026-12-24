@@ -66,6 +66,26 @@ def test_project_colours_carry_white_text_and_quiet_blocks_stay_readable():
     assert "(quiet ? 0.55 : 1)" in view
 
 
+def test_project_colour_choice_offers_only_the_automatic_slots_with_texts_in_both_languages():
+    """PB-373: blue and green first, then terracotta, plum, mustard, brown; the second blue (slot 4) and the second green
+    (slot 6) are never given or offered; every offered colour has a name for VoiceOver in en and uk."""
+    core = (APP / "Sources" / "LiveTipsCore" / "DayPlan.swift").read_text(encoding="utf-8")
+    in_core = [int(x) for x in re.search(r"public static let automatic = \[([\d, ]+)\]", core).group(1).split(",")]
+    in_tokens = [int(x) for x in re.search(r"static let automatic: \[Int\] = \[([\d, ]+)\]", TOKENS).group(1).split(",")]
+    assert in_core == in_tokens == [0, 1, 2, 3, 5, 7]
+    assert 4 not in in_tokens and 6 not in in_tokens
+    fill = palette("fill")
+    assert [fill[i] for i in in_tokens[:2]] == ["4465AD", "0A7A62"]
+    names = re.findall(r'"(\w+)"', re.search(r"static let names: \[String\] = \[(.*?)\]", TOKENS).group(1))
+    assert len(names) == 8 and len(set(names)) == 8
+    for lang in ("en", "uk"):
+        table = json.loads((APP / "Resources" / "i18n" / f"{lang}.json").read_text(encoding="utf-8"))
+        for i in in_tokens:
+            assert table.get(f"proj.colour.{names[i]}"), (lang, names[i])
+        for k in ("proj.colour", "proj.colour.help", "proj.colour.auto", "proj.colour.auto.help"):
+            assert table.get(k) and chr(0x2014) not in table[k], (lang, k)
+
+
 def test_offered_last_and_never_a_default():
     theme = (PKG / "PNTheme.swift").read_text()
     assert re.search(r"pickable: \[PNStyle\] = \[.*, \.daybook\]", theme)

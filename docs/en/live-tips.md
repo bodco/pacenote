@@ -2252,7 +2252,8 @@ Tasks, Team when you have it and Search, and below a line at the bottom Console,
 stays there on every screen. With more than one organization its square on top chooses whose calls Calls shows; the day always
 shows every call. A low window puts Console and Platform behind More. Next to it is the week
 (Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
-its project's colour, given once and kept; a call without a project is grey. A tick means the brief is ready or the call is
+its project's colour, given once and kept (you can choose it in Settings > Projects > the project > Colour: blue, green,
+terracotta, plum, mustard or brown, or Automatic; the choice shows at once for past and coming calls); a call without a project is grey. A tick means the brief is ready or the call is
 recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when
 the pointer rests on a call. The arrows open other weeks, and a click on a call opens it on the right:
 

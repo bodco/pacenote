@@ -66,11 +66,58 @@ func dayPlanChecks() {
     var p = ProjectColours()
     expect(p.assign(["orbit", "northwind", ""]) && p.slot("orbit") == 0 && p.slot("northwind") == 1 && p.slots.count == 2, "Day: projects take the palette in order")
     expect(!p.assign(["northwind", "orbit"]), "Day: a known project is left alone")
-    p.set("orbit", to: 5); p.set("orbit", to: 99)
+    p.set("orbit", to: 5); p.set("orbit", to: 99); p.set("orbit", to: 4)
     p.assign(["hiring"])
     expect(p.slot("orbit") == 5 && p.slot("northwind") == 1 && p.slot("hiring") == 0, "Day: the PM's colour stays, a new project takes a free one")
     p.assign((0..<8).map { "x\($0)" })
-    expect(Set(p.slots.values).count == ProjectColours.count, "Day: every colour is used before one repeats")
+    expect(Set(p.slots.values) == Set(ProjectColours.automatic) && !p.slots.values.contains(4) && !p.slots.values.contains(6),
+           "Day: every offered colour is used before one repeats, never the second blue or the second green")
+
+    // PB-373: a project's colour is the PM's choice
+    var q = ProjectColours()
+    q.assign(["project:orbit", "project:northwind"])
+    q.set("project:orbit", to: 7)
+    expect(q.slot("project:orbit") == 7 && q.isChosen("project:orbit") && q.slot("project:northwind") == 1, "colours: the choice wins over the automatic colour")
+    q.set("project:orbit", to: 4); q.set("project:orbit", to: 6); q.set("project:orbit", to: -1)
+    expect(q.slot("project:orbit") == 7, "colours: the second blue and the second green are not offered")
+    q.assign(["project:a", "project:b", "project:c", "project:d", "project:e"])
+    expect(q.slots["project:orbit"] != nil && q.slot("project:orbit") == 7, "colours: a new project never changes a choice")
+    q.set("project:orbit", to: nil)
+    expect(!q.isChosen("project:orbit") && q.slot("project:orbit") != nil && ProjectColours.automatic.contains(q.slot("project:orbit")!), "colours: Automatic gives the colour up again")
+    var firstSix = ProjectColours()
+    firstSix.assign((1...6).map { "p\($0)" })
+    expect((1...6).map { firstSix.slot("p\($0)") } == [0, 1, 2, 3, 5, 7], "colours: blue and green first, then terracotta, plum, mustard, brown")
+    expect(ProjectColours.automatic == [0, 1, 2, 3, 5, 7], "colours: the offered order")
+
+    // one key per project: the name or the slug
+    let regP: [(slug: String, name: String)] = [("orbit", "Orbit Launch"), ("northwind", "Northwind Studio")]
+    let regW = ["Mike Workspace"]
+    expect(ProjectColours.key("Orbit Launch", projects: regP, workspaces: regW) == "project:orbit"
+           && ProjectColours.key("orbit", projects: regP, workspaces: regW) == "project:orbit"
+           && ProjectColours.key("ORBIT-launch", projects: regP, workspaces: regW) == "project:orbit", "colours: the name and the slug give one key")
+    expect(ProjectColours.key("Mike Workspace", projects: regP, workspaces: regW) == "workspace:Mike Workspace"
+           && ProjectColours.key("Emily Side Gig", projects: regP, workspaces: regW) == "name:emilysidegig"
+           && ProjectColours.key("", projects: regP, workspaces: regW) == nil, "colours: a workspace, an unknown name, no project")
+    expect(ProjectColours.key(ofProjectKey: "orbit") == "project:orbit" && ProjectColours.key(ofProjectKey: "other:x") == "name:x", "colours: the statistics keys map to the same keys")
+
+    // an old file is folded: one key per project, no slot 4 or 6, the choices stay
+    let old = Data(#"{"slots":{"project:orbit":0,"name:orbit":4,"name:Northwind Studio":1,"project:northwind":2,"name:solo":6,"project:late":3,"name:Emily Side Gig":7}}"#.utf8)
+    var f = try! JSONDecoder().decode(ProjectColours.self, from: old)
+    expect(f.version == 1, "colours: a file without a version is the old one")
+    let canon: (String) -> String = { ProjectColours.canonical($0, projects: regP, workspaces: regW) }
+    let folded = f.fold(canonical: canon)
+    expect(folded, "colours: an old file changes when folded")
+    expect(f.slots.keys.sorted() == ["name:emilysidegig", "name:solo", "project:late", "project:northwind", "project:orbit"], "colours: duplicate keys become one")
+    expect(f.slot("project:orbit") == 0 && f.slot("project:northwind") == 2, "colours: the key written now keeps its colour")
+    expect(!f.slots.values.contains(4) && !f.slots.values.contains(6) && f.slot("name:solo") != nil, "colours: a project on slot 4 or 6 gets an automatic colour")
+    let again = f
+    let second = f.fold(canonical: canon)
+    expect(!second && f == again, "colours: folding again changes nothing")
+    var keep = ProjectColours(slots: ["project:orbit": 6], chosen: ["project:northwind": 6])
+    keep.fold(canonical: canon)
+    expect(keep.slot("project:northwind") == 6 && keep.slot("project:orbit") != 6, "colours: the PM's own choice is never changed by the fold")
+    let json = (try? JSONEncoder().encode(f)).flatMap { try? JSONDecoder().decode(ProjectColours.self, from: $0) }
+    expect(json == f && json?.version == ProjectColours.currentVersion, "colours: the file survives a restart")
     expect(p.slot(nil) == nil && p.slot("unknown") == nil, "Day: a call without a project has no colour")
     let bad = try? JSONDecoder().decode(ProjectColours.self, from: Data(#"{"slots":{"a":42,"b":2}}"#.utf8))
     expect(bad?.slots == ["b": 2], "Day: a colour that is not in the palette is dropped")

@@ -6,7 +6,10 @@ import SwiftUI
 import LiveTipsCore
 
 extension StatsScreen {
-    var dayBody: some View {
+    /// PB-373: the colours are read when the body is drawn, so a colour chosen in Settings shows at once.
+    var dayBody: some View { DayColoursWatch { dayContent } }
+
+    private var dayContent: some View {
         let m = model()
         let q = quality(m), f = periodFacts(m, sales: daySales), ai = aiFacts
         let sales = m.this.filter { CallStats.isSales($0) }
@@ -97,9 +100,8 @@ extension StatsScreen {
 
     /// The colour a project has on the day; the rest and calls without a project are grey.
     private func dayInk(_ key: String) -> Color {
-        guard !key.isEmpty else { return DayInk.line(nil, t) }
-        let c = DayModel.shared.colours
-        return DayInk.line(c.slot("project:" + key) ?? c.slot("workspace:" + key) ?? c.slot(key) ?? c.slot(key.replacingOccurrences(of: "other:", with: "name:")), t)
+        guard let k = DayModel.colourKey(ofStatsKey: key) else { return DayInk.line(nil, t) }
+        return DayInk.line(DayModel.shared.colours.slot(k), t)
     }
 
     private func dayChart(_ m: Model) -> some View {
