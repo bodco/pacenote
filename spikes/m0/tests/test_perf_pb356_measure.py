@@ -58,7 +58,7 @@ def test_keeps_up_when_decode_is_faster_than_the_segments(monkeypatch, tmp_path,
     monkeypatch.setattr(M.FW, "physical_cores", lambda: 8)
     out = _run(capsys, "--wav", str(_wav(tmp_path / "a.wav", 3.0)), "--seg-s", "1", "--hub", str(tmp_path),
                "--threads", "cap", "--priority", "normal")
-    assert seen["cpu_threads"] == 6 and out["cpu_threads"] == 6
+    assert seen["cpu_threads"] == 4 and out["cpu_threads"] == 4
     assert out["queue_peak_segments"] <= 1 and not out["fell_behind"]
     assert seen["detect"] == 3            # uk,en: the detector runs on every segment, as in a call
     assert out["audio_s"] == 3.0
@@ -113,7 +113,7 @@ def test_all_runs_main_branch_and_four_core_setups_in_order(monkeypatch, tmp_pat
 
     def child(argv):
         calls.append(argv)
-        return json.dumps({"cpu_threads": 0 if "0" in argv else 6, "queue_peak_segments": 1, "fell_behind": False})
+        return json.dumps({"cpu_threads": 0 if "0" in argv else 4, "queue_peak_segments": 1, "fell_behind": False})
 
     monkeypatch.setattr(M, "_child", child)
     wav = str(_wav(tmp_path / "d.wav", 1.0))

@@ -1,4 +1,5 @@
-"""PB-356 (P-22): the speech model takes physical cores minus 2 (at least 2) in a call, from rules/asr.yaml.
+"""PB-356 (P-22): the speech model takes min(4, max(3, physical cores - 2)) threads in a call, from rules/asr.yaml.
+Measured 24.12: 2 threads fall behind, 6 use more CPU than main (library default 4).
 A fake faster_whisper captures cpu_threads; before the fix load_model passed 0 (the library default)."""
 import sys
 import types
@@ -30,16 +31,19 @@ def test_rule_matches_the_yaml():
     assert doc["call_threads"] == FW.CALL_THREADS
 
 
-@pytest.mark.parametrize("cores,want", [(4, 2), (6, 4), (8, 6), (2, 2), (1, 2), (16, 14)])
-def test_physical_cores_minus_reserve_at_least_min(cores, want):
+@pytest.mark.parametrize("cores,want", [(2, 3), (4, 3), (6, 4), (8, 4), (16, 4), (1, 3), (5, 3)])
+def test_cores_minus_reserve_between_min_and_max(cores, want):
     assert FW.call_threads(cores) == want
 
 
 def test_load_model_passes_the_cap_not_zero(monkeypatch):
     seen = _fake(monkeypatch)
-    monkeypatch.setattr(FW, "physical_cores", lambda: 8)
+    monkeypatch.setattr(FW, "physical_cores", lambda: 4)
     FW.load_model("repo", "hub")
-    assert seen["cpu_threads"] == 6
+    assert seen["cpu_threads"] == 3
+    monkeypatch.setattr(FW, "physical_cores", lambda: 16)
+    FW.load_model("repo", "hub")
+    assert seen["cpu_threads"] == 4
 
 
 def test_explicit_threads_win(monkeypatch):

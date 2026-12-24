@@ -6,7 +6,7 @@ every seg_s seconds of wall time, as the call's segmenter does, and the decode l
 
     <data>/venv/Scripts/python.exe spikes/m0/tests/perf_pb356_measure.py --wav <call.wav> --hub <data>/models --threads 0 --priority normal
     <data>/venv/Scripts/python.exe spikes/m0/tests/perf_pb356_measure.py --wav <call.wav> --hub <data>/models --threads cap --priority below
-    <data>/venv/Scripts/python.exe spikes/m0/tests/perf_pb356_measure.py --wav <call.wav> --hub <data>/models --threads 2 --priority below
+    <data>/venv/Scripts/python.exe spikes/m0/tests/perf_pb356_measure.py --wav <call.wav> --hub <data>/models --threads 3 --priority below
 
 (<data> is the line's folder, for example C:/Users/<you>/AppData/Roaming/LiveTips-dev; --hub is its models folder, as sidecar.rs sets PACENOTE_WHISPER_HUB.) --langs uk,en (the default of a call)
 runs the language detector on every segment before the decode, as the recorder does with two languages.
@@ -22,7 +22,7 @@ other, each in its own process, then prints their JSON lines and a summary line:
 It takes about 3 x (300 s + model load), 16 to 22 minutes; --ref-s 120 gives a short run of about 7 to 9 minutes.
 
 --threads 0 is main's behaviour (the library default, 4 threads in CTranslate2), cap is the call rule of this branch
-(physical cores minus 2, at least 2), 2 is what a 4-core PC gets. One JSON line goes to stdout with numbers only, never
+(min(4, max(3, physical cores - 2))), 3 is what a 4-core PC gets. One JSON line goes to stdout with numbers only, never
 text of the call. It starts no audiocap and no window: capture gaps and webview CPU need a live call.
 """
 from __future__ import annotations
@@ -117,7 +117,7 @@ REF_TEXT = (
 # The setups of the before and after table, in the order they run.
 SETUPS = [("main", ["--threads", "0", "--priority", "normal"]),
           ("branch", ["--threads", "cap", "--priority", "below"]),
-          ("four_core_pc", ["--threads", "2", "--priority", "below"])]
+          ("four_core_pc", ["--threads", "3", "--priority", "below"])]
 
 
 def tile_to(audio: np.ndarray, seconds: float) -> np.ndarray:

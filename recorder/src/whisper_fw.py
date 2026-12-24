@@ -21,14 +21,15 @@ SR = 16000
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 
-# PB-356 (P-22): the speech model leaves cores to the call app, the browser and the capture. Mirror of
-# rules/asr.yaml > windows > call_threads (spikes/m0/tests/test_asr_threads_pb356.py keeps them in step).
-CALL_THREADS = {"reserve_cores": 2, "min_threads": 2}
+# PB-356 (P-22): the speech model's threads in a call: physical cores minus 2, at least 3 (2 fall behind) and at most 4
+# (never more than the library default). Mirror of rules/asr.yaml > windows > call_threads
+# (spikes/m0/tests/test_asr_threads_pb356.py keeps them in step).
+CALL_THREADS = {"reserve_cores": 2, "min_threads": 3, "max_threads": 4}
 
 
 def physical_cores() -> int:
     """Physical cores of this computer (Windows: GetLogicalProcessorInformationEx, no psutil in the core). Where that
-    is not available the logical count is used, so the cap errs on the side of fewer threads only by the reserve."""
+    is not available the logical count is used; with max_threads that can only reach the cap of 4 a little early."""
     if sys.platform == "win32":
         try:
             import ctypes
@@ -54,10 +55,10 @@ def physical_cores() -> int:
 
 
 def call_threads(cores: int | None = None, rule: dict | None = None) -> int:
-    """CTranslate2 threads for a call: physical cores minus the reserve, at least min_threads."""
+    """CTranslate2 threads for a call: physical cores minus the reserve, between min_threads and max_threads."""
     r = rule or CALL_THREADS
     n = physical_cores() if cores is None else int(cores)
-    return max(int(r["min_threads"]), n - int(r["reserve_cores"]))
+    return min(int(r["max_threads"]), max(int(r["min_threads"]), n - int(r["reserve_cores"])))
 
 
 def load_model(repo: str, hub, compute: str = "int8", threads: int = 0, local_only: bool = True):
