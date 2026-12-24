@@ -79,9 +79,8 @@ def spend_ledger(job: str, route: str, c, state_path) -> None:
     <state>/spend-ledger.jsonl; the app adds the preparation (job "prep"). Never the prompt or the reply."""
     try:
         row = ledger_row(job, route, c)
-        p = Path(state_path).with_name("spend-ledger.jsonl")
-        with open(p, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        from .cost import append_ledger             # PB-341: tried again while the monthly rotation renames the file
+        append_ledger(Path(state_path).with_name("spend-ledger.jsonl"), json.dumps(row) + "\n")
     except Exception:  # noqa: BLE001  the ledger never breaks a request
         pass
 
@@ -91,17 +90,11 @@ def call_model_calls(state_path, call: str) -> dict:
     LT_CALL: {"calls": total, "by_stage": {stage: n}}. Every request counts, a failed one or a fallback retry too (each is
     a request). Live tips are not tagged, so this is the after-call count only."""
     by: dict = {}
-    try:
-        with open(Path(state_path).with_name("spend-ledger.jsonl"), encoding="utf-8") as f:
-            for line in f:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if call and isinstance(row, dict) and row.get("call") == call:
-                    by[row.get("job") or "?"] = by.get(row.get("job") or "?", 0) + 1
-    except OSError:
-        pass
+    from .cost import iter_ledger_objects, shift_month      # PB-341: the archives of last month too (a call over the month)
+    since = shift_month(time.strftime("%Y-%m"), -1)
+    for row in iter_ledger_objects(Path(state_path).with_name("spend-ledger.jsonl"), since):
+        if call and row.get("call") == call:
+            by[row.get("job") or "?"] = by.get(row.get("job") or "?", 0) + 1
     return {"calls": sum(by.values()), "by_stage": by}
 
 

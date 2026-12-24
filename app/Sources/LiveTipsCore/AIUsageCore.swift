@@ -104,3 +104,192 @@ public enum AIUsage {
 
     public static func total(_ rows: [Row]) -> Total { rows.reduce(into: Total()) { $0.add($1) } }
 }
+
+/// PB-341: the ledger by month. Writers (the engine, the app, the tools) keep appending one line at a time to
+/// state/spend-ledger.jsonl, the current file. On the first check of a new month the current file is renamed to
+/// spend-ledger-YYYY-MM.jsonl (YYYY-MM = the month of its newest line; a taken name gets -2, -3, ...), so a writer with
+/// an open handle still lands in the renamed file and the next writer starts a new current file. Lines are never moved or
+/// rewritten. A reader sums by the `at` month of each line, never by a file name. The Python side (livetips_m0.cost
+/// month_sums, rotate_ledger) follows the same names.
+public enum AIUsageLedger {
+    public static let currentName = "spend-ledger.jsonl"
+
+    /// "2026-12" of spend-ledger-2026-12.jsonl and spend-ledger-2026-12-2.jsonl; nil for any other name.
+    public static func archiveMonth(_ name: String) -> String? {
+        let pre = "spend-ledger-", suf = ".jsonl"
+        guard name.hasPrefix(pre), name.hasSuffix(suf), name.count > pre.count + suf.count else { return nil }
+        let mid = name.dropFirst(pre.count).dropLast(suf.count)
+        let p = mid.split(separator: "-", omittingEmptySubsequences: false)
+        guard p.count == 2 || p.count == 3, p[0].count == 4, p[1].count == 2, Int(p[0]) != nil, Int(p[1]) != nil,
+              p.count == 2 || Int(p[2]) != nil else { return nil }
+        return String(p[0]) + "-" + String(p[1])
+    }
+
+    /// "2026-12" moved by `d` months.
+    public static func shift(_ m: String, by d: Int) -> String {
+        guard m.count == 7, let y = Int(m.prefix(4)), let mo = Int(m.suffix(2)) else { return m }
+        let n = y * 12 + mo - 1 + d
+        return String(format: "%04d-%02d", n / 12, n % 12 + 1)
+    }
+
+    /// The current local month, "yyyy-MM" (what ProviderLimits.month() gives).
+    public static func monthNow() -> String { ProviderLimits.month() }
+
+    struct FileInfo { var id: UInt64; var size: UInt64; var mtime: Date? }
+
+    static func info(_ path: String) -> FileInfo? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
+        return FileInfo(id: (a[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0, size: (a[.size] as? NSNumber)?.uint64Value ?? 0,
+                        mtime: a[.modificationDate] as? Date)
+    }
+
+    /// The archives that can hold lines of `since` or later, oldest first (a name month of `since` minus one month or later:
+    /// a line written through a handle opened before the rename can be one month past the name). All of them when nil.
+    public static func archives(of path: String, since: String? = nil) -> [String] {
+        let dir = (path as NSString).deletingLastPathComponent
+        let lo = since.map { shift($0, by: -1) } ?? ""
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        // by month, then the number: "-2" after the plain name and "-10" after "-2" (a plain name sort puts "-2" first)
+        let found: [(m: String, n: Int, p: String)] = names.compactMap { n in
+            guard let m = archiveMonth(n), m >= lo else { return nil }
+            let rest = n.dropFirst("spend-ledger-".count + 7).dropLast(".jsonl".count)
+            return (m, rest.isEmpty ? 1 : Int(rest.dropFirst()) ?? 1, (dir as NSString).appendingPathComponent(n))
+        }
+        return found.sorted { ($0.m, $0.n) < ($1.m, $1.n) }.map { $0.p }
+    }
+
+    /// Archives (oldest first) then the current file; each file once (two names of one file count once).
+    public static func files(of path: String, since: String? = nil) -> [String] {
+        var seen = Set<UInt64>(), out: [String] = []
+        for p in archives(of: path, since: since) + [path] {
+            guard let i = info(p) else { continue }
+            if i.id != 0 { guard seen.insert(i.id).inserted else { continue } }
+            out.append(p)
+        }
+        return out
+    }
+
+    /// Every API row of the current file and the archives (Settings > Usage: past months too).
+    public static func loadAll(path: String) -> [AIUsage.Row] { files(of: path).flatMap { AIUsage.load(path: $0) } }
+
+    /// The month of the newest complete line ("" when there is none), read from the end of the file.
+    static func lastLineMonth(_ path: String) -> String {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return "" }
+        defer { try? fh.close() }
+        guard let size = try? fh.seekToEnd() else { return "" }
+        try? fh.seek(toOffset: size > 65536 ? size - 65536 : 0)
+        guard let data = try? fh.readToEnd(), let nl = data.lastIndex(of: 10) else { return "" }
+        for line in data[data.startIndex..<nl].split(separator: 10, omittingEmptySubsequences: true).reversed() {
+            if let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any], let at = o["at"] as? String, at.count >= 7 {
+                return String(at.prefix(7))
+            }
+        }
+        return ""
+    }
+
+    /// Renames the current file to its archive when its newest line is from a month before `month`. True when there is
+    /// nothing to do or it was done; false when the system refused (the next check tries again). Never overwrites.
+    @discardableResult
+    public static func rotate(path: String, month: String) -> Bool {
+        let last = lastLineMonth(path)
+        if last.isEmpty || last >= month { return true }
+        let dir = (path as NSString).deletingLastPathComponent
+        for n in 1..<100 {
+            let dst = (dir as NSString).appendingPathComponent("spend-ledger-" + last + (n == 1 ? "" : "-\(n)") + ".jsonl")
+            if FileManager.default.fileExists(atPath: dst) { continue }
+            #if canImport(Darwin)
+            if renamex_np(path, dst, UInt32(RENAME_EXCL)) == 0 { return true }       // atomic, refuses an existing name
+            switch errno {
+            case EEXIST: continue
+            case ENOENT: return true                                                  // another process rotated it first
+            default: return false
+            }
+            #else
+            do { try FileManager.default.moveItem(atPath: path, toPath: dst); return true } catch { return false }
+            #endif
+        }
+        return false
+    }
+
+    /// The month totals per provider from the files, read incrementally: the current file from the last offset (the whole
+    /// file only when it is new, replaced or shorter), an archive once. One shared instance per path.
+    public final class Tally: @unchecked Sendable {
+        public let path: String
+        private let lock = NSLock()
+        private var ino: UInt64 = 0
+        private var off: UInt64 = 0
+        private var cur: [String: [String: Double]] = [:]          // month -> provider -> usd
+        private var arc: [String: (size: UInt64, mtime: Date?, sums: [String: [String: Double]])] = [:]
+        private var rotatedFor = ""
+        private var triedAt = Date.distantPast
+        /// Bytes read from the files since the start (CoreChecks).
+        public private(set) var bytesRead = 0
+
+        public init(path: String) { self.path = path }
+
+        private static let sharedLock = NSLock()
+        private nonisolated(unsafe) static var shared: [String: Tally] = [:]
+        public static func shared(for path: String) -> Tally {
+            sharedLock.lock(); defer { sharedLock.unlock() }
+            if let t = shared[path] { return t }
+            let t = Tally(path: path)
+            shared[path] = t
+            return t
+        }
+
+        private static func add(_ data: Data, to sums: inout [String: [String: Double]]) {
+            for line in data.split(separator: 10, omittingEmptySubsequences: true) {
+                guard let r = AIUsage.parse(String(decoding: line, as: UTF8.self)) else { continue }
+                sums[String(r.day.prefix(7)), default: [:]][r.provider, default: 0] += r.usd
+            }
+        }
+
+        private func readCurrent() {
+            guard let i = AIUsageLedger.info(path) else { ino = 0; off = 0; cur = [:]; return }
+            if i.id != ino || i.size < off { ino = i.id; off = 0; cur = [:] }
+            guard i.size > off, let fh = FileHandle(forReadingAtPath: path) else { return }
+            defer { try? fh.close() }
+            try? fh.seek(toOffset: off)
+            guard let data = try? fh.readToEnd() else { return }
+            bytesRead += data.count
+            guard let nl = data.lastIndex(of: 10) else { return }        // a half-written last line waits for its end
+            Self.add(data[data.startIndex..<nl], to: &cur)
+            off += UInt64(nl - data.startIndex + 1)
+        }
+
+        private func archiveSums(_ p: String) -> [String: [String: Double]] {
+            guard let i = AIUsageLedger.info(p) else { return [:] }
+            if let c = arc[p], c.size == i.size, c.mtime == i.mtime { return c.sums }
+            guard let data = FileManager.default.contents(atPath: p) else { return [:] }
+            bytesRead += data.count
+            var s: [String: [String: Double]] = [:]
+            Self.add(data, to: &s)
+            arc[p] = (i.size, i.mtime, s)
+            return s
+        }
+
+        /// This month's spend per provider (the same numbers as ProviderLimits.monthSpend over every row of the files).
+        /// Rotates the current file once per month (again after a minute when the system refused).
+        public func monthSpend(_ month: String, now: Date = Date()) -> [String: Double] {
+            lock.lock(); defer { lock.unlock() }
+            if rotatedFor != month, now.timeIntervalSince(triedAt) >= 60 {
+                triedAt = now
+                if AIUsageLedger.rotate(path: path, month: month) { rotatedFor = month }
+            }
+            readCurrent()
+            var total: [String: Double] = [:]
+            let curId = ino
+            var seen: Set<UInt64> = curId != 0 ? [curId] : []
+            for a in AIUsageLedger.archives(of: path, since: month) {
+                guard let i = AIUsageLedger.info(a) else { continue }
+                if i.id != 0 { guard seen.insert(i.id).inserted else { continue } }
+                for (p, v) in archiveSums(a)[month] ?? [:] { total[p, default: 0] += v }
+            }
+            for (p, v) in cur[month] ?? [:] { total[p, default: 0] += v }
+            return total
+        }
+    }
+
+    /// The month's spend per provider through the shared tally of `path`.
+    public static func monthSpend(path: String, month: String) -> [String: Double] { Tally.shared(for: path).monthSpend(month) }
+}

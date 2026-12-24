@@ -479,11 +479,8 @@ def estimate_usd(model: str, system: str, users: List[str], out_tokens: int) -> 
 
 
 def month_judge_usd(ledger: Path, month: str) -> float:
-    total = 0.0
-    for r in (jl(ledger) if ledger.exists() else []):
-        if r.get("job") == "judge" and str(r.get("at", ""))[:7] == month:
-            total += float(r.get("usd") or 0.0)
-    return total
+    from .cost import month_sums        # PB-341: the current file from the last offset plus the month's archives
+    return sum(usd for (_route, job, _token), usd in month_sums(ledger, month).items() if job == "judge")
 
 
 def answer_usd(c) -> float:

@@ -38,7 +38,7 @@ enum SpendWatch {
             let ledgerPath = AIUsageView.ledgerPath
             let month = ProviderLimits.month()
             BackgroundIO.pollQueue.async {
-                let s = ProviderLimits.monthSpend(AIUsage.load(path: ledgerPath), month: month)
+                let s = AIUsageLedger.monthSpend(path: ledgerPath, month: month)       // PB-341: incremental, shared with AIStatusModel
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         cache = (Date(), s)
