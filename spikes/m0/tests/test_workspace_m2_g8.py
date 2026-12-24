@@ -693,3 +693,82 @@ def test_notes_written_after_the_switch_are_sent_and_landed_before_the_call_is_r
     out = _after(D, data, key)
     assert rel in out["late"]["known"]["added"]
     assert out["workspace"]["wiped"] == [MD] and not late.exists() and not md.exists()
+
+
+# ---- a call a quit left before its first sync (QA live, 53ddc1eb) -------------------------------------------------
+
+def _unsynced(tmp_path, monkeypatch, mode, sync="done", caught=True):
+    """A registered call with no server record in the workspace; the upload is the real engine against the fake server."""
+    import base64
+    from livetips_m0 import call_sync as CS
+    from livetips_m0 import sx3_drive as D
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake, synced=False)
+    assert W.register(data, md)["ok"]
+    first = a_pass(data, s, wipe=False)
+    assert first["files"] > 0 and any(e["state"] == "pending" for e in entries(data).values())     # the fault: held
+    reg = __import__("livetips_m0.projects", fromlist=["Registry"]).Registry(data)
+    p = next(x for x in reg.projects if x["slug"] == "orbit")
+    p["storage_mode"] = mode
+    reg.save()
+    monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
+    asked = []
+
+    def fake_sync(t, project, session, api_url, **kw):
+        asked.append(Path(t).name)
+        if sync != "done":
+            return {"ok": False, "outcome": sync, "state": None}
+        CS.save_state(dict(CS.new_state(), callID=fake.add_call(PID)), CS.state_path(t))
+        return {"ok": True, "outcome": "done"}
+    monkeypatch.setattr(CS, "sync_call", fake_sync)
+
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+        ph = s.project(PID)
+        ph.workspace_hold = hold                                                 # as the worker sets it
+        a = {"upload_pending": lambda: dict(ph.upload_pending(W.project_dir(data, p)), event="pending"),
+             "copy_catch_up": lambda: {"event": "catch_up", "status": "done" if caught else "incomplete"},
+             "mirror_check": lambda: {"event": "mirror", "status": "done"}}
+        return [a.get(o["op"], lambda: {"event": "graph"})() for o in ops]
+    monkeypatch.setattr(D, "drive", fake_drive)
+    return D, data, md, base64.b64encode(KEY).decode(), asked
+
+
+@pytest.mark.parametrize("mode", ["server", "server_copy"])
+def test_a_call_left_before_its_first_sync_gets_its_record_and_is_sent(tmp_path, monkeypatch, mode):
+    D, data, md, key, asked = _unsynced(tmp_path, monkeypatch, mode)
+    out = _after(D, data, key)
+    assert asked == [md.name] and "calls_left" not in out
+    assert not md.exists() and out["ok"]                                         # sent, read back, only then removed
+    assert mode == "server" or out["workspace"]["wiped"] == [MD]                 # late: only after it landed in the copy
+    assert out["waiting"] == {"files": 0, "calls": 0, "oldest": None, "held": 0}
+    _after(D, data, key)
+    assert asked == [md.name]
+
+
+@pytest.mark.parametrize("mode", ["server", "server_copy"])
+def test_a_call_whose_record_cannot_be_made_stays_is_named_and_is_asked_again(tmp_path, monkeypatch, mode):
+    D, data, md, key, asked = _unsynced(tmp_path, monkeypatch, mode, sync="offline")
+    out = _after(D, data, key)
+    assert out["calls_left"] == [{"call": md.name, "why": "offline"}] and md.exists()
+    assert out["waiting"]["files"] > 0
+    assert not (out.get("workspace") or {}).get("wiped")
+
+
+def test_a_late_call_sent_but_not_landed_is_asked_again(tmp_path, monkeypatch):
+    D, data, md, key, _ = _unsynced(tmp_path, monkeypatch, "server_copy", caught=False)
+    out = _after(D, data, key)
+    assert md.exists() and out["waiting"]["files"] == 0 and out["waiting"]["held"] == 1
+
+
+def test_no_record_is_made_while_a_call_may_continue_is_finished_or_the_pass_is_paused(tmp_path, monkeypatch):
+    D, data, md, key, asked = _unsynced(tmp_path, monkeypatch, "server_copy")
+    p = {"slug": "orbit", "storage_mode": "server_copy"}
+    assert D.sync_workspace(None, "https://api.invalid", data, p, lambda: {"call": True}) == {}
+    monkeypatch.setattr(D, "active_calls", lambda d: [str(md)])
+    assert D.sync_workspace(None, "https://api.invalid", data, p) == {md.name: "active"}
+    monkeypatch.setattr(D, "active_calls", lambda d: [])
+    monkeypatch.setattr(W, "finishing_names", lambda d: {md.name})
+    assert D.sync_workspace(None, "https://api.invalid", data, p) == {md.name: "active"}
+    monkeypatch.setattr(W, "finishing_names", lambda d: None)                    # unknown: it waits
+    assert D.sync_workspace(None, "https://api.invalid", data, p) == {md.name: "active"}
+    assert asked == [] and md.exists()

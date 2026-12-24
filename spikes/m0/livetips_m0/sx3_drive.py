@@ -507,6 +507,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             return {"ok": True, "skipped": "local"}
         ops = []
         late = op == "after_call" and cur != "server" and (W.has_entries(data, p) or W.has_calls(data, p))
+        # QA live (53ddc1eb): a call with no server record gets one first, so its files can go at all
+        left = sync_workspace(api, api_url, data, p, conditions) if late or (op == "after_call" and cur == "server") else {}
         if late:
             # review of 18e09be9: what the manifest does not know yet (a call never registered, notes written after
             # the switch) is registered first, so nothing of a call is removed around a file that was never sent
@@ -539,7 +541,11 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             if not why_paused(res) and up and up.get("event") == "pending" and landed and verify is not None:
                 out["workspace"] = W.wipe_confirmed(data, p, verify, active=active_calls(data))
             out["late"] = {"pending": up, "catch_up": caught, "known": out_known}
+            # the app asks again (every 5 minutes) until the workspace of this project is empty, as for M2 below
+            out["waiting"] = {**W.waiting(data, slug), "held": len(W.transcripts(W.project_dir(data, p)))}
             res = res[2 if cur == "server_copy" else 1:]
+        if left:
+            out["calls_left"] = [{"call": n, "why": w} for n, w in sorted(left.items())]
         if op == "after_call" and cur == "server_copy":
             out["copy"] = L.apply_pass(data, slug, res[0])
         why = next((a.get("paused") for a in res if a and a.get("paused")), None)
@@ -827,18 +833,35 @@ def unsynced_calls(data: Path, p: dict) -> int:
     return sum(1 for t in project_calls(root) if _no_record(root, t) and not task_flow.hidden_call(data, t))
 
 
-def presync(api, api_url: str, data: Path, p: dict, active=(), sync=None, http=None) -> Dict[str, str]:
+def sync_workspace(api, api_url: str, data: Path, p: dict, conditions=None, sync=None) -> Dict[str, str]:
+    """QA live (0.36.1, 53ddc1eb): a call a quit left in the workspace before its first sync has no server record, so
+    the engine holds its files as `call_not_synced` on every pass and nothing else ever made the record. Each pass
+    after a call and at start makes it first, for the calls of this project's workspace only; a call that may still
+    continue or whose transcript is still being finished waits (as `presync`: the record is never made for a hidden
+    call). Nothing is asked of the server while a pass is paused. Returns {transcript name: why} as presync does."""
+    try:
+        if conditions and pause_reason_of(conditions() or {}):
+            return {}
+    except Exception:                                           # as Watch.now: an unread condition pauses nothing
+        pass
+    calls = W.transcripts(W.project_dir(data, p))
+    tails = W.finishing_names(data)
+    wait = active_calls(data) + [str(t) for t in calls if tails is None or t.name in tails]
+    return presync(api, api_url, data, p, active=wait, sync=sync, root=W.project_dir(data, p), calls=calls)
+
+
+def presync(api, api_url: str, data: Path, p: dict, active=(), sync=None, http=None, root=None, calls=None) -> Dict[str, str]:
     """G8: before a confirmed move (M1 > M2 or M3) the project's calls with no server record get one, as the move
     uploads a call's files only under its record (host.server_call_id). The project's "Sync to Pacenote server" is
     never turned on: the call sync gets the switch on in memory only. A hidden call, a call marked not to sync, another
     account's call and a call that may still continue are left as they are. Returns {transcript name: why} for every
-    call still without a record; nothing is removed here."""
+    call still without a record; nothing is removed here. `root` and `calls`: the workspace's (`sync_workspace`)."""
     from . import task_flow
     sync = sync or CS.sync_call
-    root = Path(p.get("root") or p.get("path") or "")
+    root = Path(root or p.get("root") or p.get("path") or "")
     act = {os.path.normcase(os.path.abspath(str(a))) for a in active or ()}
     left: Dict[str, str] = {}
-    for t in project_calls(root):
+    for t in project_calls(root) if calls is None else calls:
         if not _no_record(root, t):
             continue
         if task_flow.hidden_call(data, t):

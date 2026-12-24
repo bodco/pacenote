@@ -40,6 +40,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   project the wizard makes in a server mode tells the server its mode instead of asking you to review a move. One waiting call no longer blocks the moves of every other project, and a move
   that cannot start or stops says why (calls waiting here, the server's backup copy not made yet, the server not
   answering) instead of one sentence for all.
+- **Fixed on Windows: a call closed before its first contact with the Pacenote server is uploaded.** When Pacenote was
+  closed right after a call of a project kept on the server alone, the call had no record on the server, so its transcript waited on this PC at
+  every start and nothing said so. Now the record is made first and the files follow, also for a project that has moved
+  to the server with a copy since; what still waits is asked again every 5 minutes and named in the log.
 - **Fixed on Windows: a new project starts where Settings > Storage says new projects are kept**, as on the Mac (a
   folder the wizard makes; an existing folder still needs the move). Home no longer says "Notes ready" for a call
   kept on the server alone that has no notes, the account card says "this PC", and the wizard's folder choices are

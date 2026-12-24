@@ -4222,6 +4222,7 @@ pub fn run() {
                                 }
                                 let a = sx3::run(&py, &root, &dd, &line::current(), &v, "after_call", &slug, &serde_json::json!({}), |_| {});
                                 m2::changed();
+                                m2::log_waits(&dd, &slug, &a);
                                 if m2::again(&a) {
                                     m2::keep_uploading(py.clone(), root.clone(), dd.clone(), v.clone(), slug, |_| {});
                                 }

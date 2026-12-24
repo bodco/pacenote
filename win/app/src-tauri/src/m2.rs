@@ -126,7 +126,32 @@ pub fn again(answer: &Result<Value, String>) -> bool {
     }
 }
 
+/// For the window log (QA live on 53ddc1eb: a call that never left the workspace left no line): how many files and calls
+/// still wait after a pass and the core's codes why, never a call's name.
+pub fn waits(a: &Value) -> Option<String> {
+    let plain = |e: &&str| !e.is_empty() && e.len() <= 60 && e.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c));
+    let mut why: Vec<&str> = a["calls_left"].as_array().map(|r| r.iter().filter_map(|x| x["why"].as_str()).filter(plain).collect()).unwrap_or_default();
+    why.sort_unstable();
+    why.dedup();
+    if waiting_of(a) == 0 && held_of(a) == 0 && why.is_empty() {
+        return None;
+    }
+    let tail = if why.is_empty() { String::new() } else { format!(" why={}", why.join(",")) };
+    Some(format!("files={} held={}{tail}", waiting_of(a), held_of(a)))
+}
+
 static UPLOADING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The pass's line in the window log when something still waits, or why the pass failed.
+pub fn log_waits(data: &Path, slug: &str, a: &Result<Value, String>) {
+    let line = match a {
+        Err(e) => Some(e.clone()),
+        Ok(v) => waits(v).or_else(|| refusal(v)),
+    };
+    if let Some(l) = line {
+        crate::tips::log_window(data, &format!("storage: pass of {slug}: {l}"));
+    }
+}
 
 /// One thread per project: an after-call pass every `UPLOAD_EVERY` until nothing waits (or `UPLOAD_MAX`).
 pub fn keep_uploading(python: PathBuf, core: PathBuf, data: PathBuf, version: String, slug: String, mut on_event: impl FnMut(Value) + Send + 'static) {
@@ -142,6 +167,7 @@ pub fn keep_uploading(python: PathBuf, core: PathBuf, data: PathBuf, version: St
             std::thread::sleep(UPLOAD_EVERY);
             let a = crate::sx3::run(&python, &core, &data, &crate::line::current(), &version, "after_call", &slug, &json!({}), &mut on_event);
             changed();
+            log_waits(&data, &slug, &a);
             if !again(&a) {
                 break;
             }
@@ -266,6 +292,18 @@ mod tests {
         // QA of 7736983c: a confirmed call kept only by its Continue offer is asked again, so it leaves after the offer
         assert!(again(&Ok(json!({ "ok": true, "waiting": { "files": 0, "held": 1 } }))));
         assert!(!again(&Ok(json!({ "ok": true, "waiting": { "files": 0, "held": 0 } }))));
+    }
+
+    #[test]
+    fn a_pass_that_leaves_files_says_how_many_and_why() {
+        // the core's answer for a project that left M2 while a call waited in the workspace (QA live, 53ddc1eb)
+        let a = json!({ "ok": true, "mode": "server_copy", "waiting": { "files": 2, "calls": 1, "held": 1 },
+                        "calls_left": [{ "call": "2026-12-24-1000-orbit.app.md", "why": "offline" }] });
+        assert_eq!(waits(&a).as_deref(), Some("files=2 held=1 why=offline"));
+        assert!(again(&Ok(a)));
+        assert_eq!(waits(&json!({ "ok": true, "waiting": { "files": 0, "held": 0 } })), None);
+        let b = json!({ "waiting": { "files": 1 }, "calls_left": [{ "call": "x", "why": "C:\\Users\\mike" }] });
+        assert_eq!(waits(&b).as_deref(), Some("files=1 held=0")); // a path never reaches the log
     }
 
     #[test]
