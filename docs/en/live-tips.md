@@ -2298,6 +2298,15 @@ appear when the pointer is on the tip), **Speech** (your prepared speech, the te
 appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
 tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
 
+**A wide tips window has two panes.** When the window is wide enough for both sides (each keeps at least 380 px, so from 768 px),
+the tips stay on the left all the time: the current tip, the earlier ones listed under it and what they need. Speech, Brief,
+Transcript and Tasks (Questions and Deal when the call has them) are the tabs on the right, and there is no Tips tab. The head, the
+question field and Help stay one row across the whole window. Each side scrolls on its own: a new tip never moves the transcript,
+and Follow live and Jump to latest work as before. Drag the divider, or focus it and use the left and right arrow keys; a double
+click puts it back in the middle. The button next to Help hides and shows the right side. The place of the divider, the last tab
+and the hidden side are remembered. In a narrower window the tabs work exactly as described above, and crossing 768 px keeps the
+tab, the scroll position and what you typed. The presentation split view and the compact card keep their layout.
+
 **The page of a past call** has the notes on the left and the conversation on the right, with the player at the bottom. A click on
 a time or a line plays it from there. A heading with an arrow opens that part in place: next steps, what was decided, what was
 discussed, the risks. The player stops when a call starts and works again after it.

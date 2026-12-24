@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Daybook: a wide tips window has two panes (preview).** From 768 px the tips (the current one, the earlier ones, what they need) stay on the left and Speech, Brief, Transcript and Tasks are tabs on the right; the head, the question field and Help stay one row. The divider moves by mouse and arrow keys, a double click resets it, one button hides the right side, and the place, the last tab and the hidden side are remembered. A narrower window keeps the tabs as before.
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).
