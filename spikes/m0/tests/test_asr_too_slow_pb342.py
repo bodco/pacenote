@@ -23,14 +23,41 @@ TURBO = "mlx-community/whisper-large-v3-turbo"
 Q8 = "mlx-community/whisper-large-v3-turbo-q8"
 Q4 = "mlx-community/whisper-large-v3-turbo-q4"
 SMALL = "mlx-community/whisper-small-mlx"
+SHIPPED = AC.RULES          # the table as it ships (PB-342: measured on a Mac)
 
 BASE = {"uk": 9.0, "en": 5.0, "mixed": 8.0}
 CLOSE = {"uk": 9.8, "en": 5.5, "mixed": 8.9}          # within 1 point on every set
 FAR = {"uk": 11.2, "en": 5.2, "mixed": 8.4}           # uk 2.2 points worse
 
 
+def _synthetic() -> dict:
+    """A synthetic table, not the shipped one (PB-342 filled that with measured numbers): Turbo, a q8, q4 and Small,
+    no WER numbers, only Turbo and Small verified, so the logic tests set their own numbers."""
+    r = copy.deepcopy(SHIPPED)
+    by = {m["repo"]: m for m in r["models"]}
+    q8 = dict(by[Q4], repo=Q8, label="Large v3 Turbo q8", size_bytes=870000000)
+    r["models"] = [by[TURBO], q8, by[Q4], by[SMALL]]
+    for m in r["models"]:
+        m["wer"] = {"uk": None, "en": None, "mixed": None}
+        m["verified"] = m["repo"] in (TURBO, SMALL)
+    return r
+
+
+SYN = _synthetic()
+
+
+@pytest.fixture(autouse=True)
+def synthetic_table(request, monkeypatch):
+    """PB-342 filled the shipped table with measured numbers (q4 passed, Small did not, no q8). The logic tests below
+    keep their meaning on the synthetic table (no WER numbers, only Turbo and Small verified, a q8 in the list); the
+    shipped table itself is pinned by the tests named test_rules_*, test_shipped_* and test_swift_*."""
+    if request.node.name.startswith(("test_rules_", "test_shipped_", "test_swift_")):
+        return
+    monkeypatch.setattr(AC, "RULES", _synthetic())
+
+
 def _rules(wer: dict | None = None, verified=()) -> dict:
-    r = copy.deepcopy(AC.RULES)
+    r = _synthetic()
     for m in r["models"]:
         if m["repo"] in verified:
             m["verified"] = True
@@ -56,13 +83,13 @@ def test_battery_rtf_05_takes_a_lighter_model_only_within_one_point():
     assert AC.pick(_batt(0.5), True, ok) == Q8
     assert AC.why(_batt(0.5), True, ok)["reason"] == "faster"
     far = _rules({TURBO: BASE, Q8: FAR, Q4: FAR}, (Q8, Q4))
-    for r in (AC.RULES, far):                          # the shipped table and a table where nothing passed
+    for r in (AC.RULES, far):                          # the synthetic table and a table where nothing passed
         assert AC.pick(_batt(0.5), True, r) == TURBO   # faster than speech: quality wins, the transcript may lag
         assert AC.why(_batt(0.5), True, r)["reason"] == "no_offer"
 
 
 def test_battery_rtf_123_takes_the_fastest_verified_model_and_says_why():
-    # the shipped table: no WER numbers, Small is verified (q8, q4 are not): Small, not measured yet, is taken
+    # the synthetic table: no WER numbers, Small is verified (q8, q4 are not): Small, not measured yet, is taken
     assert AC.pick(_batt(1.23), True) == SMALL
     w = AC.why(_batt(1.23), True)
     assert w == {"reason": "too_slow", "rtf": 1.23, "max_rtf": 0.4, "model": SMALL}
@@ -307,3 +334,91 @@ def test_bench_over_the_bar_but_faster_than_speech_keeps_the_default(fake_mac):
     AC.bench(fake_mac.root, fake_mac.root / "hub", out=lines.append)
     assert fake_mac.downloads == []                     # Small is not measured nor downloaded
     assert lines[-1].startswith(f"Speech model for calls: {TURBO} (measured): Large v3 Turbo is slow here")
+
+
+# ---------------------------------------------------------------- the measured table (24.12, tools/asr_model_wer.py)
+
+def test_shipped_table_holds_the_measured_numbers():
+    by = {m["repo"]: m for m in SHIPPED["models"]}
+    assert [m["repo"] for m in SHIPPED["models"]] == [TURBO, Q4, SMALL]   # q8 answers 401 on Hugging Face: not listed
+    assert by[TURBO]["wer"] == {"uk": 12.0, "en": 4.1, "mixed": 0.6}
+    assert by[Q4]["wer"] == {"uk": 12.0, "en": 4.1, "mixed": 0.0}
+    assert by[SMALL]["wer"] == {"uk": 20.9, "en": 5.2, "mixed": 3.9}
+    assert all(m["verified"] for m in SHIPPED["models"])
+    assert AC.offerable(Q4, SHIPPED)                                      # within 1 point on every set
+    assert not AC.offerable(SMALL, SHIPPED)                               # uk 8.9 points worse: only the too_slow fallback
+    assert AC.bench_models(SHIPPED) == [TURBO, Q4]
+
+
+@pytest.mark.parametrize("batt", [False, True])
+def test_shipped_a_slow_mac_never_moves_to_q4_when_q4_is_not_faster(batt):
+    """PB-342: q4 passed the accuracy check, but on the measuring Mac it was no faster than Turbo (RTF 0.139 against
+    0.13). Over the bar and faster than speech, Turbo stays unless this Mac measured q4 faster."""
+    k = "battery" if batt else "power"
+    over = 0.5 if batt else 0.8                       # over the bar (0.4 on battery, 0.6 on power), faster than speech
+    for q4_rtf in (over, over * 1.07):                # as fast, and slower (0.139 / 0.13)
+        m = {TURBO: {k: 1 / over}, Q4: {k: 1 / q4_rtf}}
+        assert AC.pick(m, batt, SHIPPED) == TURBO, q4_rtf
+        assert AC.why(m, batt, SHIPPED)["reason"] == "no_offer"
+        st = AC.record_measure(AC.record_measure({}, TURBO, 1 / over, batt, "bench", SHIPPED), Q4, 1 / q4_rtf, batt,
+                               "bench", SHIPPED)
+        assert st["pick"][k] == TURBO
+    # measured faster here: q4, it is as accurate
+    m = {TURBO: {k: 1 / over}, Q4: {k: 1 / (over * 0.6)}}
+    assert AC.pick(m, batt, SHIPPED) == Q4 and AC.why(m, batt, SHIPPED)["reason"] == "faster"
+    m = {TURBO: {k: 1 / over}, Q4: {k: 1 / (over * 0.9)}}            # faster, still over the bar: the faster one
+    assert AC.pick(m, batt, SHIPPED) == Q4
+    # not measured yet: q4 is the one the benchmark measures next (bench_models), never assumed faster for good
+    assert AC.pick({TURBO: {k: 1 / over}}, batt, SHIPPED) == Q4
+
+
+def test_shipped_slower_than_speech_skips_a_q4_that_is_not_faster():
+    m = {TURBO: {"battery": 1 / 1.23}, Q4: {"battery": 1 / 1.3}}
+    assert AC.pick(m, True, SHIPPED) == SMALL                      # Small not measured yet: the fallback is measured next
+    assert AC.why(m, True, SHIPPED)["reason"] == "too_slow"
+    m[SMALL] = {"battery": 1 / 0.4}
+    assert AC.pick(m, True, SHIPPED) == SMALL
+    m = {TURBO: {"battery": 1 / 1.23}, Q4: {"battery": 1 / 0.9}, SMALL: {"battery": 1 / 0.4}}
+    assert AC.pick(m, True, SHIPPED) == Q4                         # q4 faster than speech here: as accurate, it wins
+
+
+def test_shipped_bench_where_q4_is_not_faster_keeps_turbo(fake_mac):
+    fake_mac.speeds.update({TURBO: 1 / 0.5, Q4: 1 / 0.535, SMALL: 1 / 0.2})     # on battery, bar 0.4
+    lines = []
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", SHIPPED, out=lines.append) == 0
+    st = AC.load_state(fake_mac.root / AC.STATE_NAME)
+    assert fake_mac.downloads == [Q4]                              # q4 is measured, Small is not needed
+    assert st["pick"]["battery"] == TURBO and st["why"]["battery"]["reason"] == "no_offer"
+    assert lines[-1].startswith(f"Speech model for calls: {TURBO} (measured): Large v3 Turbo is slow here")
+
+
+@pytest.mark.parametrize("q4_rtf, battery_pick", [(0.55, TURBO), (0.3, Q4)])
+def test_shipped_bench_on_power_measures_the_q4_a_battery_call_would_use(fake_mac, monkeypatch, q4_rtf, battery_pick):
+    """Turbo keeps up on power (RTF 0.5) but not on battery (bar 0.4): the battery pick is q4, which setup downloads.
+    It is measured before a call may use it, so a q4 that is not faster never reaches a battery call."""
+    monkeypatch.setattr(AC, "on_battery", lambda: False)
+    fake_mac.speeds.update({TURBO: 1 / 0.5, Q4: 1 / q4_rtf})
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", SHIPPED, out=[].append) == 0
+    st = AC.load_state(fake_mac.root / AC.STATE_NAME)
+    assert st["measured"][Q4]["power"] == round(1 / q4_rtf, 2)
+    assert st["pick"] == {"power": TURBO, "battery": battery_pick}
+    assert AC.resolve(None, st, True, lambda x: True, SHIPPED)["model"] == battery_pick
+
+
+def test_shipped_a_call_measure_corrects_a_q4_the_benchmark_saw_faster():
+    """The benchmark's clean clips can make q4 look faster than Turbo's live call; the first call on q4 stores its own
+    measure and the next pick follows it."""
+    st = AC.record_measure({}, TURBO, 1 / 0.5, True, "call", SHIPPED)
+    st = AC.record_measure(st, Q4, 1 / 0.45, True, "bench", SHIPPED)
+    assert st["pick"]["battery"] == Q4
+    st = AC.record_measure(st, Q4, 1 / 0.53, True, "call", SHIPPED)
+    assert st["pick"]["battery"] == TURBO and st["why"]["battery"]["reason"] == "no_offer"
+
+
+def test_shipped_bench_slower_than_speech_takes_small_over_a_q4_that_is_not_faster(fake_mac):
+    fake_mac.speeds.update({TURBO: 1 / 1.23, Q4: 1 / 1.3, SMALL: 1 / 0.3})
+    lines = []
+    assert AC.bench(fake_mac.root, fake_mac.root / "hub", SHIPPED, out=lines.append) == 0
+    st = AC.load_state(fake_mac.root / AC.STATE_NAME)
+    assert fake_mac.downloads == [Q4, SMALL]
+    assert st["pick"]["battery"] == SMALL and st["why"]["battery"]["reason"] == "too_slow"

@@ -33,11 +33,38 @@ TURBO = "mlx-community/whisper-large-v3-turbo"
 Q8 = "mlx-community/whisper-large-v3-turbo-q8"
 Q4 = "mlx-community/whisper-large-v3-turbo-q4"
 SMALL = "mlx-community/whisper-small-mlx"
+SHIPPED = AC.RULES          # the table as it ships (PB-342: measured on a Mac)
+
+
+def _synthetic() -> dict:
+    """A synthetic table, not the shipped one (PB-342 filled that with measured numbers): Turbo, a q8, q4 and Small,
+    no WER numbers, only Turbo and Small verified, so the logic tests set their own numbers."""
+    r = copy.deepcopy(SHIPPED)
+    by = {m["repo"]: m for m in r["models"]}
+    q8 = dict(by[Q4], repo=Q8, label="Large v3 Turbo q8", size_bytes=870000000)
+    r["models"] = [by[TURBO], q8, by[Q4], by[SMALL]]
+    for m in r["models"]:
+        m["wer"] = {"uk": None, "en": None, "mixed": None}
+        m["verified"] = m["repo"] in (TURBO, SMALL)
+    return r
+
+
+SYN = _synthetic()
+
+
+@pytest.fixture(autouse=True)
+def synthetic_table(request, monkeypatch):
+    """PB-342 filled the shipped table with measured numbers (q4 passed, Small did not, no q8). The logic tests below
+    keep their meaning on the synthetic table (no WER numbers, only Turbo and Small verified, a q8 in the list); the
+    shipped table itself is pinned by the tests named test_rules_*, test_shipped_* and test_swift_*."""
+    if request.node.name.startswith(("test_rules_", "test_shipped_", "test_swift_")):
+        return
+    monkeypatch.setattr(AC, "RULES", _synthetic())
 
 
 def _rules(wer: dict | None = None, verified=(Q8, Q4)) -> dict:
     """RULES with a WER table (percentage points per reference set) as a Mac would have measured it."""
-    r = copy.deepcopy(AC.RULES)
+    r = _synthetic()
     for m in r["models"]:
         if m["repo"] in verified:
             m["verified"] = True
@@ -70,13 +97,12 @@ def test_thresholds_are_real_time_factors():
     assert AC.need_speed(False) == pytest.approx(1 / 0.6) and AC.need_speed(True) == pytest.approx(2.5)
 
 
-def test_quantized_turbo_follows_the_default_in_the_same_family():
-    order = AC.repos()
-    assert order[:3] == [TURBO, Q8, Q4] and SMALL in order
-    fam = {m["repo"]: m["family"] for m in AC.RULES["models"]}
-    assert fam[Q8] == fam[Q4] == fam[TURBO] != fam[SMALL]
-    assert AC.RULES["offer"]["max_wer_loss"] == 1.0
-    assert AC.RULES["offer"]["langs"] == ["uk", "en", "mixed"]
+def test_shipped_quantized_turbo_follows_the_default_in_the_same_family():
+    assert AC.repos(SHIPPED) == [TURBO, Q4, SMALL]          # PB-342: q8 does not exist on Hugging Face
+    fam = {m["repo"]: m["family"] for m in SHIPPED["models"]}
+    assert fam[Q4] == fam[TURBO] != fam[SMALL]
+    assert SHIPPED["offer"]["max_wer_loss"] == 1.0
+    assert SHIPPED["offer"]["langs"] == ["uk", "en", "mixed"]
 
 
 def test_swift_knows_every_model_and_whether_it_is_verified():
@@ -90,7 +116,7 @@ def test_swift_knows_every_model_and_whether_it_is_verified():
 
 def test_nothing_lighter_is_offered_without_measured_wer():
     for repo in AC.repos()[1:]:
-        assert not AC.offerable(repo), repo         # the shipped table: no Mac measured them yet
+        assert not AC.offerable(repo), repo         # the synthetic table: no Mac measured them yet
     assert AC.offerable(TURBO)
 
 

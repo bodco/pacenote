@@ -19,18 +19,16 @@ import threading
 import time
 from pathlib import Path
 
-# Mirror of rules/asr.yaml (a test keeps the two in step).
-_NO_WER = {"uk": None, "en": None, "mixed": None}
+# Mirror of rules/asr.yaml (a test keeps the two in step). PB-342: the WER of each model as measured on a Mac
+# (tools/asr_model_wer.py, 24.12); q8 does not exist on Hugging Face, so it is not listed.
 RULES: dict = {
     "models": [
         {"repo": "mlx-community/whisper-large-v3-turbo", "label": "Large v3 Turbo", "size_bytes": 1620000000,
-         "family": "large-v3-turbo", "verified": True, "wer": dict(_NO_WER)},
-        {"repo": "mlx-community/whisper-large-v3-turbo-q8", "label": "Large v3 Turbo q8", "size_bytes": 870000000,
-         "family": "large-v3-turbo", "verified": False, "wer": dict(_NO_WER)},
+         "family": "large-v3-turbo", "verified": True, "wer": {"uk": 12.0, "en": 4.1, "mixed": 0.6}},
         {"repo": "mlx-community/whisper-large-v3-turbo-q4", "label": "Large v3 Turbo q4", "size_bytes": 470000000,
-         "family": "large-v3-turbo", "verified": False, "wer": dict(_NO_WER)},
+         "family": "large-v3-turbo", "verified": True, "wer": {"uk": 12.0, "en": 4.1, "mixed": 0.0}},
         {"repo": "mlx-community/whisper-small-mlx", "label": "Small", "size_bytes": 490000000,
-         "family": "small", "verified": True, "wer": dict(_NO_WER)},
+         "family": "small", "verified": True, "wer": {"uk": 20.9, "en": 5.2, "mixed": 3.9}},
     ],
     "first_run": {"mode": "pick", "clip_s": 6, "runs": 3, "bench_audio_s": 30, "max_rtf": 0.6, "battery_max_rtf": 0.4,
                   "call_min_audio_s": 60},
@@ -245,7 +243,8 @@ def _speed(measured: dict, repo: str, on_batt: bool) -> float | None:
 
 def pick(measured: dict, on_battery: bool, rules: dict | None = None) -> str:
     """The heaviest model whose measured speed has the headroom of rules first_run; a model not measured yet is taken
-    only after a heavier one failed (lighter is faster). Nothing measured: the default."""
+    only after a heavier one failed, so the benchmark (or the call) measures it next (a smaller model is not assumed to
+    be faster: PB-342, q4 measured no faster than the default on a Mac). Nothing measured: the default."""
     r = rules or RULES
     order = repos(r)
     if on_battery:
@@ -263,6 +262,7 @@ def _pick_offered(measured: dict, on_battery: bool, r: dict) -> str:
     need = need_speed(on_battery, r)
     order = bench_models(r)           # PB-271: only models that passed the accuracy check
     failed = False
+    best, best_s = order[0], -1.0     # PB-342: the fastest measured one, the more accurate on a tie
     for repo in order:
         s = _speed(measured or {}, repo, on_battery)
         if s is None:
@@ -274,7 +274,11 @@ def _pick_offered(measured: dict, on_battery: bool, r: dict) -> str:
         if s >= need:
             return repo
         failed = True
-    return order[-1]
+        if s > best_s + 1e-9:
+            best, best_s = repo, s
+    # PB-342: nothing has the headroom: a lighter model only when it was measured faster here, never by its place in
+    # the list (q4 measured no faster than the default on a Mac; it would cost accuracy for nothing)
+    return best
 
 
 def slower_than_speech(measured: dict, on_battery: bool, rules: dict | None = None, repo: str | None = None) -> bool:
@@ -301,7 +305,7 @@ def _too_slow(measured: dict, on_battery: bool, r: dict, p: str) -> str:
         return best
     fresh = [m["repo"] for m in r["models"] if m["repo"] in verified and speeds[m["repo"]] is None]
     if fresh:
-        return fresh[-1]      # the list is most accurate first, lightest last; size_bytes of q8 and q4 are estimates
+        return fresh[-1]      # the list is most accurate first, lightest last; size_bytes of q4 is an estimate
     return p
 
 
@@ -672,6 +676,13 @@ def bench(root: Path, hub: Path, rules: dict | None = None, out=print) -> int:
                     break
     state = load_state(path)
     t = target(state, r)              # the person's choice or the battery pick: on this Mac before a call wants it
+    if (r["first_run"].get("mode") == "pick" and state.get("choice") in (None, "auto") and t != default_repo(r)
+            and offerable(t, r) and _speed(state.get("measured") or {}, t, batt) is None):
+        # PB-342: a lighter model is never used before this Mac measured it faster (the battery pick of a benchmark
+        # on power: q4 measured no faster than the default on a Mac), so it is measured here and the pick follows
+        one(_model(t, r))
+        state = load_state(path)
+        t = target(state, r)
     if not installed(t, hub):
         out(f"Downloading the {label_of(t, r)} speech model...")
         from huggingface_hub import snapshot_download  # type: ignore

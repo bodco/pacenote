@@ -28,12 +28,14 @@ SMALL = "mlx-community/whisper-small-mlx"
 def small_offered(request, monkeypatch):
     """PB-271: a lighter model is picked by itself only once its WER on the reference calls passed (rules offer). These
     PB-263 tests keep their meaning with Small as an offered model, as if a Mac had measured it within 1 point; the
-    shipped table (nothing measured, nothing offered) is tested in test_asr_model_benchmark_pb271.py."""
+    shipped table (PB-342: measured, q4 offered, Small not) is tested in test_asr_too_slow_pb342.py."""
     if request.node.name.startswith("test_rules_"):
         return
     r = copy.deepcopy(AC.RULES)
     for m in r["models"]:
         m["wer"] = {"uk": 9.0, "en": 5.0, "mixed": 8.0}
+        # PB-342: the shipped q4 is verified now; these tests keep Turbo and Small as the only models a Mac measured
+        m["verified"] = m["repo"] in (TURBO, SMALL)
     monkeypatch.setattr(AC, "RULES", r)
     monkeypatch.setattr(AC, "rules_for", lambda platform=None: r)   # W4: these are the Mac's rules on every platform
 

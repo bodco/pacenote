@@ -15,8 +15,7 @@ public enum SpeechModel {
     /// Most accurate first; the first is the default (mirror of rules/asr.yaml > models, a test keeps them in step).
     public static let models = [
         Model(repo: "mlx-community/whisper-large-v3-turbo", label: "Large v3 Turbo", sizeBytes: 1_620_000_000, verified: true),
-        Model(repo: "mlx-community/whisper-large-v3-turbo-q8", label: "Large v3 Turbo q8", sizeBytes: 870_000_000, verified: false),
-        Model(repo: "mlx-community/whisper-large-v3-turbo-q4", label: "Large v3 Turbo q4", sizeBytes: 470_000_000, verified: false),
+        Model(repo: "mlx-community/whisper-large-v3-turbo-q4", label: "Large v3 Turbo q4", sizeBytes: 470_000_000, verified: true),
         Model(repo: "mlx-community/whisper-small-mlx", label: "Small", sizeBytes: 490_000_000, verified: true),
     ]
     /// The models Settings > Components lists (PB-271: an unverified repo is never offered nor listed).

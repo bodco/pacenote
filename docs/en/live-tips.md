@@ -2139,11 +2139,13 @@ lost, and End call still ends the call at once.
 
 **Speech model by real-time factor (PB-271).** The measure is a real-time factor (RTF: seconds of transcribing per
 second of speech, about 30 s of spoken reference sentences per pass), stored per model in `asr_model.json`. While Large
-v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes a faster model of the same
-family (Large v3 Turbo q8 or q4, the same model with smaller weights) only when its word error rate on our reference
-calls (Ukrainian, English and mixed, from the anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no
-more than 1 point worse on each; a model without such numbers is not taken by itself while Large v3 Turbo is faster
-than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
+v3 Turbo stays at RTF 0.6 or less (0.4 on battery) it is kept. Above that, Automatic takes Large v3 Turbo q4 (the same
+model with 4-bit weights) only when its word error rate on our reference calls (Ukrainian, English and mixed, from the
+anonymized bench transcripts, `tools/asr_model_wer.py` on a Mac) is no more than 1 point worse on each, and only when
+this Mac measured it faster than Large v3 Turbo; a smaller model is not assumed to be faster, and when q4 is not
+faster here, Large v3 Turbo stays. The measured word error rates (a Mac, 24.12): Large v3 Turbo 12.0 % Ukrainian,
+4.1 % English, 0.6 % mixed; q4 12.0 %, 4.1 %, 0.0 %, so it passes; Small 20.9 %, 5.2 %, 3.9 %, so it does not. A model
+without such numbers is not taken by itself while Large v3 Turbo is faster than speech. When no faster model passes, Large v3 Turbo stays and the transcript may run a little behind (quality
 first). Only when Large v3 Turbo is slower than speech on this Mac (RTF over 1.0) and nothing that passed keeps up,
 Automatic takes the fastest model a Mac has verified (today Small), even without such numbers, because a transcript
 minutes behind is worse than a slightly less accurate one (PB-342); after the speed check the line "Speech model

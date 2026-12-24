@@ -4,36 +4,34 @@
 # spikes/m0/tests/test_asr_keeps_up_pb263.py and test_asr_model_benchmark_pb271.py keep the three in step.
 schema_version: 1
 # Most accurate first. The first one is the default and is always installed (setup.sh install:whisper).
-# family: the quantized turbo models are the same model with smaller weights (q8: 8-bit, q4: 4-bit).
+# family: the quantized turbo model is the same model with smaller weights (q4: 4-bit).
 # verified: a Mac downloaded this repo and measured it (tools/asr_model_wer.py); false = never offered, not in the
-# Settings list. size_bytes of q8 and q4 are estimates (half and a quarter of the 16-bit weights) until that Mac step.
+# Settings list. size_bytes of q4 is an estimate (a quarter of the 16-bit weights): the measure did not report sizes.
 # wer: word error rate in percent on our reference calls (Fixtures/bench, spoken by the Mac's voices), per set; null =
 # not measured. Filled from the output of tools/asr_model_wer.py.
+# PB-342 (24.12, Apple Silicon Mac, sets uk 16, en 38, mixed 15 lines): the measured table below. q8 is not listed:
+# its repo (mlx-community/whisper-large-v3-turbo-q8) answers 401 on Hugging Face, so it does not exist. Speed is
+# measured on each Mac (first-run benchmark, every call), never assumed from the size: on that Mac q4 was not faster
+# than the default, so q4 is taken only where a Mac measures it faster.
 models:
   - repo: mlx-community/whisper-large-v3-turbo
     label: Large v3 Turbo
     size_bytes: 1620000000
     family: large-v3-turbo
     verified: true
-    wer: {uk: null, en: null, mixed: null}
-  - repo: mlx-community/whisper-large-v3-turbo-q8
-    label: Large v3 Turbo q8
-    size_bytes: 870000000
-    family: large-v3-turbo
-    verified: false
-    wer: {uk: null, en: null, mixed: null}
+    wer: {uk: 12.0, en: 4.1, mixed: 0.6}
   - repo: mlx-community/whisper-large-v3-turbo-q4
     label: Large v3 Turbo q4
     size_bytes: 470000000
     family: large-v3-turbo
-    verified: false
-    wer: {uk: null, en: null, mixed: null}
+    verified: true
+    wer: {uk: 12.0, en: 4.1, mixed: 0.0}
   - repo: mlx-community/whisper-small-mlx
     label: Small
     size_bytes: 490000000
     family: small
     verified: true
-    wer: {uk: null, en: null, mixed: null}
+    wer: {uk: 20.9, en: 5.2, mixed: 3.9}
 # The first-run benchmark (setup.sh install:whisper runs `asr_choice.py bench`) and every call measure how fast the
 # model decodes the live shape: short phrases, each padded to Whisper's 30 s window. RTF = seconds of decoding per
 # second of speech (speed_x in asr_model.json is 1 / RTF). A model is used only with headroom (two channels, a
