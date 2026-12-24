@@ -22,6 +22,8 @@ struct StorageSettingsData {
     /// PB-122-int-C: the files in Replaced versions (absolute paths), newest first, at most `overwrittenShown`.
     var overwrittenFiles: [String] = []
     var flagged: [StorageFlaggedFile] = []
+    /// PB-372: how many projects wait for a move after "Use this for all my projects".
+    var moveListCount = 0
 }
 
 struct StorageSettingsPane: View {
@@ -36,6 +38,9 @@ struct StorageSettingsPane: View {
     @State private var askDeleteVoices = false
     /// PB-331: projects that wait for the person's choice of mode, or whose last move stopped.
     @State private var waiting: [StorageWaitRow] = []
+    /// PB-372: the saved first-start list, counted the way the list screen counts it.
+    @State private var listCount = 0
+    private var moveListCount: Int { preview?.moveListCount ?? listCount }
     @ObservedObject private var pending = WorkspacePending.shared     // PB-122-int-C: "Waiting for the server: N"
 
     init(model: SettingsModel, preview: StorageSettingsData? = nil, onRetryFlagged: (() -> Void)? = nil) {
@@ -65,6 +70,17 @@ struct StorageSettingsPane: View {
                     if !projects.isEmpty {
                         Button(L("storage.allSame")) { askAll() }.buttonStyle(.pnSecondary)
                             .disabled(!StorageApplyAllPlan.make(target: accountDefault, projects: projects).needsDialog)
+                    }
+                }
+            }
+            if moveListCount > 0 {
+                // PB-372: one quiet line, never a window by itself; the list opens from the button
+                Section {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(L("storage.moveList.line", ["n": "\(moveListCount)"])).font(PN.Font.caption)
+                        Spacer(minLength: 8)
+                        Button(L("storage.moveList.open")) { if preview == nil { StorageSwitchWindow.openMoveList() } }.buttonStyle(.pnSecondary).fixedSize()
+                        Button(L("storage.moveList.stop")) { if preview == nil { StorageSwitchWindow.stopAsking() } }.buttonStyle(.pnTertiary).fixedSize()
                     }
                 }
             }
@@ -155,6 +171,7 @@ struct StorageSettingsPane: View {
         .onChange(of: model.registry.projects) { _, _ in if preview == nil { data.projects = Self.rows(model); loadWaiting() } }
         .onReceive(NotificationCenter.default.publisher(for: StorageServerSyncService.requestsChanged)) { _ in loadWaiting() }
         .onReceive(NotificationCenter.default.publisher(for: StorageSwitchWindow.changed)) { _ in loadWaiting() }
+        .onReceive(NotificationCenter.default.publisher(for: StorageSwitchWindow.pendingChanged)) { _ in loadWaiting() }
         .alert(L("storage.allSame"), isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }), presenting: plan) { p in
             Button(L("common.continue")) { keep(p.decision); plan = nil }
             Button(L("common.cancel"), role: .cancel) { plan = nil }
@@ -180,6 +197,7 @@ struct StorageSettingsPane: View {
     /// The account's requests and the failed moves, read again after each pass and each switch.
     private func loadWaiting() {
         guard preview == nil else { return }
+        listCount = StorageSwitchWindow.moveRows().count
         waiting = StorageWaitRow.rows(projects: model.registry.projects, requests: StorageServerSyncService.requests,
                                       failures: StorageSwitchWindow.failures)
     }
@@ -197,8 +215,12 @@ struct StorageSettingsPane: View {
         accountDefault = m
         guard preview == nil else { return }
         UserDefaults.standard.set(m.rawValue, forKey: StorageFirstRunWindow.defaultKey)
-        if changed { UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.pendingMoveKey) }
+        if changed {
+            UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.pendingMoveKey)
+            StorageMoveListWindow.close()      // PB-372: the list on screen was for the old default
+        }
         StorageServerSyncService.accountDefaultChosen(m)      // PB-282
+        loadWaiting()
     }
 
     /// "Use this for all my projects": the dialog (the button is off when nothing would move or be skipped).
@@ -213,6 +235,7 @@ struct StorageSettingsPane: View {
         UserDefaults.standard.set(d.defaultMode.rawValue, forKey: StorageFirstRunWindow.defaultKey)
         UserDefaults.standard.set(d.moveSlugs, forKey: StorageFirstRunWindow.pendingMoveKey)
         StorageServerSyncService.accountDefaultChosen(d.defaultMode)      // PB-282
+        loadWaiting()
         AppLog.app("sx3 storage settings: all projects to \(d.defaultMode.rawValue), \(d.moveSlugs.count) to move, \(d.skippedSlugs.count) skipped")
     }
 

@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: projects waiting for a move no longer open a window at every start.** After "Use this for all my projects" the "Check before moving" window used to open for each listed project at every start, with no reason, no count and no way to stop. Now nothing opens by itself: Settings > Storage shows one line ("Waiting for a move: N") with a button to a list where you tick the projects to go on with, and Stop asking clears the list in one click without changing any project or default. A window opened from the list says why and where you are (for example 3 of 17), and closing it or Cancel returns to the list. Nothing moves without your confirmation, an interrupted move still offers Continue, and a list saved by an older version is kept (PB-372).
+
 ## 0.36.0 (2026-12-24)
 
 - **Mac and Windows: the AI spend ledger is read in small steps and rotates by month.** The menu bar poll used to parse the whole `state/spend-ledger.jsonl` (about 10 MB for a long-time user) every few seconds to check the monthly limits; now only the new lines are read after the first pass. On the first check of a new month the file is renamed to `spend-ledger-YYYY-MM.jsonl` and a new one starts; nothing is moved, deleted or rewritten. Settings > Usage still shows past months, the month totals and limits are the same as before, and the engine's own limit checks follow the same files (PB-341).

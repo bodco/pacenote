@@ -451,17 +451,13 @@ final class StorageSwitchHost: ObservableObject {
         if let offer = screen.deleteOffer(plan) { stage = .deleteOffer(screen, offer) }
     }
 
-    /// The first-start list may drop this project: moved, declined on a confirm screen, or refused for good.
+    /// The first-start list may drop this project: moved, or refused for good (PB-372: a Cancel keeps it listed).
     private var answered = false
 
     /// Cancel or Close. A run that goes on keeps going (the window opens on it again).
     func cancel() {
         if !running {
-            switch stage {
-            case .confirmSwitch: answered = true
-            case .migration(let s, _) where s.phase == .dryRun: answered = true
-            default: break
-            }
+            // PB-372: Cancel or the title bar is not an answer: the project stays on the list and the list comes back
             flow?.cancel()
         }
         onClose()
@@ -469,14 +465,14 @@ final class StorageSwitchHost: ObservableObject {
 
     /// The window closed with nothing running: a request that will not run is dropped, so the picker shows the real
     /// mode; an interrupted switch keeps it (Continue is offered when it opens again).
-    func closedAtRest() {
+    func closedAtRest(windowClosed: Bool = true) {
         guard !shot else { return }
         if flow?.canContinue != true {
             StorageSwitchWindow.clearRequest(project.slug)
             StorageSwitchWindow.tell(project.slug, mode: flow?.mode ?? project.storageMode)
         }
         // a refusal that may pass (offline, busy, unknown) keeps the project listed for the next start, and stops here
-        if firstRun { StorageSwitchWindow.firstRunHandled(project.slug, drop: answered) }
+        if firstRun { StorageSwitchWindow.firstRunHandled(project.slug, moved: answered, windowClosed: windowClosed) }
     }
 
     // MARK: answers
@@ -520,6 +516,17 @@ struct StorageSwitchView: View {
     private func T(_ t: MigrationText) -> String { L(t.key, t.args) }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // PB-372: why the window is open and where it is in the run, on every stage (the migration screen has its own frame)
+            if host.firstRun, let a = StorageMoveList.placeArgs(StorageSwitchWindow.run, slug: host.project.slug) {
+                Text(L("storage.moveList.place", a)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.top, 12)
+            }
+            stageView
+        }
+    }
+
+    @ViewBuilder private var stageView: some View {
         switch host.stage {
         case .checking:
             frame {
@@ -637,7 +644,7 @@ enum StorageSwitchWindow {
     static func ended(_ h: StorageSwitchHost) {
         guard windows[h.project.slug] == nil, hosts[h.project.slug] === h else { return }
         hosts[h.project.slug] = nil
-        h.closedAtRest()
+        h.closedAtRest(windowClosed: false)      // the person closed it during the run: nothing opens by itself now
     }
 
     static func claim(_ slug: String) -> Bool {
@@ -681,36 +688,76 @@ enum StorageSwitchWindow {
         Task { @MainActor in CallHistory.shared.scan() }     // PB-122-int-I (BUG M): the history paths follow the files of the new mode
     }
 
-    // MARK: the first-start list ("Use this for all my projects", app-T4)
+    // MARK: the list of projects to move ("Use this for all my projects", app-T4, PB-372)
 
-    /// Opens the window for the next project of the first-start list, one at a time; the person confirms each move in
-    /// the window (nothing runs before "Move this project" or "Switch"). Not with the flag off, signed out, during a call,
-    /// or while another switch window is open or a run goes.
-    static func nextFirstRunMove() {
-        let settings = SettingsWindow.model
-        guard SX3Flag.on(settings.config), PacenoteAccount.shared.signedIn, !CallEngine.shared.isRunning, running == nil, windows.isEmpty,
-              let target = StorageFirstRunWindow.savedDefault else { return }
-        let d = UserDefaults.standard
-        var list = d.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? []
-        while let slug = list.first {
-            if let p = settings.registry.project(slug: slug), StorageSwitchKind.of(from: p.storageMode, to: target) != nil {
-                AppLog.app("sx3 first-start move: \(slug), \(list.count) left")
-                open(project: p, target: target, firstRun: true)
-                return
-            }
-            list.removeFirst()          // gone, or already in the chosen mode
-            d.set(list, forKey: StorageFirstRunWindow.pendingMoveKey)
-        }
+    /// The ticked projects the person goes on with, one window at a time; nil when no run is going.
+    static var run: StorageMoveList.Run?
+    /// Posted when the saved list changed (Settings > Storage shows its count).
+    static let pendingChanged = Notification.Name("PacenoteStorageMovePendingChanged")
+
+    /// The waiting projects as the list screen and the Settings line show them.
+    static func moveRows() -> [StorageMoveList.Row] {
+        let known = SettingsWindow.model.registry.projects.map { StorageMoveList.Known(slug: $0.slug, name: $0.name, mode: $0.storageMode) }
+        return StorageMoveList.rows(pending: UserDefaults.standard.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? [],
+                                    projects: known, target: StorageFirstRunWindow.savedDefault)
     }
 
-    /// The window of a first-start project closed at rest. Answered (moved, declined, refused for good): dropped from the
-    /// list, then the next one. Otherwise it stays listed and the chain waits for the next start.
-    static func firstRunHandled(_ slug: String, drop: Bool) {
-        guard drop else { AppLog.app("sx3 first-start move: \(slug) kept for the next start"); return }
+    /// Opens the list screen. Only the person asks for it (the button in Settings > Storage, or right after Confirm on the
+    /// first-start screen), never a start. Not with the flag off, signed out, during a call, or while a run goes.
+    static func openMoveList() {
+        let settings = SettingsWindow.model
+        guard SX3Flag.on(settings.config), PacenoteAccount.shared.signedIn, !CallEngine.shared.isRunning, running == nil, windows.isEmpty else { return }
+        StorageMoveListWindow.show()
+    }
+
+    /// "Go on": the ticked projects get their window one at a time; the person confirms each move in its window
+    /// (nothing runs before "Move this project" or "Switch").
+    static func goOn(_ slugs: [String]) {
+        let listed = Set(moveRows().map(\.slug))        // the list may have changed in Settings while the screen was open
+        run = StorageMoveList.Run(selected: slugs.filter { listed.contains($0) })
+        openRunStep()
+    }
+
+    private static func openRunStep() {
+        guard let slug = run?.current else { return }
+        let settings = SettingsWindow.model
+        // the guards of the first window hold for every later one (a call may have started meanwhile)
+        guard SX3Flag.on(settings.config), PacenoteAccount.shared.signedIn, !CallEngine.shared.isRunning else { run = nil; return }
+        guard let target = StorageFirstRunWindow.savedDefault, let p = settings.registry.project(slug: slug),
+              StorageSwitchKind.of(from: p.storageMode, to: target) != nil else {
+            run?.finish(slug); openRunStep(); return       // gone, or already in the chosen mode
+        }
+        AppLog.app("sx3 move list: \(slug), \(run?.position(of: slug) ?? 0) of \(run?.total ?? 0)")
+        open(project: p, target: target, firstRun: true)
+    }
+
+    /// Stop asking: the whole list goes in one click. No project mode and no account default changes.
+    static func stopAsking() {
+        UserDefaults.standard.removeObject(forKey: StorageFirstRunWindow.pendingMoveKey)
+        run = nil
+        StorageMoveListWindow.close()
+        AppLog.app("sx3 move list: cleared by the person")
+        NotificationCenter.default.post(name: pendingChanged, object: nil)
+    }
+
+    /// The window of a listed project closed at rest. `moved` (moved, or refused for good): dropped from the list and the
+    /// run goes on to the next ticked project. Anything else keeps it listed and goes back to the list. With `windowClosed`
+    /// false the person had closed the window during the run: the project is dropped and nothing opens by itself.
+    static func firstRunHandled(_ slug: String, moved: Bool, windowClosed: Bool) {
         let d = UserDefaults.standard
-        var list = d.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? []
-        list.removeAll { $0 == slug }
-        d.set(list, forKey: StorageFirstRunWindow.pendingMoveKey)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { nextFirstRunMove() } }
+        let saved = d.stringArray(forKey: StorageFirstRunWindow.pendingMoveKey) ?? []
+        let left = StorageMoveList.pending(saved, afterClosing: slug, moved: moved)
+        if left != saved { d.set(left, forKey: StorageFirstRunWindow.pendingMoveKey) }
+        NotificationCenter.default.post(name: pendingChanged, object: nil)
+        guard windowClosed, var r = run else { run = nil; return }
+        let step = StorageMoveList.afterClose(&r, slug: slug, moved: moved)
+        run = r
+        switch step {
+        case .next:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { openRunStep() } }
+        case .list:
+            run = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { if !moveRows().isEmpty { openMoveList() } } }
+        }
     }
 }
