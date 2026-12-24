@@ -275,5 +275,5 @@ def test_a_listing_cut_at_the_page_limit_is_not_whole(monkeypatch):
         def call(self, method, path, body=None, headers=None):
             return 200, json.dumps({"items": [], "next_cursor": "more"}).encode()
     monkeypatch.setattr(M, "MAX_PAGES", 2)
-    r = M.server_objects(Pages(), "11111111-1111-4111-8111-111111111111")
+    r = M.server_objects(Pages(), "proj-1")
     assert r["ok"] and r["whole"] is False
