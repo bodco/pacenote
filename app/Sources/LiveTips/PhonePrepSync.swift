@@ -75,9 +75,10 @@ final class PhonePrepSync {
 
     // MARK: one request
 
-    /// The event's row in the calendar, by the key the phone knows it by.
-    private func event(key: String, userID: String) -> CalendarService.CalEvent? {
-        CalendarService.shared.events.first { PhoneCalendar.eventKey(userID: userID, sourceKey: $0.uid ?? $0.id, start: $0.start) == key }
+    /// The event's row in the calendar, by the key the phone knows it by. PB-384: also an event past 36 hours, from the
+    /// phone calendar's own 7-day read.
+    private func event(key: String, userID: String) async -> CalendarService.CalEvent? {
+        await PhoneCalendarSync.shared.event(key: key, userID: userID)
     }
 
     private func routeSetupMissing(_ r: String) -> Bool {
@@ -106,7 +107,9 @@ final class PhonePrepSync {
         guard acct.signedIn, let userID = acct.session?.userID, !userID.isEmpty else { return .failed(.notSignedIn) }
         // a live call, a running preparation or one waiting in line: this one does not start (the claim is answered `busy`)
         if callOn || PrepRunner.shared.running || SheetRunner.shared.running || !UpNext.shared.queue.isEmpty { return .failed(.busy) }
-        guard let ev = event(key: req.eventKey, userID: userID) else { return .failed(.error) }
+        guard let ev = await event(key: req.eventKey, userID: userID) else { return .failed(.error) }
+        // the lookup may have read the calendar: a call or a preparation that started meanwhile still wins
+        if callOn || PrepRunner.shared.running || SheetRunner.shared.running || !UpNext.shared.queue.isEmpty { return .failed(.busy) }
 
         // the event in its usual place: the Up next row of this event, or a new one set up as it would be from the calendar
         let m: StartCallModel

@@ -33,7 +33,7 @@ func phoneCalendarPB29() {
     let justBack = item("Just ended", in: [work], start: t0.addingTimeInterval(-2 * 3600))
     let all = [call, home1, hid, past, farOut, justBack]
     func titles(_ ticked: Set<String>, on: Bool = true) -> [String] { P.select(all, on: on, ticked: ticked, now: t0).map { $0.source.title } }
-    expect(titles([work]) == ["Orbit weekly", "Just ended"], "PB-29: a ticked calendar goes inside -3 h .. +36 h; hidden, older and later ones do not")
+    expect(titles([work]) == ["Orbit weekly", "Just ended"], "PB-29: a ticked calendar goes inside -3 h .. +7 days (PB-384); hidden, older and later ones do not")
     expect(titles([]).isEmpty && titles([work], on: false).isEmpty, "PB-29: nothing ticked or the switch off: no events")
     expect(titles([work, home]) == ["Orbit weekly", "Dentist", "Just ended"], "PB-29: two ticked calendars")
 
@@ -274,4 +274,124 @@ func phoneCalendarPB29() {
     let rec = P.Sent(hash: "ab12", at: 1_800_000_000)
     expect(P.Sent.read(rec.stored) == rec && P.Sent.read("") == nil && P.Sent.read("x|y") == nil, "PB-29: the record reads back")
     expect(P.sentKey(me) == "phoneCalSent.mike@example.com" && P.sheetsKey(me) == "phoneCalSheets.mike@example.com", "PB-29: records are per account")
+}
+
+/// PB-384: the phone upload holds 7 days ahead (it was 36 hours), from its own calendar read, at most 300 events, and a
+/// read that did not finish removes nothing from the server.
+func phoneCalendarPB384() {
+    typealias P = PhoneCalendar
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    let work = TeamCalendar.macKey("EK-WORK"), goo = TeamCalendar.googleKey("mike@example.com|primary")
+    let me = "Mike@Example.com", uid = "user-mike-1"
+    func item(_ title: String, in cals: [String] = [work], at start: Date, project: String? = nil, src: String? = nil) -> P.Item {
+        P.Item(source: TeamCalendar.Source(title: title, start: start, end: start.addingTimeInterval(1800), attendees: 2,
+                                           link: nil, calendars: cals, hidden: false),
+               sourceKey: src ?? "uid-" + title, projectID: project)
+    }
+    func day(_ d: Double, _ h: Double = 0) -> Date { t0.addingTimeInterval(d * 86400 + h * 3600) }
+    func titles(_ rows: [P.Item], on: Bool = true, ticked: Set<String> = [work, goo]) -> [String] {
+        P.select(rows, on: on, ticked: ticked, now: t0).map { $0.source.title }
+    }
+
+    // the window: 3 hours back to 7 days ahead, Mac and Google calendars alike
+    expect(P.aheadWindow == 7 * 86400 && P.pastWindow == 3 * 3600, "PB-384: the phone window is -3 h .. +7 days")
+    let d2 = item("Day 2", at: day(1, 14)), d5 = item("Day 5 Google", in: [goo], at: day(5)), d7 = item("Day 7", at: day(7, -0.5))
+    let edge = item("Edge", at: day(7)), d8 = item("Day 8", at: day(7, 12)), back = item("Back 4 h", at: day(0, -4))
+    expect(titles([d2, d5, d7, edge, d8, back]) == ["Day 2", "Day 5 Google", "Day 7", "Edge"],
+           "PB-384: day 2 to day 7 go (a Google calendar too), day 8 and older than 3 hours do not")
+    expect(titles([d2, d5, d7], on: false).isEmpty && titles([d2, d5, d7], ticked: []).isEmpty, "PB-384: switch off or nothing ticked: nothing goes")
+
+    // the event key is the same as before (PB-29): the same bytes for the same event, whatever the window
+    expect(P.eventKey(userID: uid, sourceKey: "uid-a", start: t0) == "f1c7b4032cfd4bcbaffea7cb96ed3005", "PB-384: event_key is unchanged")
+    expect(P.key(d5, userID: uid) == P.eventKey(userID: uid, sourceKey: "uid-Day 5 Google", start: day(5)), "PB-384: an event 5 days ahead keeps the PB-29 key")
+
+    // at most 300 events, the nearest first; the same 300 every time, so the set is not sent again for nothing
+    expect(P.maxEvents == 300, "PB-384: the server takes at most 300 events")
+    let many = (0..<301).map { item("Call \($0)", at: t0.addingTimeInterval(Double($0) * 1800)) }
+    let picked = P.select(many, on: true, ticked: [work], now: t0)
+    expect(picked.count == 300 && !picked.contains { $0.source.title == "Call 300" } && picked.contains { $0.source.title == "Call 0" },
+           "PB-384: 301 events: 300 go, the farthest stays home")
+    expect(P.body(picked, userID: uid) == P.body(P.select(many.reversed(), on: true, ticked: [work], now: t0), userID: uid),
+           "PB-384: the same 300, the same bytes, in any order")
+    let evs = (((try? JSONSerialization.jsonObject(with: P.body(picked, userID: uid))) as? [String: Any])?["events"] as? [Any]) ?? []
+    expect(evs.count == 300, "PB-384: the body holds 300 events, never 301 (no 422 for the count)")
+    let sameStart = (0..<302).map { item("Same \($0)", at: day(2), src: String(format: "s-%03d", $0)) }
+    let a1 = P.select(sameStart, on: true, ticked: [work], now: t0), a2 = P.select(sameStart.reversed(), on: true, ticked: [work], now: t0)
+    expect(a1.count == 300 && Set(a1.map(\.sourceKey)) == Set(a2.map(\.sourceKey)), "PB-384: a tie at the cap is broken the same way every time")
+
+    // the fake server
+    final class Fake {
+        var methods: [String] = [], paths: [String] = []
+        var bodies: [Data] = []
+        func put(_ s: P.Step) -> Int { methods.append(s.method); paths.append(s.path); bodies.append(s.body); return 200 }
+    }
+    func run(_ inp: P.Input, _ st: P.State, _ f: Fake) -> P.State {
+        var out = st
+        let sem = DispatchSemaphore(value: 0)
+        Task { out = await P.run(inp, from: st, send: { (f.put($0), Data()) }); sem.signal() }
+        sem.wait()
+        return out
+    }
+    let sheet = Data(#"{"schema":"pacenote.sheet/1","id":"s5","title":"Orbit","blocks":[]}"#.utf8)
+    let far = item("Orbit in 5 days", at: day(5), project: "srv-p1")
+    let fk = P.key(far, userID: uid)
+    func input(on: Bool = true, ticked: Set<String> = [work], rows: [P.Item], sheets: [String: Data] = [:], at: Date = t0, readOK: Bool = true) -> P.Input {
+        P.Input(account: me, userID: uid, on: on, ticked: ticked, rows: rows, sheets: sheets, now: at, readOK: readOK)
+    }
+    let f = Fake()
+    var st = run(input(rows: [d2, far], sheets: [fk: sheet]), P.State(), f)
+    expect(f.paths == [P.Contract.eventsPath, P.Contract.sheetPath(eventKey: fk)] && st.sheets.keys.sorted() == [fk],
+           "PB-384: an event 5 days ahead goes with its prepared sheet")
+
+    // a failed or unfinished read: nothing goes and nothing is removed, not the set, not the sheet
+    let n = f.paths.count
+    st = run(input(rows: [], sheets: [:], at: t0.addingTimeInterval(7 * 3600), readOK: false), st, f)
+    expect(f.paths.count == n && st.sent != nil && st.sheets.keys.sorted() == [fk],
+           "PB-384: a Google calendar that did not answer (or no read yet): no empty set, no DELETE of a sheet")
+    expect(P.eventsStep(input(rows: [], readOK: false), state: st) == nil && P.dropSteps(input(rows: [], readOK: false), state: st).isEmpty
+           && P.sheetSteps(input(rows: [far], sheets: [fk: sheet], readOK: false), state: P.State()).isEmpty,
+           "PB-384: an unfinished read makes no step at all")
+    expect(P.fate(of: fk, input(rows: [], readOK: false)) == .keep, "PB-384: an unfinished read revokes no sheet")
+    // the switch turned off still revokes and empties, read or not
+    st = run(input(on: false, rows: [], at: t0.addingTimeInterval(8 * 3600), readOK: false), st, f)
+    expect(Array(f.methods.suffix(2)) == ["DELETE", "PUT"] && f.paths.last == P.Contract.eventsPath && st.sent == nil && st.sheets.isEmpty,
+           "PB-384: a switch turned off deletes the sheet and sends the empty set, no read needed")
+    // a sheet whose event fell out of the 300 is revoked like one that left the window
+    var big = many; big.append(item("Prepared far", at: day(6, 23), project: "srv-p1"))     // after all 301 others
+    let pk = P.key(big.last!, userID: uid)
+    expect(P.fate(of: pk, input(rows: big)) == .drop && P.fate(of: pk, input(rows: [big.last!])) == .keep,
+           "PB-384: a sheet of an event left out by the 300 cap does not stay on the server")
+
+    // when the Mac reads its calendars for the phone at all
+    let t = t0.timeIntervalSince1970
+    expect(!P.reads(on: false, ticked: [work], callOn: false, lastAt: nil, now: t, force: true), "PB-384: switch off: no wider read at all")
+    expect(!P.reads(on: true, ticked: [], callOn: false, lastAt: nil, now: t, force: true), "PB-384: nothing ticked: no wider read")
+    expect(!P.reads(on: true, ticked: [work], callOn: true, lastAt: nil, now: t, force: true)
+           && !P.reads(on: true, ticked: [work], callOn: true, lastAt: t - 86400, now: t, force: false),
+           "PB-384: during a live call no calendar request: the last read is used")
+    expect(P.reads(on: true, ticked: [work], callOn: false, lastAt: nil, now: t, force: false), "PB-384: the first read happens")
+    expect(!P.reads(on: true, ticked: [work], callOn: false, lastAt: t - 60, now: t, force: false)
+           && P.reads(on: true, ticked: [work], callOn: false, lastAt: t - P.readEvery, now: t, force: false)
+           && P.reads(on: true, ticked: [work], callOn: false, lastAt: t - 60, now: t, force: true),
+           "PB-384: read again after readEvery, or at once when the calendar changed or the phone asked for an event")
+
+    // a read is complete only when every source answered and is loaded
+    expect(P.googleListed(loaded: true, accounts: [], listed: []) && P.googleListed(loaded: true, accounts: ["mike@example.com"], listed: ["mike@example.com"]),
+           "PB-384: no Google account, or every account has its calendar list")
+    expect(!P.googleListed(loaded: false, accounts: ["mike@example.com"], listed: ["mike@example.com"])
+           && !P.googleListed(loaded: true, accounts: ["mike@example.com", "emily@example.com"], listed: ["mike@example.com"]),
+           "PB-384: Google not loaded yet, or an account whose calendar list failed: not complete")
+    expect(P.readComplete(eventKitReady: true, googleListed: true, googleAnswered: true)
+           && !P.readComplete(eventKitReady: false, googleListed: true, googleAnswered: true)
+           && !P.readComplete(eventKitReady: true, googleListed: false, googleAnswered: true)
+           && !P.readComplete(eventKitReady: true, googleListed: true, googleAnswered: false),
+           "PB-384: a failed Google read or a first macOS read not done: the read is not complete")
+
+    // a phone request for an event 5 days ahead is found among the uploaded rows
+    struct Row { var id: String; var uid: String?; var start: Date }
+    let rows = [Row(id: "ek-1", uid: "uid-a", start: day(1)), Row(id: "g-5", uid: nil, start: day(5))]
+    let want = P.eventKey(userID: uid, sourceKey: "g-5", start: day(5))
+    expect(P.find(rows, key: want, userID: uid, sourceKey: { $0.uid ?? $0.id }, start: { $0.start })?.id == "g-5"
+           && P.find(rows, key: "nope", userID: uid, sourceKey: { $0.uid ?? $0.id }, start: { $0.start }) == nil,
+           "PB-384: a request for an event 5 days ahead finds its row by event_key")
 }

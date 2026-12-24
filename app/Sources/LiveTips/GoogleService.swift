@@ -321,18 +321,28 @@ final class GoogleService: ObservableObject {
 
     func fetch(from: Date, to: Date) async -> [CalendarService.CalEvent] { await fetchChecked(from: from, to: to).events }
 
+    /// PB-384: the accounts that read calendars (each has at least its primary calendar once its list is read).
+    var calendarAccounts: [String] { accounts.filter { $0.has(GoogleScopes.calendar) }.map(\.email) }
+
     /// The same, and whether every calendar answered: the Day screen keeps the week it has when one did not (offline).
+    /// PB-384: a busy calendar over the phone's 7 days can hold more than one page of 250; the next pages are read too
+    /// (at most 4 in all, ordered by start, so what is cut is the farthest).
     func fetchChecked(from: Date, to: Date) async -> (events: [CalendarService.CalEvent], complete: Bool) {
         let f = ISO8601DateFormatter()
         var out: [CalendarService.CalEvent] = [], complete = true
         for c in calendars where isOn(c) {
             let url = "https://www.googleapis.com/calendar/v3/calendars/\(Self.q(c.calendarID))/events?singleEvents=true&orderBy=startTime&maxResults=250"
                 + "&timeMin=\(Self.q(f.string(from: from)))&timeMax=\(Self.q(f.string(from: to)))"
-            guard let o = try? await call(c.account, url) else { complete = false; continue }
-            for item in (o["items"] as? [[String: Any]]) ?? [] {
-                guard let e = GoogleEvent.parse(item), !e.allDay, !e.cancelled, !e.declined else { continue }
-                out.append(Self.calEvent(e, calendar: c))
-            }
+            var page: String?, pages = 0
+            repeat {
+                guard let o = try? await call(c.account, url + (page.map { "&pageToken=" + Self.q($0) } ?? "")) else { complete = false; break }
+                for item in (o["items"] as? [[String: Any]]) ?? [] {
+                    guard let e = GoogleEvent.parse(item), !e.allDay, !e.cancelled, !e.declined else { continue }
+                    out.append(Self.calEvent(e, calendar: c))
+                }
+                page = o["nextPageToken"] as? String
+                pages += 1
+            } while page != nil && pages < 4
         }
         return (out.sorted { $0.start < $1.start }, complete)
     }

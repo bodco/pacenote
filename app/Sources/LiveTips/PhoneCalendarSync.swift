@@ -14,9 +14,20 @@ import SwiftUI
 /// set once. A sheet the person takes back (switch off, sign-out, calendar unticked, Not my call, project sync off or
 /// private by default, project moved to M2 or M3) is deleted on the server first. Logs hold a status code only, never a
 /// title, a link or a sheet.
+///
+/// PB-384: the events go 7 days ahead (3 hours back), from this pass's own calendar read (`CalendarService.readAhead`),
+/// not `CalendarService.events` (36 hours, for Home, Up next and the rest). The read runs only with the switch on and a
+/// calendar ticked, at most every `PhoneCalendar.readEvery` (at once when the calendar changed), never during a live call
+/// (the last read is used). A read that did not finish keeps the last good rows; with none yet nothing is sent and nothing
+/// is revoked.
 @MainActor
 final class PhoneCalendarSync {
     static let shared = PhoneCalendarSync()
+
+    private var lastGood: [CalendarService.CalEvent]?     // PB-384: the last complete read of the phone window
+    private var lastReadAt: Date?
+    private var freshWanted = false                       // the calendar changed since the last read
+    private var seenIDs: Set<String> = []
 
     private var started = false
     private var timer: Timer?
@@ -52,7 +63,7 @@ final class PhoneCalendarSync {
         guard !started, !Self.demo else { return }
         started = true
         eventsSub = CalendarService.shared.$events.dropFirst().debounce(for: .seconds(60), scheduler: DispatchQueue.main)
-            .sink { _ in MainActor.assumeIsolated { PhoneCalendarSync.shared.sync() } }
+            .sink { evs in MainActor.assumeIsolated { PhoneCalendarSync.shared.calendarChanged(Set(evs.map(\.id))); PhoneCalendarSync.shared.sync() } }
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("phone_calendar")); defer { span.end() }
             MainActor.assumeIsolated { PhoneCalendarSync.shared.sync() }
         }
@@ -71,6 +82,38 @@ final class PhoneCalendarSync {
     func sheetHash(eventKey: String) -> String? {
         let who = PacenoteAccount.shared.session?.email ?? ""
         return loadState(who).sheets[eventKey]
+    }
+
+    /// PB-384: the 36-hour list changed (a meeting added, moved or removed): the next pass reads the phone window again
+    /// instead of waiting for `readEvery`. The list is published every minute, so only a real change counts.
+    private func calendarChanged(_ ids: Set<String>) {
+        if ids != seenIDs { seenIDs = ids; freshWanted = true }
+    }
+
+    private var callOn: Bool { LiveStatusStore.shared.isLive || CallEngine.shared.isRunning }
+
+    /// PB-384: the calendar rows of the phone window: a new read when `PhoneCalendar.reads` says so, else the last
+    /// complete one. Nil: no complete read yet.
+    private func aheadRows(on: Bool, ticked: Set<String>, force: Bool) async -> [CalendarService.CalEvent]? {
+        let now = Date()
+        guard PhoneCalendar.reads(on: on, ticked: ticked, callOn: callOn, lastAt: lastReadAt?.timeIntervalSince1970,
+                                  now: now.timeIntervalSince1970, force: force || freshWanted) else { return lastGood }
+        freshWanted = false
+        lastReadAt = now
+        let r = await CalendarService.shared.readAhead(from: now.addingTimeInterval(-PhoneCalendar.pastWindow),
+                                                       to: now.addingTimeInterval(PhoneCalendar.aheadWindow))
+        if r.complete { lastGood = r.events } else { AppLog.app("phone calendar: read not complete, the last set stays") }
+        return lastGood
+    }
+
+    /// PB-384 (PB-363): the row of an event the phone asked about, also past 36 hours: the 36-hour list, then the last
+    /// phone read, then one fresh read (a request never comes during a live call).
+    func event(key: String, userID: String) async -> CalendarService.CalEvent? {
+        func look(_ rows: [CalendarService.CalEvent]) -> CalendarService.CalEvent? {
+            PhoneCalendar.find(rows, key: key, userID: userID, sourceKey: { $0.uid ?? $0.id }, start: { $0.start })
+        }
+        if let e = look(CalendarService.shared.events) ?? look(lastGood ?? []) { return e }
+        return look(await aheadRows(on: Self.enabled, ticked: Self.ticked, force: true) ?? [])
     }
 
     func soon() {
@@ -130,29 +173,33 @@ final class PhoneCalendarSync {
         let on = Self.enabled, ticked = Self.ticked
         let before = loadState(who)
         if !on && before.sent == nil && before.sheets.isEmpty { return }   // off and nothing on the server: no request, nothing read
-        let cal = CalendarService.shared
-        // all the calendar's rows go to the pass (it selects), so a sheet of an unticked or hidden event is revoked
-        let rows = cal.events.map {
-            PhoneCalendar.Item(source: TeamCalendar.Source(title: $0.title, start: $0.start, end: $0.end, attendees: $0.attendees.count,
-                                                           link: $0.link, calendars: $0.calKeys, hidden: cal.isHidden($0)),
-                               sourceKey: $0.uid ?? $0.id)
-        }
-        let selected = PhoneCalendar.select(rows, on: on, ticked: ticked, now: now)
-        // the event rows by their key (an occurrence of a series has its own)
-        var events: [String: CalendarService.CalEvent] = [:]
-        for e in cal.events {
-            let k = PhoneCalendar.eventKey(userID: userID, sourceKey: e.uid ?? e.id, start: e.start)
-            events[k] = events[k] ?? e
-        }
-        let selectedKeys = Set(selected.map { PhoneCalendar.key($0, userID: userID) })
-        var located: [String: (project: Project, live: String, title: String)] = [:]
-        for it in selected {
-            let k = PhoneCalendar.key(it, userID: userID)
-            if let ev = events[k], let p = project(of: ev) { located[k] = p }
-        }
         running = true
         inflight = Task { @MainActor in
             defer { running = false; inflight = nil }
+            // PB-384: the phone window's own read (7 days); with the switch off or nothing ticked no read at all, and the
+            // pass needs no rows (it empties the set and revokes). Nil: no complete read yet, the pass sends nothing.
+            let read: [CalendarService.CalEvent]? = on && !ticked.isEmpty ? await aheadRows(on: on, ticked: ticked, force: false) : []
+            let calRows = read ?? []
+            let cal = CalendarService.shared
+            // all the calendar's rows go to the pass (it selects), so a sheet of an unticked or hidden event is revoked
+            let rows = calRows.map {
+                PhoneCalendar.Item(source: TeamCalendar.Source(title: $0.title, start: $0.start, end: $0.end, attendees: $0.attendees.count,
+                                                               link: $0.link, calendars: $0.calKeys, hidden: cal.isHidden($0)),
+                                   sourceKey: $0.uid ?? $0.id)
+            }
+            let selected = PhoneCalendar.select(rows, on: on, ticked: ticked, now: now)
+            // the event rows by their key (an occurrence of a series has its own)
+            var events: [String: CalendarService.CalEvent] = [:]
+            for e in calRows {
+                let k = PhoneCalendar.eventKey(userID: userID, sourceKey: e.uid ?? e.id, start: e.start)
+                events[k] = events[k] ?? e
+            }
+            let selectedKeys = Set(selected.map { PhoneCalendar.key($0, userID: userID) })
+            var located: [String: (project: Project, live: String, title: String)] = [:]
+            for it in selected {
+                let k = PhoneCalendar.key(it, userID: userID)
+                if let ev = events[k], let p = project(of: ev) { located[k] = p }
+            }
             var items = rows
             var sheetFiles: [String: String] = [:]                    // event key -> the sheet file to read
             for i in items.indices {
@@ -175,7 +222,8 @@ final class PhoneCalendarSync {
                 for (k, p) in files { if let d = FileManager.default.contents(atPath: p) { out[k] = d } }
                 return out
             }.value
-            let input = PhoneCalendar.Input(account: who, userID: userID, on: on, ticked: ticked, rows: items, sheets: sheets, now: now)
+            let input = PhoneCalendar.Input(account: who, userID: userID, on: on, ticked: ticked, rows: items, sheets: sheets, now: now,
+                                            readOK: read != nil)
             let st = await PhoneCalendar.run(input, from: loadState(who), send: { step in
                 guard let r = try? await acct.api(step.method, step.path, body: step.method == "DELETE" ? nil : step.body) else { return nil }
                 return (r.1, r.0)
