@@ -221,6 +221,13 @@ public final class AppsKeyVault: AppsTokens.AppsTokenVault {
         return AppsTokens.Identity(executorID: r.executorID, encPublicKey: ep, signingPublicKey: sp)
     }
 
+    /// The executor's id when it exists. Unlike `identity()` it never makes one: a screen that only looks must not write the Keychain.
+    public func existingExecutorID() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let d = io.read(), let r = try? JSONDecoder().decode(Record.self, from: d), !r.executorID.isEmpty else { return nil }
+        return r.executorID
+    }
+
     public func storeRequestKey(_ key: Data, tokenID: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard key.count == 32, !tokenID.isEmpty, var r = load() else { return false }

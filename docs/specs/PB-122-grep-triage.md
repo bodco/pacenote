@@ -111,6 +111,7 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `team.lead_view_note` | changed | "stay on each person's Mac" became "stay with each person" (the call's files go to the server, owner only) |
 | `wiz.orgProject.noneSub` | changed | by mode: always for M2 and M3 (no Sync switch, decision 3), with sync on for M1 (open question 8) |
 | `wiz.orgProject.planSub` | changed | same |
+| `apps.plan.text` | stays true | PB-162 T16 (11.2): Pacenote does not read, copy or send the sign-in of the official CLI; the plan route runs on this Mac through that CLI and the executor never touches its credentials (the Mac executor has no code that reads them) |
 | `sheet.ui.sources.confirmed` | changed | the confirmed text is the Google copy (`GooglePicker.confirm`), which moves to the server with the call for M2 and M3 (`PRIVACY.md:13`): "kept in Pacenote", not "on this Mac" |
 | `how.10` | changed | "nothing is sent to anyone" became "to other people": the uncovered-question fetch of 5.3 is a request during the call |
 | `how.32` | changed | the transcript is kept with the call, not "saved in the project folder" |
