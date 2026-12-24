@@ -12,8 +12,19 @@ import LiveTipsCore
 /// The preparation shows where a preparation started on the Mac shows: the event is in Up next, with its running, ready or
 /// failed state. Nothing here logs a title, a link or a sheet. Windows is a follow-up.
 @MainActor
-final class PhonePrepSync {
+final class PhonePrepSync: ObservableObject {
     static let shared = PhonePrepSync()
+
+    /// PB-365 (PB-29 P4): the preparations the server made from the phone, from the last good poll. Shown only
+    /// (`serverNotice`, `ServerPrepNotice`); nothing here reaches the Mac's own sheet, `prepBase` or upload record.
+    @Published private(set) var serverPreps: [PhonePrep.ServerPrep] = []
+
+    /// The notice of an event: its key is the one the phone knows it by. The Mac's own later preparation hides it.
+    func serverNotice(for e: CalendarService.CalEvent?, ownPreparedAt: Date?) -> PhonePrep.ServerPrep? {
+        guard let e, !serverPreps.isEmpty, let uid = PacenoteAccount.shared.session?.userID, !uid.isEmpty else { return nil }
+        let key = PhoneCalendar.eventKey(userID: uid, sourceKey: e.uid ?? e.id, start: e.start)
+        return PhonePrep.notice(eventKey: key, callID: nil, in: serverPreps, ownPreparedAt: ownPreparedAt)
+    }
 
     private var started = false
     private var polling = false
@@ -56,7 +67,7 @@ final class PhonePrepSync {
     private func poll() async {
         let acct = PacenoteAccount.shared
         let who = acct.session?.email ?? ""
-        if who != stateAccount { state = PhonePrep.State(pollS: state.pollS); stateAccount = who }     // another account: its own list
+        if who != stateAccount { state = PhonePrep.State(pollS: state.pollS); stateAccount = who; serverPreps = [] }     // another account: its own list
         let env = PhonePrep.Env(callOn: callOn, signedIn: acct.signedIn, deviceID: acct.session?.deviceID,
                                 envPoll: ProcessInfo.processInfo.environment[PhonePrep.Cadence.envName])
         guard PhonePrep.mayPoll(callOn: env.callOn, signedIn: env.signedIn, deviceID: env.deviceID, polling: polling) else {
@@ -70,6 +81,7 @@ final class PhonePrepSync {
             return (r.1, r.0)
         }, prepare: { [self] req in await prepare(req) }, log: { AppLog.app("phone prep: " + $0) })
         state = next
+        if next.serverPreps != serverPreps { serverPreps = next.serverPreps }
         schedule(state.delay)
     }
 

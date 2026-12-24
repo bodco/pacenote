@@ -18,7 +18,10 @@ public enum PhonePrep {
 
     /// The server contract as the app assumes it (spec 4.4, the route names of the task; PB-362 to be matched).
     ///   GET  /v1/prep-requests?pending   -> {"enabled": true, "poll_s": 10, "requests": [{"id": "...", "event_key": "...", "kind": "sheet"}]}
-    ///   POST /v1/prep-requests/{id}/claim    {"device_id": "..."}      -> 2xx: yours; 409, 404, 410, 403: not yours (quiet)
+    /// PB-365 (P4, assumed, to match with the server card): a request may carry `run_on_server: true`, `chosen_at` or the state
+    /// `server_chosen` or `running_server` (the Mac skips it), and the same answer may carry `"server_preps": [{"event_key"|"call_id", "made_at"}]`.
+    /// NOT in the server's contract yet (openapi of PB-366/PB-387 has no Mac-readable list of server revisions): to match.
+    ///   POST /v1/prep-requests/{id}/claim   {"device_id": "..."}      -> 2xx: yours; 409, 404, 410, 403: not yours (quiet)
     ///   POST /v1/prep-requests/{id}/complete {"ran_on": "mac", "local_only": false}
     ///   POST /v1/prep-requests/{id}/failed   {"reason": "needs_setup" | "no_credit" | "busy" | "not_signed_in" | "error"}
     public enum Contract {
@@ -33,7 +36,80 @@ public enum PhonePrep {
     public struct Request: Equatable {
         public var id: String
         public var eventKey: String
-        public init(id: String, eventKey: String) { self.id = id; self.eventKey = eventKey }
+        /// PB-365 (spec 4.4 step 6): the person chose the server for this request (`run_on_server`, `chosen_at` or the state
+        /// `server_chosen`). The Mac does not claim it, ever: one request never runs on both.
+        public var chosenServer: Bool
+        public init(id: String, eventKey: String, chosenServer: Bool = false) {
+            self.id = id; self.eventKey = eventKey; self.chosenServer = chosenServer
+        }
+    }
+
+    // MARK: a preparation the server made (PB-365, PB-29 P4)
+
+    /// The server's own preparation of an event or a call, as the pending answer lists it (`server_preps`: `event_key`
+    /// and or `call_id`, `made_at`). The Mac only shows it ("A preparation from the phone exists", Open). It holds ids
+    /// and a time and nothing of a sheet: nothing here can become the Mac's sheet, `prepBase` or the upload record.
+    public struct ServerPrep: Equatable {
+        public var eventKey: String?
+        public var callID: String?
+        public var madeAt: Date?
+        public init(eventKey: String?, callID: String?, madeAt: Date?) { self.eventKey = eventKey; self.callID = callID; self.madeAt = madeAt }
+    }
+
+    /// The notices of a poll answer. Nothing for a status that is not 2xx (an older server, no network), for the feature
+    /// off, for a broken answer and for an entry with no id.
+    public static func parseServerPreps(status: Int?, body: Data) -> [ServerPrep] {
+        guard let status, (200..<300).contains(status),
+              let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], (o["enabled"] as? Bool) != false else { return [] }
+        var out: [ServerPrep] = []
+        for r in (o["server_preps"] as? [[String: Any]]) ?? [] {
+            func id(_ k: String) -> String? { (r[k] as? String).flatMap { $0.isEmpty || $0.count > 200 ? nil : $0 } }
+            let key = id("event_key"), call = id("call_id")
+            guard key != nil || call != nil else { continue }
+            out.append(ServerPrep(eventKey: key, callID: call, madeAt: parseTime(r["made_at"] as? String)))
+        }
+        return out
+    }
+
+    /// A time as the server writes it (`2026-12-24T10:00:00Z`, microseconds, `+00:00`) or as the Mac's sheet keeps it
+    /// (`built_at`, `refreshed_at`, also a bare date). The fraction is dropped (seconds are enough to compare); nil when it
+    /// is none of these. One parser for both sides of `noticeShows`, so a format difference cannot keep the line on.
+    public static func parseTime(_ s: String?) -> Date? {
+        guard var t = s?.trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
+        if let r = t.range(of: #"\.\d+"#, options: .regularExpression) { t.removeSubrange(r) }
+        if let d = ISO8601DateFormatter().date(from: t) { return d }
+        if t.count == 10 {
+            let f = ISO8601DateFormatter(); f.formatOptions = [.withFullDate]
+            return f.date(from: t)
+        }
+        return nil
+    }
+
+    /// 4.4 step 8: the notice shows until the Mac has a preparation of its own made at or after the server's one (the
+    /// Mac's result then wins on every device and the server's stays in history, on the server). Without a time of the
+    /// server's preparation the person's choice is kept simple: show.
+    public static func noticeShows(_ p: ServerPrep, ownPreparedAt: Date?) -> Bool {
+        guard let own = ownPreparedAt, let made = p.madeAt else { return true }
+        return own < made
+    }
+
+    /// What Open opens: the phone app's page of that event or call, served by the Pacenote server at `/m/` (spec 4.1), in
+    /// the person's browser. Ids only in the address, a call's id before an event's key. The address is a link to read, not a
+    /// write: opening it changes nothing on the Mac.
+    public static func openURL(base: URL, _ p: ServerPrep) -> URL? {
+        guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + "/m/"
+        if let call = p.callID { c.queryItems = [URLQueryItem(name: "call", value: call)] }
+        else if let key = p.eventKey { c.queryItems = [URLQueryItem(name: "event", value: key)] }
+        else { return nil }
+        return c.url
+    }
+
+    /// The notice for an event (by its key) or a call (by its id), nil when none or when the Mac's later preparation wins.
+    public static func notice(eventKey: String?, callID: String?, in list: [ServerPrep], ownPreparedAt: Date?) -> ServerPrep? {
+        list.first { p in
+            ((eventKey != nil && p.eventKey == eventKey) || (callID != nil && p.callID == callID)) && noticeShows(p, ownPreparedAt: ownPreparedAt)
+        }
     }
 
     public enum Answer: Equatable {
@@ -55,7 +131,9 @@ public enum PhonePrep {
             guard let id = r["id"] as? String, !id.isEmpty, id.count <= 80, !id.contains("/"), !id.contains("?"),
                   let key = r["event_key"] as? String, !key.isEmpty else { continue }
             if let kind = r["kind"] as? String, kind != "sheet" { continue }       // only the Meeting Sheet is asked for in P3
-            if seen.insert(id).inserted { out.append(Request(id: id, eventKey: key)) }
+            let chosen = (r["run_on_server"] as? Bool) == true || !((r["chosen_at"] as? String) ?? "").isEmpty
+                || ["server_chosen", "running_server"].contains(r["state"] as? String ?? "")
+            if seen.insert(id).inserted { out.append(Request(id: id, eventKey: key, chosenServer: chosen)) }
         }
         return .requests(out, pollS: (o["poll_s"] as? Int) ?? (o["poll_s"] as? Double).map { Int($0) })
     }
@@ -130,6 +208,7 @@ public enum PhonePrep {
         public var failures = 0
         public var pollS = Cadence.defaultPollS
         public var delay: Int = Cadence.defaultPollS    // seconds until the next poll
+        public var serverPreps: [ServerPrep] = []       // PB-365: what the server prepared, from the last good poll
         public init(pollS: Int = Cadence.defaultPollS) { self.pollS = pollS; self.delay = pollS }
     }
 
@@ -161,6 +240,7 @@ public enum PhonePrep {
         switch parse(status: r?.status, body: r?.body ?? Data()) {
         case .off, .notThere:
             s.failures = 0; s.delay = Cadence.slowS
+            s.serverPreps = []              // an older server or the feature off: no notice
             if let r, ![200].contains(r.status) { log("poll \(r.status)") }
             return s
         case .trouble:
@@ -172,7 +252,9 @@ public enum PhonePrep {
             s.failures = 0
             s.pollS = Cadence.pollS(server: server, env: env.envPoll)
             s.delay = s.pollS
-            for req in list where !s.seen.contains(req.id) {
+            s.serverPreps = parseServerPreps(status: r?.status, body: r?.body ?? Data())
+            // PB-365: a request the person chose the server for is never claimed (nor marked seen: nothing was asked of it)
+            for req in list where !s.seen.contains(req.id) && !req.chosenServer {
                 let c = await send("POST", Contract.claimPath(req.id), claimBody(deviceID: env.deviceID ?? ""))
                 switch claim(status: c?.status) {
                 case .unreachable: return s              // the same request is offered again at the next poll
