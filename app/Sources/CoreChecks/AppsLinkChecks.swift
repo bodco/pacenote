@@ -40,7 +40,12 @@ func appsLinkPB162() {
         (#"{"need": "something else"}"#, nil),
         (#"{"event": "up"}"#, .up),
         (#"{"event": "down", "why": "offline", "retry_in": 4}"#, .down(retryIn: 4)),
-        (#"{"event": "stopped"}"#, .stopped),
+        (#"{"event": "stopped"}"#, .stopped(why: nil)),
+        (#"{"event": "stopped", "why": "consent_revoked"}"#, .stopped(why: "consent_revoked")),
+        (#"{"event": "stopped", "why": "replaced"}"#, .stopped(why: "replaced")),
+        (#"{"event": "revoked", "token_id": "tok_01"}"#, .revoked(tokenID: "tok_01")),
+        (#"{"event": "revoked", "token_id": ""}"#, nil),
+        (#"{"event": "revoked"}"#, nil),
         ("not json", nil),
     ]
     for (text, want) in lines {

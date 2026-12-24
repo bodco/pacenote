@@ -3,8 +3,8 @@ import Foundation
 /// PB-162 T15 (docs/specs/PB-162-ai-routes-v1.md 4.1, 8.2): when the Mac keeps its link to the server for asks, and
 /// the pipe contract of the core's link process (`python -m livetips_m0.apps_link serve`, spikes/m0/livetips_m0/apps_link.py).
 ///
-/// One outbound connection while the person is signed in, the computer is awake and "Let apps use my AI routes" is on;
-/// no inbound port. Anything else stops it, within `stopWithinSeconds`. Pure logic: the supervisor that starts the
+/// One outbound WebSocket to the server's `/v1/ai/executor` while the person is signed in, the computer is awake and
+/// "Let apps use my AI routes" is on; no inbound port. Anything else stops it, within `stopWithinSeconds`. Pure logic: the supervisor that starts the
 /// process, answers its needs from the Keychain (T14) and the Apps settings (T16) uses these.
 public enum AppsLink {
     /// 8.2: switching off (or signing out, or sleep) closes the connection within 5 s.
@@ -60,7 +60,11 @@ public enum AppsLink {
         case needSecret(name: String)
         case up
         case down(retryIn: Double)
-        case stopped
+        /// The server revoked this app token: the supervisor deletes its request key from the Keychain (T14).
+        case revoked(tokenID: String)
+        /// The link ended. `why` is set when the server ended it: `consent_revoked` (the switch is off there) or
+        /// `replaced` (a newer socket of this executor); the supervisor does not restart it on its own then.
+        case stopped(why: String?)
     }
 
     public static func parse(_ text: String) -> Line? {
@@ -81,7 +85,8 @@ public enum AppsLink {
         switch o["event"] as? String {
         case "up": return .up
         case "down": return .down(retryIn: (o["retry_in"] as? Double) ?? Double((o["retry_in"] as? Int) ?? 0))
-        case "stopped": return .stopped
+        case "revoked": return (o["token_id"] as? String).flatMap { $0.isEmpty ? nil : Line.revoked(tokenID: $0) }
+        case "stopped": return .stopped(why: (o["why"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         default: return nil
         }
     }
