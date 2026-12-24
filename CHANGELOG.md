@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+## 0.36.1 (2026-12-24)
+
 - **Mac: the window no longer freezes every 10 minutes with project memory on.** The app read every page of each project's Notion copy on the main thread at each 10 minute check, at launch and before each memory update: 0.4 to 2.9 s without a reaction to clicks. The read is in the background now.
 - **Mac: the list of languages of a call is readable in Daybook.** Opened from the coloured head of a call, the names were white on a light ground; the lists for another project and another series had the same fault.
 - **Mac: Open the Meeting Sheet opens the sheet.** On the card of a running call the button opened Get ready again, also after the preparation was done; now it shows the ready sheet, first the one beside this call's transcript (so a call started without a plan never opens another call's sheet), and Prepare again stays in the menu bar.
