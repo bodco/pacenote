@@ -7052,22 +7052,34 @@ def voices_check(cfg: dict) -> int:
 # --------------------------------------------------------------------------- Capture
 
 MIC_INPUTS: list = [[]]   # input devices the Mac sees now (uid, name, builtin, default); filled by mic_inputs_poller
+MIC_INPUTS_WAKE = threading.Event()   # PB-352: a mic device event (the mic's audiocap exited or switched): list again
+MIC_INPUTS_POLL_S, MIC_INPUTS_MIN_GAP_S, MIC_INPUTS_SETTLE_S = 30.0, 5.0, 5.0
 
 
 def mic_inputs_poller(stop: threading.Event) -> None:
-    """Every 4 s ask audiocap for the Mac's input devices, for the window's Mic menu (2026-10-22).
-    An older audiocap without --list-inputs just exits with an error: the list stays empty and the
-    window keeps its two fixed choices."""
+    """Ask audiocap for the Mac's input devices, for the window's Mic menu (2026-10-22): at the start, every 30 s and
+    soon after a mic device event, then once more 5 s later when the system list has settled; a device event never lists twice in 5 s
+    (PB-352: it was every 4 s, about 600 processes in a 40 min call). An older audiocap without --list-inputs just
+    exits with an error: the list stays empty and the window keeps its two fixed choices."""
+    MIC_INPUTS_WAKE.clear()
+    last = again = None
     while not stop.is_set():
-        try:
-            r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
-            if r.returncode == 0:
-                data = json.loads(r.stdout.strip() or "[]")
-                if isinstance(data, list):
-                    MIC_INPUTS[0] = [d for d in data if isinstance(d, dict) and d.get("uid") and d.get("name")]
-        except Exception:
-            pass
-        stop.wait(4)
+        t = now()
+        woken = MIC_INPUTS_WAKE.is_set() and (last is None or t - last >= MIC_INPUTS_MIN_GAP_S)
+        if woken or last is None or t - last >= MIC_INPUTS_POLL_S or (again is not None and t >= again):
+            if woken:
+                MIC_INPUTS_WAKE.clear()
+            again = t + MIC_INPUTS_SETTLE_S if woken else None
+            try:
+                r = subprocess.run([str(BIN), "--list-inputs"], capture_output=True, text=True, timeout=6, encoding="utf-8")
+                if r.returncode == 0:
+                    data = json.loads(r.stdout.strip() or "[]")
+                    if isinstance(data, list):
+                        MIC_INPUTS[0] = [d for d in data if isinstance(d, dict) and d.get("uid") and d.get("name")]
+            except Exception:
+                pass
+            last = now()
+        stop.wait(1.0)
 
 
 class Capture(threading.Thread):
@@ -7181,6 +7193,8 @@ class Capture(threading.Thread):
             if self.stop_ev.is_set():
                 break
             code = self.proc.wait()
+            if self.source == "mic":
+                MIC_INPUTS_WAKE.set()            # PB-352: a device may have come or gone: the Mic menu lists again
             if self.switching:
                 self.switching = False
                 log(f"audiocap {self.source}: switched to {self.device}")
