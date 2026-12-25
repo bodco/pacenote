@@ -3097,7 +3097,7 @@ live card), instead of "No brief".
 
 **Connect.** Settings > Integrations > Google > Connect Google opens the sign-in in your browser; choose the account,
 tick the permissions and come back. Add another Google account adds the next one, the same way as several Notion
-workspaces. While the app is in Google's review, Google may show "Google hasn't verified this app": choose Advanced,
+workspaces. Pacenote is in beta and Google has not verified it yet, so Google may show "Google hasn't verified this app": choose Advanced,
 then Go to Pacenote. Each account's row shows what it can do (Calendars, Docs links, Export, Meet), its calendars and
 Remove, which also revokes Pacenote's access at Google.
 

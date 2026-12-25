@@ -2402,7 +2402,7 @@
  "google.connect": "Підключити Google",
  "google.addAnother": "Додати ще один Google-акаунт",
  "google.waiting": "Заверши вхід у браузері…",
- "google.unverified": "Бета: Google може показати \"Google hasn't verified this app\". Натисни Advanced, потім Go to Pacenote. Застосунок на перевірці в Google.",
+ "google.unverified": "Бета: Google може показати \"Google hasn't verified this app\". Натисни Advanced, потім Go to Pacenote. Pacenote у бета-версії, і Google його ще не верифікував, тому цей екран очікуваний, можна продовжувати.",
  "google.what": "Інші файли Drive (PDF, Word) не читаються: для цього потрібен повний доступ до Drive. Outlook та інші календарі й далі йдуть через macOS (Налаштування > Інтеграції > Календар Mac).",
  "google.scopeOff": "Для цього акаунта цей дозвіл не надано. Натисни «Додати ще один Google-акаунт», вибери ту саму адресу і постав галочку.",
  "google.signInAgain": "Увійти знову",

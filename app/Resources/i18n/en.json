@@ -2402,7 +2402,7 @@
  "google.connect": "Connect Google",
  "google.addAnother": "Add another Google account",
  "google.waiting": "Finish signing in in your browser…",
- "google.unverified": "Beta: Google may show \"Google hasn't verified this app\". Choose Advanced, then Go to Pacenote. The app is in Google's review.",
+ "google.unverified": "Beta: Google may show \"Google hasn't verified this app\". Choose Advanced, then Go to Pacenote. Pacenote is in beta and Google has not verified it yet, so this screen is expected and the app is safe to continue.",
  "google.what": "Other Drive files (PDF, Word) are not read: that would need full access to your Drive. Outlook and other calendars still come through macOS (Settings > Integrations > Mac Calendar).",
  "google.scopeOff": "This permission was not given for this account. Click Add another Google account, choose the same address and tick it.",
  "google.signInAgain": "Sign in again",
