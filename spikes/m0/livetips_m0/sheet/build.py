@@ -1780,6 +1780,9 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     n_rep = tidy(sheet["blocks"], ask_blocks)
     if n_rep:
         notes.append(f"Clean-up: {n_rep} fact(s) that repeated another block were dropped.")
+    if req.get("focus") and any(b["type"] == "my_focus" and b in ask_blocks for b in sheet["blocks"]):
+        from . import focus as FO
+        FO.fill(sheet["blocks"], req["focus"], checked)    # PB-399: a field another block answers is not "Not found"
     allf = {C.key(b): b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
     gb = next((b for b in sheet["blocks"] if b["type"] == "gaps"), None)
     # PB-112 (SX5): Sales on (the request says so; a request without the flag keeps the earlier sheet's): the sheet

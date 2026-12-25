@@ -2846,6 +2846,7 @@
  "sheet.ui.method.stale": "Підготовлено за {a}; дзвінок іде за {b}.",
  "sheet.ui.myFocus": "My focus",
  "sheet.ui.myFocus.yours": "ваші поля, Налаштування > Meeting Sheet",
+ "sheet.ui.myFocus.noAnswer": "Не знайдено: {list}",
  "sheet.ui.needsYou": "Потрібна ваша дія",
  "sheet.ui.ok": "Ок",
  "sheet.ui.next.blocks": "Далі: що готуємо",
