@@ -1,9 +1,10 @@
 // PB-395: a checkbox stands on the same line, right before its text; text fields keep the label above the field.
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync("src/app.css", "utf8");
-const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[1].replace(/\/\*[\s\S]*?\*\//g, "").trim(), body: m[2] }));
+const css = readFileSync(join(__dirname, "..", "src", "app.css"), "utf8");
+const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: (m[1] ?? "").replace(/\/\*[\s\S]*?\*\//g, "").trim(), body: m[2] ?? "" }));
 const BOX = 'input[type="checkbox"]';
 
 describe("labels with a checkbox", () => {
