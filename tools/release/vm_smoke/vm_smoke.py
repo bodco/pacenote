@@ -6,7 +6,7 @@
     python3 tools/release/vm_smoke/vm_smoke.py --cleanup        (delete the VMs this tool made and a crash left)
 
 Two targets, one at a time, in this order: macOS 14.4 (the oldest we support), then the latest macOS. For each:
-check the disk, clone a VM from a base image, install the DMG in it, open the app, walk onboarding to Get ready,
+check the disk, clone a VM from a base image, install the DMG in it, open the app, walk onboarding to its Done step,
 write a line per step to the report, delete the VM it made. Python 3.9, stdlib only. See README.md.
 
 Rules (PB-213):
@@ -39,6 +39,24 @@ SOURCE_VAR_LATEST = "PACENOTE_VM_SOURCE_LATEST"
 NEED_GB = 85
 TARGETS = ["14.4", "latest"]
 STEP_TIMEOUT = 1800  # longer than the onboarding walk
+CLONE_TIMEOUT = 6 * 3600  # the first clone pulls a base of about 25 GB: a slow line must not read as a FAIL
+
+# The walk's words, copied from app/Resources/i18n/en.json (a test compares them key by key), so the guest runs in
+# English. Clicked: only the onboarding's primary buttons (Onboarding.swift primaryLabel, ComponentsChecklistAction.cta).
+# "Get ready" is not the end: it is a Home button of an upcoming call (home.getReady) and a clean VM has no calendar.
+WALK_KEYS = ["onb.welcome.cta", "common.continue", "onboarding.claude.continueNoKey", "onb.tools.skip",
+             "download.installSelected", "download.continue", "cl.cta.none"]
+WALK_LABELS = ["Set up Pacenote", "Continue", "Continue without Claude for now", "Skip",
+               "Install selected", "Continue", "Continue without extras"]
+# The end: the Done step's two buttons in one window. Never clicked (the default one starts a practice call).
+DONE_KEYS = ["onb.done.practiceCta", "onb.done.home"]
+DONE_TEXTS = ["Try a practice call", "Open Home"]
+WINDOW_KEY, WINDOW_TITLE = "onboarding.window.title", "Pacenote setup"  # the onboarding window, the only one read
+
+
+def _as_list(texts):
+    return "{%s}" % ", ".join('"%s"' % s.replace("\\", "\\\\").replace('"', '\\"') for s in texts)
+
 
 def guest_scripts(app, onboard_seconds=ONBOARD_SECONDS):
     """The guest scripts for one app bundle name (Pacenote.app by default); nothing else is opened or clicked."""
@@ -50,29 +68,71 @@ def guest_scripts(app, onboard_seconds=ONBOARD_SECONDS):
     # NOT VERIFIED on a real VM. Onboarding (qa/smoke-first-run.md, section 2) is Welcome, Permissions, Folder, AI,
     # Install, Calls, Tools, Done. The macOS prompts of Permissions (microphone, screen recording with a restart) cannot
     # be answered from a script, so the walk is expected to stop there until a follow-up decides how.
-    onboard = """osascript <<'OSA'
-set t to 0
-repeat while t < %d
-  tell application "System Events"
-    if exists process "%s" then
-      tell process "%s"
-        repeat with w in windows
-          try
-            if (value of every static text of w) contains "Get ready" then return "reached"
-          end try
-          try
-            click (first button of w whose subrole is "AXDefaultButton")
-          end try
-        end repeat
-      end tell
-    end if
-  end tell
-  delay 2
-  set t to t + 2
-end repeat
-error "Get ready not reached"
-OSA""" % (onboard_seconds, name, name)
-    return [("install the DMG", install), ("open the app", launch), ("onboarding to Get ready", onboard)]
+    # The process is found by the bundle id of the installed app (the executable is LiveTips, not the app's name).
+    # Only the onboarding window is read (its title, onboarding.window.title): the same labels (Continue, Skip, Open
+    # Home) live in sign-in, storage and wizard windows. Each pass reads every button of it (SwiftUI nests them, so
+    # entire contents); both Done buttons end the walk before anything is clicked; otherwise it clicks the last button
+    # whose label is a walk label (the footer comes last). The deadline is a clock, not a count of passes.
+    onboard = """bid=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "/Applications/%s/Contents/Info.plist") || exit 1
+osascript - "$bid" <<'OSA'
+on run argv
+  set bid to item 1 of argv
+  set clickable to %s
+  set doneTexts to %s
+  set winTitle to "%s"
+  set deadline to (current date) + %d
+  repeat while (current date) < deadline
+    tell application "System Events"
+      set ps to (every process whose bundle identifier is bid)
+      if ps is not {} then
+        tell (item 1 of ps)
+          repeat with w in (every window whose name is winTitle)
+            set seenLabels to {}
+            set pick to missing value
+            try
+              set els to entire contents of w
+            on error
+              set els to {}
+            end try
+            repeat with e in els
+              try
+                if role of e is "AXButton" then
+                  set n to missing value
+                  try
+                    set n to name of e
+                  end try
+                  if n is missing value or n is "" then
+                    try
+                      set n to description of e
+                    end try
+                  end if
+                  if n is not missing value then
+                    set end of seenLabels to (n as text)
+                    if clickable contains (n as text) then set pick to contents of e
+                  end if
+                end if
+              end try
+            end repeat
+            set allDone to true
+            repeat with d in doneTexts
+              if seenLabels does not contain (contents of d) then set allDone to false
+            end repeat
+            if allDone then return "reached the Done step"
+            if pick is not missing value then
+              try
+                click pick
+              end try
+            end if
+          end repeat
+        end tell
+      end if
+    end tell
+    delay 2
+  end repeat
+  error "the Done step was not reached"
+end run
+OSA""" % (app, _as_list(sorted(set(WALK_LABELS))), _as_list(DONE_TEXTS), WINDOW_TITLE, onboard_seconds)
+    return [("install the DMG", install), ("open the app", launch), ("onboarding to the Done step", onboard)]
 
 
 def run(argv, stdin_file=None, timeout=STEP_TIMEOUT, background=False):
@@ -99,6 +159,10 @@ def _write(path, text):
         f.write(text)
 
 
+class StateError(Exception):
+    pass
+
+
 class State:
     """The VMs this tool made. The only thing that lets it delete."""
 
@@ -106,10 +170,16 @@ class State:
         self.path = Path(directory) / "state.json"
 
     def names(self):
-        try:
-            return list(json.loads(self.path.read_text(encoding="utf-8")).get("made", []))
-        except (OSError, ValueError):
+        """No file: nothing made. A file that does not parse is an error, never 'nothing made' (it would forget VMs)."""
+        if not self.path.exists():
             return []
+        try:
+            made = json.loads(self.path.read_text(encoding="utf-8")).get("made", [])
+            if not isinstance(made, list) or not all(isinstance(n, str) for n in made):
+                raise ValueError("made is not a list of names")
+            return list(made)
+        except (OSError, ValueError, AttributeError) as e:
+            raise StateError("cannot read %s (%s): fix or move it by hand; nothing was deleted" % (self.path.name, e))
 
     def add(self, name):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,8 +217,13 @@ def cleanup(state, runner):
     if rc != 0:
         print("vm_smoke: cannot list VMs: %s" % out.strip(), file=sys.stderr)
         return 1
+    try:
+        names = state.names()
+    except StateError as e:
+        print("vm_smoke: %s" % e, file=sys.stderr)
+        return 1
     bad = 0
-    for name in state.names():
+    for name in names:
         done, how = remove_made(name, state, runner)
         print("%s %s: %s" % ("PASS" if done else "FAIL", name, how))
         bad += 0 if done else 1
@@ -237,7 +312,7 @@ def smoke_one(target, dmg, state, runner, app=APP_NAME, free=None, onboard_secon
         steps.append(("disk before the clone", not short, "needs %d GB free" % NEED_GB if short else "ok"))
         if short:
             return steps
-        rc, out = runner(["tart", "clone", src, name])
+        rc, out = runner(["tart", "clone", src, name], timeout=CLONE_TIMEOUT)
         steps.append(("clone the base image", rc == 0, out if rc else "ok"))
         if rc != 0:
             return steps
@@ -315,6 +390,11 @@ def main(argv=None, runner=run, free_bytes=free_bytes):
             print("vm_smoke: set %s to the base image for macOS %s." % (var_for(t), t), file=sys.stderr)
             return 2
     state = State(a.state_dir)
+    try:
+        state.names()
+    except StateError as e:
+        print("vm_smoke: %s" % e, file=sys.stderr)
+        return 2
     results = []
     started = time.strftime("%Y-%m-%d %H:%M")
     for t in only:

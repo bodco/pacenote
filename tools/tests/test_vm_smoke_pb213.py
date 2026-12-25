@@ -1,6 +1,7 @@
 """PB-213: tools/release/vm_smoke, the clean macOS VM smoke script. Nothing here creates a VM or downloads anything:
 the tool runs through an injected runner, and the dry run never calls it."""
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DIR = ROOT / "tools" / "release" / "vm_smoke"
 TOOL = DIR / "vm_smoke.py"
 EM = chr(0x2014)
+EN = json.loads((ROOT / "app" / "Resources" / "i18n" / "en.json").read_text(encoding="utf-8"))
 
 
 def load():
@@ -46,7 +48,7 @@ def test_dry_run_prints_plan_and_touches_nothing(tmp_path, capsys):
     assert rc == 0
     assert "DRY RUN" in out
     assert out.index("14.4") < out.index("latest")  # one at a time, in this order
-    assert "delete" in out and "Get ready" in out
+    assert "delete" in out and "onboarding to the Done step" in out
     assert not (tmp_path / "st" / "state.json").exists()
 
 
@@ -85,7 +87,7 @@ def test_registry_survives_a_restart(tmp_path):
     assert "pnsmoke-latest-9" in m.State(tmp_path).names()
 
 
-def test_live_run_needs_an_ipsw_for_14_4(tmp_path, capsys, monkeypatch):
+def test_live_run_needs_a_base_for_14_4(tmp_path, capsys, monkeypatch):
     m = load()
     monkeypatch.delenv(m.SOURCE_VAR_14_4, raising=False)
     rc = m.main(["--dmg", str(mkdmg(tmp_path)), "--state-dir", str(tmp_path)], runner=Boom(),
@@ -103,7 +105,7 @@ def test_missing_dmg_is_a_usage_error(tmp_path):
 def test_report_marks_unverified_and_failures(tmp_path):
     m = load()
     p = tmp_path / "r.md"
-    m.write_report(p, [("14.4", [("install", True, "ok"), ("Get ready", False, "timeout")])], live=False)
+    m.write_report(p, [("14.4", [("install", True, "ok"), ("onboarding to the Done step", False, "timeout")])], live=False)
     t = p.read_text(encoding="utf-8")
     assert "NOT VERIFIED" in t and "FAIL" in t and EM not in t
 
@@ -207,7 +209,7 @@ def test_an_existing_vm_name_stops_the_run_and_is_not_deleted(tmp_path, monkeypa
 def test_no_broad_cleanup_in_the_source():
     t = TOOL.read_text(encoding="utf-8")
     for bad in ('"prune"', "rmtree", "os.remove", "unlink", "rm -rf /"):
-        assert bad not in t.replace('rm -rf "/Applications/$(basename "$app")"', ""), bad
+        assert bad not in t, bad
 
 
 def test_disk_is_measured_on_the_tart_home(tmp_path, monkeypatch):
@@ -238,7 +240,84 @@ def test_dry_run_labels_equal_the_live_run_labels(tmp_path, monkeypatch, capsys)
 def test_the_walk_outlasts_install_and_the_runner_outlasts_the_walk():
     m = load()
     assert m.ONBOARD_SECONDS >= 600 and m.STEP_TIMEOUT > m.ONBOARD_SECONDS
-    assert "t < 90" in m.guest_scripts("Pacenote.app", 90)[2][1]
+    assert "set deadline to (current date) + 90" in m.guest_scripts("Pacenote.app", 90)[2][1]  # a clock, not passes
+
+
+def test_the_clone_gets_its_own_long_timeout(tmp_path, monkeypatch):
+    """Pulling a base of about 25 GB can outlast STEP_TIMEOUT: a slow pull must not read as a FAIL."""
+    m = load()
+    live_env(monkeypatch, m)
+    seen = {}
+
+    class T(Fake):
+        def __call__(self, argv, **k):
+            if argv[1] == "clone":
+                seen["timeout"] = k.get("timeout")
+            return super().__call__(argv, **k)
+
+    m.main(["--dmg", str(mkdmg(tmp_path)), "--state-dir", str(tmp_path), "--report", str(tmp_path / "r.md"),
+            "--only", "latest"], runner=T(), free_bytes=lambda p: 10 ** 13)
+    assert seen["timeout"] == m.CLONE_TIMEOUT and m.CLONE_TIMEOUT >= 4 * 3600
+
+
+def onboard_script(m, app="Pacenote.app"):
+    return dict(m.guest_scripts(app))["onboarding to the Done step"]
+
+
+def test_the_walk_ends_on_the_done_step_by_the_apps_own_strings():
+    """Get ready is a Home button of an upcoming call (home.getReady); a clean VM has none, so the walk could never
+    end. The end is the onboarding Done step: both its buttons, read from the app's en.json."""
+    m = load()
+    assert [EN[k] for k in m.DONE_KEYS] == list(m.DONE_TEXTS)
+    assert set(m.DONE_KEYS) == {"onb.done.practiceCta", "onb.done.home"}
+    s = onboard_script(m)
+    for text in m.DONE_TEXTS:
+        assert '"%s"' % text in s
+    assert '"%s"' % EN["home.getReady"] not in s
+
+
+def test_the_walk_clicks_only_onboarding_buttons_and_never_the_practice_call():
+    m = load()
+    assert [EN[k] for k in m.WALK_KEYS] == list(m.WALK_LABELS)
+    for k in ("onb.welcome.cta", "common.continue", "onboarding.claude.continueNoKey", "onb.tools.skip",
+              "download.installSelected", "download.continue", "cl.cta.none"):  # primaryLabel and the Install step
+        assert k in m.WALK_KEYS, k
+    for never in ("onb.done.practiceCta", "onb.done.home", "onb.later"):
+        assert EN[never] not in m.WALK_LABELS, never
+    s = onboard_script(m)
+    assert "AXDefaultButton" not in s
+    assert s.index("return") < s.index("click pick")  # the Done check comes before any click of a pass
+
+
+def test_the_walk_reads_only_the_onboarding_window():
+    """Continue, Skip and Open Home are also in sign-in, storage, wizard windows and the menu bar: only the onboarding
+    window (its title from en.json) is read and clicked."""
+    m = load()
+    assert EN[m.WINDOW_KEY] == m.WINDOW_TITLE
+    s = onboard_script(m)
+    assert 'set winTitle to "%s"' % m.WINDOW_TITLE in s and "every window whose name is winTitle" in s
+    assert "repeat with w in windows" not in s
+
+
+def test_the_walk_finds_the_process_by_bundle_id_from_the_installed_app():
+    m = load()
+    s = onboard_script(m, "Mike Demo.app")
+    assert 'PlistBuddy -c "Print :CFBundleIdentifier" "/Applications/Mike Demo.app/Contents/Info.plist"' in s
+    assert "bundle identifier is bid" in s and 'process "' not in s
+
+
+def test_a_corrupt_state_file_stops_and_is_kept(tmp_path, monkeypatch, capsys):
+    """A state.json that does not parse is never read as empty: cleanup and a live run stop, the file stays as it is."""
+    m = load()
+    live_env(monkeypatch, m)
+    (tmp_path / "state.json").write_text("{not json", encoding="utf-8")
+    assert m.main(["--cleanup", "--state-dir", str(tmp_path)], runner=Fake(listing="pnsmoke-latest-1")) != 0
+    f = Fake()
+    rc = m.main(["--dmg", str(mkdmg(tmp_path)), "--state-dir", str(tmp_path), "--report", str(tmp_path / "r.md")],
+                runner=f, free_bytes=lambda p: 10 ** 13)
+    assert rc == 2 and "clone" not in f.words() and "delete" not in f.words()
+    assert "state.json" in capsys.readouterr().err
+    assert (tmp_path / "state.json").read_text(encoding="utf-8") == "{not json"
 
 
 def test_no_path_in_output_or_report(tmp_path, capsys, monkeypatch):
@@ -264,7 +343,7 @@ def test_missing_latest_source_names_its_own_variable(tmp_path, capsys, monkeypa
 def test_app_name_reaches_every_guest_script_and_is_scoped():
     m = load()
     for label, script in m.guest_scripts("Mike Demo.app"):
-        assert "Mike Demo.app" in script or 'process "Mike Demo"' in script, label
+        assert "Mike Demo.app" in script, label
     assert "/Applications/*.app" not in " ".join(s for _, s in m.guest_scripts("Pacenote.app"))
 
 
