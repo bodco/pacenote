@@ -2889,8 +2889,6 @@
  "sheet.ui.ready.gaps": "Прогалини",
  "sheet.ui.ready.noChecks": "У цього пресету немає перевірок.",
  "sheet.ui.ready.rules": "Правила пресету {preset}",
- "sheet.ui.ready.team": "Готовність команди · пізніше",
- "sheet.ui.ready.teamLater": "Head of Sales бачитиме готовність sheet своєї команди. Закладено зараз, зробимо пізніше.",
  "sheet.ui.live.noSheet": "У цього дзвінка ще немає Meeting Sheet. Натисни Prepare now.",
  "sheet.ui.live.head": "Під час дзвінка: сказане досі додається до джерел, а підказки перейдуть на новий Meeting Sheet, щойно він буде готовий.",
  "sheet.ui.live.same": "Підготувати знову з тим самим сетапом",
