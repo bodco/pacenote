@@ -221,8 +221,8 @@ struct MenuBarPanel: View {
                     Text(why).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2).help(L("home.prepFailedWhy", ["why": why]))
                 }
                 // PB-365: a preparation the server made from the phone: shown with Open, never taken in as this Mac's sheet
-                // (the card has no build time of the sheet: a call this Mac has prepared hides it, the call's page compares times)
-                ServerPrepNotice(event: n.ahead.event, ownPreparedAt: n.state == .ready ? ISO8601DateFormatter().string(from: Date()) : nil)
+                // (the time of this Mac's own sheet comes from its .sheet.json, read only when the server has a preparation)
+                ServerPrepNotice(event: n.ahead.event, sheetBase: n.ahead.model?.prepBase, sheetState: "\(n.state)")
                 // 0.9.0: the same rule as Home: one main button and one more next to it
                 HStack(spacing: 8) {
                     let st = CallState.of(n.state, ai: HomeView.aiReadyNow())

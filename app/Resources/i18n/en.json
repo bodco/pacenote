@@ -403,7 +403,7 @@
  "call.fromPhoneNoTime": "From your phone",
  "phoneprep.serverExists": "A preparation from the phone exists.",
  "phoneprep.open": "Open",
- "phoneprep.open.help": "Opens the preparation the Pacenote server made for this call, in your browser. Nothing is copied into your sheet.",
+ "phoneprep.open.help": "Opens this call's page of the phone app in your browser. Nothing is copied into your sheet.",
  "call.pickFromCalendar": "From calendar…",
  "call.whatMatters": "What matters on this call",
  "call.about": "About this field",

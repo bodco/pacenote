@@ -16,14 +16,19 @@ import Foundation
 /// (an older server), the Mac asks once every 10 minutes. The failure of a poll backs off (doubling to 5 minutes).
 public enum PhonePrep {
 
-    /// The server contract as the app assumes it (spec 4.4, the route names of the task; PB-362 to be matched).
-    ///   GET  /v1/prep-requests?pending   -> {"enabled": true, "poll_s": 10, "requests": [{"id": "...", "event_key": "...", "kind": "sheet"}]}
-    /// PB-365 (P4, assumed, to match with the server card): a request may carry `run_on_server: true`, `chosen_at` or the state
-    /// `server_chosen` or `running_server` (the Mac skips it), and the same answer may carry `"server_preps": [{"event_key"|"call_id", "made_at"}]`.
-    /// NOT in the server's contract yet (openapi of PB-366/PB-387 has no Mac-readable list of server revisions): to match.
-    ///   POST /v1/prep-requests/{id}/claim   {"device_id": "..."}      -> 2xx: yours; 409, 404, 410, 403: not yours (quiet)
+    /// The server contract (server `pwa_prep.py`, PB-362 and PB-364; matched in PB-365 fix 1).
+    ///   GET  /v1/prep-requests?pending   -> {"enabled": true, "poll_s": 10, "items": [{"id": "...", "event_key": "...", "call_id": null,
+    ///                                        "kind": "sheet", "state": "pending", "claimed_by": null, ...}]}
+    ///   POST /v1/prep-requests/{id}/claim    {"device": "<the Mac's device id>"}  -> 2xx: yours; 409, 404, 410, 403: not yours (quiet)
     ///   POST /v1/prep-requests/{id}/complete {"ran_on": "mac", "local_only": false}
     ///   POST /v1/prep-requests/{id}/failed   {"reason": "needs_setup" | "no_credit" | "busy" | "not_signed_in" | "error"}
+    /// The server refuses unknown fields (strict bodies), so each body carries exactly these.
+    /// PB-365 (P4), the shape proposed for the server's side, NOT served by the server yet (a server follow-up card): the same
+    /// pending answer adds `"server_preps": [{"event_key": "<64 hex>" | "call_id": "<uuid>", "made_at": "<ISO time>"}]`, the
+    /// newest unexpired revision of each event or call, ids and a time only, empty while the P4 switch
+    /// `PN_PWA_SERVER_PREP_ENABLED` is off; optionally `"server_prep_enabled": false` too (the Mac then ignores any list).
+    /// Until the server sends it no notice shows.
+    /// A request the person chose the server for is `running_server` and not in `items`; the Mac skips that state anyway.
     public enum Contract {
         public static let pendingPath = "/v1/prep-requests?pending"
         public static func claimPath(_ id: String) -> String { "/v1/prep-requests/" + id + "/claim" }
@@ -36,8 +41,8 @@ public enum PhonePrep {
     public struct Request: Equatable {
         public var id: String
         public var eventKey: String
-        /// PB-365 (spec 4.4 step 6): the person chose the server for this request (`run_on_server`, `chosen_at` or the state
-        /// `server_chosen`). The Mac does not claim it, ever: one request never runs on both.
+        /// PB-365 (spec 4.4 step 6): the person chose the server for this request (its state is `running_server`). The Mac
+        /// does not claim it, ever: one request never runs on both (the server also refuses that claim).
         public var chosenServer: Bool
         public init(id: String, eventKey: String, chosenServer: Bool = false) {
             self.id = id; self.eventKey = eventKey; self.chosenServer = chosenServer
@@ -56,19 +61,32 @@ public enum PhonePrep {
         public init(eventKey: String?, callID: String?, madeAt: Date?) { self.eventKey = eventKey; self.callID = callID; self.madeAt = madeAt }
     }
 
-    /// The notices of a poll answer. Nothing for a status that is not 2xx (an older server, no network), for the feature
-    /// off, for a broken answer and for an entry with no id.
+    /// The notices of a poll answer. Nothing for a status that is not 2xx (an older server, no network), for the phone
+    /// preparation off, for the server preparation switch (P4) said off in the same answer, for a broken answer, and for an
+    /// entry with no well-formed id (an event key is 64 hex, a call id a UUID, as the phone app's pages accept them).
     public static func parseServerPreps(status: Int?, body: Data) -> [ServerPrep] {
         guard let status, (200..<300).contains(status),
-              let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], (o["enabled"] as? Bool) != false else { return [] }
+              let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], (o["enabled"] as? Bool) != false,
+              (o["server_prep_enabled"] as? Bool) != false else { return [] }
         var out: [ServerPrep] = []
         for r in (o["server_preps"] as? [[String: Any]]) ?? [] {
-            func id(_ k: String) -> String? { (r[k] as? String).flatMap { $0.isEmpty || $0.count > 200 ? nil : $0 } }
-            let key = id("event_key"), call = id("call_id")
+            let key = (r["event_key"] as? String).flatMap { isEventKey($0) ? $0 : nil }
+            let call = (r["call_id"] as? String).flatMap { UUID(uuidString: $0) != nil ? $0.lowercased() : nil }
             guard key != nil || call != nil else { continue }
             out.append(ServerPrep(eventKey: key, callID: call, madeAt: parseTime(r["made_at"] as? String)))
         }
         return out
+    }
+
+    /// The phone calendar's event key: 64 lowercase hex (PB-384, the server's `EVENT_KEY`).
+    public static func isEventKey(_ s: String) -> Bool {
+        s.utf8.count == 64 && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    /// When a Mac sheet (`.sheet.json`) was last built or refreshed, as `noticeShows` compares it; nil when unreadable.
+    public static func sheetTime(json: Data) -> Date? {
+        guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { return nil }
+        return parseTime(o["refreshed_at"] as? String) ?? parseTime(o["built_at"] as? String)
     }
 
     /// A time as the server writes it (`2026-12-24T10:00:00Z`, microseconds, `+00:00`) or as the Mac's sheet keeps it
@@ -87,20 +105,23 @@ public enum PhonePrep {
 
     /// 4.4 step 8: the notice shows until the Mac has a preparation of its own made at or after the server's one (the
     /// Mac's result then wins on every device and the server's stays in history, on the server). Without a time of the
-    /// server's preparation the person's choice is kept simple: show.
+    /// server's preparation, the Mac's own preparation wins (the line would otherwise never go away); with no own one, show.
     public static func noticeShows(_ p: ServerPrep, ownPreparedAt: Date?) -> Bool {
-        guard let own = ownPreparedAt, let made = p.madeAt else { return true }
+        guard let own = ownPreparedAt else { return true }
+        guard let made = p.madeAt else { return false }
         return own < made
     }
 
     /// What Open opens: the phone app's page of that event or call, served by the Pacenote server at `/m/` (spec 4.1), in
-    /// the person's browser. Ids only in the address, a call's id before an event's key. The address is a link to read, not a
-    /// write: opening it changes nothing on the Mac.
+    /// the person's browser. The phone app routes by the hash only (`#/event/<key>`, `#/call/<id>`) and drops a query, so
+    /// the ids go in the fragment; a call's id before an event's key, each checked again. The address is a link to read,
+    /// not a write: opening it changes nothing on the Mac.
     public static func openURL(base: URL, _ p: ServerPrep) -> URL? {
-        guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false), c.scheme == "https" || c.scheme == "http" else { return nil }
         c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + "/m/"
-        if let call = p.callID { c.queryItems = [URLQueryItem(name: "call", value: call)] }
-        else if let key = p.eventKey { c.queryItems = [URLQueryItem(name: "event", value: key)] }
+        c.query = nil
+        if let call = p.callID, UUID(uuidString: call) != nil { c.fragment = "/call/" + call.lowercased() }
+        else if let key = p.eventKey, isEventKey(key) { c.fragment = "/event/" + key }
         else { return nil }
         return c.url
     }
@@ -127,12 +148,11 @@ public enum PhonePrep {
         if (o["enabled"] as? Bool) == false { return .off }
         var out: [Request] = []
         var seen = Set<String>()
-        for r in (o["requests"] as? [[String: Any]]) ?? [] {
+        for r in (o["items"] as? [[String: Any]]) ?? [] {
             guard let id = r["id"] as? String, !id.isEmpty, id.count <= 80, !id.contains("/"), !id.contains("?"),
                   let key = r["event_key"] as? String, !key.isEmpty else { continue }
             if let kind = r["kind"] as? String, kind != "sheet" { continue }       // only the Meeting Sheet is asked for in P3
-            let chosen = (r["run_on_server"] as? Bool) == true || !((r["chosen_at"] as? String) ?? "").isEmpty
-                || ["server_chosen", "running_server"].contains(r["state"] as? String ?? "")
+            let chosen = (r["state"] as? String) == "running_server"               // the person chose the server (P4)
             if seen.insert(id).inserted { out.append(Request(id: id, eventKey: key, chosenServer: chosen)) }
         }
         return .requests(out, pollS: (o["poll_s"] as? Int) ?? (o["poll_s"] as? Double).map { Int($0) })
@@ -156,7 +176,7 @@ public enum PhonePrep {
 
     // MARK: the bodies (the only fields that leave the Mac)
 
-    public static func claimBody(deviceID: String) -> Data { json(["device_id": deviceID]) }
+    public static func claimBody(deviceID: String) -> Data { json(["device": deviceID]) }
     public static func completeBody(localOnly: Bool) -> Data { json(["ran_on": "mac", "local_only": localOnly]) }
     public static func failedBody(_ f: Failure) -> Data { json(["reason": f.rawValue]) }
 

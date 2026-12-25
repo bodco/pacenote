@@ -9,8 +9,14 @@ func phonePrepPB363() {
 
     final class Got { var ids: [String] = []; var logs: [String] = [] }
 
+    // an item as the server's `view(row, mac=True)` writes it (pwa_prep.py), not a shape of our own
+    func item(_ id: String, _ key: String) -> [String: Any] {
+        ["id": id, "event_key": key, "call_id": NSNull(), "kind": "sheet", "state": "pending", "reason": NSNull(), "ran_on": NSNull(),
+         "local_only": false, "claim_deadline": "2026-12-24T10:00:30+00:00", "created_at": "2026-12-24T10:00:00+00:00",
+         "updated_at": "2026-12-24T10:00:00+00:00", "completed_at": NSNull(), "claimed_by": NSNull()]
+    }
     func pending(_ ids: [(String, String)], poll: Int? = nil, enabled: Bool? = nil) -> Data {
-        var o: [String: Any] = ["requests": ids.map { ["id": $0.0, "event_key": $0.1, "kind": "sheet"] }]
+        var o: [String: Any] = ["items": ids.map { item($0.0, $0.1) }]
         if let poll { o["poll_s"] = poll }
         if let enabled { o["enabled"] = enabled }
         return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
@@ -62,7 +68,7 @@ func phonePrepPB363() {
         let got = Got()
         let st = tick(f, env: on, got: got)
         expect(f.sent == ["GET /v1/prep-requests?pending", "POST /v1/prep-requests/r1/claim", "POST /v1/prep-requests/r1/complete"], "PB-363: poll, claim, prepare, complete: \(f.sent)")
-        expect(f.log[1].body == "{\"device_id\":\"\(dev)\"}", "PB-363: the claim carries the device id")
+        expect(f.log[1].body == "{\"device\":\"\(dev)\"}", "PB-363: the claim carries the device id as the server names it (`device` only)")
         expect(f.log[2].body == "{\"local_only\":false,\"ran_on\":\"mac\"}", "PB-363: complete says ran_on mac: \(f.log[2].body)")
         expect(got.ids == ["r1"], "PB-363: the Mac prepared the request once")
         expect(st.pollS == 15 && st.delay == 15, "PB-363: the poll interval is taken from the server's answer")
@@ -191,11 +197,13 @@ func phonePrepPB363() {
 
     // 12. parsing: only well-formed sheet requests, each id once; a path-breaking id is dropped
     do {
-        let body = try? JSONSerialization.data(withJSONObject: ["requests": [
+        let body = try? JSONSerialization.data(withJSONObject: ["items": [
             ["id": "a", "event_key": "k"], ["id": "a", "event_key": "k"], ["id": "", "event_key": "k"], ["id": "b"],
             ["id": "c", "event_key": "k", "kind": "brief"], ["id": "x/../y", "event_key": "k"], ["id": "d", "event_key": "k", "kind": "sheet"]]])
         expect(P.parse(status: 200, body: body ?? Data()) == .requests([.init(id: "a", eventKey: "k"), .init(id: "d", eventKey: "k")], pollS: nil),
                "PB-363: malformed, repeated and other-kind requests are skipped")
+        let old = try? JSONSerialization.data(withJSONObject: ["requests": [["id": "a", "event_key": "k"]]])
+        expect(P.parse(status: 200, body: old ?? Data()) == .requests([], pollS: nil), "PB-365 fix 1: the list is the server's `items`, not `requests`")
         expect(P.parse(status: 200, body: Data("nope".utf8)) == .trouble && P.parse(status: nil, body: Data()) == .trouble, "PB-363: a broken answer is a trouble")
         expect(P.parse(status: 500, body: Data()) == .trouble && P.parse(status: 401, body: Data()) == .trouble, "PB-363: 5xx and 401 are a trouble")
     }
@@ -291,17 +299,24 @@ func phonePrepPB363() {
 func phonePrepPB365() {
     typealias P = PhonePrep
     let dev = "22222222-2222-2222-2222-222222222222"
+    // A strict fake of the server's Mac routes (pwa_prep.py on PB-364): the claim body must be exactly {"device": <own id>}
+    // (422 otherwise, as the strict model does), a request that is `running_server` (the person chose the server) answers
+    // 409 `closed`, and the pending answer is the server's `{enabled, poll_s, items}` plus the agreed P4 fields.
     final class Fake {
+        let dev: String
+        init(dev: String) { self.dev = dev }
         var log: [String] = []
         var pendingStatus: Int? = 200
         var pendingBody = Data()
-        var claimStatus: [String: Int] = [:]
+        var running: Set<String> = []
         func send(_ m: String, _ p: String, _ b: Data?) -> (status: Int, body: Data)? {
             log.append(m + " " + p)
             if p == P.Contract.pendingPath { return pendingStatus.map { ($0, pendingBody) } }
             if p.hasSuffix("/claim") {
                 let id = p.replacingOccurrences(of: "/v1/prep-requests/", with: "").replacingOccurrences(of: "/claim", with: "")
-                return (claimStatus[id] ?? 200, Data())
+                let o = (b.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+                guard o.count == 1, o["device"] as? String == dev else { return (422, Data()) }
+                return (running.contains(id) ? 409 : 200, Data())
             }
             return (200, Data())
         }
@@ -323,40 +338,63 @@ func phonePrepPB365() {
     }
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let iso = ISO8601DateFormatter().string(from: t0)
+    let k1 = String(repeating: "a1", count: 32), k2 = String(repeating: "b2", count: 32), k4 = String(repeating: "d4", count: 32)
+    let c9 = "99999999-9999-4999-8999-999999999999"
+    // an item as the server's `view(row, mac=True)` writes it (pwa_prep.py on PB-364)
+    func item(_ id: String, _ key: String, state: String = "pending") -> [String: Any] {
+        ["id": id, "event_key": key, "call_id": NSNull(), "kind": "sheet", "state": state, "reason": NSNull(), "ran_on": NSNull(),
+         "local_only": false, "claim_deadline": iso, "created_at": iso, "updated_at": iso, "completed_at": NSNull(), "claimed_by": NSNull()]
+    }
+    // the pending answer: the server's fields, plus the P4 fields proposed for the server card (not served yet)
+    func answer(_ items: [[String: Any]], serverPrep: Bool? = nil, preps: [[String: Any]]? = nil, enabled: Bool = true) -> Data {
+        var o: [String: Any] = ["enabled": enabled, "poll_s": 10, "items": items]
+        if let serverPrep { o["server_prep_enabled"] = serverPrep }
+        if let preps { o["server_preps"] = preps }
+        return body(o)
+    }
 
-    // 1. AC1: a server preparation of an event or a call is read from the poll answer
+    // 1. AC1: a server preparation of an event or a call is read from the poll answer, only with the P4 switch on
     do {
-        let b = body(["requests": [], "server_preps": [
-            ["event_key": "k1", "made_at": iso],
-            ["call_id": "c9", "made_at": iso],
-            ["event_key": "k2", "call_id": "c1"],                        // a call that took the event: both ids
+        let b = answer([], preps: [
+            ["event_key": k1, "made_at": iso],
+            ["call_id": c9, "made_at": iso],
+            ["event_key": k2, "call_id": c9.uppercased()],               // both ids; a call id is kept lowercase
             ["note": "no id at all"],                                    // dropped
-        ]])
+            ["event_key": "k1"], ["event_key": k1 + "/x"], ["call_id": "c9"],   // not a real key or id: dropped
+        ])
         let l = P.parseServerPreps(status: 200, body: b)
-        expect(l.count == 3, "PB-365: three notices, the one without an id dropped: \(l.count)")
-        expect(l.first?.eventKey == "k1" && l.first?.madeAt == t0, "PB-365: event key and time read")
-        expect(l.contains { $0.callID == "c9" && $0.eventKey == nil }, "PB-365: a call-only notice")
+        expect(l.count == 3, "PB-365: three notices, the ones without a well-formed id dropped: \(l.count)")
+        expect(l.first?.eventKey == k1 && l.first?.madeAt == t0, "PB-365: event key and time read")
+        expect(l.contains { $0.callID == c9 && $0.eventKey == nil }, "PB-365: a call-only notice")
+        expect(l.last?.callID == c9 && l.last?.eventKey == k2, "PB-365: both ids, the call id lowercase")
         expect(P.parseServerPreps(status: 200, body: Data("junk".utf8)).isEmpty, "PB-365: a broken answer gives no notice")
         expect(P.parseServerPreps(status: 503, body: b).isEmpty && P.parseServerPreps(status: 404, body: b).isEmpty
                && P.parseServerPreps(status: nil, body: b).isEmpty, "PB-365: an older server or no answer gives no notice")
-        expect(P.parseServerPreps(status: 200, body: body(["enabled": false, "server_preps": [["event_key": "k1"]]])).isEmpty,
-               "PB-365: the feature off gives no notice")
-        expect(P.parseServerPreps(status: 200, body: body(["requests": []])).isEmpty, "PB-365: an answer without the list gives none")
+        expect(P.parseServerPreps(status: 200, body: answer([], preps: [["event_key": k1]], enabled: false)).isEmpty,
+               "PB-365: the phone preparation off gives no notice")
+        expect(P.parseServerPreps(status: 200, body: answer([], serverPrep: false, preps: [["event_key": k1, "made_at": iso]])).isEmpty,
+               "PB-365 fix 1: the server preparation switch (P4) off gives no notice, even with a list")
+        expect(P.parseServerPreps(status: 200, body: answer([], serverPrep: nil, preps: [["event_key": k1, "made_at": iso]])).count == 1,
+               "PB-365 fix 1: a list without the switch field is read (the server sends it empty while P4 is off)")
+        // the answer PB-364 really sends today: {enabled, poll_s, items}, no P4 fields
+        expect(P.parseServerPreps(status: 200, body: answer([item("r1", k1)], serverPrep: nil)).isEmpty, "PB-365: today's server answer gives none")
     }
     // the list rides the poll's state; an older server or off clears it, a failed poll keeps it
     do {
-        let f = Fake(); f.pendingBody = body(["requests": [], "server_preps": [["event_key": "k1", "made_at": iso]]])
+        let f = Fake(dev: dev); f.pendingBody = answer([], preps: [["event_key": k1, "made_at": iso]])
         let got = Got()
         let s1 = tick(f, got: got)
-        expect(s1.serverPreps.count == 1 && s1.serverPreps[0].eventKey == "k1", "PB-365: the poll keeps the notices in its state")
+        expect(s1.serverPreps.count == 1 && s1.serverPreps[0].eventKey == k1, "PB-365: the poll keeps the notices in its state")
         f.pendingStatus = 500
         let s2 = tick(f, state: s1, got: got)
         expect(s2.serverPreps == s1.serverPreps, "PB-365: a failed poll keeps what was known")
         f.pendingStatus = 404
         let s3 = tick(f, state: s2, got: got)
         expect(s3.serverPreps.isEmpty, "PB-365: an older server clears the notices")
-        f.pendingStatus = 200; f.pendingBody = body(["enabled": false])
+        f.pendingStatus = 200; f.pendingBody = answer([], enabled: false)
         expect(tick(f, state: s1, got: got).serverPreps.isEmpty, "PB-365: the feature off clears the notices")
+        f.pendingBody = answer([], serverPrep: false, preps: [["event_key": k1, "made_at": iso]])
+        expect(tick(f, state: s1, got: got).serverPreps.isEmpty, "PB-365 fix 1: the P4 switch turned off clears the notices")
         expect(got.ids.isEmpty, "PB-365: a poll with no request prepared nothing")
     }
 
@@ -368,64 +406,83 @@ func phonePrepPB365() {
     expect(P.parseTime("2027-01-15T10:00:00+02:00") == t0, "PB-365: another offset")
     expect(P.parseTime("2027-01-15") != nil && P.parseTime("junk") == nil && P.parseTime(nil) == nil && P.parseTime("") == nil, "PB-365: a bare date, junk, nil")
     do {   // a Mac sheet built after the server's preparation, in the server's microsecond form, hides the line
-        let sp2 = P.ServerPrep(eventKey: "k1", callID: nil, madeAt: P.parseTime("2027-01-15T08:00:00.250000+00:00"))
+        let sp2 = P.ServerPrep(eventKey: k1, callID: nil, madeAt: P.parseTime("2027-01-15T08:00:00.250000+00:00"))
         expect(!P.noticeShows(sp2, ownPreparedAt: P.parseTime("2027-01-15T08:05:00Z")), "PB-365: the Mac's later sheet hides the line across formats")
         expect(P.noticeShows(sp2, ownPreparedAt: P.parseTime("2027-01-15T07:59:00Z")), "PB-365: the Mac's earlier sheet keeps it")
     }
+    // the Up next card's time: the sheet's own refreshed_at, else built_at (fix 1: never "now")
+    expect(P.sheetTime(json: body(["built_at": "2027-01-15T07:00:00Z", "refreshed_at": "2027-01-15T08:00:00Z"])) == t0, "PB-365 fix 1: refreshed_at first")
+    expect(P.sheetTime(json: body(["built_at": "2027-01-15T08:00:00Z"])) == t0, "PB-365 fix 1: else built_at")
+    expect(P.sheetTime(json: body(["title": "x"])) == nil && P.sheetTime(json: Data("junk".utf8)) == nil, "PB-365 fix 1: no time, no own time")
 
     // 2. AC2 and AC3: when the notice shows (pure); a notice holds ids and a time only, so it cannot become a sheet
     let later = t0.addingTimeInterval(3600), earlier = t0.addingTimeInterval(-3600)
-    let sp = P.ServerPrep(eventKey: "k1", callID: nil, madeAt: t0)
+    let sp = P.ServerPrep(eventKey: k1, callID: nil, madeAt: t0)
     expect(P.noticeShows(sp, ownPreparedAt: nil), "PB-365: no own preparation: the notice shows")
     expect(P.noticeShows(sp, ownPreparedAt: earlier), "PB-365: the Mac's older preparation: the notice still shows (the person decides)")
     expect(!P.noticeShows(sp, ownPreparedAt: later), "PB-365: the Mac prepared later: its result wins, no notice")
     expect(!P.noticeShows(sp, ownPreparedAt: t0), "PB-365: the same moment counts as the Mac's")
-    expect(P.noticeShows(P.ServerPrep(eventKey: "k1", callID: nil, madeAt: nil), ownPreparedAt: earlier), "PB-365: a server time unknown: show")
-    let list = [sp, P.ServerPrep(eventKey: nil, callID: "c9", madeAt: t0)]
-    expect(P.notice(eventKey: "k1", callID: nil, in: list, ownPreparedAt: nil) == sp, "PB-365: found by event key")
-    expect(P.notice(eventKey: nil, callID: "c9", in: list, ownPreparedAt: nil)?.callID == "c9", "PB-365: found by call id")
-    expect(P.notice(eventKey: "other", callID: "other", in: list, ownPreparedAt: nil) == nil, "PB-365: another event: none")
+    expect(P.noticeShows(P.ServerPrep(eventKey: k1, callID: nil, madeAt: nil), ownPreparedAt: nil), "PB-365: a server time unknown, no own preparation: show")
+    expect(!P.noticeShows(P.ServerPrep(eventKey: k1, callID: nil, madeAt: nil), ownPreparedAt: earlier),
+           "PB-365 fix 1: a server time unknown and the Mac has its own: the Mac's wins, the line goes away")
+    let list = [sp, P.ServerPrep(eventKey: nil, callID: c9, madeAt: t0)]
+    expect(P.notice(eventKey: k1, callID: nil, in: list, ownPreparedAt: nil) == sp, "PB-365: found by event key")
+    expect(P.notice(eventKey: nil, callID: c9, in: list, ownPreparedAt: nil)?.callID == c9, "PB-365: found by call id")
+    expect(P.notice(eventKey: k2, callID: "other", in: list, ownPreparedAt: nil) == nil, "PB-365: another event: none")
     expect(P.notice(eventKey: nil, callID: nil, in: list, ownPreparedAt: nil) == nil, "PB-365: no ids: none")
-    expect(P.notice(eventKey: "k1", callID: nil, in: list, ownPreparedAt: later) == nil, "PB-365: found but the Mac is later: none")
+    expect(P.notice(eventKey: k1, callID: nil, in: list, ownPreparedAt: later) == nil, "PB-365: found but the Mac is later: none")
+    // Open: the phone app routes by the hash only (app.js `where()`) and drops a query, so the ids go in the fragment
     let base = URL(string: "https://server.example.com")!
-    expect(P.openURL(base: base, sp)?.absoluteString == "https://server.example.com/m/?event=k1", "PB-365: Open goes to the phone app page of the event")
-    expect(P.openURL(base: base, P.ServerPrep(eventKey: "k1", callID: "c9", madeAt: nil))?.absoluteString == "https://server.example.com/m/?call=c9",
-           "PB-365: a call's page before an event's")
+    expect(P.openURL(base: base, sp)?.absoluteString == "https://server.example.com/m/#/event/" + k1, "PB-365 fix 1: Open goes to the phone app's event page")
+    expect(P.openURL(base: base, P.ServerPrep(eventKey: k1, callID: c9, madeAt: nil))?.absoluteString == "https://server.example.com/m/#/call/" + c9,
+           "PB-365 fix 1: a call's page before an event's")
+    expect(P.openURL(base: URL(string: "https://server.example.com/api/?x=1")!, sp)?.absoluteString == "https://server.example.com/api/m/#/event/" + k1,
+           "PB-365 fix 1: a base with a path keeps it, a query is dropped")
     expect(P.openURL(base: base, P.ServerPrep(eventKey: nil, callID: nil, madeAt: nil)) == nil, "PB-365: no ids, no link")
+    expect(P.openURL(base: base, P.ServerPrep(eventKey: "k1/../x", callID: "c9", madeAt: nil)) == nil, "PB-365 fix 1: an id that is not one: no link")
+    expect(P.openURL(base: URL(string: "file:///tmp")!, sp) == nil, "PB-365 fix 1: only a web address")
+    expect(P.isEventKey(k1) && !P.isEventKey(k1.uppercased()) && !P.isEventKey("k1") && !P.isEventKey(String(k1.dropLast())), "PB-365 fix 1: the event key is 64 lowercase hex")
+    expect(P.isEventKey(PhoneCalendar.eventKey(userID: "11111111-1111-1111-1111-111111111111", sourceKey: "uid-1", start: t0)),
+           "PB-365 fix 1: the key the Mac uploads is a well-formed key")
     expect(Mirror(reflecting: sp).children.map { $0.label ?? "" }.sorted() == ["callID", "eventKey", "madeAt"],
            "PB-365: a notice holds ids and a time, nothing of a sheet")
 
-    // 3. AC4: a request the person chose the server for is never claimed, never prepared, never reported
+    // 3. AC4: a request the person chose the server for is never claimed, never prepared, never reported. Today's server
+    // never lists a `running_server` request to the Mac (mac_list); if one is listed, the Mac skips it, and the server
+    // refuses the claim with 409 `closed` anyway.
     do {
-        let f = Fake()
-        f.pendingBody = body(["requests": [
-            ["id": "r1", "event_key": "k1", "kind": "sheet", "run_on_server": true],
-            ["id": "r2", "event_key": "k2", "kind": "sheet", "chosen_at": iso],
-            ["id": "r3", "event_key": "k3", "kind": "sheet", "state": "server_chosen"],
-            ["id": "r4", "event_key": "k4", "kind": "sheet", "run_on_server": false],
-        ]])
+        let f = Fake(dev: dev)
+        f.pendingBody = answer([item("r1", k1, state: "running_server"), item("r4", k4)])
+        f.running = ["r1"]
         let got = Got()
         _ = tick(f, got: got)
         expect(f.log == ["GET /v1/prep-requests?pending", "POST /v1/prep-requests/r4/claim", "POST /v1/prep-requests/r4/complete"],
-               "PB-365: only the request the server was not chosen for is claimed: \(f.log)")
+               "PB-365: only the request the server was not chosen for is claimed, on the server's real item shape: \(f.log)")
         expect(got.ids == ["r4"], "PB-365: only that one was prepared: \(got.ids)")
         if case .requests(let l, _) = P.parse(status: 200, body: f.pendingBody) {
-            expect(l.map(\.chosenServer) == [true, true, true, false], "PB-365: chosen is read from run_on_server, chosen_at and state")
+            expect(l.map(\.chosenServer) == [true, false], "PB-365: chosen is read from the state running_server")
         } else { expect(false, "PB-365: the answer parses") }
     }
-    // a refused claim (the server was chosen meanwhile, or another device won): no prepare, no complete, no failed
+    // the server was chosen between the poll and the claim: 409 closed, no prepare, no complete, no failed
     do {
-        let f = Fake()
-        f.pendingBody = body(["requests": [["id": "r1", "event_key": "k1", "kind": "sheet"]]])
-        f.claimStatus["r1"] = 409
+        let f = Fake(dev: dev)
+        f.pendingBody = answer([item("r1", k1)])
+        f.running = ["r1"]
         let got = Got()
         _ = tick(f, got: got)
         expect(f.log == ["GET /v1/prep-requests?pending", "POST /v1/prep-requests/r1/claim"] && got.ids.isEmpty,
-               "PB-365: a refused claim prepares and reports nothing: \(f.log)")
+               "PB-365: a claim the server refused as closed prepares and reports nothing: \(f.log)")
     }
-    // a chosen request is skipped on every later poll too (it stays in the list until the server finishes it)
+    // the claim body is the one the strict server accepts (a `device_id` body was a 422, read as lost)
     do {
-        let f = Fake(); f.pendingBody = body(["requests": [["id": "r1", "event_key": "k1", "run_on_server": true]]])
+        let f = Fake(dev: dev); f.pendingBody = answer([item("r1", k1)])
+        let got = Got()
+        _ = tick(f, got: got)
+        expect(got.ids == ["r1"] && f.log.last == "POST /v1/prep-requests/r1/complete", "PB-365 fix 1: the strict server accepts the claim: \(f.log)")
+    }
+    // a chosen request is skipped on every later poll too
+    do {
+        let f = Fake(dev: dev); f.pendingBody = answer([item("r1", k1, state: "running_server")])
         let got = Got()
         let s1 = tick(f, got: got)
         _ = tick(f, state: s1, got: got)
