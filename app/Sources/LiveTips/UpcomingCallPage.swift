@@ -9,8 +9,10 @@ import SwiftUI
 enum UpcomingPages {
     static var models: [String: StartCallModel] = [:]
 
-    static func open(_ m: StartCallModel) {
+    /// `tab` names the tab the page opens on once (PB-391: View brief opens "sheet"); none = Setup.
+    static func open(_ m: StartCallModel, tab: String? = nil) {
         models[m.id.uuidString] = m
+        if let tab { UpcomingCallPage.openTab[m.id.uuidString] = tab }
         HomeNav.shared.open(.upcoming(m.id.uuidString))
     }
 }
