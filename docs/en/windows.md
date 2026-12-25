@@ -424,7 +424,9 @@ call of a project on the server, the copy is checked, the call's files go to the
 With a copy on this PC a call is sent right after it ends and joins the read-only copy once it is finished: it is no longer
 offered to continue, and its notes and its rating are written. What could not be sent is tried again every 5 minutes and
 at the next start; the project's storage card says how many files wait. If Pacenote closes in the middle of a move, the next
-start says so, and the card offers Continue or Not now: the project stays in its old mode and nothing was deleted. Export builds a zip of
+start says so, and the card offers Continue or Not now: the project stays in its old mode and nothing was deleted.
+A project that came back to this PC can go to the server again; a service file named "(from server)" that the way back left
+in a call's `.work` folder stays on this PC. Export builds a zip of
 your calls and files of the project from the server, where you choose.
 
 After you sign in, Home asks once where your projects should be kept (Pacenote server and a copy on this PC is

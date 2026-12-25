@@ -42,7 +42,8 @@ skip. A voice print never comes from the server and is never written. A `.speake
 differs from the archive's copy (the archive has the voice vectors split out, the local file still has them, or the
 server has a newer revision) is never overwritten. In M2 > M3 it is left as it is (no conflict, no twin, `kept` says
 `local_speakers_kept`, not a copy file; the archive stays on the server). On the way to M1 the archive is deleted on the
-server, so its copy lands next to the original as "name.speakers (from server).json". The copy manifest also carries
+server, so its copy lands next to the original as "name.speakers (from server).json" (a later move
+to the server leaves it here, `migrate.is_server_twin`). The copy manifest also carries
 the switch state (`doc["switch"]`).
 
 Host ports (all injected, none implemented here; the object contract and crypto live in other tasks):
@@ -64,13 +65,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .. import filelock
-from .migrate import (CONFIRMED, SOURCE_ARCHIVE, MigrationManifest, _attr, _safe_rel, is_voice_print, server_blockers,
-                      SPLIT_SUFFIX)
+from .migrate import (CONFIRMED, FROM_SERVER, SOURCE_ARCHIVE, MigrationManifest, _attr, _safe_rel, is_voice_print,
+                      server_blockers, SPLIT_SUFFIX)
 from .workspace import TMP_DIR
 
 M1, M2, M3 = "M1", "M2", "M3"
 WORK_ARCHIVE = "work_archive"
-FROM_SERVER = " (from server)"
 EVENT_FLIPPED = "sx3.switch.flipped"
 EVENT_SERVER_DELETED = "sx3.switch.server_deleted"
 EVENT_REFUSED = "sx3.switch.refused"

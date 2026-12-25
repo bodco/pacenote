@@ -187,6 +187,28 @@ describe("where a project is kept", () => {
     expect(await screen.findByText(/waits for the Pacenote server's backup copy/)).toBeTruthy();
   });
 
+  it("QA live (0.36.1): a move that stops says why in words, never a raw code", async () => {
+    let reason = "incomplete";
+    answer = (a) => a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", plan: { event: "dry_run", files: 2, bytes: 400 } }
+      : a.op === "start" ? { ok: false, mode: "local", answer: { state: "failed", reason, pending: 2, flagged: 0 } } : { ok: true };
+    const stop = async () => {
+      render(<ProjectStorage t={t} slug="nw" mode="local" />);
+      fireEvent.click(screen.getAllByRole("radio")[2]!);
+      fireEvent.click(await screen.findByText("Move this project"));
+      return (await screen.findByText(/The move stopped|Not now/)).textContent!;
+    };
+    expect(await stop()).toContain("files not sent to the Pacenote server: 2");
+    cleanup();
+    reason = "quota";
+    expect(await stop()).toContain("storage on the Pacenote server is full");
+    cleanup();
+    reason = "graph_ingest_mismatch";
+    expect(await stop()).toContain("an unexpected error (graph_ingest_mismatch)");
+    cleanup();
+    reason = "busy";
+    expect(await stop()).toContain("another change of this project is still running");
+  });
+
   it("G8: a project moves to Pacenote server alone after its check, as on the Mac", async () => {
     answer = (a) => a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m2", plan: { event: "dry_run", files: 2, bytes: 400 } }
       : a.op === "start" ? { ok: true, mode: "server", answer: { state: "done" } } : { ok: true };

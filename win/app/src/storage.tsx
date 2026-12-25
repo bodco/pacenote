@@ -32,8 +32,17 @@ export function switchWhy(t: (k: string, v?: Record<string, string | number>) =>
   return k ? t(k) : t("storage.switch.refused");
 }
 
+/** Why a move stopped, inside "The move stopped: {reason}." (QA live, 0.36.1: the raw code stood there). */
+const MOVE_WHY = new Set(["stopped", "incomplete", "offline", "unauthorized", "forbidden", "quota", "upgrade_required", "uploads_paused",
+  "rate_limited", "not_enabled", "needs_fetch", "not_settled", "mode_not_set"]);
+
+export function moveWhy(t: (k: string, v?: Record<string, string | number>) => string, why: string, a?: { pending?: number; flagged?: number } | null): string {
+  if (MOVE_WHY.has(why)) return t(`storageWin.why.${why}`, { n: (a?.pending ?? 0) + (a?.flagged ?? 0) });
+  return /^[a-z0-9_]+$/.test(why) ? t("storageWin.why.code", { code: why }) : why;
+}
+
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
-  plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string } | null;
+  plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string; pending?: number; flagged?: number } | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
   unsynced_calls?: number; calls_left?: { call: string; why: string }[]; org_mode?: Mode | null };
 type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
@@ -188,20 +197,19 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.ok) {
         setStage({ at: "result", error: false, text: s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`) });
       } else {
-        const raw = a.answer?.reason ?? a.answer?.code ?? problem(a);
-        const why = raw === "stopped" ? t("storageWin.why.stopped") : raw;
+        const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         const left = move && a.calls_left?.length ? a.calls_left.map((c) => callLeftText(t, c)) : undefined;
         setStage({ at: "result", error: true, left, text: why === "checksum" ? t("storage.switch.checksumFailed")
-          : !move && why && WHY[why] ? switchWhy(t, [why])
+          : why && WHY[why] ? switchWhy(t, [why])
           : left ? t("storage.migrate.failed", { reason: t("storageWin.migrate.callsLeft", { n: left.length }) })
-          : move ? t("storage.migrate.failed", { reason: why }) : t("storage.switch.interrupted") });
+          : move ? t("storage.migrate.failed", { reason: moveWhy(t, why, a.answer) }) : t("storage.switch.interrupted") });
       }
     }, (e) => setStage({ at: "result", error: true, text: String(e) }));
   };
   const doExport = () => sx3("export", slug).then((a) => {
     if (a.cancelled) return;
     setExportNote(a.ok ? { error: false, text: a.missing ? t("storage.export.missing", { n: a.missing }) : t("orgcard.saved") }
-      : { error: true, text: t("storage.migrate.failed", { reason: a.reason ?? problem(a) }) });
+      : { error: true, text: t("storage.migrate.failed", { reason: moveWhy(t, a.reason ?? problem(a)) }) });
   }, (e) => setExportNote({ text: String(e), error: true }));
   const busy = stage.at === "checking" || stage.at === "running";
   // Waiting for you > Review the move: the check of the waiting mode runs at once

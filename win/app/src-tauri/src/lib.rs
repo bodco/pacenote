@@ -243,7 +243,7 @@ fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
 }
 
 fn window_lang() -> String {
-    UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
+    ui_lang()
 }
 
 /// A Windows toast (tauri-plugin-notification). The installed app has its AUMID from the NSIS install; a click on the
@@ -1885,13 +1885,46 @@ pub(crate) fn show_quietly(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
-/// The interface language of the main window's last call request (the tips page follows it).
+/// The interface language: what the window said in this run, else what it said last time (QA live, 0.36.1: a notice at
+/// the start came in English in a Ukrainian window, as the only place looked at was the last call's request).
 pub(crate) fn ui_lang() -> String {
-    let data = line::data_dir(&line::current(), line::appdata()).ok();
-    let req = data.and_then(|d| std::fs::read(d.join("control").join("start.json")).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-    match req.as_ref().and_then(|r| r.get("ui_lang")).and_then(|v| v.as_str()) {
+    if let Some(l) = UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()) {
+        return l;
+    }
+    line::data_dir(&line::current(), line::appdata()).map(|d| saved_lang(&d)).unwrap_or_else(|_| "en".into())
+}
+
+/// The language kept in the data folder (`state/ui-lang`), else the one of the last call's request, else English.
+fn saved_lang(data: &std::path::Path) -> String {
+    let kept = std::fs::read_to_string(data.join("state").join("ui-lang")).ok().map(|s| s.trim().to_string());
+    let last = || {
+        let b = std::fs::read(data.join("control").join("start.json")).ok()?;
+        serde_json::from_slice::<serde_json::Value>(&b).ok()?.get("ui_lang")?.as_str().map(String::from)
+    };
+    match kept.filter(|l| l == "uk" || l == "en").or_else(last).as_deref() {
         Some("uk") => "uk".into(),
         _ => "en".into(),
+    }
+}
+
+fn keep_lang(data: &std::path::Path, lang: &str) {
+    let f = data.join("state").join("ui-lang");
+    if std::fs::read_to_string(&f).map(|s| s.trim() == lang).unwrap_or(false) {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(data.join("state")).and_then(|_| std::fs::write(&f, lang)) {
+        tips::log_window(data, &format!("the window's language was not kept: {e}"));
+    }
+}
+
+/// A notice at the start waits (at most 10 s) for the window to say its language: the first start of a build that
+/// keeps it has nothing kept yet.
+fn wait_for_lang() {
+    for _ in 0..100 {
+        if UI_LANG.lock().map(|l| !l.is_empty()).unwrap_or(true) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 
@@ -3969,8 +4002,12 @@ fn pn_take_link(app: AppHandle) -> Option<serde_json::Value> {
 
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    let known = if lang == "uk" { "uk" } else { "en" };
     if let Ok(mut l) = UI_LANG.lock() {
-        *l = if lang == "uk" { "uk".into() } else { "en".into() };
+        *l = known.into();
+    }
+    if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
+        keep_lang(&d, known);
     }
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
     let t = calls::tray_texts(&lang, &line::current().product_name);
@@ -4194,7 +4231,11 @@ pub fn run() {
                         let (py, root, dd, v) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
                         let hn = app.handle().clone();
                         std::thread::spawn(move || {
-                            for name in m2::cut_moves(&dd) {
+                            let cut = m2::cut_moves(&dd);
+                            if !cut.is_empty() {
+                                wait_for_lang();
+                            }
+                            for name in cut {
                                 let t = notices::texts(&ui_lang());
                                 notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
                             }
@@ -4363,5 +4404,20 @@ mod tests {
         assert_eq!(with_minutes_left(&s, None, 0), s);
         assert_eq!(with_minutes_left(&s, Some(10 * 60_000 + 1), 0)["minutes_left"], 11);
         assert_eq!(with_minutes_left(&s, Some(0), 60_000)["minutes_left"], 0);
+    }
+
+    #[test]
+    fn a_notice_before_the_window_speaks_the_language_it_had_last_time() {
+        let d = std::env::temp_dir().join(format!("pn-lang-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("control")).unwrap();
+        assert_eq!(saved_lang(&d), "en");
+        std::fs::write(d.join("control").join("start.json"), r#"{"ui_lang":"uk"}"#).unwrap();
+        assert_eq!(saved_lang(&d), "uk");                     // a build that kept nothing yet: the last call's
+        keep_lang(&d, "en");
+        assert_eq!(saved_lang(&d), "en");                     // the window's own word wins over an old call's
+        std::fs::remove_file(d.join("control").join("start.json")).unwrap();
+        keep_lang(&d, "uk");
+        assert_eq!(saved_lang(&d), "uk");                     // no call runs: QA's case
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

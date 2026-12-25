@@ -548,3 +548,26 @@ def test_a_workspace_outside_the_support_folder_is_refused(rig, tmp_path):
     assert d.wait(lambda e: e["event"] == "error" and e.get("id") == oid)["code"] == "bad_op"
     oid = d.op("upload_pending", project=PID, workspace=str(tmp_path / "elsewhere" / "orbit"))
     assert d.wait(lambda e: e["event"] == "error" and e.get("id") == oid)["code"] == "bad_op"
+
+
+# ---------------------------------------------------------------- QA live (0.36.1): there, back, and there again
+
+@pytest.mark.parametrize("target", ["m2", "m3"])
+def test_a_project_that_came_back_from_the_server_moves_there_again(rig, target):
+    """The way back leaves the server's speakers file beside the original (it lacks the voice vectors). That copy is in no
+    archive, so the next move waited for it for ever and ended as `incomplete`."""
+    make_project(rig.root)
+    d = rig.start()
+    _oid, end = migrate(rig, d, target="m3")
+    assert end["state"] == "done", end
+    sp = d.answer(d.op("switch_plan", project=PID, root=str(rig.root), **{"from": "m3", "to": "m1"}), "switch_plan")
+    end = d.end(d.op("switch", project=PID, root=str(rig.root), plan_id=sp["plan_id"], **{"from": "m3", "to": "m1"}))
+    assert end["state"] == "done", end
+    twin = CALL + "/.work/" + STEM + ".speakers (from server).json"
+    kept = tree(rig.root)
+    assert twin in kept
+    _oid, end = migrate(rig, d, target=target)
+    assert end["state"] == "done", end
+    assert tree(rig.root) == kept                             # the copy stays on this computer, and so does everything
+    assert not any("from server" in r for r in server_rels(rig.fake))
+    assert any(r.endswith(".work.zip") for r in server_rels(rig.fake))
