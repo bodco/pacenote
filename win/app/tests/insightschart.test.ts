@@ -6,7 +6,7 @@ import { join } from "node:path";
 const src = join(__dirname, "..", "src");
 const read = (f: string) => readFileSync(join(src, f), "utf8");
 const selectors = (css: string) =>
-  [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim());
+  [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)].map((m) => (m[1] ?? "").trim());
 const hasClass = (css: string, cls: string) =>
   selectors(css).some((s) => new RegExp(`\\.${cls}(?![\\w-])`).test(s));
 
