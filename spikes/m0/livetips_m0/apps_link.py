@@ -929,10 +929,16 @@ def serve(inp=None, out=None, transport_factory=None) -> int:
         return 2
     link = Link(transport, Executor(host, rules), rules, on_event=host.write)
     threading.Thread(target=host.reader, name="apps-link-stdin", daemon=True).start()
+    # PB-385: the app's crash closes stdin (the reader stops the link); a parent that is gone stops it too, in case
+    # another process still holds the pipe. On Windows the parent id never changes, so this never fires there.
+    parent = os.getppid() if hasattr(os, "getppid") else None
     link.start()
     while not host.stop_asked.wait(0.2):
         if link.ended.wait(0):                 # the server ended it (consent_revoked, replaced); `stopped` is written
             return 0
+        if parent is not None and parent > 1 and os.getppid() != parent:
+            log.info("the app is gone; the link stops")
+            break
     link.stop()
     return 0
 
@@ -940,7 +946,16 @@ def serve(inp=None, out=None, transport_factory=None) -> int:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["serve"]:
-        return serve()
+        rc = serve()
+        # PB-385: the stdin reader is a daemon thread that may still block in readline (the server ended the link);
+        # a normal interpreter shutdown then aborts on stdin's lock (SIGABRT, a crash report on the Mac). Everything is
+        # written: flush and leave at once.
+        try:
+            sys.stdout.flush()
+        except (OSError, ValueError):
+            pass
+        logging.shutdown()
+        os._exit(rc)
     sys.stderr.write("usage: python -m livetips_m0.apps_link serve\n")
     return 2
 

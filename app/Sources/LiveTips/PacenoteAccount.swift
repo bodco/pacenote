@@ -954,6 +954,14 @@ final class PacenoteAccount: ObservableObject {
         try await call(method, path, body: body)
     }
 
+    /// PB-385: the access token for the Ask your Mac link process (written to its stdin only) and the seconds it still
+    /// lives. `stale`: the server refused the last one, so the cached token is dropped and a fresh one asked for.
+    func appsLinkAccess(stale: Bool) async throws -> (token: String, seconds: Double) {
+        if stale { access = nil }
+        let t = try await accessToken()
+        return (t, access.map { $0.expires.timeIntervalSince(ShotDemo.now) } ?? 60)
+    }
+
     /// An authorized request; a 401 on a fresh-looking access token gets one refresh and one retry.
     private func call(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> (Data, Int) {
         let r = try await raw(method, path, body: body, token: try await accessToken(), headers: headers)

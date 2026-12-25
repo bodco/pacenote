@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 /// PB-162 T14 (spec docs/specs/PB-162-ai-routes-v1.md, 8.1 and 8.3): app tokens on the executor (this Mac). Create: the
@@ -194,6 +195,12 @@ public final class AppsKeyVault: AppsTokens.AppsTokenVault {
     /// The Keychain item of this install's active Pacenote account.
     public static func keychain(service: String) -> AppsKeyVault { AppsKeyVault(io: KeychainItem(service: service)) }
 
+    /// PB-385: the same item for the link's supervisor. `interactive` false never shows a Keychain prompt (a read that
+    /// would need one fails and reads as unreadable): the supervisor uses it during a call.
+    public static func keychain(service: String, interactive: Bool) -> AppsKeyVault {
+        AppsKeyVault(io: KeychainItem(service: service, interactive: interactive))
+    }
+
     private func load() -> Record? {
         guard let d = io.read() else { return Record() }
         return try? JSONDecoder().decode(Record.self, from: d)       // an unreadable item is not overwritten: nil
@@ -259,9 +266,43 @@ public final class AppsKeyVault: AppsTokens.AppsTokenVault {
         return body(enc, seed)
     }
 
+    // MARK: PB-385: what the link's supervisor reads (it never makes an executor and tells "none" from "unreadable")
+
+    /// The executor's id: `.absent` when none was made yet, `.unreadable` when the item could not be read.
+    public func executorIDLookup() -> AppsLink.Lookup<String> {
+        lock.lock(); defer { lock.unlock() }
+        guard let r = load() else { return .unreadable }
+        return r.executorID.isEmpty ? .absent : .found(r.executorID)
+    }
+
+    /// Runs `body` with the request key of a token: `.absent` when this executor has no key for it (never made here, or
+    /// revoked), `.unreadable` when the item could not be read (then nothing may be said about the token).
+    public func requestKeyLookup<T>(tokenID: String, _ body: (Data) -> T) -> AppsLink.Lookup<T> {
+        lock.lock()
+        let r = load()
+        lock.unlock()
+        guard let r else { return .unreadable }
+        guard let s = r.requestKeys[tokenID] else { return .absent }
+        guard let key = Data(base64Encoded: s) else { return .unreadable }
+        return .found(body(key))
+    }
+
+    /// The executor's private keys, only when an executor exists: unlike `withExecutorSecrets` it never makes one.
+    public func existingExecutorSecrets<T>(_ body: (_ encPrivateKey: Data, _ signingSeed: Data) -> T) -> AppsLink.Lookup<T> {
+        lock.lock()
+        let r = load()
+        lock.unlock()
+        guard let r else { return .unreadable }
+        guard !r.executorID.isEmpty, !r.encKey.isEmpty, !r.signSeed.isEmpty else { return .absent }
+        guard let enc = Data(base64Encoded: r.encKey), let seed = Data(base64Encoded: r.signSeed) else { return .unreadable }
+        return .found(body(enc, seed))
+    }
+
     /// One generic password, account `pacenote_apps_<item of the active Pacenote account>`. Values are never logged.
     struct KeychainItem: AppsItemIO {
         let service: String
+        /// PB-385: false = never a Keychain prompt (the supervisor during a call).
+        var interactive = true
         private var query: [String: Any] {
             [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
              kSecAttrAccount as String: "pacenote_apps_" + SecretStore.currentItem]
@@ -270,13 +311,24 @@ public final class AppsKeyVault: AppsTokens.AppsTokenVault {
             var q = query
             q[kSecReturnData as String] = true
             q[kSecMatchLimit as String] = kSecMatchLimitOne
+            if !interactive {
+                let ctx = LAContext()
+                ctx.interactionNotAllowed = true
+                q[kSecUseAuthenticationContext as String] = ctx
+            }
             var out: AnyObject?
             let st = SecItemCopyMatching(q as CFDictionary, &out)
             if st == errSecItemNotFound { return nil }
             return st == errSecSuccess ? out as? Data : Data("x".utf8)      // unreadable (denied): a value that does not parse, so nothing is overwritten
         }
         func write(_ data: Data) -> Bool {
-            let st = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            var q = query
+            if !interactive {
+                let ctx = LAContext()
+                ctx.interactionNotAllowed = true
+                q[kSecUseAuthenticationContext as String] = ctx
+            }
+            let st = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
             if st == errSecSuccess { return true }
             guard st == errSecItemNotFound else { return false }
             var add = query

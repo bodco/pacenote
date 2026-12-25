@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CallEngine.shared.scheduleNightJudge()      // PB-257: the owner's capped calls, judged at night
         // PB-115 (SX1): the team calendar sync, after the accounts load
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start(); PhoneCalendarSync.shared.start(); PhonePrepSync.shared.start() } }
+        // PB-385 (PB-162 T15): Ask your Mac; with "Let apps use my AI routes" off (the default) it starts nothing and reads nothing
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { AppsLinkService.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)
@@ -823,6 +825,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
         NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
+        MainActor.assumeIsolated { AppsLinkService.shared.shutdown() }   // PB-385: the link process stops on the stop line (or the closed pipe)
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
         BackgroundIO.flushSaves()                      // PB-164 (fix round 7): queued saves (history, Up next, caches) land
