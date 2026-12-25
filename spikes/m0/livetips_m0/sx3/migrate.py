@@ -86,6 +86,8 @@ EVENT_BAD_METADATA = "sx3.migrate.bad_metadata"
 EVENT_FLIP_READY = "sx3.migrate.flip_ready"
 VOICE_SUFFIX = ".voices.json"
 SPLIT_SUFFIX = ".speakers.json"
+FROM_SERVER = " (from server)"               # the tag of the copy a switch to M1 lands next to a differing file (switch.py)
+_SERVER_TWIN = re.compile(r" \(from server(?: \d+)?\)(?:\.[^.]*)?$")
 
 
 # ---------------------------------------------------------------------------------------------------------- manifest
@@ -241,6 +243,19 @@ def is_work_lock(rel: str) -> bool:
     """PB-122-int-F: a writer's lock file in a call's `.work/` (`<name>.lock`): a service file with no data, never sent
     and never pending. A `.lock` file elsewhere (a person's `yarn.lock`) is the person's own file and goes as one."""
     return rel.rsplit("/", 1)[-1].lower().endswith(".lock") and work_unit(rel) is not None
+
+
+def is_server_twin(rel: str) -> bool:
+    """The server's copy of a differing `.work/` file, landed beside the original by a switch to M1 ("<name> (from
+    server).json", then "(from server 2)"). No archive takes it (its name is not of the call layout), so listed it stayed
+    pending and the project could never move to the server again (QA live, 0.36.1). It stays on this computer, never sent
+    and never pending; the original goes as before. Outside `.work/` such a copy is an ordinary file and goes as one."""
+    return work_unit(rel) is not None and _SERVER_TWIN.search(rel.rsplit("/", 1)[-1]) is not None
+
+
+def _stays_here(rel: str) -> bool:
+    """Never sent and never pending, by name: a voice print, a writer's lock, a server copy beside its original."""
+    return is_voice_print(rel) or is_work_lock(rel) or is_server_twin(rel)
 
 
 def _never_raw(rel: str) -> bool:
@@ -532,7 +547,7 @@ class Migration:
             if _safe_rel(_attr(e, "rel")) is None:
                 self._refused.add(repr(_attr(e, "rel")))   # reported, and the run is never `done` with it
                 continue
-            if is_voice_print(_attr(e, "rel")) or is_work_lock(_attr(e, "rel")):
+            if _stays_here(_attr(e, "rel")):
                 continue                                # by name too: T4 calls an unknown one `project_file`
             listed.append(e)
         rels = [_attr(e, "rel") for e in listed]
@@ -547,7 +562,7 @@ class Migration:
         notices = []
         with self.manifest.txn() as doc:
             ents = doc["entries"]
-            for key in [k for k, v in ents.items() if (is_voice_print(k) or is_work_lock(k))
+            for key in [k for k, v in ents.items() if _stays_here(k)
                         and not (isinstance(v, dict) and v.get("state") == CONFIRMED)]:
                 del ents[key]                           # listed by an older run: never uploaded, never pending
                 changed += 1

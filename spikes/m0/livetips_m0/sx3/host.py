@@ -55,7 +55,7 @@ from . import speakers as S
 from .graph import GraphSync
 from .localdelete import LocalDelete
 from .migrate import (CALL_NOT_SYNCED, SPLIT_SUFFIX, STOP_REASONS, WORK_DIR, Migration, MigrationManifest, _safe_rel,
-                      is_voice_print, is_work_lock, is_work_path, pause_reason, work_unit)
+                      is_server_twin, is_voice_print, is_work_lock, is_work_path, pause_reason, work_unit)
 from .mirror import Mirror
 from .switch import Switcher
 from .transfer import RetryPolicy, Transfer, UploadOutcome, UploadSpec
@@ -76,9 +76,10 @@ _VIDEO_STEM = re.compile(r"^(\d{4}-\d{2}-\d{2}-\d{4}-[^./]+)\.recording(?:-\d+)?
 
 
 def never_sent(rel: str) -> bool:
-    """A file that never goes to the server and never counts as waiting: a voice print, or a writer's lock file in a
-    call's `.work/` (the app never registers one; an entry an older build made stays out of every count)."""
-    return is_voice_print(rel) or is_work_lock(rel)
+    """A file that never goes to the server and never counts as waiting: a voice print, a writer's lock file in a
+    call's `.work/` (the app never registers one; an entry an older build made stays out of every count), or the server's
+    copy a switch to M1 left beside a differing `.work/` file."""
+    return is_voice_print(rel) or is_work_lock(rel) or is_server_twin(rel)
 
 
 def _sync_records(root: Path, rel: str) -> List[Path]:

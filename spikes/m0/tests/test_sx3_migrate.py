@@ -685,3 +685,21 @@ def test_a_second_runner_is_busy(tmp_path):
     with filelock.locked(str(m.manifest.path) + ".run", timeout=0) as f:
         assert f is not None
         assert m.run().status == "busy"
+
+
+def test_a_server_copy_beside_its_original_is_never_pending_and_an_older_entry_is_dropped(tmp_path):
+    """QA live (0.36.1): the stopped move had recorded the copy as pending; the next one must finish."""
+    root = project(tmp_path)
+    twins = [CALL + "/.work/2026-11-05-1430-weekly-sync.speakers (from server).json",
+             CALL + "/.work/2026-11-05-1430-weekly-sync.speakers (from server 2).json"]
+    for t in twins:
+        (root / t).write_text("{}", encoding="utf-8")
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    man.update(twins[0], state="pending", kind="project_file", origin="own", source="work", unit=CALL, call=CALL,
+               size=2, mtime_ns=1, last_reason="not_packed")
+    server = FakeServer()
+    r = M.Migration("p1", root, man, inventory=fake_inventory, uploader=server, build_archives=fake_build_archives).run()
+    assert r.status == "done" and not set(twins) & set(man.entries())
+    assert all((root / t).is_file() for t in twins)
+    assert M.is_server_twin(twins[1]) and not M.is_server_twin("docs/plan (from server).md")
+    assert not M.is_server_twin(CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json")
