@@ -25,5 +25,13 @@ def test_system_capture_reads_the_tap_buffer():
     for p in FILES[1:]:
         t = p.read_text(encoding="utf-8")
         capture = t[t.index("final class SystemCapture"):t.index("// MARK: - Microphone")]
-        assert "withTapBuffer(inInput, format: fmt)" in capture
+        assert "withTapBuffer(inInput, format: fmt, range: range)" in capture
         assert "AVAudioPCMBuffer(" not in capture
+        # Round 1: the tap's place comes from the layouts read at build time, not from position or channel count alone.
+        assert "tapBufferRange(aggregate:" in capture
+        assert "inputLayout(clockDevice)" in capture and "inputLayout(aggID)" in capture
+
+
+def test_rule_never_picks_by_position():
+    rule = block(FILES[0])
+    assert ".last(where:" not in rule and ".first(where:" not in rule
