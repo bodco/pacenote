@@ -598,6 +598,13 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
   (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
   any other. `variant.py validate` stops when two variants with different ids would share a folder.
 
+## Clean VM smoke test (PB-213)
+
+`tools/release/vm_smoke/vm_smoke.py` runs a DMG through onboarding on clean macOS VMs (14.4, then the latest) with Tart.
+Dry run: `python3 tools/release/vm_smoke/vm_smoke.py --dmg <Pacenote.dmg> --dry-run`. Disk check, ownership rule,
+prerequisites and status (the live run is NOT VERIFIED): `tools/release/vm_smoke/README.md` (`README.uk.md`). Tests:
+`tools/tests/test_vm_smoke_pb213.py` (a fake Tart; no VM, no download).
+
 ## Artifact gate (PB-202)
 
 `tools/release/artifact_gate.py` checks a built app without AI tokens and without the network. Run it on the Mac, after
