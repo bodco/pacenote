@@ -34,19 +34,25 @@ pub fn command(python: &Path, core: &Path, data: &Path, op: &str, md: Option<&Pa
     c
 }
 
-/// What the core reads on stdin: the saved session (sync and remove only) and this computer's name.
-pub fn request(op: &str, session: Option<&Value>, device_name: &str) -> Value {
+/// What the core reads on stdin: the saved session (sync and remove only) and this computer's name. PB-388: `event`,
+/// the calendar event the call was started from (`call::event_ref`), goes with the sync after the call only.
+pub fn request(op: &str, session: Option<&Value>, device_name: &str, event: Option<&Value>) -> Value {
     let mut r = json!({ "device_name": device_name });
     if op == "sync" || op == "remove" {
         if let Some(s) = session {
             r["session"] = s.clone();
         }
     }
+    if op == "sync" {
+        if let Some(e) = event {
+            r["event"] = e.clone();
+        }
+    }
     r
 }
 
 /// Runs one step; the page never gets the session.
-pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, md: &Path, slug: Option<&str>) -> Result<Value, String> {
+pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, md: &Path, slug: Option<&str>, event: Option<&Value>) -> Result<Value, String> {
     if !OPS.contains(&op) {
         return Err(format!("unknown sync step {op}"));
     }
@@ -56,10 +62,35 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     let ctx = session::Ctx { python, core, data, line, version };
     let (mut step, saved) = session::begin(line)?;
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let req = request(op, saved.as_ref(), &name);
+    let req = request(op, saved.as_ref(), &name, event);
     let cmd = command(python, core, data, op, Some(md), slug, &line.api, version);
     let answer = session::run(&ctx, "sync", cmd, &req, &mut step, |_| {})?;
     Ok(session::settle(line, &step, answer))
+}
+
+/// PB-388: `python -m livetips_m0.call_sync event --file <md>`, stdin `{"event": {"uid", "start_ms"}}`.
+pub fn event_command(python: &Path, core: &Path, data: &Path, md: &Path) -> Command {
+    let mut c = Command::new(python);
+    c.args(["-m", "livetips_m0.call_sync", "event", "--file"]).arg(md);
+    c.current_dir(core.join("spikes").join("m0"));
+    crate::sidecar::core_env(&mut c, data);
+    c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").env("PYTHONDONTWRITEBYTECODE", "1");
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c
+}
+
+/// PB-388: keeps the calendar event a call started from with the call's state as soon as its transcript is named (no
+/// session, no network: the core only writes `<stem>.sync.json`). The first event kept wins.
+pub fn keep_event(python: &Path, core: &Path, data: &Path, md: &Path, event: &Value) -> Result<Value, String> {
+    use std::io::Write;
+    let mut child = event_command(python, core, data, md).spawn().map_err(|e| format!("sync: {e}"))?;
+    let _ = crate::job::adopt(&child);
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(json!({ "event": event }).to_string().as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("sync: {e}"))?;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| "sync: the core did not answer".to_string())?;
+    if v["ok"] == true { Ok(v) } else { Err("sync: the call's state could not be written".into()) }
 }
 
 /// The project's "Sync to Pacenote server": `on` None reads it, Some sets it (`call_sync project`).
@@ -89,11 +120,29 @@ mod tests {
     #[test]
     fn only_sync_and_remove_carry_the_saved_session() {
         let s = &json!({ "email": "mike@example.com" });
-        assert_eq!(&request("sync", Some(s), "MIKE-PC")["session"], s);
-        assert_eq!(&request("remove", Some(s), "MIKE-PC")["session"], s);
-        assert!(request("status", Some(s), "MIKE-PC").get("session").is_none());
-        assert!(request("skip", Some(s), "").get("session").is_none());
-        assert_eq!(request("sync", None, "MIKE-PC")["device_name"], "MIKE-PC");
+        assert_eq!(&request("sync", Some(s), "MIKE-PC", None)["session"], s);
+        assert_eq!(&request("remove", Some(s), "MIKE-PC", None)["session"], s);
+        assert!(request("status", Some(s), "MIKE-PC", None).get("session").is_none());
+        assert!(request("skip", Some(s), "", None).get("session").is_none());
+        assert_eq!(request("sync", None, "MIKE-PC", None)["device_name"], "MIKE-PC");
+    }
+
+    #[test]
+    fn the_event_is_kept_by_its_own_core_step() {
+        // PB-388: at the call's start, with no session and no server
+        let c = event_command(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), Path::new("C:/p/live/a.app.md"));
+        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["-m", "livetips_m0.call_sync", "event", "--file", "C:/p/live/a.app.md"]);
+    }
+
+    #[test]
+    fn only_the_sync_after_a_call_carries_its_event() {
+        // PB-388: the core keeps it and sends only its key; Sync now and the other steps carry none
+        let e = &json!({ "uid": "uid-a", "start_ms": 1_800_000_000_000i64 });
+        assert_eq!(&request("sync", None, "MIKE-PC", Some(e))["event"], e);
+        assert!(request("sync", None, "MIKE-PC", None).get("event").is_none());
+        assert!(request("remove", None, "MIKE-PC", Some(e)).get("event").is_none());
+        assert!(request("status", None, "MIKE-PC", Some(e)).get("event").is_none());
     }
 
     #[test]
@@ -108,6 +157,6 @@ mod tests {
     #[test]
     fn an_unknown_step_never_reaches_the_core() {
         let l = crate::line::current();
-        assert!(run(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), &l, "0.1.0", "upload", Path::new("a.md"), None).is_err());
+        assert!(run(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), &l, "0.1.0", "upload", Path::new("a.md"), None, None).is_err());
     }
 }

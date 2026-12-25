@@ -461,3 +461,118 @@ def test_the_project_switch_and_the_slug(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["outcome"] == "not_signed_in", "no session: nothing is sent"
     assert CS.main(["project", "--slug", "nope", "--on"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": False, "error": "unknown_project"}
+
+
+# PB-388: a call started from a calendar event carries the key the phone calendar upload makes for that event
+
+EVENT = {"uid": "uid-a", "start_ms": 1_800_000_000_000}      # 2027-01-15T08:00:00Z, the shared PB-384 vector's start
+VECTOR_KEY = "f1c7b4032cfd4bcbaffea7cb96ed30058f1025c39c1f6a1f5d9f3a2483b21241"   # CoreChecks callEventKeyPB388 too
+
+
+def call_put(fake):
+    return json.loads(next(r for r, p in zip(fake.puts(), fake.parts()) if p == "call")["body"])
+
+
+def test_pb388_the_kept_event_makes_the_phone_calendars_key():
+    import datetime as dt
+    from livetips_m0 import calendar_share as CSH
+    kept = S.event_meta(EVENT)
+    assert kept == {"event_uid": "uid-a", "event_start": "2027-01-15T08:00:00Z"}
+    assert S.event_meta({"uid": "uid-a", "start": "2027-01-15T10:00:00+02:00"}) == kept       # any time zone
+    assert S.event_meta(None) == {} and S.event_meta({"uid": "", "start_ms": 1}) == {} and S.event_meta({"uid": "x"}) == {}
+    assert S.event_meta({"uid": "x", "start_ms": "soon"}) == {} and S.event_meta({"uid": 5, "start_ms": 1}) == {}
+    start = dt.datetime(2027, 1, 15, 8, 0, tzinfo=dt.timezone.utc)
+    assert S.event_key_of(kept, "user-mike-1") == VECTOR_KEY == CSH.event_key("user-mike-1", "uid-a", start)
+    assert S.event_key_of({}, "user-mike-1") is None and S.event_key_of(kept, "") is None
+    assert S.event_key_of(kept, "user-mike-1", private_project=True) is None
+    assert S.event_key_of(kept, "user-mike-1", private_call=True) is None
+    assert S.event_key_of({"event_uid": "uid-a", "event_start": "bad"}, "user-mike-1") is None
+    assert "event_key" not in S.call_body("p", "t", 0, 1, {}, "x", event_key="ab")
+    assert S.call_body("p", "t", 0, 1, {}, "x", event_key=VECTOR_KEY)["event_key"] == VECTOR_KEY
+
+
+def test_pb388_a_call_from_an_event_sends_its_event_key_and_nothing_else_of_it(call, tmp_path):
+    import datetime as dt
+    from livetips_m0 import calendar_share as CSH
+    fake = Fake()
+    r = sync(call, fake, tmp_path, event=EVENT)
+    assert r["ok"], r
+    start = dt.datetime(2027, 1, 15, 8, 0, tzinfo=dt.timezone.utc)
+    assert call_put(fake)["event_key"] == CSH.event_key(USER, "uid-a", start)        # /v1/me's user id, as the upload
+    sent = b"".join(x["body"] or b"" for x in fake.requests).decode()
+    assert "uid-a" not in sent and "event_uid" not in sent and "2027-01-15T08:00:00Z" not in sent
+    kept = json.loads(S.state_path(str(call)).read_text(encoding="utf-8"))["meta"]
+    assert kept["event_uid"] == "uid-a" and kept["event_start"] == "2027-01-15T08:00:00Z"
+    fake.clear()
+    assert sync(call, fake, tmp_path)["sent"] == [], "the next sync (Sync now, no event) sends nothing again"
+
+
+def test_pb388_the_first_event_stays_when_the_event_moves(call, tmp_path):
+    fake = Fake()
+    sync(call, fake, tmp_path, event=EVENT)
+    assert len(call_put(fake)["event_key"]) == 64
+    fake.clear()
+    r = sync(call, fake, tmp_path, event={"uid": "uid-a", "start_ms": EVENT["start_ms"] + 3_600_000})
+    assert r["ok"] and r["sent"] == [] and r["state"]["meta"]["event_start"] == "2027-01-15T08:00:00Z"
+    assert S.merge_meta({"call_type": "client"}, {"event_uid": "u"}) == {"call_type": "client"}, "half an event is never kept"
+    assert S.merge_meta({"call_type": "client", **S.event_meta(EVENT)}, {"call_type": "team"})["event_uid"] == "uid-a"
+
+
+def test_pb388_no_event_an_older_record_or_a_private_project_send_no_key(call, tmp_path):
+    fake = Fake()
+    assert sync(call, fake, tmp_path)["ok"] and "event_key" not in call_put(fake)
+    fake.clear()
+    assert sync(call, fake, tmp_path)["sent"] == [], "an older record keeps its hash: nothing is sent again"
+    other = call.with_name("2026-12-21-1100-orbit-review.app.md")
+    other.write_text(TRANSCRIPT, encoding="utf-8", newline="")
+    fake.clear()
+    r = sync(other, fake, tmp_path, event=EVENT, project={"privateByDefault": True})
+    assert r["outcome"] == "done", r
+    assert all("event_key" not in json.loads(x["body"]) for x in fake.puts() if x["path"].count("/") == 3)
+    assert r["state"]["meta"]["event_uid"] == "uid-a", "the event stays on this PC"
+
+
+def test_pb388_the_event_is_kept_when_the_project_does_not_sync_yet(call, tmp_path):
+    fake = Fake()
+    r = sync(call, fake, tmp_path, event=EVENT, project={"serverSync": False})
+    assert r["outcome"] == "not_syncing" and fake.requests == []
+    assert json.loads(S.state_path(str(call)).read_text(encoding="utf-8"))["meta"]["event_uid"] == "uid-a"
+    assert sync(call, fake, tmp_path)["ok"] and len(call_put(fake)["event_key"]) == 64, "turned on later, it goes with its key"
+
+
+def test_pb388_the_event_is_kept_at_the_start_without_a_session_and_goes_with_a_later_sync(call, tmp_path, monkeypatch, capsys):
+    import datetime as dt
+    from livetips_m0 import calendar_share as CSH
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"event": EVENT}).encode())))
+    assert S.main(["event", "--file", str(call)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "kept": True}
+    st = json.loads(S.state_path(str(call)).read_text(encoding="utf-8"))
+    assert st["meta"] == {"event_uid": "uid-a", "event_start": "2027-01-15T08:00:00Z"} and st["callID"] == ""
+    # a later start op (a continued part) or an event moved meanwhile changes nothing
+    assert S.keep_event(call, {"uid": "uid-b", "start_ms": 1})["kept"]
+    assert S.load_state(S.state_path(str(call)))["meta"]["event_uid"] == "uid-a"
+    assert S.keep_event(call, None) == {"ok": True, "kept": False} and S.keep_event(call.with_name("gone.app.md"), EVENT)["kept"] is False
+    # the plain sync later (the shell locked at the end, Sync now) sends the key with /v1/me's account id
+    fake = Fake()
+    r = S.sync_call(str(call), dict(PROJECT), dict(SESSION, user_id="session-id-not-hashed"), API, http=fake,
+                    data=tmp_path / "data", device="pc123456", now=NOW)
+    assert r["ok"], r
+    start = dt.datetime(2027, 1, 15, 8, 0, tzinfo=dt.timezone.utc)
+    assert call_put(fake)["event_key"] == CSH.event_key(USER, "uid-a", start)
+
+
+def test_pb388_an_unreadable_state_is_never_replaced_by_the_event(call):
+    p = S.state_path(str(call))
+    p.write_text("{not json", encoding="utf-8", newline="")
+    assert S.keep_event(call, EVENT) == {"ok": False, "kept": False}
+    assert p.read_text(encoding="utf-8") == "{not json"
+
+
+def test_pb388_the_cli_takes_the_event_from_the_request(call, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path / "data"))
+    fake = Fake()
+    monkeypatch.setattr(S, "urllib_http", lambda timeout=30.0: fake)
+    req = {"session": SESSION, "project": PROJECT, "event": EVENT}
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(req).encode())))
+    assert S.main(["sync", "--file", str(call), "--api", API]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] and len(call_put(fake)["event_key"]) == 64

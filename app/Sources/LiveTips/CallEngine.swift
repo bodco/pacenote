@@ -576,6 +576,9 @@ final class CallEngine {
             if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
                p.resume == nil || p.accepted != nil {
                 p.sidecarStarted = true
+                // PB-388: the calendar event the call started from stays with the call from now on (the first kept wins)
+                let req = callRequest
+                MainActor.assumeIsolated { CallSyncService.shared.keepEvent(request: req, transcript: file) }    // the poll runs on main
                 if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
@@ -659,7 +662,10 @@ final class CallEngine {
                                        // 0.12.0 (B8b): kept for the server copy of the call
                                        "call_type": (self.callRequest["call_type"] as? String) ?? "",
                                        "audience": (self.callRequest["audience"] as? String) ?? "",
-                                       "language": (self.callRequest["me_lang"] as? String) ?? ""]
+                                       "language": (self.callRequest["me_lang"] as? String) ?? "",
+                                       // PB-388: the calendar event the call was started from (uid and start, local only)
+                                       "event_uid": (self.callRequest["event_uid"] as? String) ?? "",
+                                       "event_start": (self.callRequest["event_start"] as? String) ?? ""]
             if let h = ResumableCall.historyAtPartEnd(ended, continued: p.resume != nil) {
                 info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
             }

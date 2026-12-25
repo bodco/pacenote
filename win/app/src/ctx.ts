@@ -17,7 +17,7 @@ export type MeetingPrefs = { stopOnEnd: boolean; suggest: boolean };
 /** W15 (D11): the calendar event a call starts from (Up next): its id holds the meeting's lock (D2), its end feeds the
  * time coach (B25), a meeting link lets the PM's own speech start a standby call (PB-268). */
 // C9: startMs and meetLink (a meet.google.com link only) let the shell read the Google Meet record after the call
-export type CallEvent = { id: string; endMs: number | null; link: boolean; startMs?: number | null; meetLink?: string | null };
+export type CallEvent = { id: string; endMs: number | null; link: boolean; startMs?: number | null; meetLink?: string | null; uid?: string | null };
 
 export type Ctx = {
   t: T;

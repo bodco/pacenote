@@ -48,10 +48,14 @@ Left out (Windows does not have the data or the service yet; Swift refs are Call
   python -m livetips_m0.call_sync skip   --file <transcript> [--allow]
   python -m livetips_m0.call_sync remove --file <transcript> --api <server>                     (stdin: request JSON)
   python -m livetips_m0.call_sync project --slug <project> [--on | --off]   the project's "Sync to Pacenote server"
+  python -m livetips_m0.call_sync event  --file <transcript>     (stdin: {"event": {"uid", "start_ms"}}, PB-388: kept at
+                                                                  the call's start, no session, nothing sent)
 `--slug` with status and sync names the call's project in <data>/projects.json (status then says `syncs`, sync takes
 the project's entry from there when the request has none).
 stdin for sync and remove: {"session": {...}, "project": {<projects.json entry>}, "meta": {...}?, "me_label": "Me"?,
-"my_name": ""?, "device_name": ""?, "sx3": false?}. Data folder: LT_SUPPORT_DIR. Prints one JSON line.
+"my_name": ""?, "device_name": ""?, "sx3": false?, "event": {"uid", "start_ms"}?}. Data folder: LT_SUPPORT_DIR. Prints one
+JSON line. PB-388: `event` is the calendar event the call was started from; its uid and start stay in the state's meta
+and only its `event_key` (calendar_share.event_key, the key the phone calendar upload makes) goes with the call row.
 """
 from __future__ import annotations
 
@@ -441,9 +445,51 @@ def part_missing(name: str, status: int) -> bool:
 
 # MARK: the bodies
 
+EVENT_KEYS = ("event_uid", "event_start")     # PB-388: the call's calendar event in the state's meta, this PC only
+_KEY = re.compile(r"[0-9a-f]{64}")
+
+
+def event_meta(ev: Any) -> dict:
+    """PB-388: what a call keeps of the calendar event it was started from: the event's uid (the key's source) and its
+    start in the form the key hashes. `ev` is the shell's {"uid", "start_ms"} (or "start" as ISO); {} without both."""
+    if not isinstance(ev, dict) or not isinstance(ev.get("uid"), str) or not ev["uid"]:
+        return {}
+    ms = ev.get("start_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and math.isfinite(ms):
+        ts: Optional[float] = math.floor(ms / 1000)
+    else:
+        ts = parse_iso(ev.get("start"))
+    if ts is None:
+        return {}
+    try:
+        return {"event_uid": ev["uid"][:600], "event_start": iso(ts)}
+    except (OverflowError, OSError, ValueError):
+        return {}
+
+
+def merge_meta(old: dict, new: dict) -> dict:
+    """The call's details at its end: the latest wins, except the event kept first (a continued part, a moved or
+    deleted event never changes it). Half an event is never kept."""
+    o = {k: v for k, v in old.items()}
+    o.update({k: v for k, v in new.items() if k not in EVENT_KEYS and isinstance(v, str) and v})
+    if not all(old.get(k) for k in EVENT_KEYS) and all(isinstance(new.get(k), str) and new.get(k) for k in EVENT_KEYS):
+        o.update({k: new[k] for k in EVENT_KEYS})
+    return o
+
+
+def event_key_of(meta: dict, user_id: str, private_project: bool = False, private_call: bool = False) -> Optional[str]:
+    """PB-388: the call's event_key, the phone calendar upload's key of its event (calendar_share.event_key, the same
+    account id); None without a kept event or an account id, and for a private project or call."""
+    uid, start = meta.get("event_uid"), parse_iso(meta.get("event_start"))
+    if private_project or private_call or not user_id or not isinstance(uid, str) or not uid or start is None:
+        return None
+    from . import calendar_share       # it imports this module
+    return calendar_share.event_key(user_id, uid, dt.datetime.fromtimestamp(start, dt.timezone.utc))
+
+
 def call_body(project_id: str, title: str, start: float, dur_s: int, meta: dict, app_version: str,
               consent: Optional[dict] = None, analysis: Optional[dict] = None, org_id: str = "",
-              is_private: bool = False, series_key: Optional[str] = None) -> dict:
+              is_private: bool = False, series_key: Optional[str] = None, event_key: Optional[str] = None) -> dict:
     """PUT /v1/calls/{client_call_id}. No participants: their names wait for the lawyer and emails are never sent."""
     def m(k, n):
         return str(meta.get(k) or "")[:n]
@@ -460,6 +506,8 @@ def call_body(project_id: str, title: str, start: float, dur_s: int, meta: dict,
         o["is_private"] = True
     if isinstance(series_key, str) and re.fullmatch(r"[0-9a-f]{64}", series_key):
         o["series_key"] = series_key
+    if isinstance(event_key, str) and _KEY.fullmatch(event_key):    # PB-388: only the key, never the event itself
+        o["event_key"] = event_key
     return o
 
 
@@ -1239,8 +1287,10 @@ def _push(c: Ctx, st: dict, me: Optional[dict], title: Optional[str], start: Opt
     inbox = _read(inbox_path(t)) or ""
     talk = call_stats.metrics(Path(t), c.me_label).get("talk_share")
     numbers = analysis(tips, inbox, talk, _read_bytes(sheet_check_path(t)))
+    # PB-388: the call's calendar event as the phone knows it (the account id of /v1/me, as the phone calendar upload)
+    ek = event_key_of(st["meta"], str((me or {}).get("user_id") or ""), c.p.get("privateByDefault") is True, st["isPrivate"])
     call = json_bytes(call_body(pid, title, start, dur, st["meta"], c.app_version, consent_body(consent_state(tips)),
-                                numbers, body_org, st["isPrivate"], None))
+                                numbers, body_org, st["isPrivate"], None, ek))
     if not st["callID"] or st["hashes"].get("call") != hash_of(call):
         c.sent.append("call")
         code, d = c.api.call("PUT", "/v1/calls/" + urllib.parse.quote(st["clientCallID"], safe="._-"), call, allowed)
@@ -1333,7 +1383,7 @@ def _remember(path, meta: dict, project: dict, me: Optional[dict], uid: str = ""
     def change(st):
         if meta and uid and not st["ownerID"] and not st["callID"]:
             st["ownerID"] = uid.lower()
-        st["meta"].update({k: v for k, v in meta.items() if isinstance(v, str) and v})
+        st["meta"] = merge_meta(st["meta"], meta)
         if me is not None and not st["orgID"] and not st["callID"]:
             st["orgID"] = org_for_call("", False, home_org(project), me)
             if project.get("privateByDefault") is True and private_allowed(me_org(me, st["orgID"]), False):
@@ -1408,17 +1458,33 @@ def _run(c: Ctx, me: Optional[dict], title, start, minutes, recorded) -> Tuple[s
     return (error or "done"), saved, again and not saved["skip"]
 
 
+def keep_event(transcript, event: Any) -> dict:
+    """PB-388: the calendar event a call was started from ({"uid", "start_ms"}), kept in the call's state as soon as its
+    transcript is named (op `event`, no session, nothing sent). The first one kept wins; an unreadable state is kept as
+    it is. {ok, kept}: kept is False when there was nothing to keep or it could not be written."""
+    t = str(transcript)
+    kept = event_meta(event)
+    if not kept or not os.path.exists(t):
+        return {"ok": True, "kept": False}
+    saved, _ = update(state_path(t), lambda st: st.update(meta=merge_meta(st["meta"], kept)))
+    return {"ok": saved is not None, "kept": saved is not None}
+
+
 def sync_call(transcript, project: dict, session: Optional[dict], server_url: str, http: Optional[Http] = None,
               data: Optional[Path] = None, device: str = "", app_version: str = "dev", me_label: str = "Me",
               my_name: str = "", meta: Optional[dict] = None, sx3: bool = False, title: Optional[str] = None,
               start: Optional[float] = None, minutes: Optional[float] = None, recorded_seconds: Optional[float] = None,
-              now: Optional[float] = None) -> dict:
+              now: Optional[float] = None, event: Optional[dict] = None) -> dict:
     """Sends the call's changed parts. Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
-    `session` is the session to save whenever the token was refreshed (the refresh token turns over)."""
+    `session` is the session to save whenever the token was refreshed (the refresh token turns over).
+    `event` (PB-388): the calendar event the call was started from, {"uid", "start_ms"}, given by the shell after the
+    call; kept in the state's meta first (also when the project does not sync yet), the first one kept wins."""
     now = time.time() if now is None else now
     t = str(transcript)
     path = state_path(t)
     out: Dict[str, Any] = {"ok": False, "sent": [], "state": None}
+    if event is not None:
+        keep_event(t, event)
 
     def finish(res: dict, api: Optional[Api] = None) -> dict:
         if api is not None:
@@ -1580,7 +1646,7 @@ def project_switch(data: Optional[Path], slug: str, on: Optional[bool]) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pacenote call sync for the Windows client: one JSON line out")
-    ap.add_argument("op", choices=("status", "sync", "skip", "remove", "project"))
+    ap.add_argument("op", choices=("status", "sync", "skip", "remove", "project", "event"))
     ap.add_argument("--file", default="")
     ap.add_argument("--slug", default="")
     ap.add_argument("--on", action="store_true")
@@ -1591,7 +1657,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     data = Path(os.environ["LT_SUPPORT_DIR"]) if os.environ.get("LT_SUPPORT_DIR") else None
     req: dict = {}
-    if a.op in ("sync", "remove"):
+    if a.op in ("sync", "remove", "event"):
         try:
             req = shell_access.read_request()
         except ValueError:
@@ -1615,6 +1681,8 @@ def main(argv=None) -> int:
             out["error"] = "state_damaged" if damaged else "state_unreadable"
     elif a.op == "skip":
         out = set_skip(a.file, not a.allow)
+    elif a.op == "event":
+        out = keep_event(a.file, req.get("event"))
     elif a.op == "remove":
         out = remove_call(a.file, req.get("session"), a.api, app_version=a.app_version)
     else:
@@ -1622,7 +1690,8 @@ def main(argv=None) -> int:
                         a.api, data=data, device=str(req.get("device") or ""), app_version=a.app_version,
                         me_label=str(req.get("me_label") or "Me"), my_name=str(req.get("my_name") or ""),
                         meta=req.get("meta") if isinstance(req.get("meta"), dict) else None, sx3=req.get("sx3") is True,
-                        title=req.get("title") if isinstance(req.get("title"), str) else None)
+                        title=req.get("title") if isinstance(req.get("title"), str) else None,
+                        event=req.get("event") if isinstance(req.get("event"), dict) else None)
     sys.stdout.write(json.dumps(out, sort_keys=True, ensure_ascii=False) + "\n")
     return 0
 

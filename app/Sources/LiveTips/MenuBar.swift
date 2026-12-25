@@ -1332,7 +1332,7 @@ final class StartCallModel: ObservableObject {
             try? reg.save(to: url)
         }
         let sentTitle = title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title
-        return ["project_dir": root, "title": sentTitle,
+        var o: [String: Any] = ["project_dir": root, "title": sentTitle,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 // PB-250: the call type kept for this series in the tips window, else "auto" (the engine reads the calendar)
                 "call_kind": CallModeDefaults.request(slug: languageSlug, title: sentTitle, in: .standard),
@@ -1355,6 +1355,11 @@ final class StartCallModel: ObservableObject {
                     if !title.isEmpty { UserDefaults.standard.set(SalesMethod.forCall(enabled: salesEnabled, chosen: salesMethod) ?? "off", forKey: "sales." + EditLog.seriesKey(title)) }
                     return ["enabled": salesActive, "method": SalesMethod.forCall(enabled: true, chosen: salesMethod) ?? SalesMethod.defaultKey] }(),
                 "workspace_root": { let ws = workspace ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }; return (ws?.root == root) ? "" : (ws?.root ?? "") }()]
+        // PB-388: the calendar event this call starts from, as the phone calendar upload keys it (uid and start, read now:
+        // a later move or delete of the event never changes it); kept with the call's sync state when it ends
+        let ev = calEventID.flatMap { CalendarService.shared.event($0) }
+        for (k, v) in CallSync.eventMeta(uid: ev.map { $0.uid ?? $0.id }, start: ev?.start) { o[k] = v }
+        return o
     }
 
     var tipModelChoices: [String] {

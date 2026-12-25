@@ -770,6 +770,7 @@ fn pn_call_start(
         live.prep_base = prep_base;
         live.meeting_lock = meeting_lock;
         live.event_end_ms = args.event_end_ms;
+        live.event = call::event_ref(&args);
         let mut tick = 0u64;
         // W15 (A22, PB-262): the recorder saved the call and finishes its tail in the background; the call ends for the
         // window now and the slot is free for the next call, the after-call work waits for the recorder's exit
@@ -881,7 +882,10 @@ fn pn_call_start(
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
                 let slug = sheet::current_slug(&data);
-                if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref()) {
+                // PB-388: the calendar event the call started from (its uid and start, taken at the start) stays with
+                // the call's state; only its key goes to the server
+                let event = call::event_ref(&args);
+                if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref(), event.as_ref()) {
                     tips::log_window(&data, &format!("sync: {e}"));
                 }
                 let _ = app.emit("pn://call-sync", ());
@@ -955,6 +959,8 @@ struct Live {
     meeting_lock: Option<Child>,
     /// W13 (B25): the calendar event's end, so the tips window's time coach counts down to it (status.minutes_left)
     event_end_ms: Option<i64>,
+    /// PB-388: the calendar event the call started from (`call::event_ref`), kept with the call once its transcript is named
+    event: Option<serde_json::Value>,
     /// E4: the On me groups of the tips window (every 10 s; the task caches synced every 5 minutes), one read at a time
     onyou_at: Option<std::time::Instant>,
     onyou_sync_at: Option<std::time::Instant>,
@@ -965,7 +971,7 @@ impl Live {
     fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, event: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -991,6 +997,12 @@ impl Live {
             self.tips = Some(tips::Tail::new(tips_file));
             self.transcript = Some(tips::Tail::new(file));
             self.adopt_prep(python, core, file);
+            // PB-388: the call's calendar event stays with it from now on (no session, nothing is sent)
+            if let Some(ev) = self.event.as_ref() {
+                if let Err(e) = sync::keep_event(python, core, &self.data, std::path::Path::new(file), ev) {
+                    tips::log_window(&self.data, &format!("sync: the call's event not kept: {e}"));
+                }
+            }
             self.speakers = Some(speakers::Watch::new(file));
             self.threads = winact::threads_file(tips_file).map(tips::Tail::new);
             let state = match self.start_engine(app, python, core, file, tips_file, s, &ui) {
@@ -2762,7 +2774,7 @@ async fn pn_call_sync(app: AppHandle, bundled: State<'_, Bundled>, id: String, o
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
     let slug = sheet::current_slug(&data);
-    off_main(move || sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref())).await
+    off_main(move || sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref(), None)).await
 }
 
 /// E7, G4, G5, H20: one step of a core module against the Pacenote server (`server.rs` lists the modules and steps);
