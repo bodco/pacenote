@@ -339,7 +339,7 @@ func phonePrepPB365() {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let iso = ISO8601DateFormatter().string(from: t0)
     let k1 = String(repeating: "a1", count: 32), k2 = String(repeating: "b2", count: 32), k4 = String(repeating: "d4", count: 32)
-    let c9 = "99999999-9999-4999-8999-999999999999"
+    let c9 = "01234567-89ab-cdef-0123-456789abcdef"   // a made-up id (0-9a-f in order), with letters so the lowercase check means something
     // an item as the server's `view(row, mac=True)` writes it (pwa_prep.py on PB-364)
     func item(_ id: String, _ key: String, state: String = "pending") -> [String: Any] {
         ["id": id, "event_key": key, "call_id": NSNull(), "kind": "sheet", "state": state, "reason": NSNull(), "ran_on": NSNull(),
