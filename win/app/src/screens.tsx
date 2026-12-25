@@ -501,7 +501,8 @@ export function CallScreen({ c }: { c: Ctx }) {
       )}
       <LaunchPanel t={t} />
       <div aria-live="polite">
-        {lag && <p>{lag}</p>}
+        {/* QA live (0.36.1): the line keeps its place while recording, so End call never moves under the pointer */}
+        {(lag || call?.state === "recording") && <p data-testid="call-lag">{lag ?? "\u00a0"}</p>}
         {warn && <p className="warn">{warn}</p>}
         {call && call.errors.length > 0 && <ProblemText t={t} what="problem.call" detail={call.errors} testId="problem-call" />}
       </div>

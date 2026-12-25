@@ -369,6 +369,17 @@ describe("problems speak the window's language, raw text only under Details", ()
     rawOnlyInDetails(box, "audiocap: device lost");
   });
 
+  it("QA live (0.36.1): the line about a late transcript has its place before it is needed", async () => {
+    const call = { state: "recording", title: "Weekly sync with Mike", file: "f", startedAt: "", lines: 3, mic: "ok", systemAudio: "ok", queueS: 0, behind: false, callAudio: null, errors: [] };
+    answers.pn_call_state = call;
+    render(<App />);
+    expect((await screen.findByTestId("call-lag")).textContent).toBe("\u00a0");
+    cleanup();
+    answers.pn_call_state = { ...call, queueS: 12 };
+    render(<App />);
+    expect((await screen.findByTestId("call-lag")).textContent).toContain("12 s behind");
+  });
+
   it("notes that cannot be opened get a plain lead", async () => {
     answers.pn_calls_list = [{ id: "2026-12-16-2121-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-16", time: "21:21", minutes: 34, hasNotes: true }];
     answers.pn_call_notes = new Error("Access is denied. (os error 5)");

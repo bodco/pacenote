@@ -56,7 +56,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed: a project that came back from the server can move there again (Mac and Windows).** The way back leaves the
   server's version of a differing service file beside yours; the next move waited for that file for ever and stopped.
   It now stays on this computer. On Windows a move that stops also says why in words, not as a code, and a notice shown
-  at the start is in the window's language.
+  at the start is in the window's language. After End call the window says Call ended, and the line about a late
+  transcript no longer moves the End call button.
 - **Fixed on Windows: a new project starts where Settings > Storage says new projects are kept**, as on the Mac (a
   folder the wizard makes; an existing folder still needs the move). Home no longer says "Notes ready" for a call
   kept on the server alone that has no notes, the account card says "this PC", and the wizard's folder choices are

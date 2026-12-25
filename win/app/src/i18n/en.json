@@ -140,6 +140,7 @@
   "call.state.done": "Done",
   "call.state.error": "Stopped with an error",
   "call.state.idle": "Stopped",
+  "call.state.stopped": "Call ended",
   "call.lag": "The transcript is {n} s behind",
   "call.behind": "The transcript is behind",
   "call.audio": "Can't hear the other side: check the sound output of the call app",
