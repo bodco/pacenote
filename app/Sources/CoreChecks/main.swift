@@ -6458,6 +6458,21 @@ func passwordFlowsPB110() {
     }
     expect(keys.contains("auth.reset.done"), "pb110: after a reset the app says other devices are signed out")
 
+    // PB-419: an empty code says what to do (not the field's own name); the eye button keeps its own accessibility name
+    let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func enText(_ k: String) -> String {
+        let f = appDir.appendingPathComponent("Resources/i18n/en.json")
+        return (((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: f)) ?? Data())) as? [String: Any])?[k] as? String) ?? ""
+    }
+    expect(keys.contains("auth.code.enter") && enText("auth.code.enter") != enText("auth.code.field")
+           && enText("auth.code.enter").hasPrefix("Enter"), "pb419: the empty-code hint exists in en and uk and is not the label")
+    let signInSrc = (try? String(contentsOf: appDir.appendingPathComponent("Sources/LiveTips/SignInWindow.swift"), encoding: .utf8)) ?? ""
+    expect(!signInSrc.isEmpty && !signInSrc.contains("local(\"auth.code.field\"")
+           && signInSrc.components(separatedBy: "local(\"auth.code.enter\", .code)").count == 3,
+           "pb419: verify and the reset submit show the hint, not the label")
+    expect(signInSrc.contains("field(label, f, labelAll: false)") && signInSrc.contains("\"auth.password.hide\" : \"auth.password.show\""),
+           "pb419: the password field does not put its label on the eye button")
+
     // 2) Change password: current + new, a wrong current one is 403 and keeps the session
     expect(S.MethodAction.change.needsCurrent && S.MethodAction.change.needsNew, "pb110: Change password asks for the current and a new one")
     expect(Set(obj(S.setPasswordBody(current: "the old password", new: "a long new password")).keys) == ["current_password", "new_password"],
