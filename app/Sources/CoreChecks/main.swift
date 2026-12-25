@@ -9008,6 +9008,7 @@ func focusRowsPB399() {
     expect(r.unanswered == ["Decision maker", "Red flags"], "PB-399: a not found fact and a missing field are one list \(r.unanswered)")
     let none = SheetFocusRows.of(fields: ["Budget", "Red flags"], facts: [])
     expect(none.answered.isEmpty && none.unanswered == ["Budget", "Red flags"], "PB-399: no facts, every field in the one line")
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let i18n = { (l: String) in ((try? JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(l).json")))) as? [String: String]) ?? [:] }
     expect(i18n("en")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true && i18n("uk")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true,
            "PB-399: the one line is in EN and UK")
