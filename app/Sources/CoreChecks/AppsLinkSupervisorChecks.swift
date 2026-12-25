@@ -277,7 +277,7 @@ private func appsLinkDriverPB385() {
         }
     }
     let launcher = Launcher(box)
-    let base = ["PATH": "/usr/bin", "HOME": "/Users/mike", "CLAUDE_API": "canary-env-key", "OPENAI_API_KEY": "canary-env-openai"]
+    let base = ["PATH": "/usr/bin", "HOME": "/tmp/pb385-home", "CLAUDE_API": "canary-env-key", "OPENAI_API_KEY": "canary-env-openai"]
     let ports = AppsLinkSupervisor.Ports(
         vault: { i in box.note { box.interactive.append(i) }; return vault },
         settings: { settings },

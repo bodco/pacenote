@@ -959,7 +959,7 @@ final class PacenoteAccount: ObservableObject {
     func appsLinkAccess(stale: Bool) async throws -> (token: String, seconds: Double) {
         if stale { access = nil }
         let t = try await accessToken()
-        return (t, access.map { $0.expires.timeIntervalSinceNow } ?? 60)
+        return (t, access.map { $0.expires.timeIntervalSince(ShotDemo.now) } ?? 60)
     }
 
     /// An authorized request; a 401 on a fresh-looking access token gets one refresh and one retry.
