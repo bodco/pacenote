@@ -220,6 +220,9 @@ struct MenuBarPanel: View {
                 if n.state == .failed, let why = n.ahead.model?.prepFailReason {
                     Text(why).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2).help(L("home.prepFailedWhy", ["why": why]))
                 }
+                // PB-365: a preparation the server made from the phone: shown with Open, never taken in as this Mac's sheet
+                // (the time of this Mac's own sheet comes from its .sheet.json, read only when the server has a preparation)
+                ServerPrepNotice(event: n.ahead.event, sheetBase: n.ahead.model?.prepBase, sheetState: "\(n.state)")
                 // 0.9.0: the same rule as Home: one main button and one more next to it
                 HStack(spacing: 8) {
                     let st = CallState.of(n.state, ai: HomeView.aiReadyNow())
