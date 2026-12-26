@@ -130,7 +130,7 @@ describe("Prepare with projects", () => {
     answers.pn_prepare = () => (n++ === 0 ? { prepared: false, cause: "no_project", key: "sheet.noProject.offer" } : { prepared: true, title: "Acme sync", base: BASE, briefText: "# Brief", sheet: SHEET });
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
-    fireEvent.click(screen.getByText("Prepare brief"));
+    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("no-project")).textContent).toContain("Create a project for this call first.");
     fireEvent.click(screen.getAllByText("New project").find((b) => b.closest("[data-testid=no-project]"))!);
     const wiz = await screen.findByTestId("project-wizard");
@@ -171,7 +171,7 @@ describe("the Meeting Sheet", () => {
     fireEvent.click(screen.getByText("Check size"));
     expect((await screen.findByTestId("size")).textContent).toContain("do not fit one pass");
     fireEvent.click(screen.getByText("Shorten each source first"));
-    fireEvent.click(screen.getByText("Prepare brief"));
+    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
     const args = (calls.find((c) => c.cmd === "pn_prepare")?.args as { args: Record<string, unknown> }).args;
     expect(args.mode).toBe("expert");
@@ -200,12 +200,12 @@ describe("the Meeting Sheet", () => {
     fireEvent.click(screen.getByText("Ask on the call"));
     await waitFor(() => expect(calls.some((c) => String(JSON.stringify(c.args)).includes("add_question"))).toBe(true));
 
-    fireEvent.click(screen.getByRole("tab", { name: "Brief" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Meeting Sheet" }));
     fireEvent.click(screen.getByLabelText("Ask about the date"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_brief" && (c.args as { cmd: string }).cmd === "toggle")).toBe(true));
     expect(calls.find((c) => c.cmd === "pn_brief" && (c.args as { cmd: string }).cmd === "toggle")?.args).toEqual({ cmd: "toggle", base: BASE, line: 2 });
-    fireEvent.click(screen.getByText("Correct the brief"));
-    fireEvent.change(screen.getByLabelText("Brief text"), { target: { value: "# My brief" } });
+    fireEvent.click(screen.getByText("Correct the Meeting Sheet"));
+    fireEvent.change(screen.getByLabelText("Meeting Sheet text"), { target: { value: "# My brief" } });
     fireEvent.click(screen.getByText("Save"));
     expect(await screen.findByText("Saved. The call uses your text.")).toBeTruthy();
     expect(calls.find((c) => c.cmd === "pn_brief" && (c.args as { cmd: string }).cmd === "save")?.args).toEqual({ cmd: "save", base: BASE, text: "# My brief" });
@@ -230,7 +230,7 @@ describe("during the call", () => {
     answers.pn_prepare = { prepared: false, cause: "network", key: "prep.err.network" };
     render(<App />);
     const card = await screen.findByTestId("live-prep");
-    expect(card.textContent).toContain("No brief. Tips use only the call so far.");
+    expect(card.textContent).toContain("No Meeting Sheet. Tips use only the call so far.");
     fireEvent.change(screen.getByLabelText("Correction"), { target: { value: "The date moved to June" } });
     fireEvent.click(screen.getByText("Prepare now"));
     expect((await screen.findByTestId("live-prep-failed")).textContent).toBe(
@@ -240,7 +240,7 @@ describe("during the call", () => {
     answers.pn_prepare = { prepared: true, title: "Acme sync", base: BASE, briefText: "# B", sheet: SHEET };
     fireEvent.click(screen.getByText("Prepare now"));
     await waitFor(() => expect(screen.getByText("Prepare again")).toBeTruthy());
-    expect(screen.getByTestId("live-prep").textContent).toMatch(/Brief made at/);
+    expect(screen.getByTestId("live-prep").textContent).toMatch(/Meeting Sheet made at/);
   });
 
   it("a meeting held in another window says so in plain words", async () => {

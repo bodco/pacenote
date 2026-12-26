@@ -23,9 +23,9 @@ swap: >-
   enough), and the tips engine reloads them at once ("refresh context" in the inbox). A failed or cancelled run
   leaves the current brief untouched.
 strip:
-  ready: "Brief · made {time}{, before the call} · Prepare again · Uses what was said so far, plus the project files"
-  none: "No brief · tips use only the call so far · Prepare now"
-  running: "Preparing in the background… · progress · Cancel · Recording and tips keep going. The new brief takes over when it is ready, about 1 min."
+  ready: "Meeting Sheet · made {time}{, before the call} · Prepare again · Uses what was said so far, plus the project files"
+  none: "No Meeting Sheet · tips use only the call so far · Prepare now"
+  running: "Preparing in the background… · progress · Cancel · Recording and tips keep going. The new Meeting Sheet takes over when it is ready, about 1 min."
 skill: >-
   The skill does the same: on the PM's words it runs the preparation of references/sweep.md in a subagent with the
   transcript so far as one more source, writes the new files next to the call as <stem>.brief.new.md (and
