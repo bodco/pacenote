@@ -40,9 +40,18 @@ Broadsheet, Light and Dark, EN and UK, largest and smallest size used:
 - Check pairs "rn", "m", "ri", "11", "00", "%", Ukrainian "ш", "щ", "и", "п" touching at Black weight.
 - Classic, Daybook, Roadbook, Volya: unchanged versus main (side by side).
 
-## Verdict
-Criterion 1 is not met for the words set with `dTrack`; criterion 2 NOT VERIFIED (no picture); criterion 3 met.
+## Update after commit 28c1e3cf (round 2)
+- Finding 1 is fixed: Broadsheet `dTrack` is -0.02 em in Light and Dark (theme source `_themes.js`, `PNTheme+Tokens.swift`,
+  `tokens.css`, web theme, PacenoteDesign 1.3.2 with CHANGELOG and `themes.lock`). Numbers and words now share one
+  value, so the Home row no longer mixes -0.04 and -0.02. Roadbook and Volya stay 0, Classic and Daybook stay -0.02.
+- Finding 2 is fixed: tests now pin the source, the generated Swift and CSS tokens, and the other styles.
+- Finding 3 (Ukrainian) stays a picture check: see Release pass.
+- The tips window (web) follows the same token, as the CHANGELOG line says. Loosening only, so the risk is a hair of
+  extra width on 96 pt numbers; check the narrowest window in the release pass.
+- Rules: no buttons, alerts, colors or example names touched; Light/Dark, contrast and keyboard unaffected.
 
-Verdict: CHANGES
-- Decide and apply the Broadsheet `dTrack` value (or show by picture that -0.04 is clean), with a test.
-- Provide pictures at the largest and smallest sizes, EN and UK, or keep criterion 2 as NOT VERIFIED for the release pass.
+## Verdict
+Criteria 1 and 3 are met by the code. Criterion 2 is NOT VERIFIED (no picture exists; native screens render only in the
+release pass). It is listed under Release pass above and is not a blocker.
+
+Verdict: PASS
