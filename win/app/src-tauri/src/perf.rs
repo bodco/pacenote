@@ -967,18 +967,12 @@ mod tests {
         assert!(facts.memory_gb > 0 && facts.cores > 0, "{facts:?}");
     }
 
-    /// The calling thread's own CPU time (kernel plus user) in microseconds. Unlike wall time it does not count the
-    /// time the thread waits for a core, but it still grows a little under contention (shared caches, kernel locks
-    /// of the process walk, new processes of parallel tests), so the check below takes the cheapest batch (PB-423).
+    /// The calling thread's CPU time by the scheduler's clock tick (GetThreadTimes, about 15.6 ms steps: a thread is
+    /// charged a whole tick when it runs at the tick). Too coarse and too noisy for the reading check: under load the
+    /// same work read 13.6 to 31.2 ms per batch on it, while the cycle clock below read 20.8 to 24.5 ms (PB-423,
+    /// round 6). Kept only as the independent clock the slow-reading proof burns by.
     #[cfg(windows)]
-    fn thread_cpu_us() -> u64 {
-        let (k, u) = thread_kernel_user_us();
-        k + u
-    }
-
-    /// The calling thread's (kernel, user) CPU time in microseconds.
-    #[cfg(windows)]
-    fn thread_kernel_user_us() -> (u64, u64) {
+    fn tick_thread_cpu_us() -> u64 {
         use windows_sys::Win32::Foundation::FILETIME;
         use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
         let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
@@ -986,19 +980,65 @@ mod tests {
         let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut x, &mut k, &mut u) };
         assert!(ok != 0, "GetThreadTimes failed");
         let t = |f: FILETIME| (((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64) / 10; // 100 ns units
-        (t(k), t(u))
+        t(k) + t(u)
     }
 
-    /// Average (kernel, user) CPU time per call of `f` over `n` calls, in microseconds. The thread clock ticks
-    /// coarsely (about 15 ms), so it is read once around the whole batch, never per call.
+    /// One TSC reading taken next to an Instant; a pair split by a preemption is read again (one clock reading, not a
+    /// test retry).
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn tsc_at_instant() -> (Instant, u64) {
+        loop {
+            let a = unsafe { core::arch::x86_64::_rdtsc() };
+            let t = Instant::now();
+            let b = unsafe { core::arch::x86_64::_rdtsc() };
+            if b - a < 100_000 {
+                return (t, a + (b - a) / 2);
+            }
+        }
+    }
+
+    /// TSC cycles per second. The TSC runs at a constant rate whatever the load, so a wall-time calibration holds on
+    /// a busy machine too.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn tsc_hz() -> f64 {
+        static HZ: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        *HZ.get_or_init(|| {
+            let (t0, c0) = tsc_at_instant();
+            std::thread::sleep(Duration::from_millis(200));
+            let (t1, c1) = tsc_at_instant();
+            (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64()
+        })
+    }
+
+    /// The calling thread's own CPU time (kernel plus user) in microseconds, precise to well under a microsecond:
+    /// QueryThreadCycleTime counts the TSC cycles the thread really ran, so it neither counts the time the thread
+    /// waits for a core (wall time does) nor charges whole scheduler ticks (GetThreadTimes does) (PB-423).
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn thread_cpu_us() -> u64 {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn QueryThreadCycleTime(thread: *mut core::ffi::c_void, cycles: *mut u64) -> i32;
+        }
+        let mut cycles = 0u64;
+        let ok = unsafe { QueryThreadCycleTime(windows_sys::Win32::System::Threading::GetCurrentThread(), &mut cycles) };
+        assert!(ok != 0, "QueryThreadCycleTime failed");
+        (cycles as f64 / tsc_hz() * 1e6) as u64
+    }
+
+    /// Without a TSC (not x86_64) only the tick clock is reachable.
+    #[cfg(all(windows, not(target_arch = "x86_64")))]
+    fn thread_cpu_us() -> u64 {
+        tick_thread_cpu_us()
+    }
+
+    /// Average CPU time per call of `f` over `n` calls, in microseconds.
     #[cfg(windows)]
-    fn cpu_us_per_call(n: u64, mut f: impl FnMut()) -> (u64, u64) {
-        let (k0, u0) = thread_kernel_user_us();
+    fn cpu_us_per_call(n: u64, mut f: impl FnMut()) -> u64 {
+        let t0 = thread_cpu_us();
         for _ in 0..n {
             f();
         }
-        let (k1, u1) = thread_kernel_user_us();
-        ((k1 - k0) / n, (u1 - u0) / n)
+        (thread_cpu_us() - t0) / n
     }
 
     #[cfg(windows)]
@@ -1016,18 +1056,19 @@ mod tests {
     #[cfg(windows)]
     fn assert_reading_cpu_under_limit(n: u64, mut read: impl FnMut()) {
         let mut batches = Vec::with_capacity(READING_BATCHES);
-        let mut split = Vec::with_capacity(READING_BATCHES);
+        let mut wall = Vec::with_capacity(READING_BATCHES);
+        thread_cpu_us(); // the clock's one-time calibration stays out of the first batch
         for i in 0..READING_BATCHES {
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(200));
             }
-            let (k, u) = cpu_us_per_call(n, &mut read);
-            batches.push(k + u);
-            split.push((k, u));
+            let w0 = Instant::now();
+            batches.push(cpu_us_per_call(n, &mut read));
+            wall.push(w0.elapsed().as_micros() as u64 / n);
         }
         let per_call = *batches.iter().min().unwrap();
         let (all, candidates) = os::process_population();
-        let facts = format!("batches {batches:?}, (kernel, user) {split:?}, processes {all}, candidates {candidates}");
+        let facts = format!("batches {batches:?}, wall per call {wall:?}, processes {all}, candidates {candidates}");
         println!("one reading, CPU microseconds per call: {per_call} (cheapest; {facts})");
         assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us; {facts}");
     }
@@ -1048,13 +1089,28 @@ mod tests {
     #[test]
     #[should_panic(expected = "CPU per reading")]
     fn the_cpu_measure_catches_a_reading_that_really_costs_too_much() {
-        // A deliberately slow reading: each call burns 60 ms of the thread's CPU, so the same check (every batch,
-        // hence also the cheapest one) must fail.
+        // A deliberately slow reading: each call burns 80 ms of the thread's CPU by the independent tick clock, so the
+        // same check (every batch, hence also the cheapest one) must fail. A cycle clock that read too low would let
+        // this reading pass and so fail this proof.
         assert_reading_cpu_under_limit(2, || {
-            let t = thread_cpu_us();
-            while thread_cpu_us() - t < 60_000 {
+            let t = tick_thread_cpu_us();
+            while tick_thread_cpu_us() - t < 80_000 {
                 std::hint::black_box(0u64);
             }
         });
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn the_cpu_clock_reads_a_short_burn_above_zero_and_within_its_wall_time() {
+        // A 2 ms busy loop: its CPU time is above zero and never above its wall time (plus 5% and 100 us for the
+        // calibration). The tick clock fails this: it reads such a burn as 0 or as a whole 15.6 ms tick.
+        let (w0, c0) = (Instant::now(), thread_cpu_us());
+        while w0.elapsed() < Duration::from_millis(2) {
+            std::hint::black_box(0u64);
+        }
+        let (cpu, wall) = (thread_cpu_us() - c0, w0.elapsed().as_micros() as u64);
+        // A conversion that read too high fails here; one that read too low fails the slow-reading proof above.
+        assert!(cpu > 0 && cpu <= wall * 105 / 100 + 100, "cpu {cpu} us, wall {wall} us");
     }
 }
