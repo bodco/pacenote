@@ -943,8 +943,9 @@ mod tests {
         assert!(facts.memory_gb > 0 && facts.cores > 0, "{facts:?}");
     }
 
-    /// The calling thread's own CPU time (kernel plus user) in microseconds. Unlike wall time it does not grow when
-    /// the PC is busy or when other tests run in parallel (PB-423).
+    /// The calling thread's own CPU time (kernel plus user) in microseconds. Unlike wall time it does not count the
+    /// time the thread waits for a core, but it still grows a little under contention (shared caches, kernel locks
+    /// of the process walk, new processes of parallel tests), so the check below takes the cheapest batch (PB-423).
     #[cfg(windows)]
     fn thread_cpu_us() -> u64 {
         use windows_sys::Win32::Foundation::FILETIME;
@@ -971,13 +972,27 @@ mod tests {
     #[cfg(windows)]
     const READING_CPU_LIMIT_US: u64 = 25_000;
 
-    /// The rule both tests go through: 0.5% of a core every 5 s is 25 ms of CPU per reading, measured as the thread's
-    /// CPU time over `n` readings, not wall time.
+    /// Fixed number of measured batches; always all of them, never an early exit (an estimator, not a retry).
     #[cfg(windows)]
-    fn assert_reading_cpu_under_limit(n: u64, read: impl FnMut()) {
-        let per_call = cpu_us_per_call(n, read);
-        println!("one reading, CPU microseconds per call: {per_call}");
-        assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us");
+    const READING_BATCHES: usize = 5;
+
+    /// The rule both tests go through: 0.5% of a core every 5 s is 25 ms of CPU per reading, measured as the thread's
+    /// CPU time per reading, not wall time. The readings run in `READING_BATCHES` batches of `n`, spread over time by a
+    /// short sleep (which costs no CPU), and the cheapest batch counts: contention from other tests only adds CPU to a
+    /// batch, so the minimum is the cost of the reading itself. A reading that really costs too much is slow in every
+    /// batch, so the minimum still fails.
+    #[cfg(windows)]
+    fn assert_reading_cpu_under_limit(n: u64, mut read: impl FnMut()) {
+        let mut batches = Vec::with_capacity(READING_BATCHES);
+        for i in 0..READING_BATCHES {
+            if i > 0 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            batches.push(cpu_us_per_call(n, &mut read));
+        }
+        let per_call = *batches.iter().min().unwrap();
+        println!("one reading, CPU microseconds per call: {per_call} (cheapest of batches {batches:?})");
+        assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us, batches {batches:?}");
     }
 
     #[cfg(windows)]
@@ -986,7 +1001,7 @@ mod tests {
         let mut src = os::OsSource::default();
         let warm = src.read();
         println!("processes in one reading: {}", warm.procs.len());
-        assert_reading_cpu_under_limit(16, || {
+        assert_reading_cpu_under_limit(8, || {
             let r = src.read();
             assert!(r.procs.iter().any(|p| p.role == "app"));
         });
@@ -996,8 +1011,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "CPU per reading")]
     fn the_cpu_measure_catches_a_reading_that_really_costs_too_much() {
-        // A deliberately slow reading: each call burns 60 ms of the thread's CPU, so the same check must fail.
-        assert_reading_cpu_under_limit(4, || {
+        // A deliberately slow reading: each call burns 60 ms of the thread's CPU, so the same check (every batch,
+        // hence also the cheapest one) must fail.
+        assert_reading_cpu_under_limit(2, || {
             let t = thread_cpu_us();
             while thread_cpu_us() - t < 60_000 {
                 std::hint::black_box(0u64);
