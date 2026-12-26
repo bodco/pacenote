@@ -255,16 +255,12 @@ struct MeetingSheetTab: View {
                 PageLabel(text: L("sheet.ui.myFocus")) { Text(L("sheet.ui.myFocus.yours")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
                 let facts = b.facts
                 let extra = facts.filter { f in !prefs.focus.contains { $0.caseInsensitiveCompare(f.label ?? "") == .orderedSame } }
-                ForEach(prefs.focus, id: \.self) { field in
-                    if let f = facts.first(where: { ($0.label ?? "").caseInsensitiveCompare(field) == .orderedSame }) {
-                        SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable()
-                    } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(field + ":").font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)
-                            Label(L("sheet.ui.status.notFound"), systemImage: "questionmark.circle").font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.pending)
-                        }
-                        .padding(.vertical, 3)
-                    }
+                // PB-399: the fields with an answer are rows; the ones nobody answered are one short line, not one warning each
+                let rows = SheetFocusRows.of(fields: prefs.focus, facts: facts)
+                ForEach(rows.answered) { f in SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable() }
+                if !rows.unanswered.isEmpty {
+                    Label(L("sheet.ui.myFocus.noAnswer", ["list": rows.unanswered.joined(separator: ", ")]), systemImage: "questionmark.circle")
+                        .font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.pending).padding(.vertical, 3)
                 }
                 ForEach(extra) { f in SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable() }
                 if let u = doc.undo, u.blockID == b.id { SheetUndoRow(doc: doc, undo: u) }   // PB-100

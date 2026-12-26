@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed: My focus no longer says "Not found" for a field the same sheet answers.** A field such as Budget, Decision maker or Next step now takes the answer from another block of the sheet (the qualification, the action items), with that fact's source, when the preparation is built; the fields nobody answered are one line ("Not found: Red flags") instead of one warning each (the answer is filled by the engine on Mac and Windows, the one line is on the Mac sheet; PB-399).
 - **Fixed on Windows: checkboxes in Settings stand on the same line as their text.** Switch to the next AI, Remember my projects and the other ticks no longer sit apart from their label, and a long label wraps beside the box. Text fields keep the label above the field.
 - **Fixed on Windows: the Insights chart of minutes by day shows the real heights and readable day labels.** The chart's columns shared a class name with the progress bars (speech engine install, speed test), so every column was 8 px high and the labels were cut. The chart has its own class now; the progress bars look as before (PB-392).
 - **Fixed: the Google sign-in note no longer says the app is in Google's review.** Verification is not submitted yet; the note now says Pacenote is in beta and not yet verified by Google, so the "hasn't verified this app" screen is expected, and keeps the Advanced, Go to Pacenote steps (PB-411).

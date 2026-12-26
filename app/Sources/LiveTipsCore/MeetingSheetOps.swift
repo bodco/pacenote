@@ -537,6 +537,20 @@ public extension SheetFact {
     var askOnCall: Bool { status == .notFound && !(value?.ask ?? "").isEmpty }
 }
 
+/// PB-399: My focus shows each field with an answer as a row and the fields nobody answered as one short line.
+public struct SheetFocusRows: Equatable {
+    public var answered: [SheetFact], unanswered: [String]
+
+    public static func of(fields: [String], facts: [SheetFact]) -> SheetFocusRows {
+        var rows: [SheetFact] = [], missing: [String] = []
+        for field in fields {
+            let mine = facts.filter { ($0.label ?? "").caseInsensitiveCompare(field) == .orderedSame }
+            if let f = mine.first(where: { $0.status != .notFound || $0.askOnCall }) { rows.append(f) } else { missing.append(field) }
+        }
+        return SheetFocusRows(answered: rows, unanswered: missing)
+    }
+}
+
 // 0.10.0 (Meeting Sheet, polish): the right column "On this sheet" (mockup S6): per block the facts shown, not found and
 // conflicts (one per pair, as the sheet shows them); replaced facts ("was X") do not count.
 public struct SheetBlockCount: Equatable {

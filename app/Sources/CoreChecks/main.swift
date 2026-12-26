@@ -8999,6 +8999,22 @@ func salesPrepPB112() {
 }
 salesPrepPB112()
 
+/// PB-399: My focus shows the fields with an answer as rows and the fields nobody answered as one list for one line.
+func focusRowsPB399() {
+    let facts = #"[{"id":"f1","label":"Budget","text":"50k approved","source_ids":["s1"],"status":"found","origin":"model"},{"id":"f2","label":"decision maker","text":"Not found","source_ids":[],"status":"not_found","origin":"model"},{"id":"f3","label":"Next step","text":"Send the plan","source_ids":["s1"],"status":"found","origin":"model"}]"#
+    guard let fs = try? JSONDecoder().decode([SheetFact].self, from: Data(facts.utf8)) else { expect(false, "PB-399: the facts decode"); return }
+    let r = SheetFocusRows.of(fields: ["Budget", "Decision maker", "Next step", "Red flags"], facts: fs)
+    expect(r.answered.map(\.id) == ["f1", "f3"], "PB-399: the fields with an answer are rows \(r.answered.map(\.id))")
+    expect(r.unanswered == ["Decision maker", "Red flags"], "PB-399: a not found fact and a missing field are one list \(r.unanswered)")
+    let none = SheetFocusRows.of(fields: ["Budget", "Red flags"], facts: [])
+    expect(none.answered.isEmpty && none.unanswered == ["Budget", "Red flags"], "PB-399: no facts, every field in the one line")
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let i18n = { (l: String) in ((try? JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(l).json")))) as? [String: String]) ?? [:] }
+    expect(i18n("en")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true && i18n("uk")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true,
+           "PB-399: the one line is in EN and UK")
+}
+focusRowsPB399()
+
 /// PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method gives the same answers as the
 /// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (no quotes since
 /// PB-15 A12, nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
