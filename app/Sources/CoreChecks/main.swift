@@ -9080,6 +9080,7 @@ func salesScorePB113() {
 }
 salesScorePB113()
 setupPageExitPB134()
+viewBriefTabPB391()
 tipsActionNamesPB194()
 tipsAgendaPointsPB253D()
 aiCreditPB132()
