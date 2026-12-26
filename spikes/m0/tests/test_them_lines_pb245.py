@@ -132,3 +132,66 @@ def test_call_audio_zeros_while_the_speakers_play_is_reported(T):
     assert asked == []                                   # the output is asked only once the zeros are long enough
     assert T.call_audio_state(now_t=T0 + 46, zero_since=T0, output_playing=playing, zero_s=45) == "zeros"
     assert T.call_audio_state(now_t=T0 + 46, zero_since=T0, output_playing=False, zero_s=45) == "ok"   # nothing plays
+
+
+def _clock(T, ep, *, last, started, now_t):
+    return T.call_audio_zero_clock(last_nonzero=last, started_at=started, now_t=now_t, episode=ep)
+
+
+def test_pb410_rebuild_with_only_zeros_keeps_the_warning(T):
+    # zeros since T0, warning raised; the tap is rebuilt at T0+60 (started_at moves), still nothing heard
+    z, ep = _clock(T, T0, last=None, started=T0 + 60, now_t=T0 + 70)
+    assert (z, ep) == (T0, T0)
+    assert T.call_audio_state(now_t=T0 + 70, zero_since=z, output_playing=True, zero_s=45) == "zeros"
+    # zero frames only: a last_nonzero from before the episode changes nothing
+    z, ep = _clock(T, T0, last=T0 - 5, started=T0 + 60, now_t=T0 + 70)
+    assert z == T0 and ep == T0
+
+
+def test_pb410_non_zero_samples_after_a_rebuild_clear_the_warning(T):
+    z, ep = _clock(T, T0, last=T0 + 65, started=T0 + 60, now_t=T0 + 70)
+    assert ep is None and z == T0 + 65
+    assert T.call_audio_state(now_t=T0 + 70, zero_since=z, output_playing=True, zero_s=45) == "ok"
+
+
+def test_pb410_quiet_call_that_gets_sound_clears_at_once(T):
+    z, ep = _clock(T, T0, last=T0 + 80, started=T0 - 10, now_t=T0 + 81)
+    assert ep is None
+    assert T.call_audio_state(now_t=T0 + 81, zero_since=z, output_playing=True, zero_s=45) == "ok"
+
+
+def _pass(T, st, **kw):
+    r = T.call_audio_report(episode=st["ep"], prev=st["ca"], output_playing=True, zero_s=45, **kw)
+    st["ep"], st["ca"] = r["episode"], r["ca"]
+    return r
+
+
+def test_pb410_report_passes_rebuild_with_zeros_never_says_again(T):
+    st = {"ep": None, "ca": "ok"}
+    r = _pass(T, st, alive=True, last_nonzero=None, started_at=T0, now_t=T0 + 50)
+    assert (r["ca"], r["log"]) == ("zeros", "zeros")
+    # the rebuild: process gone for a pass, then a new one that started later and still gives zeros
+    r = _pass(T, st, alive=False, last_nonzero=None, started_at=T0, now_t=T0 + 60)
+    assert (r["ca"], r["log"]) == ("zeros", None)
+    r = _pass(T, st, alive=True, last_nonzero=None, started_at=T0 + 61, now_t=T0 + 70)
+    assert (r["ca"], r["log"], r["z_since"]) == ("zeros", None, T0)
+    # real sound arrives: ok, and only now "again"
+    r = _pass(T, st, alive=True, last_nonzero=T0 + 75, started_at=T0 + 61, now_t=T0 + 80)
+    assert (r["ca"], r["log"]) == ("ok", "again")
+
+
+def test_pb410_report_quiet_call_gets_sound_clears_next_pass(T):
+    st = {"ep": None, "ca": "ok"}
+    _pass(T, st, alive=True, last_nonzero=None, started_at=T0, now_t=T0 + 50)
+    r = _pass(T, st, alive=True, last_nonzero=T0 + 55, started_at=T0, now_t=T0 + 60)
+    assert (r["ca"], r["log"], r["episode"]) == ("ok", "again", None)
+
+
+def test_pb410_report_dead_tap_without_episode_stays_ok(T):
+    st = {"ep": None, "ca": "ok"}
+    r = _pass(T, st, alive=False, last_nonzero=None, started_at=T0, now_t=T0 + 60)
+    assert (r["ca"], r["log"]) == ("ok", None)
+
+
+def test_pb410_without_an_episode_the_clock_starts_at_the_tap(T):
+    assert _clock(T, None, last=None, started=T0 + 60, now_t=T0 + 70) == (T0 + 60, None)
