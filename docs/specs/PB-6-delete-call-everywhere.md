@@ -188,8 +188,10 @@ Below the places, a "Made from this call" group (D2), one block per system that 
   by mistake.";
 - when the box is off, a line "These stay in {system}." so the PM knows they are kept.
 
-A Delete button in the square Pacenote primary style (not red, no destructive role; design B1, B2), disabled while
-nothing is ticked (a place or an extras box counts); the call title is in the subtitle. Cancel is the default.
+A Delete button in the square Pacenote danger style (red fill with readable text in every style, Light and Dark;
+PB-398 replaced the primary style of design B1, B2), disabled while nothing is ticked (a place or an extras box
+counts); the call title is in the subtitle. Cancel is the default for Return.
+Delete everywhere in the second form of the window is red too, and Return there goes to Export first.
 
 ### 4.3 Execution order, the retry journal and the deleted-call ledger
 

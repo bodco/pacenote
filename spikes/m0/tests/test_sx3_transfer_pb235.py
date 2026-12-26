@@ -171,6 +171,113 @@ def test_replaces_stale_stays_pending_and_does_not_loop(rig):
     assert len(rig.server.sessions) == 0
 
 
+# ---------------------------------------------------------------- PB-421: a lost answer of a single-PUT upload
+
+class _Killed(BaseException):
+    """A process kill: not an Exception, so no `except Exception` of the code under test eats it."""
+
+
+class LoseAnswer(A.Transport):
+    """Hands every request to the fake; after the server answered the first one that `match` names, the run is
+    killed, so the answer never reaches the client."""
+
+    def __init__(self, inner, match):
+        self.inner, self.match, self.armed = inner, match, True
+
+    def request(self, method, url, headers=None, body=None, sink=None, timeout=60.0):
+        resp = self.inner.request(method, url, headers, body, sink, timeout)
+        if self.armed and self.match(method, url):
+            self.armed = False
+            raise _Killed("answer lost")
+        return resp
+
+
+def _confirm_call(method, url):
+    return method == "POST" and url.endswith("/confirm")
+
+
+def _storage_put(method, url):
+    return method == "PUT" and url.startswith(STORAGE)
+
+
+def _transfer(rig, transport=None):
+    api = A.SX3Api(API, transport, lambda: TOKEN, user_agent="Pacenote/9.9.9") if transport else rig.api
+    return T.Transfer(api, rig.manifest, emit=rig.events.append, sleep=rig.sleeps.append,
+                      retry=T.RetryPolicy(attempts=3, base_delay=1.0, max_delay=4.0, poll_attempts=3, poll_delay=0.5))
+
+
+def _killed_upload(rig, src, match):
+    with pytest.raises(_Killed):
+        _transfer(rig, LoseAnswer(rig.server, match)).upload(rig.spec(src))
+    assert rig.manifest.get(src.name)["state"] == "pending"
+    (oid,) = list(rig.server.sessions)
+    return oid
+
+
+def _puts(rig):
+    return sum(1 for c in rig.server.calls if c[1] == "bucket")
+
+
+def test_a_lost_200_confirm_answer_resumes_the_object_already_sent(rig):
+    src = rig.source()
+    oid = _killed_upload(rig, src, _confirm_call)
+    assert rig.server.objects[oid]["state"] == "confirmed"           # the server took it, the client never heard
+    puts = _puts(rig)
+    out = _transfer(rig).upload(rig.spec(src))                        # a new Transfer, as after a restart
+    assert (out.state, out.reason, out.object_id) == ("confirmed", None, oid)
+    assert list(rig.server.sessions) == [oid]                         # no new revision, so no orphan object
+    assert _puts(rig) == puts                                         # nothing was sent again
+    e = rig.manifest.get("notes.md")
+    assert (e["state"], e["object_id"], e["awaiting_object_id"]) == ("confirmed", oid, None)
+    assert src.read_bytes() == PLAIN and not (rig.root / ".sx3-tmp").exists()
+
+
+def test_a_lost_200_confirm_answer_before_the_read_back_still_confirms(rig):
+    rig.server.verify_later = True                                    # confirmed, verified_at not set yet
+    src = rig.source()
+    oid = _killed_upload(rig, src, _confirm_call)
+    out = _transfer(rig).upload(rig.spec(src))
+    assert (out.state, out.object_id) == ("confirmed", oid) and list(rig.server.sessions) == [oid]
+
+
+def test_a_lost_put_answer_sends_the_same_object_again(rig):
+    src = rig.source()
+    oid = _killed_upload(rig, src, _storage_put)
+    held = rig.server.bucket[oid]
+    out = _transfer(rig).upload(rig.spec(src))
+    assert (out.state, out.object_id) == ("confirmed", oid) and list(rig.server.sessions) == [oid]
+    assert rig.server.bucket[oid] == held                             # the same sealed bytes: same key, same nonces
+    plain = b"".join(crypto.open_stream(__import__("io").BytesIO(held),
+                                        base64.b64decode(rig.server.sessions[oid]["object_key"]),
+                                        uuid.UUID(oid).bytes))
+    assert plain == PLAIN
+
+
+def test_a_resume_whose_session_the_server_forgot_starts_a_new_revision(rig):
+    src = rig.source()
+    oid = _killed_upload(rig, src, _storage_put)
+    del rig.server.objects[oid], rig.server.sessions[oid]             # the session expired and was cleaned up
+    out = _transfer(rig).upload(rig.spec(src))
+    assert out.state == "confirmed" and out.object_id != oid and not (rig.root / ".sx3-tmp").exists()
+
+
+def test_a_changed_source_after_a_lost_answer_is_a_new_revision(rig):
+    src = rig.source()
+    oid = _killed_upload(rig, src, _storage_put)
+    src.write_bytes(PLAIN + b"Emily added a line.\n")
+    out = _transfer(rig).upload(rig.spec(src))
+    assert out.state == "confirmed" and out.object_id != oid and rig.manifest.get("notes.md")["confirm_failures"] == 0
+
+
+def test_the_single_put_journal_never_reaches_an_event(rig):
+    src = rig.source()
+    _killed_upload(rig, src, _confirm_call)
+    _transfer(rig).upload(rig.spec(src))
+    text = repr(rig.events)
+    keys = [s["object_key"] for s in rig.server.sessions.values()]
+    assert keys and not any(k in text for k in keys) and "sx3j" not in text
+
+
 def test_426_maps_to_upgrade_required(rig):
     rig.server.min_version_block = "0.30.0"
     out = rig.tr.upload(rig.spec(rig.source()))

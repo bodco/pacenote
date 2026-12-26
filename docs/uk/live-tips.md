@@ -2448,13 +2448,13 @@ Settings > Help > What's new лишаються в розкладці Settings. 
 входу "Закрити Pacenote" і посилання на політики переходять на окремі рядки, коли не вміщаються в один.
 
 **Стиль за замовчуванням залежить від збірки (0.28.0, PB-152).** Стандартна збірка Pacenote відкривається в Broadsheet;
-інша збірка може обрати свій стиль за замовчуванням (Roadbook, Broadsheet або Volya). Нова установка і конфіг без
+інша збірка може обрати свій стиль за замовчуванням (Roadbook, Broadsheet, Volya або Daybook). Нова установка і конфіг без
 стилю починають зі стилю збірки, і саме біля нього в Settings > General > Appearance стоїть позначка "типовий". Один раз
 після оновлення до 0.28.0 конфіг на Roadbook переходить на стиль збірки, якщо це не Roadbook; стиль, обраний після
 цього (зокрема знову Roadbook), лишається. З 0.32.0 збірка Volya відкривається в стилі Volya: один раз після
-оновлення конфіг на Roadbook або Broadsheet переходить на Volya, а стиль, обраний після цього, лишається. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
+оновлення конфіг на Roadbook або Broadsheet переходить на Volya, а стиль, обраний після цього, лишається. Збірка Dev тепер відкривається в Daybook: один раз після оновлення застосунок Dev на Volya переходить на Daybook, а стиль, обраний після цього (зокрема знову Volya), лишається; стандартна збірка Pacenote лишається на Broadsheet. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
 `buildtools/bundle.sh` записує `PNDefaultStyle` в Info.plist з `defaultStyle` варіанта збірки
-(`app/variants/<id>.json`, PB-23); змінна середовища `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` або `volya`)
+(`app/variants/<id>.json`, PB-23); змінна середовища `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet`, `volya` або `daybook`)
 досі має перевагу. У `swift run` це Broadsheet.
 
 **Варіанти збірки (PB-23).** Один код збирає Pacenote і Volya. Варіант - це один файл у `app/variants`: назва
@@ -3119,8 +3119,7 @@ on others по людях і Decided last time; Earlier calls показує д�
 ### 14.1n Google-акаунти і розміри вікна підказок (0.9.1, бета)
 
 **Підключення.** Settings > Integrations > Google > Connect Google відкриває вхід у браузері: обираєш акаунт, ставиш
-дозволи і повертаєшся. Add another Google account додає наступний, так само як кілька воркспейсів Notion. Поки
-застосунок на перевірці в Google, Google може показати "Google hasn't verified this app": натисни Advanced, потім Go
+дозволи і повертаєшся. Add another Google account додає наступний, так само як кілька воркспейсів Notion. Pacenote у бета-версії, і Google його ще не верифікував, тому Google може показати "Google hasn't verified this app": натисни Advanced, потім Go
 to Pacenote. У рядку кожного акаунта видно, що він може (Calendars, Docs links, Export, Meet), його календарі і
 Remove, який заодно відкликає доступ Pacenote у Google.
 
@@ -3871,7 +3870,9 @@ roles дає слайди з текстом підстраховки для сл
 Settings > AI > Preparation не може працювати, підказка називає інший, готовий.
 
 **Settings > Meeting Sheet.** Як відкривається Get ready і його правила, My focus (до 7 полів угорі кожного sheet,
-наприклад Budget чи Decision maker), коли факт старий (6 місяців), нагадування (30 хвилин) і твої пресети.
+наприклад Budget чи Decision maker), коли факт старий (6 місяців), нагадування (30 хвилин) і твої пресети. Поле My focus,
+на яке відповідає інший блок цього ж sheet (наприклад Budget з кваліфікації), показує цю відповідь з джерелом; поля без
+відповіді стоять одним рядком, "Не знайдено: Red flags".
 
 **Файли.** У папці дзвінка, `<project>/live/<date>-<title>/` (`<base>.sheet.md` нагорі, решта в `.work/`): `<base>.sheet.json` (sheet), `<base>.sheet.md` (людська копія),
 `<base>.sheet.v<N>.json` (версії), `<base>.sheet.sources.json` (звіт по джерелах). Для live-шару застосунок також пише

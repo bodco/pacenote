@@ -86,13 +86,16 @@ def test_project_colour_choice_offers_only_the_automatic_slots_with_texts_in_bot
             assert table.get(k) and chr(0x2014) not in table[k], (lang, k)
 
 
-def test_offered_last_and_never_a_default():
+def test_offered_last_and_the_default_of_the_dev_build_only():
     theme = (PKG / "PNTheme.swift").read_text()
     assert re.search(r"pickable: \[PNStyle\] = \[.*, \.daybook\]", theme)
     settings = (APP / "Sources" / "LiveTipsCore" / "Settings.swift").read_text()
-    assert 'buildStyles = ["roadbook", "broadsheet", "volya"]' in settings       # a build cannot open in it
-    for f in (APP / "variants").glob("*.json"):
-        assert json.loads(f.read_text()).get("defaultStyle") != "daybook", f.name
+    assert 'buildStyles = ["roadbook", "broadsheet", "volya", "daybook"]' in settings   # owner 24.12: a build may open in it
+    styles = {f.stem: json.loads(f.read_text()).get("defaultStyle") for f in (APP / "variants").glob("*.json")}
+    assert styles == {"pacenote": "broadsheet", "volya": "daybook"}          # the Dev build only; Prod stays on Broadsheet
+    # once per config the Dev build's old default moves to Daybook; a build with another default moves nothing
+    assert 'if !daybookPassDone && buildDefault == "daybook"' in settings
+    assert "appearanceStyleDaybookPass = true" in settings
 
 
 def test_card_text_in_both_languages():

@@ -16,9 +16,9 @@ SCRATCH="${LIVETIPS_SCRATCH:-$HOME/Library/Caches/livetips-build}"
 # Mac's own macOS, and on an older Mac dyld killed the helper at launch ("built for macOS 28.0 which is newer").
 MIN_OS="14.4"; SWIFT_TARGET="arm64-apple-macos$MIN_OS"
 # PB-152 (0.28.0): the style a fresh install opens in (Settings > General > Appearance), from the variant file;
-# PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya) still overrides it. The app reads PNDefaultStyle.
+# PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya | daybook) still overrides it. The app reads PNDefaultStyle.
 DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-$VARIANT_STYLE}"
-case "$DEFAULT_STYLE" in roadbook|broadsheet|volya) ;; *) echo "PACENOTE_DEFAULT_STYLE must be roadbook, broadsheet or volya, not '$DEFAULT_STYLE'"; exit 1;; esac
+case "$DEFAULT_STYLE" in roadbook|broadsheet|volya|daybook) ;; *) echo "PACENOTE_DEFAULT_STYLE must be roadbook, broadsheet, volya or daybook, not '$DEFAULT_STYLE'"; exit 1;; esac
 # 0.16.0 (D3, updates), PB-24 (SEC-02): the appcast and the public half of the EdDSA key (PACENOTE_SPARKLE_PUBLIC_KEY,
 # a public value) from the build machine's environment, checked before anything is built: without it the build stops
 # (PACENOTE_SPARKLE_OFF=1: a developer build with updates off). The private key never enters the repo, the app or

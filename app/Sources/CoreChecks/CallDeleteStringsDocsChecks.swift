@@ -92,10 +92,12 @@ func callDeleteStringsDocsPB6() {
     }
     expect(docsEN.contains("### 14.1z20 Delete a call everywhere") && docsUK.contains("### 14.1z20 Видалити дзвінок звідусіль"), "PB-6 T10b: the docs have the Delete call section in EN and UK")
 
-    // MARK: the spec describes the confirm button the code has (design B1, B2: square primary style, never red)
+    // MARK: the spec describes the confirm button the code has (PB-398: square danger style, red, Cancel the default)
     let spec = text("docs/specs/PB-6-delete-call-everywhere.md")
-    expect(!spec.contains("A red Delete button") && spec.contains("square Pacenote primary style (not red, no destructive role"),
-           "PB-6 T10b: the spec's Delete button is the square Pacenote primary style, not red")
+    expect(!spec.contains("not red") && !spec.contains("square Pacenote primary style")
+           && spec.contains("square Pacenote danger style (red fill") && spec.contains("Cancel is the default for Return")
+           && spec.contains("Delete everywhere in the second form of the window is red too"),
+           "PB-398: the spec's Delete and Delete everywhere buttons are the red danger style and Cancel is the default for Return")
 
     // MARK: PRIVACY says which places are ticked by default (the server copy on, Notion and HubSpot only when ticked)
     expect(privacyEN.contains { $0.contains("Delete call") && $0.contains("ticked by default") && $0.contains("only when you tick them") },

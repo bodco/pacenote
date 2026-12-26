@@ -119,7 +119,7 @@ export function StatsScreen({ c, back, open }: { c: Ctx; back: () => void; open:
               <button
                 key={b.date}
                 role="listitem"
-                className={"bar" + (day === b.date ? " on" : "")}
+                className={"daybar" + (day === b.date ? " on" : "")}
                 aria-pressed={day === b.date}
                 aria-label={`${fmtDay(b.date)}: ${hmText(t, b.minutes)}, ${t("stats.calls")} ${b.calls}`}
                 onClick={() => setDay(day === b.date ? null : b.date)}

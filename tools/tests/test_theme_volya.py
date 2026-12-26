@@ -75,7 +75,7 @@ def test_bundle_writes_the_default_style_pb152():
     # PB-23: the default comes from the build variant (app/variants/<id>.json), Broadsheet for the standard build
     assert 'DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-$VARIANT_STYLE}"' in sh
     assert json.loads((APP / "variants" / "pacenote.json").read_text())["defaultStyle"] == "broadsheet"
-    assert "roadbook|broadsheet|volya) ;;" in sh
+    assert "roadbook|broadsheet|volya|daybook) ;;" in sh
     assert "<key>PNDefaultStyle</key><string>$DEFAULT_STYLE</string>" in sh
 
 

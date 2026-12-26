@@ -213,6 +213,59 @@ public func systemAudioWindow(frames: Int64, previousFrames: Int64, builtInWindo
 }
 // PB-357 rule end
 
+// PB-358 rule begin (identical in LiveTipsCore/SystemTapBuffer.swift, recorder/src/audiocap.swift and app/Helpers/audiocap.swift)
+/// The tap's buffers in the input list of an aggregate whose clock device has inputs of its own (a USB headset).
+/// The list then holds the device's buffers and the tap's. AVAudioPCMBuffer returns nil for such a list, and the call
+/// side was lost. The order of sub-device streams and tap streams in that list is not assumed: the buffer layouts
+/// (channels per buffer) are compared once per build: the aggregate's and the clock device's input-scope
+/// kAudioDevicePropertyStreamConfiguration and the tap's format. The tap's range is used only when exactly one order
+/// fits. When both orders fit (a stereo microphone and a stereo tap) or none does, the range is nil and nothing is
+/// read: the device's microphone must never be written as the other side.
+public func tapBufferLayout(channels: UInt32, interleaved: Bool) -> [UInt32] {
+    interleaved ? [channels] : [UInt32](repeating: 1, count: Int(channels))
+}
+
+public func tapBufferRange(aggregate: [UInt32], device: [UInt32], tap: [UInt32]) -> Range<Int>? {
+    guard !tap.isEmpty else { return nil }
+    if device.isEmpty { return aggregate == tap ? 0..<tap.count : nil }
+    guard aggregate.count == device.count + tap.count else { return nil }
+    let after = aggregate == device + tap
+    let before = aggregate == tap + device
+    if after && !before { return device.count..<aggregate.count }
+    if before && !after { return 0..<tap.count }
+    return nil
+}
+
+/// Hands the tap's audio to body. A range over the whole list (the tap alone) passes the list through unchanged.
+public func withTapBuffer(_ input: UnsafePointer<AudioBufferList>, format: AVAudioFormat, range: Range<Int>?,
+                          _ body: (AVAudioPCMBuffer) -> Void) {
+    let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+    guard let r = range, r.lowerBound >= 0, !r.isEmpty, r.upperBound <= list.count else { return }
+    if r.count == list.count {
+        if let buf = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil) { body(buf) }
+        return
+    }
+    let part = AudioBufferList.allocate(maximumBuffers: r.count)
+    defer { free(part.unsafeMutablePointer) }
+    for (i, k) in r.enumerated() { part[i] = list[k] }
+    if let buf = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: part.unsafePointer, deallocator: nil) { body(buf) }
+}
+// PB-358 rule end
+
+/// PB-358: channels per buffer of a device's input streams (input-scope kAudioDevicePropertyStreamConfiguration).
+func inputLayout(_ dev: AudioObjectID) -> [UInt32]? {
+    var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                          mScope: kAudioObjectPropertyScopeInput,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(dev, &addr, 0, nil, &size) == noErr else { return nil }
+    if size == 0 { return [] }
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+    defer { raw.deallocate() }
+    guard AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, raw) == noErr else { return nil }
+    return UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self)).map { $0.mNumberChannels }
+}
+
 // MARK: - System audio (process tap)
 
 @available(macOS 14.2, *)
@@ -225,6 +278,7 @@ final class SystemCapture {
     private let ioQueue = DispatchQueue(label: "audiocap.systap", qos: .userInitiated)
     private var withOutputSubdevice = false
     private var listenerInstalled = false
+    private var warnedBufferCount = false      // PB-358: one log line per build when the input list has another size
 
     func start() throws {
         if forceDeviceClock {
@@ -303,13 +357,39 @@ final class SystemCapture {
         log("system tap: \(fmt.sampleRate) Hz, \(fmt.channelCount) ch, clock=\(clockName), aggregate=\(aggNow) Hz")
         installRateListener()
 
+        // PB-358: where the tap's buffers sit in the aggregate's input list. A clock device without inputs (built-in
+        // speakers) leaves the tap alone in the list, read as before.
+        let tapLayout = tapBufferLayout(channels: fmt.channelCount, interleaved: fmt.isInterleaved)
+        var tapRange: Range<Int>? = 0..<tapLayout.count
+        var expectedBuffers: UInt32? = UInt32(tapLayout.count)
+        if !subDevices.isEmpty && inputLayout(clockDevice) == nil {
+            tapRange = nil
+            log("system tap buffers: the clock device's inputs cannot be read, the call side is not recorded with this clock")
+        } else if !subDevices.isEmpty, let devLayout = inputLayout(clockDevice), !devLayout.isEmpty {
+            let aggLayout = inputLayout(aggID)
+            tapRange = aggLayout.flatMap { tapBufferRange(aggregate: $0, device: devLayout, tap: tapLayout) }
+            expectedBuffers = aggLayout.map { UInt32($0.count) }
+            let picked = tapRange.map { "buffers \($0.lowerBound)..<\($0.upperBound)" }
+                ?? "no tap buffer, the order is not clear: the call side is not recorded with this clock"
+            log("system tap buffers: aggregate \(aggLayout.map { "\($0)" } ?? "?"), clock device \(devLayout), tap \(tapLayout): \(picked)")
+        }
+        let range = tapRange, expected = expectedBuffers
+        warnedBufferCount = false
+
         err = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, ioQueue) { [weak self] _, inInput, _, _, _ in
             guard let self else { return }
             self.callbacks += 1
             systemCallbacks += 1
-            guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, bufferListNoCopy: inInput, deallocator: nil),
-                  let out = rs.convert(buf) else { return }
-            emit(out)
+            if let n = expected, inInput.pointee.mNumberBuffers != n {
+                if !self.warnedBufferCount {
+                    self.warnedBufferCount = true
+                    log("system tap: \(inInput.pointee.mNumberBuffers) input buffers, expected \(n): skipped")
+                }
+                return
+            }
+            withTapBuffer(inInput, format: fmt, range: range) { buf in
+                if let out = rs.convert(buf) { emit(out) }
+            }
         }
         guard err == noErr, let pid = procID else { throw CapError("IOProc create failed: \(err)") }
         err = AudioDeviceStart(aggID, pid)

@@ -24,7 +24,8 @@ public enum PNStyle: String, CaseIterable, Identifiable {
     public init(config value: String) { self = PNStyle(rawValue: value) ?? PNStyle.buildDefault }
     /// The styles Settings offers (theme pass, 19.11, owner): Classic left the picker, its code and tokens stay.
     /// PB-74 (owner, 23.11): Volya is the fourth style (third card), for everyone, after Broadsheet.
-    /// 23.12 (owner): Daybook, the new look, stands beside the others; nothing moves to it by itself.
+    /// 23.12 (owner): Daybook, the new look, stands beside the others. 24.12 (owner): the Dev build opens in it
+    /// (app/variants/volya.json, AppConfig.resolvedStyle); the Pacenote build stays on Broadsheet.
     public static let pickable: [PNStyle] = [.roadbook, .broadsheet, .volya, .daybook]
 }
 

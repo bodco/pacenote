@@ -565,7 +565,7 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 ## Default style per build (0.28.0, PB-152)
 
 - `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from the variant's `defaultStyle`
-  (`app/variants/<id>.json`); `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` or `volya`; any other value stops the
+  (`app/variants/<id>.json`); `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet`, `volya` or `daybook`; any other value stops the
   build) still overrides it. In `swift run` or CoreChecks the default is Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
   pass (Roadbook moves to the build default, `appearanceStyleBuildPass` marks it done) use it. The mode never changes.
   `PNStyle.buildDefault` in PacenoteDesign stays Roadbook: the shot modes reset to it.
@@ -597,6 +597,13 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
   or the source tree variant's `bundleID` in an unbundled run. The Application Support folder goes by the id's shape
   (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
   any other. `variant.py validate` stops when two variants with different ids would share a folder.
+
+## Clean VM smoke test (PB-213)
+
+`tools/release/vm_smoke/vm_smoke.py` runs a DMG through onboarding on clean macOS VMs (14.4, then the latest) with Tart.
+Dry run: `python3 tools/release/vm_smoke/vm_smoke.py --dmg <Pacenote.dmg> --dry-run`. Disk check, ownership rule,
+prerequisites and status (the live run is NOT VERIFIED): `tools/release/vm_smoke/README.md` (`README.uk.md`). Tests:
+`tools/tests/test_vm_smoke_pb213.py` (a fake Tart; no VM, no download).
 
 ## Artifact gate (PB-202)
 
