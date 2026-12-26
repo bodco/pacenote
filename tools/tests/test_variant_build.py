@@ -30,9 +30,9 @@ def test_both_variants_are_complete():
     assert run("validate").returncode == 0
 
 
-def test_volya_defaults_to_the_volya_style_and_its_own_server():
+def test_the_dev_build_defaults_to_daybook_and_its_own_server():
     cfg = v.load("volya")
-    assert cfg["defaultStyle"] == "volya"   # owner 10.12: the Volya app opens in the Volya theme
+    assert cfg["defaultStyle"] == "daybook"   # owner 24.12: the Dev app opens in Daybook (10.12 to 24.12: Volya)
     assert "defaultStyle" not in cfg["shared"]
     assert cfg["urls"]["api"] == "https://pacenote-volya-api.bodco.pm"
     assert cfg["urls"]["console"] == "https://pacenote-volya-admin.bodco.pm"
@@ -188,7 +188,7 @@ def test_env_is_shell_safe_and_complete():
     assert out.returncode == 0
     vals = dict(shlex.split(line)[0].split("=", 1) for line in out.stdout.splitlines())
     assert vals == {"VARIANT_ID": "volya", "VARIANT_NAME": "Pacenote", "VARIANT_BUNDLE_ID": "io.github.bodco.pacenote.dev",
-                    "VARIANT_STYLE": "volya",
+                    "VARIANT_STYLE": "daybook",
                     "VARIANT_APPCAST": "https://pacenote-volya-api.bodco.pm/updates/appcast.xml",
                     "VARIANT_MARK": "route-p #1C1D21 #0A6CFF #FFFFFF #E6E8ED"}
 

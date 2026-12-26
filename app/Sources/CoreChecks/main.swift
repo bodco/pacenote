@@ -6891,6 +6891,7 @@ func appearanceStyleR1() {
     expect(cl?.appearanceStyle == "broadsheet" && cl?.appearance == "dark", "theme pass: a config on Classic moves to the build default, keeps its mode")
     // PB-152: the Info.plist override (bundle.sh PACENOTE_DEFAULT_STYLE)
     expect(AppConfig.defaultStyle(plist: "roadbook") == "roadbook" && AppConfig.defaultStyle(plist: "volya") == "volya"
+           && AppConfig.defaultStyle(plist: "daybook") == "daybook"
            && AppConfig.defaultStyle(plist: "broadsheet") == "broadsheet", "PB-152: PNDefaultStyle sets the build default")
     expect(AppConfig.defaultStyle(plist: nil) == "broadsheet" && AppConfig.defaultStyle(plist: "classic") == "broadsheet"
            && AppConfig.defaultStyle(plist: "") == "broadsheet" && AppConfig.defaultStyle(plist: 1) == "broadsheet",
@@ -6928,10 +6929,28 @@ func appearanceStyleR1() {
         expect(AppConfig.resolvedStyle(stored: s, passDone: true, buildDefault: def, volyaPassDone: done) == want,
                "0.32.0 Volya style: style \(s ?? "none"), Volya pass done \(done), build \(def) -> \(want)")
     }
+    // Owner 24.12: the Dev build opens in Daybook; once per config Volya (and the defaults before it, when the Volya pass
+    // never ran) moves there, a style picked after that is kept, and no other build moves anything
+    typealias D = (String?, Bool, Bool, String, String)     // stored, Volya pass done, Daybook pass done, build, want
+    let daybook: [D] = [("volya", true, false, "daybook", "daybook"), ("volya", true, true, "daybook", "volya"),
+                        ("roadbook", true, false, "daybook", "roadbook"), ("broadsheet", true, false, "daybook", "broadsheet"),
+                        ("roadbook", false, false, "daybook", "daybook"), ("broadsheet", false, false, "daybook", "daybook"),
+                        ("daybook", true, false, "daybook", "daybook"), (nil, true, true, "daybook", "daybook"),
+                        ("volya", true, false, "broadsheet", "volya"), ("volya", true, false, "volya", "volya"),
+                        ("daybook", true, false, "broadsheet", "daybook")]
+    for (s, vDone, dDone, def, want) in daybook {
+        expect(AppConfig.resolvedStyle(stored: s, passDone: true, buildDefault: def, volyaPassDone: vDone, daybookPassDone: dDone) == want,
+               "Daybook default: style \(s ?? "none"), Volya pass \(vDone), Daybook pass \(dDone), build \(def) -> \(want)")
+    }
+    let devOld = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"volya\",\"appearance\":\"dark\",\"appearanceStyleVolyaPass\":true}".utf8))
+    expect(devOld?.appearanceStyle == "volya" && devOld?.appearance == "dark" && devOld?.appearanceStyleDaybookPass == true,
+           "Daybook default: a build that does not default to Daybook keeps Volya and the mode, and marks the pass done")
     let fresh = AppConfig()
     expect(fresh.appearanceStyleVolyaPass, "0.32.0: a fresh config has the Volya pass done")
+    expect(fresh.appearanceStyleDaybookPass, "Daybook default: a fresh config has the Daybook pass done")
     let saved = (try? JSONEncoder().encode(fresh)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     expect(saved.contains("\"appearanceStyleVolyaPass\":true"), "0.32.0: the Volya pass flag is saved")
+    expect(saved.contains("\"appearanceStyleDaybookPass\":true"), "Daybook default: the Daybook pass flag is saved")
 }
 
 // MARK: 2026-11-18 (0.23.0): the update window on every launch, once per launch and version

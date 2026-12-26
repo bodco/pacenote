@@ -2448,13 +2448,13 @@ Settings > Help > What's new лишаються в розкладці Settings. 
 входу "Закрити Pacenote" і посилання на політики переходять на окремі рядки, коли не вміщаються в один.
 
 **Стиль за замовчуванням залежить від збірки (0.28.0, PB-152).** Стандартна збірка Pacenote відкривається в Broadsheet;
-інша збірка може обрати свій стиль за замовчуванням (Roadbook, Broadsheet або Volya). Нова установка і конфіг без
+інша збірка може обрати свій стиль за замовчуванням (Roadbook, Broadsheet, Volya або Daybook). Нова установка і конфіг без
 стилю починають зі стилю збірки, і саме біля нього в Settings > General > Appearance стоїть позначка "типовий". Один раз
 після оновлення до 0.28.0 конфіг на Roadbook переходить на стиль збірки, якщо це не Roadbook; стиль, обраний після
 цього (зокрема знову Roadbook), лишається. З 0.32.0 збірка Volya відкривається в стилі Volya: один раз після
-оновлення конфіг на Roadbook або Broadsheet переходить на Volya, а стиль, обраний після цього, лишається. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
+оновлення конфіг на Roadbook або Broadsheet переходить на Volya, а стиль, обраний після цього, лишається. Збірка Dev тепер відкривається в Daybook: один раз після оновлення застосунок Dev на Volya переходить на Daybook, а стиль, обраний після цього (зокрема знову Volya), лишається; стандартна збірка Pacenote лишається на Broadsheet. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
 `buildtools/bundle.sh` записує `PNDefaultStyle` в Info.plist з `defaultStyle` варіанта збірки
-(`app/variants/<id>.json`, PB-23); змінна середовища `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` або `volya`)
+(`app/variants/<id>.json`, PB-23); змінна середовища `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet`, `volya` або `daybook`)
 досі має перевагу. У `swift run` це Broadsheet.
 
 **Варіанти збірки (PB-23).** Один код збирає Pacenote і Volya. Варіант - це один файл у `app/variants`: назва

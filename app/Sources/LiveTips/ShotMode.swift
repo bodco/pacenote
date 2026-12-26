@@ -1289,7 +1289,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func pb278(_ theme: String) {
         _ = PNFonts.once
         let devText = "Dev"
-        // Prod opens in the default style (Broadsheet); Dev opens in Volya (variants/volya.json defaultStyle), so each is drawn in its own
+        // Prod opens in the default style (Broadsheet); Dev opened in Volya until 24.12 (now Daybook, variants/volya.json defaultStyle); these shots keep Volya, the style PB-278 was reviewed in, so each is drawn in its own
         for (name, text, width, style) in [("prod", "", CGFloat(1280), PNStyle.buildDefault), ("dev", devText, 1280, PNStyle.volya),
                                            ("dev-680", devText, 680, PNStyle.volya), ("dev-broadsheet", devText, 1280, PNStyle.buildDefault)] {
             steps.append { [unowned self] in
