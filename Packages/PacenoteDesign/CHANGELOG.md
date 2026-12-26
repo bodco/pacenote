@@ -4,6 +4,12 @@ The version is in `VERSION` (semantic versioning). A change of the theme source 
 with a new version here: `scripts/gen-theme.py` refuses to write a changed source under the old version
 (`themes.lock` records the version, the hash of the source and the hash of the generated JSON).
 
+## 1.3.2
+
+- Broadsheet, Light and Dark: the tracking of the big words (`dTrack`, `--pn-d-track`, the web `dTrack`) is `-0.02em`,
+  as in Daybook. It was `-0.04em`, and the letters of the heavy titles touched (PB-397). The boards' `numLS` follows the
+  app's number tracking, `-0.02em` (it was `-0.06em`; no generated file reads it). No other style changes.
+
 ## 1.3.1
 
 - Daybook, Dark: the accent (and the edge of the main button) is the first project blue, `#4465AD`, as in Light. It was

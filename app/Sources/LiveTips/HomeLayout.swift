@@ -60,7 +60,8 @@ extension PNTheme {
     /// Weight of mono labels (board lblW: Roadbook 600, Broadsheet 400).
     var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
-    var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic || style == .daybook ? -0.02 : 0 }
+    /// PB-397: Broadsheet was -0.075 and the letters of the Black face touched; it now uses the Classic value.
+    var numTrack: CGFloat { style == .broadsheet ? -0.02 : style == .classic || style == .daybook ? -0.02 : 0 }
     /// Size of a number set in the display face. PB-74 (Volya spec 4.2): no big highlighted numbers, so Volya caps
     /// every number at its bigNum (title size); the other styles keep the size the call site asks for.
     func numSize(_ size: CGFloat) -> CGFloat { style == .volya || style == .daybook ? min(size, bigNum) : size }

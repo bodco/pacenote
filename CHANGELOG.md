@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac (Broadsheet): the letters of the big numbers and words no longer touch.** On Home, in the preparation, in Call setup and in Statistics the big numbers and words (the titles too) were set too tight; they are now set less tight. The big heading of the empty tips window follows. Other looks do not change (PB-397).
 - **Fixed on the Mac: the Meeting Sheet's Readiness tab no longer shows a note about a feature that is not built yet.** The "Team readiness" card with "Designed now, built later" is gone, in English and Ukrainian (PB-396).
 - **Fixed: My focus no longer says "Not found" for a field the same sheet answers.** A field such as Budget, Decision maker or Next step now takes the answer from another block of the sheet (the qualification, the action items), with that fact's source, when the preparation is built; the fields nobody answered are one line ("Not found: Red flags") instead of one warning each (the answer is filled by the engine on Mac and Windows, the one line is on the Mac sheet; PB-399).
 - **Fixed on Windows: checkboxes in Settings stand on the same line as their text.** Switch to the next AI, Remember my projects and the other ticks no longer sit apart from their label, and a long label wraps beside the box. Text fields keep the label above the field.
