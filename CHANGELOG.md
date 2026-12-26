@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed on Windows: the Insights chart of minutes by day shows the real heights and readable day labels.** The chart's columns shared a class name with the progress bars (speech engine install, speed test), so every column was 8 px high and the labels were cut. The chart has its own class now; the progress bars look as before (PB-392).
 - **Fixed: the Google sign-in note no longer says the app is in Google's review.** Verification is not submitted yet; the note now says Pacenote is in beta and not yet verified by Google, so the "hasn't verified this app" screen is expected, and keeps the Advanced, Go to Pacenote steps (PB-411).
 - **Fixed on the Mac: Home > View brief opens the brief.** It opened the call's Setup tab; it now opens the call's page on the Meeting Sheet tab. Opening the call by its name still opens Setup (PB-391).
 - **Fixed: the no-call-audio warning no longer clears after a tap rebuild that heard nothing (Mac and Windows).** The recorder counted the call channel's silence from the rebuild, so the warning went away and the log said non-zero samples again although only zeros arrived. It now clears only when real sound arrives, and at once when it does (PB-410).
