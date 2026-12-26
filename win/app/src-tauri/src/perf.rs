@@ -943,21 +943,58 @@ mod tests {
         assert!(facts.memory_gb > 0 && facts.cores > 0, "{facts:?}");
     }
 
+    /// The calling thread's own CPU time (kernel plus user) in microseconds. Unlike wall time it does not grow when
+    /// the PC is busy or when other tests run in parallel (PB-423).
+    #[cfg(windows)]
+    fn thread_cpu_us() -> u64 {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+        let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut c, mut x, mut k, mut u) = (z, z, z, z);
+        let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut x, &mut k, &mut u) };
+        assert!(ok != 0, "GetThreadTimes failed");
+        let t = |f: FILETIME| (((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64) / 10; // 100 ns units
+        t(k) + t(u)
+    }
+
+    /// Average CPU time per call of `f` over `n` calls, in microseconds. The thread clock ticks coarsely
+    /// (about 15 ms), so it is read once around the whole batch, never per call.
+    #[cfg(windows)]
+    fn cpu_us_per_call(n: u64, mut f: impl FnMut()) -> u64 {
+        let before = thread_cpu_us();
+        for _ in 0..n {
+            f();
+        }
+        (thread_cpu_us() - before) / n
+    }
+
+    #[cfg(windows)]
+    const READING_CPU_LIMIT_US: u64 = 25_000;
+
     #[cfg(windows)]
     #[test]
     fn a_reading_costs_well_under_half_a_percent_of_a_core() {
-        // 0.5% of a core every 5 s is 25 ms of CPU; the reading's wall time is the upper bound of its CPU time.
+        // 0.5% of a core every 5 s is 25 ms of CPU, measured as the thread's CPU time, not wall time.
         let mut src = os::OsSource::default();
         let _ = src.read();
-        let mut us = Vec::new();
-        for _ in 0..8 {
-            let t = Instant::now();
+        let per_call = cpu_us_per_call(16, || {
             let r = src.read();
-            us.push(t.elapsed().as_micros() as u64);
             assert!(r.procs.iter().any(|p| p.role == "app"));
-        }
-        us.sort();
-        println!("one reading, microseconds, sorted: {us:?}");
-        assert!(us[us.len() / 2] < 25_000, "the median reading: {us:?}");
+        });
+        println!("one reading, CPU microseconds per call: {per_call}");
+        assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_cpu_measure_catches_a_reading_that_really_costs_too_much() {
+        // A deliberately slow reading: spins about 60 ms of CPU, the helper must report more than the limit.
+        let per_call = cpu_us_per_call(4, || {
+            let t = thread_cpu_us();
+            while thread_cpu_us() - t < 60_000 {
+                std::hint::black_box(0u64);
+            }
+        });
+        assert!(per_call > READING_CPU_LIMIT_US, "measured {per_call} us");
     }
 }
