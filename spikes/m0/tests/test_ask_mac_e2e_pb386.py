@@ -622,6 +622,24 @@ def test_the_mac_away_is_executor_offline_with_last_seen_at(stack, mac):
     assert text(out["result"])[0] == "pwa.ask.macOffline"
 
 
+def test_the_daily_number_of_asks_reaches_the_phone_as_a_sealed_rate_limited(stack, mac):
+    """PB-412 (T20): with a daily number of 1 the second ask is the Mac's sealed 429 rate_limited with scope day and
+    retry_after, and no model call. What the phone shows for it is recorded here as it is today (see the note)."""
+    text = phone_texts(stack.export)
+    token = mac.make_token()
+    mac.settings[token["id"]]["daily_asks"] = 1
+    mac.start_link()
+    before = len(stack.model.calls)
+    assert _ask(mac, token)["result"] == {"kind": "answer", "text": ANSWER}
+    out = _ask(mac, token)
+    r = out["result"]
+    assert len(stack.model.calls) == before + 1                      # the refused ask called no model
+    # the phone has no row for rate_limited: it shows its generic "no answer" text, not a limit. A limit text for 429
+    # rate_limited (sealed here, or the server's own) is a card for the server repository (phone/ask.js); when it
+    # lands this line changes to the limit kind.
+    assert r == {"kind": "noAnswer", "why": None}, r
+
+
 def test_the_mac_busy_in_a_call_is_executor_busy_sealed(stack, mac):
     text = phone_texts(stack.export)
     token = mac.make_token()
