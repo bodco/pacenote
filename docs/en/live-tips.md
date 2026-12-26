@@ -5519,7 +5519,8 @@ the question to the provider of the route that answers. The window comes up once
 - **Asks in the last 24 hours.** Time, token, route, result, tokens and cost of each ask. Never the text of a question or
   an answer.
 - **Daily number of asks.** Each token may make up to 500 asks in the last 24 hours. The next ask is answered with a daily limit and the time a place frees up; a retry of an ask this
-  Mac already knows is not counted.
+  Mac already knows is not counted. For now the Pacenote phone page shows this answer as "Your Mac could not answer";
+  when the server itself limits asks, the phone shows "Too many questions at once".
 
 In Settings > Usage, when apps are in use, **Clear holds** removes the small holds an ask puts on your monthly limit while it
 runs. A crash can leave a hold that otherwise stays until the month ends; clear holds only when no ask is running.

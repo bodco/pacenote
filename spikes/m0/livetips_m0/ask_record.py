@@ -215,8 +215,10 @@ class AskRecord:
             if daily_limit is not None:
                 mine = [o["at"] for o in lines if o.get("event") == "started" and o.get("token") == key[0]]
                 if len(mine) >= daily_limit:
-                    # the day is a rolling window of ask_dedup_window_s: the next slot opens when the oldest ask leaves it
-                    wait = min(mine) + self.window_s - self.clock()
+                    # the day is a rolling window of ask_dedup_window_s: a place opens when enough asks have left it to
+                    # bring the count under the number (the oldest one when the count is at the number, later when the
+                    # number was lowered below the count)
+                    wait = sorted(mine)[len(mine) - daily_limit] + self.window_s - self.clock()
                     return {"type": "rate_limited", "title": "Rate limited", "status": 429, "scope": "day",
                             "retry_after": max(1, int(math.ceil(wait)))}
             ask_id = "ask_" + uuid.uuid4().hex[:16]

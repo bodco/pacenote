@@ -51,6 +51,20 @@ def test_the_ask_over_the_daily_number_is_rate_limited_with_the_time_the_oldest_
     assert len(calls) == 2
 
 
+def test_a_lowered_number_waits_until_enough_asks_leave_the_day(tmp_path):
+    """Three asks counted and the number lowered to 1: the next place opens only when all three have left the window,
+    so retry_after follows the newest ask, not the oldest."""
+    clock = Clock()
+    rec = record(tmp_path, clock)
+    for crid in ("a", "b", "c"):
+        assert rec.ask(req(crid), answered)["status"] == "answered"
+        clock.t += 3600
+    out = rec.ask(req("d"), answered, daily_limit=1)
+    assert out["type"] == "rate_limited"
+    # the asks are 3 h, 2 h and 1 h old: a place opens when the 1 h one leaves the day (the old code said the 3 h one)
+    assert out["retry_after"] == WINDOW_S - 3600
+
+
 def test_the_day_rolls_over_and_other_tokens_have_their_own_count(tmp_path):
     clock = Clock()
     rec = record(tmp_path, clock)

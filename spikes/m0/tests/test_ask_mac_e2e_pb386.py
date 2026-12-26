@@ -634,10 +634,39 @@ def test_the_daily_number_of_asks_reaches_the_phone_as_a_sealed_rate_limited(sta
     out = _ask(mac, token)
     r = out["result"]
     assert len(stack.model.calls) == before + 1                      # the refused ask called no model
-    # the phone has no row for rate_limited: it shows its generic "no answer" text, not a limit. A limit text for 429
-    # rate_limited (sealed here, or the server's own) is a card for the server repository (phone/ask.js); when it
-    # lands this line changes to the limit kind.
+    # ask.js reads the server's clear 429 as busy (the next test), but this refusal is sealed by the Mac, and the phone
+    # has no row for a sealed rate_limited: it shows its generic "no answer" text, not a limit. A limit text for the
+    # sealed one is a card for the server repository (phone/ask.js); when it lands this line changes to that kind.
     assert r == {"kind": "noAnswer", "why": None}, r
+    assert text(r)[0] == "pwa.ask.noAnswer" and all(text(r)[1:])
+
+
+def test_the_servers_own_429_rate_limited_is_shown_as_a_limit(stack, mac):
+    """PB-412 (T20, criterion 3): the server's clear 429 rate_limited (here: the executor's queue in the hub is full,
+    relay.py MAX_PENDING) reaches the phone as its busy text, a limit, not an error, and no model is called."""
+    text = phone_texts(stack.export)
+    relay_src = (stack.export / "src/pacenote_server/relay.py").read_text(encoding="utf-8")
+    m = re.search(r"^MAX_PENDING = (\d+)", relay_src, re.M)
+    if not m or "rate_limited" not in relay_src:
+        pytest.skip("PB-412: the server ref %s has no queue bound with a 429 rate_limited in relay.py" % stack.sha[:12])
+    token = mac.make_token()
+    mac.start_link()
+    before = len(stack.model.calls)
+    ask = {"token_id": token["id"], "executor_id": mac.executor_id, "sealed": "AAAA"}
+    for _ in range(int(m.group(1))):                                  # fill the executor's place in the hub, unread
+        st, body = mac.server.call("POST", "/v1/ai/asks", ask, bearer=token["bearer"])
+        if st == 429:
+            break
+        assert st == 202, (st, body)
+    st, body = mac.server.call("POST", "/v1/ai/asks", ask, bearer=token["bearer"])
+    assert st == 429 and body["type"] == "rate_limited", (st, body)
+    assert isinstance(body["retry_after"], int) and body["retry_after"] > 0, body
+    out = _ask(mac, token)
+    r = out["result"]
+    assert r == {"kind": "busy"}, r                                  # ask.js: 429 is busy, not error
+    assert text(r)[0] == "pwa.ask.busy" and all(text(r)[1:])
+    assert out["wiped"] is False                                     # a limit keeps the token
+    assert len(stack.model.calls) == before
 
 
 def test_the_mac_busy_in_a_call_is_executor_busy_sealed(stack, mac):
