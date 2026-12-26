@@ -305,16 +305,14 @@ def test_loopback_every_staging_variant_passes_over_real_http(name, loopback, tm
     assert fake.calls                                             # the requests really went over the socket
 
 
-@pytest.mark.xfail(strict=True, reason="PB-241 product gap: a single-PUT upload keeps no journal "
-                   "(spikes/m0/livetips_m0/sx3/transfer.py:330-353) and stores the object id only after a 202 confirm "
-                   "(transfer.py:492-494), so when a 200 confirm answer is lost the manifest holds nothing to resume "
-                   "from (check_verification answers nothing_awaited, transfer.py:535-537); the next upload mints a new "
-                   "id and init answers 409 replaces_stale, which no caller in livetips_m0 resolves. The file stays "
-                   "pending and never converges by itself. Remove this marker when the resume handles it.")
 def test_loopback_single_put_kill_after_the_confirm_answer_still_converges(loopback, tmp_path):
+    """PB-421 (was a strict xfail of PB-241): a single-PUT upload journals its session, so a kill at any point,
+    including a lost 200 confirm answer, resumes the same object instead of ending pending on replaces_stale."""
     cfg, fake = loopback
     assert fake.multipart is False
     m02_kill_at_every_request_then_resume(cfg, tmp_path)
+    confirmed = [o for o in fake.objects.values() if o["state"] == "confirmed"]
+    assert len(confirmed) == len({o["rel_path"] for o in confirmed})    # one confirmed revision per path, no orphan
 
 
 def test_loopback_the_mismatch_variant_really_reached_the_server_as_a_mismatch(loopback, tmp_path):
