@@ -772,10 +772,6 @@ struct SheetReadinessTab: View {
                     }
                     if (s.readiness?.checks ?? []).isEmpty { Text(L("sheet.ui.ready.noChecks")).font(PN.Font.body).foregroundStyle(PN.C.text3) }
                 }
-                PageCard(spacing: 4) {
-                    PageLabel(text: L("sheet.ui.ready.team"))
-                    Text(L("sheet.ui.ready.teamLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
             }
         }
     }
