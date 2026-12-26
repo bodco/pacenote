@@ -5,6 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed: the Google sign-in note no longer says the app is in Google's review.** Verification is not submitted yet; the note now says Pacenote is in beta and not yet verified by Google, so the "hasn't verified this app" screen is expected, and keeps the Advanced, Go to Pacenote steps (PB-411).
 - **Fixed on the Mac: Home > View brief opens the brief.** It opened the call's Setup tab; it now opens the call's page on the Meeting Sheet tab. Opening the call by its name still opens Setup (PB-391).
 - **Fixed: the no-call-audio warning no longer clears after a tap rebuild that heard nothing (Mac and Windows).** The recorder counted the call channel's silence from the rebuild, so the warning went away and the log said non-zero samples again although only zeros arrived. It now clears only when real sound arrives, and at once when it does (PB-410).
 - **Fixed: a project that came back from the server can move there again (Mac and Windows).** The way back leaves the server's version of a differing service file beside yours; the next move waited for that file for ever and stopped. It now stays on this computer (PB-390).

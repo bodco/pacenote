@@ -3119,8 +3119,7 @@ on others по людях і Decided last time; Earlier calls показує д�
 ### 14.1n Google-акаунти і розміри вікна підказок (0.9.1, бета)
 
 **Підключення.** Settings > Integrations > Google > Connect Google відкриває вхід у браузері: обираєш акаунт, ставиш
-дозволи і повертаєшся. Add another Google account додає наступний, так само як кілька воркспейсів Notion. Поки
-застосунок на перевірці в Google, Google може показати "Google hasn't verified this app": натисни Advanced, потім Go
+дозволи і повертаєшся. Add another Google account додає наступний, так само як кілька воркспейсів Notion. Pacenote у бета-версії, і Google його ще не верифікував, тому Google може показати "Google hasn't verified this app": натисни Advanced, потім Go
 to Pacenote. У рядку кожного акаунта видно, що він може (Calendars, Docs links, Export, Meet), його календарі і
 Remove, який заодно відкликає доступ Pacenote у Google.
 
