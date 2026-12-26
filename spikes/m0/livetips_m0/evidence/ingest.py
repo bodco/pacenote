@@ -382,9 +382,49 @@ def _notion_ext(path: str) -> Optional[str]:
     return (m.group(1) or m.group(2)).replace("-", "").lower() if m else None
 
 
-def walk(root: str, web_dirs: Iterable[str] = ()) -> Dict[str, dict]:
-    """{uri: {kind, origin, path, call_key, ext_id, title}} of every file source of the project (spec section 5.1)."""
+SYNC_EXCLUSIONS_FILE = ("sx3", "project-exclusions.json")      # under the support folder (app ProjectExclusionStore)
+SYNC_EXCLUDED_WHY = "excluded from sync"
+
+
+def project_exclusions(slug: str):
+    """PB-422: the sync exclusion list of the project `slug`, the one the Mac applies to every sync op
+    (`<support>/sx3/project-exclusions.json`, {slug: {"exclusions": Exclusions.to_dict(), ...}}). A project with no
+    list of its own, or a file that cannot be read, has the defaults (never an empty list)."""
+    from ..sx3 import exclusions as X
+    try:
+        d = json.loads(S.support_dir().joinpath(*SYNC_EXCLUSIONS_FILE).read_text(encoding="utf-8"))
+        e = d.get(slug) if slug and isinstance(d, dict) else None
+        if isinstance(e, dict) and isinstance(e.get("exclusions"), dict):
+            return X.Exclusions.from_dict(e["exclusions"])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return X.default_config()
+
+
+def _sync_excluded(out: Dict[str, dict], exclusions) -> set:
+    """PB-422: the uris of `out` the sync exclusions hide, decided as sx3.inventory does: only the person's own files
+    (a file the classifier calls Pacenote's, and a recording, are never excluded), with the file's size."""
+    from ..sx3 import classify as C
+    from ..sx3 import exclusions as X
+    hidden = set()
+    for rel, info in out.items():
+        if C.classify(rel).origin == C.ORIGIN_PACENOTE or X.is_protected(rel):
+            continue
+        try:
+            size = os.path.getsize(info["path"])
+        except OSError:
+            size = None
+        if exclusions.decide(rel, size) is not None:
+            hidden.add(rel)
+    return hidden
+
+
+def walk(root: str, web_dirs: Iterable[str] = (), exclusions=None, dropped: Optional[set] = None) -> Dict[str, dict]:
+    """{uri: {kind, origin, path, call_key, ext_id, title}} of every file source of the project (spec section 5.1).
+    PB-422: without the files the sync exclusions hide (`exclusions`, sx3.exclusions.Exclusions; None: the defaults);
+    their uris go to `dropped` when it is given."""
     from ..sheet import sources as SRC
+    from ..sx3 import exclusions as X
     out: Dict[str, dict] = {}
     files, _excluded = SRC.folder_files(root)
     for c in files:
@@ -416,6 +456,13 @@ def walk(root: str, web_dirs: Iterable[str] = ()) -> Dict[str, dict]:
             kind = "project_state" if "current state" in n.lower() else "file"
             out[rel] = {"kind": kind, "origin": "derived" if kind == "project_state" else "primary", "path": p,
                         "ext_id": _notion_ext(p)}
+    # PB-422 (spec 1A.5): a file excluded from sync is not project memory either. The web folders below are outside
+    # the project folder and never synced, so the list does not apply to them
+    hidden = _sync_excluded(out, exclusions if exclusions is not None else X.default_config())
+    for rel in hidden:
+        del out[rel]
+    if dropped is not None:
+        dropped |= hidden
     for wd in web_dirs or ():
         wd = os.path.realpath(os.path.expanduser(wd))
         for d, dirs, names in os.walk(wd):
@@ -515,7 +562,18 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     healed = heal_cut(ctx)
     # PB-382: stopped between revisions at a hold or the budget; the next pass relabels the rest
     rep_relabel = relabel(store, set(universe), added, stop=halt, done=limits.done if limits is not None else None) if added and old_uni is not None else {}
-    found = walk(root, web_dirs)
+    sync_hidden: set = set()
+    found = walk(root, web_dirs, exclusions=project_exclusions(slug or store.meta("slug_hint") or ""),
+                 dropped=sync_hidden)
+    if sync_hidden:
+        # PB-422: an indexed file the person excluded from sync since leaves the active memory now, also in a pass a
+        # hold or the budget stops (the deleted-file marks below wait for a whole pass); it comes back like a deleted
+        # file that returned once the pattern is gone
+        with store.conn:
+            for uri in sorted(sync_hidden):
+                n = store.conn.execute("UPDATE source SET state='deleted', state_reason=?, state_at=? WHERE uri=?"
+                                       " AND state='active'", (SYNC_EXCLUDED_WHY, observed, uri)).rowcount
+                ctx.report["deleted"] += n
     now = time.time()
     # in-progress transcripts wait for the next pass (spec section 5.2 item 7)
     for uri in [u for u, i in found.items() if i["kind"] == "transcript"]:
@@ -661,7 +719,7 @@ def ingest_sidecars(store: S.Store, root: str) -> int:
     uni = store.meta_json("label_universe", []) or CS.label_universe(root)
     ctx = Ctx(store, root, uni, store.meta_json("labels", []) or [], None, S.now_utc(), None)
     n = 0
-    for uri, info in walk(root).items():
+    for uri, info in walk(root, exclusions=project_exclusions(store.meta("slug_hint") or "")).items():
         if info["kind"] == "link_sidecar":
             ingest_file(ctx, uri, info)
             n += 1
