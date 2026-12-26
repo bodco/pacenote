@@ -6,7 +6,7 @@ Synthetic data, an in-memory fake uploader, no network, no real call.
    the REAL migration loop, and an excluded file never reaches the uploader, so it never reaches the bucket and the
    server's full-text index (spec 3.3: built from verified objects; the server half is PB-241-SRV). The graph is the
    other path (spec 5.5: the Mac extracts and uploads derived data): the evidence ingest walk must not list an excluded
-   file either. It does today: see the strict xfail at the end (a product gap, reported and not fixed here).
+   file either (PB-422: the walk takes the project's exclusions, see the test at the end).
 2. A migrated recording older than the retention: the client decides nothing about retention. Spec 6 item 7: the
    retention clock of a migrated recording starts at the migration date, on the server. So the client uploads an old
    recording like any other and its init request carries no date that could start the clock at the recording date.
@@ -16,8 +16,6 @@ import json
 import os
 import time
 from types import SimpleNamespace
-
-import pytest
 
 from test_sx3_transfer_pb235 import PLAIN, Rig
 from livetips_m0.evidence import ingest as EV
@@ -147,16 +145,12 @@ def test_the_init_request_of_an_old_recording_carries_no_date(tmp_path):
     assert sent[0]["kind"] == "recording"
 
 
-@pytest.mark.xfail(strict=True, reason="PB-241 product gap: the evidence ingest walk applies no sync exclusion "
-                   "(spikes/m0/livetips_m0/evidence/ingest.py:259 via sheet/sources.py:895), so an excluded file is "
-                   "ingested into the local evidence index and can be used in retrieval and preparation on the Mac "
-                   "(spec 1A.5). The graph upload does not send it (evidence/upload.py:266-269, no server object). "
-                   "Remove this marker when the walk takes the exclusions.")
 def test_the_evidence_ingest_walk_lists_no_file_the_exclusions_hide(tmp_path):
     root = tmp_path / "Orbit"
     for rel in ("Emily-private/diary.md", "logs/app.md", "docs/aws-logs/x.md", "Budget/plan.md"):
         _write(root, rel, b"Mike pays 5 dollars on Friday.\n")
     ex = X.default_config(extra_patterns=("Emily-private/", "aws-logs/"))
-    walked = set(EV.walk(str(root)))
+    walked = set(EV.walk(str(root), exclusions=ex))
+    assert "Budget/plan.md" in walked
     hidden = {rel for rel in walked if ex.decide(rel, 30) is not None}
     assert not hidden, sorted(hidden)
