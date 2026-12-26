@@ -18,6 +18,8 @@ func systemTapBufferPB358() {
         ("a stereo mic and a stereo tap: either order fits", [2, 2], [2], tap2, nil),
         ("a list that matches neither order", [1, 1], [1], tap2, nil),
         ("a list without the tap yet", [1], [1], tap2, nil),
+        ("a stereo mic shows one stream: it could be the mic", [2], [2], tap2, nil),
+        ("a mono mic and only one stereo stream", [2], [1], tap2, nil),
     ]
     for (name, agg, dev, tap, want) in ranges {
         let got = tapBufferRange(aggregate: agg, device: dev, tap: tap)

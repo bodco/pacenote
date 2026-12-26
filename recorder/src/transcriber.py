@@ -5497,6 +5497,36 @@ def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s:
     return "zeros" if (output_playing() if callable(output_playing) else output_playing) else "ok"
 
 
+def call_audio_zero_clock(*, last_nonzero: float | None, started_at: float | None, now_t: float,
+                          episode: float | None) -> tuple[float, float | None]:
+    """PB-410: where the call channel's zero clock starts, and the open zeros episode. A rebuild of the system tap
+    moves started_at to now; counting from it made the warning end ("non-zero samples again") although nothing was
+    heard. While an episode is open (the warning was raised) the clock stays at its start until a non-zero sample
+    arrives after that start; a rebuild never closes it. Returns (zero_since, episode); episode is None when closed."""
+    heard = last_nonzero or 0.0
+    if episode is not None and heard <= episode:
+        return episode, episode
+    return max(heard, started_at or now_t), None
+
+
+def call_audio_report(*, alive: bool, output_playing, last_nonzero: float | None, started_at: float | None,
+                      now_t: float, episode: float | None, prev: str, zero_s: float = 45.0) -> dict:
+    """PB-410: one report pass for status.json call_audio. Returns ca, z_since, episode and log (None, "zeros" or
+    "again"). During a tap rebuild the process is gone for a moment: while an episode is open the status is held
+    then, not reset. "again" is logged only when a non-zero sample really closed the episode."""
+    z_since, ep = call_audio_zero_clock(last_nonzero=last_nonzero, started_at=started_at, now_t=now_t, episode=episode)
+    if alive:
+        ca = call_audio_state(now_t=now_t, zero_since=z_since, output_playing=output_playing, zero_s=zero_s)
+    else:
+        ca = prev if ep is not None else "ok"
+    if ca == "zeros" and ep is None:
+        ep = z_since
+    log_kind = None
+    if ca != prev:
+        log_kind = "zeros" if ca == "zeros" else ("again" if ep is None else None)
+    return {"ca": ca, "z_since": z_since, "episode": ep, "log": log_kind}
+
+
 def mic_audio_state(*, now_t: float, since: float, last_nonzero: float | None, unmuted_at: float, muted: bool,
                     blocked: bool, zero_s: float = 60.0) -> str:
     """PB-293: what status.json says about the mic channel for the window's warning. "blocked": Windows blocks the
@@ -9160,7 +9190,7 @@ def main() -> int:
     if meet is not None:
         meet.clear()
     meet_t = 0.0
-    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
+    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0, "zero_ep": None}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
         writer.tick()
@@ -9270,14 +9300,16 @@ def main() -> int:
         if now() - tap_fix["reported_at"] >= 10:
             tap_fix["reported_at"] = now()
             alive = sys_cap.proc is not None and sys_cap.proc.poll() is None
-            z_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now())
-            ca = call_audio_state(now_t=now(), zero_since=z_since, output_playing=out_running,
-                                  zero_s=float(cfg.get("tap_zero_s", 45))) if alive else "ok"
-            if ca != status.get("call_audio", "ok"):
+            rep = call_audio_report(alive=alive, output_playing=out_running, last_nonzero=segs["them"].last_nonzero,
+                                    started_at=sys_cap.started_at, now_t=now(), episode=tap_fix["zero_ep"],
+                                    prev=status.get("call_audio", "ok"), zero_s=float(cfg.get("tap_zero_s", 45)))
+            ca, z_since, tap_fix["zero_ep"] = rep["ca"], rep["z_since"], rep["episode"]
+            if rep["log"] == "zeros":
                 log(f"call audio: only exact zeros for {now() - z_since:.0f} s while the output device is running "
                     f"({'standby' if standby['on'] else 'recording'}): either nobody on the call has spoken yet or "
-                    "the system audio tap does not get the call (audio route)" if ca == "zeros"
-                    else "call audio: non-zero samples again")
+                    "the system audio tap does not get the call (audio route)")
+            elif rep["log"] == "again":
+                log("call audio: non-zero samples again")
             status["call_audio"] = ca
             status["call_zero_s"] = round(now() - z_since) if ca == "zeros" else 0
         muted = mute_file.exists()

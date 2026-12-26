@@ -227,7 +227,7 @@ public func tapBufferLayout(channels: UInt32, interleaved: Bool) -> [UInt32] {
 
 public func tapBufferRange(aggregate: [UInt32], device: [UInt32], tap: [UInt32]) -> Range<Int>? {
     guard !tap.isEmpty else { return nil }
-    if aggregate == tap { return 0..<tap.count }
+    if device.isEmpty { return aggregate == tap ? 0..<tap.count : nil }
     guard aggregate.count == device.count + tap.count else { return nil }
     let after = aggregate == device + tap
     let before = aggregate == tap + device
