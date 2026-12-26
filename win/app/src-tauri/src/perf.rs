@@ -1044,11 +1044,27 @@ mod tests {
     #[cfg(windows)]
     const READING_CPU_LIMIT_US: u64 = 25_000;
 
+    /// How many candidate processes (`is_candidate`) a quiet PC runs: 28 to 31 were counted in PB-423.
+    #[cfg(windows)]
+    const REFERENCE_CANDIDATES: u64 = 30;
+
+    /// The CPU allowance of one reading, in microseconds. One reading costs about 0.51 to 0.58 ms of CPU for every
+    /// candidate process (python, bash, sh, cmd, powershell, pwsh and our helpers). A quiet PC has about 30 of them
+    /// (15 to 17 ms per reading); this PC with the agent pipelines and the load job running has 42 to 49 (22 to 27 ms). So a fixed
+    /// limit tested how many shells the machine runs, not the code (PB-423). Up to `REFERENCE_CANDIDATES` the limit is
+    /// `READING_CPU_LIMIT_US` as before; above it each extra candidate adds `READING_CPU_LIMIT_US / REFERENCE_CANDIDATES`
+    /// (about 833 us, about 1.5 times the measured cost). The cost per candidate itself is a product question (PB-424).
+    #[cfg(windows)]
+    fn reading_allowance_us(candidates: usize) -> u64 {
+        READING_CPU_LIMIT_US * (candidates as u64).max(REFERENCE_CANDIDATES) / REFERENCE_CANDIDATES
+    }
+
     /// Fixed number of measured batches; always all of them, never an early exit (an estimator, not a retry).
     #[cfg(windows)]
     const READING_BATCHES: usize = 5;
 
-    /// The rule both tests go through: 0.5% of a core every 5 s is 25 ms of CPU per reading, measured as the thread's
+    /// The rule both tests go through: 0.5% of a core every 5 s is 25 ms of CPU per reading at up to 30 candidate
+    /// processes and more above that (`reading_allowance_us` of the larger count taken before and after), measured as the thread's
     /// CPU time per reading, not wall time. The readings run in `READING_BATCHES` batches of `n`, spread over time by a
     /// short sleep (which costs no CPU), and the cheapest batch counts: contention from other tests only adds CPU to a
     /// batch, so the minimum is the cost of the reading itself. A reading that really costs too much is slow in every
@@ -1058,6 +1074,7 @@ mod tests {
         let mut batches = Vec::with_capacity(READING_BATCHES);
         let mut wall = Vec::with_capacity(READING_BATCHES);
         thread_cpu_us(); // the clock's one-time calibration stays out of the first batch
+        let (_, candidates_before) = os::process_population();
         for i in 0..READING_BATCHES {
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(200));
@@ -1067,10 +1084,12 @@ mod tests {
             wall.push(w0.elapsed().as_micros() as u64 / n);
         }
         let per_call = *batches.iter().min().unwrap();
-        let (all, candidates) = os::process_population();
-        let facts = format!("batches {batches:?}, wall per call {wall:?}, processes {all}, candidates {candidates}");
+        let (all, candidates_after) = os::process_population();
+        let candidates = candidates_before.max(candidates_after);
+        let limit = reading_allowance_us(candidates);
+        let facts = format!("limit {limit}, batches {batches:?}, wall per call {wall:?}, processes {all}, candidates {candidates}");
         println!("one reading, CPU microseconds per call: {per_call} (cheapest; {facts})");
-        assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us; {facts}");
+        assert!(per_call < limit, "CPU per reading: {per_call} us; {facts}");
     }
 
     #[cfg(windows)]
@@ -1087,14 +1106,25 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn the_allowance_follows_the_candidate_count_above_the_reference() {
+        assert_eq!(reading_allowance_us(0), 25_000);
+        assert_eq!(reading_allowance_us(30), 25_000);
+        assert_eq!(reading_allowance_us(45), 37_500);
+        assert_eq!(reading_allowance_us(60), 50_000);
+    }
+
+    #[cfg(windows)]
+    #[test]
     #[should_panic(expected = "CPU per reading")]
     fn the_cpu_measure_catches_a_reading_that_really_costs_too_much() {
-        // A deliberately slow reading: each call burns 80 ms of the thread's CPU by the independent tick clock, so the
-        // same check (every batch, hence also the cheapest one) must fail. A cycle clock that read too low would let
+        // A deliberately slow reading: each call burns 4 times the allowance of the current population (so a small
+        // shift in the count cannot bring it under 3 times) of the thread's CPU by the independent tick clock, so the
+        // same check (every batch, hence also the cheapest one) must fail at any load. A cycle clock that read too low would let
         // this reading pass and so fail this proof.
+        let burn_us = 4 * reading_allowance_us(os::process_population().1);
         assert_reading_cpu_under_limit(2, || {
             let t = tick_thread_cpu_us();
-            while tick_thread_cpu_us() - t < 80_000 {
+            while tick_thread_cpu_us() - t < burn_us {
                 std::hint::black_box(0u64);
             }
         });
