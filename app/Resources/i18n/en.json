@@ -3442,6 +3442,7 @@
  "auth.code.title": "Check your email",
  "auth.code.sent": "We sent an 8-digit code to {email}. It works for 15 minutes.",
  "auth.code.field": "8-digit code",
+ "auth.code.enter": "Enter the 8-digit code from the email.",
  "auth.code.exists": "Already have an account with this email? The email tells you how to sign in.",
  "auth.code.resend": "Send the code again",
  "auth.code.resendIn": "Send again in {time}",

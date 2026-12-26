@@ -133,7 +133,7 @@ final class SignInModel: ObservableObject {
         if step == .code, !wasComplete, PacenoteServer.codeComplete(f), !busy { verify() }
     }
     func verify() {
-        guard PacenoteServer.codeComplete(code) else { return local("auth.code.field", .code) }
+        guard PacenoteServer.codeComplete(code) else { return local("auth.code.enter", .code) }
         run(.code) { [self] in try await acct.verify(signupID: signupID, code: code, email: codeEmail) }
     }
     func resend() {
@@ -155,7 +155,7 @@ final class SignInModel: ObservableObject {
         }
     }
     func submitReset() {
-        guard PacenoteServer.codeComplete(code) else { return local("auth.code.field", .code) }
+        guard PacenoteServer.codeComplete(code) else { return local("auth.code.enter", .code) }
         if let r = PacenoteServer.passwordProblem(newPassword) { return weak(r, .newPassword) }
         run(.code) { [self] in try await acct.reset(resetID: resetID, code: code, newPassword: newPassword, email: codeEmail) }
     }
@@ -429,22 +429,27 @@ struct SignInView: View {
     /// A label above the field and the error under it, with an icon (never colour alone).
     /// PB-9 (R6): the label and the frame of the service windows (square in the boards, rounded in Volya); the field
     /// with the error gets the error border too.
-    @ViewBuilder private func field<F: View>(_ label: String, _ f: SignInModel.Field, height: CGFloat = 36,
+    @ViewBuilder private func field<F: View>(_ label: String, _ f: SignInModel.Field, height: CGFloat = 36, labelAll: Bool = true,
                                              @ViewBuilder _ content: () -> F) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ServiceFieldLabel(text: label)
-            content().serviceField(height: height, error: m.errorField == f && m.error != nil).accessibilityLabel(label)
+            // PB-419: a label on the whole content would also name a button inside it (the eye read as the field)
+            if labelAll {
+                content().serviceField(height: height, error: m.errorField == f && m.error != nil).accessibilityLabel(label)
+            } else {
+                content().serviceField(height: height, error: m.errorField == f && m.error != nil)
+            }
             if m.errorField == f, let e = m.error { errorLine(e) }
         }
     }
 
     @ViewBuilder private func passwordField(_ label: String, _ text: Binding<String>, _ f: SignInModel.Field) -> some View {
-        field(label, f) {
+        field(label, f, labelAll: false) {
             HStack(spacing: 6) {
                 Group {
                     if m.showPassword { TextField("", text: text) } else { SecureField("", text: text) }
                 }
-                .textContentType(.password).focused($focus, equals: f)
+                .textContentType(.password).focused($focus, equals: f).accessibilityLabel(label)
                 Button { m.showPassword.toggle() } label: { Image(systemName: m.showPassword ? "eye.slash" : "eye") }
                     .buttonStyle(.borderless)
                     .help(L(m.showPassword ? "auth.password.hide" : "auth.password.show"))
