@@ -3119,8 +3119,7 @@ on others по людях і Decided last time; Earlier calls показує д�
 ### 14.1n Google-акаунти і розміри вікна підказок (0.9.1, бета)
 
 **Підключення.** Settings > Integrations > Google > Connect Google відкриває вхід у браузері: обираєш акаунт, ставиш
-дозволи і повертаєшся. Add another Google account додає наступний, так само як кілька воркспейсів Notion. Поки
-застосунок на перевірці в Google, Google може показати "Google hasn't verified this app": натисни Advanced, потім Go
+дозволи і повертаєшся. Add another Google account додає наступний, так само як кілька воркспейсів Notion. Pacenote у бета-версії, і Google його ще не верифікував, тому Google може показати "Google hasn't verified this app": натисни Advanced, потім Go
 to Pacenote. У рядку кожного акаунта видно, що він може (Calendars, Docs links, Export, Meet), його календарі і
 Remove, який заодно відкликає доступ Pacenote у Google.
 
@@ -3871,7 +3870,9 @@ roles дає слайди з текстом підстраховки для сл
 Settings > AI > Preparation не може працювати, підказка називає інший, готовий.
 
 **Settings > Meeting Sheet.** Як відкривається Get ready і його правила, My focus (до 7 полів угорі кожного sheet,
-наприклад Budget чи Decision maker), коли факт старий (6 місяців), нагадування (30 хвилин) і твої пресети.
+наприклад Budget чи Decision maker), коли факт старий (6 місяців), нагадування (30 хвилин) і твої пресети. Поле My focus,
+на яке відповідає інший блок цього ж sheet (наприклад Budget з кваліфікації), показує цю відповідь з джерелом; поля без
+відповіді стоять одним рядком, "Не знайдено: Red flags".
 
 **Файли.** У папці дзвінка, `<project>/live/<date>-<title>/` (`<base>.sheet.md` нагорі, решта в `.work/`): `<base>.sheet.json` (sheet), `<base>.sheet.md` (людська копія),
 `<base>.sheet.v<N>.json` (версії), `<base>.sheet.sources.json` (звіт по джерелах). Для live-шару застосунок також пише

@@ -322,7 +322,7 @@ struct StatsScreen: View {
     }
 
     private var numWeight: Font.Weight { t.style == .broadsheet ? .black : .heavy }
-    private var numTrack: CGFloat { t.style == .broadsheet ? -0.06 : 0 }
+    private var numTrack: CGFloat { t.style == .broadsheet ? -0.02 : 0 }  // PB-397: was -0.06, letters touched
 
     private func kpiCell(_ k: KPI, last: Bool) -> some View {
         let size = t.style == .classic ? 48 : min(t.bigNum, 80)

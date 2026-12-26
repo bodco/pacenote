@@ -3097,7 +3097,7 @@ live card), instead of "No brief".
 
 **Connect.** Settings > Integrations > Google > Connect Google opens the sign-in in your browser; choose the account,
 tick the permissions and come back. Add another Google account adds the next one, the same way as several Notion
-workspaces. While the app is in Google's review, Google may show "Google hasn't verified this app": choose Advanced,
+workspaces. Pacenote is in beta and Google has not verified it yet, so Google may show "Google hasn't verified this app": choose Advanced,
 then Go to Pacenote. Each account's row shows what it can do (Calendars, Docs links, Export, Meet), its calendars and
 Remove, which also revokes Pacenote's access at Google.
 
@@ -3847,7 +3847,8 @@ Settings > AI > Preparation cannot run, the hint names another one that is ready
 
 **Settings > Meeting Sheet.** Which way Get ready opens and its rules, My focus (up to 7 fields at the top of every
 sheet, for example Budget or Decision maker), when a fact is old (6 months), the reminder (30 minutes) and your
-presets.
+presets. A My focus field that another block of the same sheet answers (for example Budget from the qualification)
+shows that answer with its source; the fields nobody answered are one line, "Not found: Red flags".
 
 **Files.** In the call's folder, `<project>/live/<date>-<title>/` (`<base>.sheet.md` on top, the rest in `.work/`): `<base>.sheet.json` (the sheet), `<base>.sheet.md` (a readable
 copy), `<base>.sheet.v<N>.json` (versions), `<base>.sheet.sources.json` (the report by source). For the live layer the

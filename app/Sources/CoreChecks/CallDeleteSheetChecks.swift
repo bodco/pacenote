@@ -296,13 +296,26 @@ func callDeleteSheetPB6() {
            "PB-6 T10a r2: the after-call HubSpot tasks mark their call while they run")
     expect(flow.contains("if running == nil { flow.loadSheet() }"), "PB-6 T10a r2: opening again during a run shows that run, not a new sheet")
 
-    // MARK: design r2: the confirm action uses the square Pacenote primary style, never a red or system prominent button
+    // MARK: PB-398: the buttons that delete are red (replaces the PB-6 design r2 rule "never red"); Cancel stays the default
     let sheetView = src("CallDeleteSheetView.swift")
-    let confirmLine = sheetView.components(separatedBy: "\n").first { $0.contains("L(\"call.delete.confirm\")") } ?? ""
-    expect(confirmLine.contains("Button(L(\"call.delete.confirm\"), action: confirm).buttonStyle(.pnPrimary)") && !confirmLine.contains("role:"),
-           "PB-6 design r2: Delete call is a .pnPrimary button with no destructive role")
+    func sheetLine(_ key: String) -> String { sheetView.components(separatedBy: "\n").first { $0.contains(key) } ?? "" }
+    let confirmLine = sheetLine("L(\"call.delete.confirm\")")
+    let everywhereLine = sheetLine("L(\"storage.delete.everywhere\")")
+    expect(confirmLine.contains("Button(L(\"call.delete.confirm\"), action: confirm).buttonStyle(.pnDanger)") && !confirmLine.contains("role:"),
+           "PB-398: Delete call is a .pnDanger button")
+    expect(everywhereLine.contains("action: deleteEverywhere).buttonStyle(.pnDanger)"),
+           "PB-398: Delete everywhere is a .pnDanger button")
+    expect(sheetLine("action: cancel).buttonStyle(.pnSecondary)").contains(".keyboardShortcut(.defaultAction)"),
+           "PB-398: in the first form Cancel is the default for Return")
+    let sheetOnly = sheetView.components(separatedBy: "struct PNDangerButtonStyle").first ?? ""
+    expect(sheetOnly.components(separatedBy: ".keyboardShortcut(.defaultAction)").count - 1 == 2
+           && !confirmLine.contains("keyboardShortcut") && !everywhereLine.contains("keyboardShortcut"),
+           "PB-398: neither red button takes Return (Cancel in the first form, Export first in the second)")
+    expect(sheetView.contains("struct PNDangerButtonStyle") && sheetView.contains(".background(PN.C.danger.opacity(")
+           && sheetView.contains(".foregroundStyle(t.dark ? Color(pnHex: t.edge) : Color.white)"),
+           "PB-398: the red style fills with the theme's danger colour and writes in the theme's on-solid colour")
     expect(!sheetView.contains(".borderedProminent") && !sheetView.contains(".tint(PN.C.danger)"),
-           "PB-6 design r2: the sheet has no red tint and no system prominent button")
+           "PB-398: the sheet uses no system prominent button")
 
     // MARK: main thread (4.6, test 12): opening, confirming, retrying and stopping reach no file and wait for nothing
     let srcRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

@@ -721,7 +721,7 @@ struct HomeView: View {
     func heroActions0(_ r: Ahead, _ st: CallState) -> HeroActions {
         switch st {
         case .ready:
-            return HeroActions(primary: L("home.viewBrief"), run: { openCall(r) }, second: L("home.startCall"), secondPlay: true, secondRun: { start(r) })
+            return HeroActions(primary: L("home.viewBrief"), run: { openCall(r, tab: "sheet") }, second: L("home.startCall"), secondPlay: true, secondRun: { start(r) })
         case .live:
             if live { return HeroActions(primary: L("home.switch"), run: { start(r) }, second: HomePrepEstimate.label, secondRun: { prepare(r) }) }
             let app = platform(r.event)
@@ -1454,7 +1454,7 @@ struct HomeView: View {
     // MARK: actions
 
     /// The call's page (0.9.0 phase 2): Setup, Brief, Tasks, Earlier calls; any upcoming call starts from there.
-    func openCall(_ r: Ahead) { UpcomingPages.open(model(for: r)) }
+    func openCall(_ r: Ahead, tab: String? = nil) { UpcomingPages.open(model(for: r), tab: tab) }
 
     /// The Up next call behind a row; for a calendar event one is made (set up like the last call of its series).
     func model(for r: Ahead) -> StartCallModel {

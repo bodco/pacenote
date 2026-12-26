@@ -405,6 +405,7 @@ a row without a change of its own.
 | PB-196 | crash fix: removing a project whose folder is gone (`LiveTipsCore/Projects.swift`, Swift UI), row D12 covers projects |
 | PB-202 | release tooling: artifact gate for the built app (`tools/release/artifact_gate.py`) |
 | PB-203 | QA docs: regression inventory and first-run smoke checklist (`qa/`) |
+| PB-213 | release tooling: clean macOS VM smoke script (`tools/release/vm_smoke/`) |
 | PB-215 | What's new texts for 0.32.0 (`rules/whatsnew.yaml`), content only; row E6 covers What's new |
 | PB-222 | SX3 operations facts (`docs/specs/PB-122-hetzner-facts.md`), no code |
 | PB-231 | SX3 graph fields in the `call_quality` analytics event (`CallQualityEvents.swift`, `livetips_m0/quality.py`, `rules/analytics.yaml`); rows G7 and G9 cover it |

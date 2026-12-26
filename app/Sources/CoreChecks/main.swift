@@ -6458,6 +6458,21 @@ func passwordFlowsPB110() {
     }
     expect(keys.contains("auth.reset.done"), "pb110: after a reset the app says other devices are signed out")
 
+    // PB-419: an empty code says what to do (not the field's own name); the eye button keeps its own accessibility name
+    let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func enText(_ k: String) -> String {
+        let f = appDir.appendingPathComponent("Resources/i18n/en.json")
+        return (((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: f)) ?? Data())) as? [String: Any])?[k] as? String) ?? ""
+    }
+    expect(keys.contains("auth.code.enter") && enText("auth.code.enter") != enText("auth.code.field")
+           && enText("auth.code.enter").hasPrefix("Enter"), "pb419: the empty-code hint exists in en and uk and is not the label")
+    let signInSrc = (try? String(contentsOf: appDir.appendingPathComponent("Sources/LiveTips/SignInWindow.swift"), encoding: .utf8)) ?? ""
+    expect(!signInSrc.isEmpty && !signInSrc.contains("local(\"auth.code.field\"")
+           && signInSrc.components(separatedBy: "local(\"auth.code.enter\", .code)").count == 3,
+           "pb419: verify and the reset submit show the hint, not the label")
+    expect(signInSrc.contains("field(label, f, labelAll: false)") && signInSrc.contains("\"auth.password.hide\" : \"auth.password.show\""),
+           "pb419: the password field does not put its label on the eye button")
+
     // 2) Change password: current + new, a wrong current one is 403 and keeps the session
     expect(S.MethodAction.change.needsCurrent && S.MethodAction.change.needsNew, "pb110: Change password asks for the current and a new one")
     expect(Set(obj(S.setPasswordBody(current: "the old password", new: "a long new password")).keys) == ["current_password", "new_password"],
@@ -9018,6 +9033,22 @@ func salesPrepPB112() {
 }
 salesPrepPB112()
 
+/// PB-399: My focus shows the fields with an answer as rows and the fields nobody answered as one list for one line.
+func focusRowsPB399() {
+    let facts = #"[{"id":"f1","label":"Budget","text":"50k approved","source_ids":["s1"],"status":"found","origin":"model"},{"id":"f2","label":"decision maker","text":"Not found","source_ids":[],"status":"not_found","origin":"model"},{"id":"f3","label":"Next step","text":"Send the plan","source_ids":["s1"],"status":"found","origin":"model"}]"#
+    guard let fs = try? JSONDecoder().decode([SheetFact].self, from: Data(facts.utf8)) else { expect(false, "PB-399: the facts decode"); return }
+    let r = SheetFocusRows.of(fields: ["Budget", "Decision maker", "Next step", "Red flags"], facts: fs)
+    expect(r.answered.map(\.id) == ["f1", "f3"], "PB-399: the fields with an answer are rows \(r.answered.map(\.id))")
+    expect(r.unanswered == ["Decision maker", "Red flags"], "PB-399: a not found fact and a missing field are one list \(r.unanswered)")
+    let none = SheetFocusRows.of(fields: ["Budget", "Red flags"], facts: [])
+    expect(none.answered.isEmpty && none.unanswered == ["Budget", "Red flags"], "PB-399: no facts, every field in the one line")
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let i18n = { (l: String) in ((try? JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(l).json")))) as? [String: String]) ?? [:] }
+    expect(i18n("en")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true && i18n("uk")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true,
+           "PB-399: the one line is in EN and UK")
+}
+focusRowsPB399()
+
 /// PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method gives the same answers as the
 /// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (no quotes since
 /// PB-15 A12, nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
@@ -9099,6 +9130,7 @@ func salesScorePB113() {
 }
 salesScorePB113()
 setupPageExitPB134()
+viewBriefTabPB391()
 tipsActionNamesPB194()
 tipsAgendaPointsPB253D()
 aiCreditPB132()
@@ -9738,7 +9770,9 @@ notionConnectFlowPB297()
 spendLedgerPB341()
 l10nThreads()
 systemAudioHealthPB357()
+systemTapBufferPB358()
 slowSpeechNoticePB343()
 notesOwedPB377()
+readinessNoPlansPB396()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
