@@ -58,7 +58,7 @@ struct CallDeleteMessage: View {
     }
 }
 
-/// The sheet: one row per place, the "Made from this call" blocks, Cancel (the default) and Delete in the square Pacenote primary style (design B1, B2: never red).
+/// The sheet: one row per place, the "Made from this call" blocks, Cancel (the default) and Delete in red (PB-398: a button that destroys must look like it; the first design said never red).
 struct CallDeleteSheetView: View {
     let sheet: CallDeleteSheet
     var toggle: (DeletePlace, Bool) -> Void = { _, _ in }
@@ -108,7 +108,7 @@ struct CallDeleteSheetView: View {
                 HStack(spacing: 10) {
                     Spacer()
                     Button(L("common.cancel"), action: cancel).buttonStyle(.pnTertiary).keyboardShortcut(.cancelAction)
-                    Button(L("storage.delete.everywhere"), action: deleteEverywhere).buttonStyle(.pnSecondary).disabled(!sheet.hasPlan)
+                    Button(L("storage.delete.everywhere"), action: deleteEverywhere).buttonStyle(.pnDanger).disabled(!sheet.hasPlan)
                         .help(deleteText(sheet.subtitle))
                     Button(L("storage.delete.exportFirst"), action: exportFirst).buttonStyle(.pnPrimary)
                         .keyboardShortcut(.defaultAction)
@@ -118,7 +118,7 @@ struct CallDeleteSheetView: View {
             HStack(spacing: 10) {
                 Spacer()
                 Button(L("common.cancel"), action: cancel).buttonStyle(.pnSecondary).keyboardShortcut(.defaultAction)
-                Button(L("call.delete.confirm"), action: confirm).buttonStyle(.pnPrimary).disabled(!sheet.canConfirm)
+                Button(L("call.delete.confirm"), action: confirm).buttonStyle(.pnDanger).disabled(!sheet.canConfirm)
                     .help(deleteText(sheet.subtitle))
             }
         }
@@ -201,6 +201,27 @@ struct CallDeleteSheetView: View {
         }
     }
 }
+
+/// PB-398: the button that deletes. The theme's danger colour as the fill. The danger colour is dark in Light (white
+/// text, 6.1:1 or more in every style) and light in Dark (the style's near-black `edge`, 5.9:1 or more), so the text
+/// does not follow `onSolid`, which is dark ink on the dark red of Roadbook Light. Shape and height of the primary button.
+struct PNDangerButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.pnTheme) private var t
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: t.radiusButton)
+        configuration.label
+            .font(t.buttonFont).tracking(t.buttonTracking).textCase(t.caps ? .uppercase : nil)
+            .foregroundStyle(t.dark ? Color(pnHex: t.edge) : Color.white)
+            .padding(.horizontal, 14).frame(height: 32)
+            .background(PN.C.danger.opacity(configuration.isPressed ? 0.85 : 1))
+            .clipShape(shape)
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+extension ButtonStyle where Self == PNDangerButtonStyle { static var pnDanger: PNDangerButtonStyle { .init() } }
 
 /// The result: a line per place and per extras system (with a line per item), Retry while something failed.
 struct CallDeleteResultView: View {
