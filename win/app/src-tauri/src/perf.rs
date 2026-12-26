@@ -971,30 +971,37 @@ mod tests {
     #[cfg(windows)]
     const READING_CPU_LIMIT_US: u64 = 25_000;
 
+    /// The rule both tests go through: 0.5% of a core every 5 s is 25 ms of CPU per reading, measured as the thread's
+    /// CPU time over `n` readings, not wall time.
     #[cfg(windows)]
-    #[test]
-    fn a_reading_costs_well_under_half_a_percent_of_a_core() {
-        // 0.5% of a core every 5 s is 25 ms of CPU, measured as the thread's CPU time, not wall time.
-        let mut src = os::OsSource::default();
-        let _ = src.read();
-        let per_call = cpu_us_per_call(16, || {
-            let r = src.read();
-            assert!(r.procs.iter().any(|p| p.role == "app"));
-        });
+    fn assert_reading_cpu_under_limit(n: u64, read: impl FnMut()) {
+        let per_call = cpu_us_per_call(n, read);
         println!("one reading, CPU microseconds per call: {per_call}");
         assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us");
     }
 
     #[cfg(windows)]
     #[test]
+    fn a_reading_costs_well_under_half_a_percent_of_a_core() {
+        let mut src = os::OsSource::default();
+        let warm = src.read();
+        println!("processes in one reading: {}", warm.procs.len());
+        assert_reading_cpu_under_limit(16, || {
+            let r = src.read();
+            assert!(r.procs.iter().any(|p| p.role == "app"));
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[should_panic(expected = "CPU per reading")]
     fn the_cpu_measure_catches_a_reading_that_really_costs_too_much() {
-        // A deliberately slow reading: spins about 60 ms of CPU, the helper must report more than the limit.
-        let per_call = cpu_us_per_call(4, || {
+        // A deliberately slow reading: each call burns 60 ms of the thread's CPU, so the same check must fail.
+        assert_reading_cpu_under_limit(4, || {
             let t = thread_cpu_us();
             while thread_cpu_us() - t < 60_000 {
                 std::hint::black_box(0u64);
             }
         });
-        assert!(per_call > READING_CPU_LIMIT_US, "measured {per_call} us");
     }
 }
