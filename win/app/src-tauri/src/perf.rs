@@ -628,6 +628,30 @@ mod os {
         }
     }
 
+    /// Test only (PB-423): every process the snapshot walks and how many of them are candidates (each one costs an
+    /// OpenProcess per reading). The cost of a reading grows with both, so a red timing test says what the machine held.
+    #[cfg(test)]
+    pub fn process_population() -> (usize, usize) {
+        let (mut all, mut candidates) = (0, 0);
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap.is_null() || snap as isize == -1 {
+            return (0, 0);
+        }
+        let mut e: ProcessEntry32W = unsafe { std::mem::zeroed() };
+        e.size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let mut ok = unsafe { Process32FirstW(snap, &mut e) } != 0;
+        while ok {
+            let n = e.exe.iter().position(|c| *c == 0).unwrap_or(e.exe.len());
+            all += 1;
+            if is_candidate(&String::from_utf16_lossy(&e.exe[..n])) {
+                candidates += 1;
+            }
+            ok = unsafe { Process32NextW(snap, &mut e) } != 0;
+        }
+        unsafe { CloseHandle(snap) };
+        (all, candidates)
+    }
+
     impl OsSource {
         fn proc(&mut self, pid: u32, parent: u32, name: &str, is_me: bool) -> Option<Proc> {
             let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -948,6 +972,13 @@ mod tests {
     /// of the process walk, new processes of parallel tests), so the check below takes the cheapest batch (PB-423).
     #[cfg(windows)]
     fn thread_cpu_us() -> u64 {
+        let (k, u) = thread_kernel_user_us();
+        k + u
+    }
+
+    /// The calling thread's (kernel, user) CPU time in microseconds.
+    #[cfg(windows)]
+    fn thread_kernel_user_us() -> (u64, u64) {
         use windows_sys::Win32::Foundation::FILETIME;
         use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
         let z = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
@@ -955,18 +986,19 @@ mod tests {
         let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut x, &mut k, &mut u) };
         assert!(ok != 0, "GetThreadTimes failed");
         let t = |f: FILETIME| (((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64) / 10; // 100 ns units
-        t(k) + t(u)
+        (t(k), t(u))
     }
 
-    /// Average CPU time per call of `f` over `n` calls, in microseconds. The thread clock ticks coarsely
-    /// (about 15 ms), so it is read once around the whole batch, never per call.
+    /// Average (kernel, user) CPU time per call of `f` over `n` calls, in microseconds. The thread clock ticks
+    /// coarsely (about 15 ms), so it is read once around the whole batch, never per call.
     #[cfg(windows)]
-    fn cpu_us_per_call(n: u64, mut f: impl FnMut()) -> u64 {
-        let before = thread_cpu_us();
+    fn cpu_us_per_call(n: u64, mut f: impl FnMut()) -> (u64, u64) {
+        let (k0, u0) = thread_kernel_user_us();
         for _ in 0..n {
             f();
         }
-        (thread_cpu_us() - before) / n
+        let (k1, u1) = thread_kernel_user_us();
+        ((k1 - k0) / n, (u1 - u0) / n)
     }
 
     #[cfg(windows)]
@@ -984,15 +1016,20 @@ mod tests {
     #[cfg(windows)]
     fn assert_reading_cpu_under_limit(n: u64, mut read: impl FnMut()) {
         let mut batches = Vec::with_capacity(READING_BATCHES);
+        let mut split = Vec::with_capacity(READING_BATCHES);
         for i in 0..READING_BATCHES {
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(200));
             }
-            batches.push(cpu_us_per_call(n, &mut read));
+            let (k, u) = cpu_us_per_call(n, &mut read);
+            batches.push(k + u);
+            split.push((k, u));
         }
         let per_call = *batches.iter().min().unwrap();
-        println!("one reading, CPU microseconds per call: {per_call} (cheapest of batches {batches:?})");
-        assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us, batches {batches:?}");
+        let (all, candidates) = os::process_population();
+        let facts = format!("batches {batches:?}, (kernel, user) {split:?}, processes {all}, candidates {candidates}");
+        println!("one reading, CPU microseconds per call: {per_call} (cheapest; {facts})");
+        assert!(per_call < READING_CPU_LIMIT_US, "CPU per reading: {per_call} us; {facts}");
     }
 
     #[cfg(windows)]
