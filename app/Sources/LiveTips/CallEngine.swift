@@ -13,11 +13,31 @@ final class CallEngine {
     var sidecar: Process?
     /// PB-190: the error code (Analytics.errorCode) of the last 2 KB of one of the app's logs; never the text.
     func logTailCode(_ name: String) -> String {
-        guard let h = FileHandle(forReadingAtPath: (appRoot as NSString).appendingPathComponent("logs/" + name)) else { return "other" }
+        guard let tail = logTail(name) else { return "other" }
+        return Analytics.errorCode(message: tail)
+    }
+    /// The last 2 KB of one of the app's logs (read it off the main thread), nil when there is no log.
+    func logTail(_ name: String) -> String? {
+        guard let h = FileHandle(forReadingAtPath: (appRoot as NSString).appendingPathComponent("logs/" + name)) else { return nil }
         defer { try? h.close() }
         let size = (try? h.seekToEnd()) ?? 0
         try? h.seek(toOffset: size > 2048 ? size - 2048 : 0)
-        return Analytics.errorCode(message: String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self))
+        return String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self)
+    }
+    /// PB-430 (part 2): the notes of a call failed. No AI signed in (the engine's `no_ai` on its last line of this run in
+    /// notes.log) says so with Settings > AI and that the notes can be made later on the call page; any other failure
+    /// keeps `key` (or `key.other`). Never the log's words or path.
+    func notifyNotesFailed(key: String) {
+        DispatchQueue.global(qos: .utility).async {
+            guard NoAIGate.notesNoAI(logTail: self.logTail("notes.log") ?? "") else {
+                self.notifyFromLogTail("notes.log", key: key)
+                return
+            }
+            AppLog.app("notes: no AI signed in")
+            DispatchQueue.main.async {
+                self.notify(AIGate.sentence + " " + L(key + ".noAI"), level: .error, settingsTab: NoAIGate.settingsTab)
+            }
+        }
     }
     /// PB-190: shows `key` (or `key.other`) as an error notice; the log is read off the main thread (PB-164).
     func notifyFromLogTail(_ log: String, key: String) {
@@ -1112,7 +1132,7 @@ final class CallEngine {
             // PB-190: notes that did not come say so (the log has the reason), instead of writing nothing
             if !ok {
                 AppLog.app("notes: failed call=\(AppLog.stem(file)) exit=\(proc.terminationStatus) (see notes.log)")
-                CallEngine.shared.notifyFromLogTail("notes.log", key: "preflight.notesFailed")
+                CallEngine.shared.notifyNotesFailed(key: "preflight.notesFailed")      // PB-430: no AI signed in says so
             }
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("notes_after", ms: ms, provider: actual ?? prov, ok: ok)
@@ -1293,7 +1313,9 @@ final class CallEngine {
                     MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, usd) }
                 }
                 let err: String? = (d["ok"] as? Bool) == true ? nil
-                    : otherRun ? L("transcript.spk.rewriteBusy") : ((d["error"] as? String) ?? L("page.mn.failed"))
+                    : otherRun ? L("transcript.spk.rewriteBusy")
+                    : NoAIGate.isNoAI(d) ? AIGate.sentence      // PB-430 (part 2): never the engine's raw text
+                    : ((d["error"] as? String) ?? L("page.mn.failed"))
                 if err == nil { CallEngine.shared.settleOwedNotes(file: file) }      // PB-377: Make wrote the owed notes
                 MainActor.assumeIsolated {
                     if err == nil { CallEngine.shared.fillNotionNotes(file: file) }     // PB-127: the Notion page gets the new notes
@@ -1364,6 +1386,8 @@ final class CallEngine {
                     guard ok else {
                         AnalyticsTracker.shared.error("ai", proc.terminationReason == .uncaughtSignal ? "crashed" : "other", provider: prov, fallbackTo: nil)
                         AppLog.app("notes: rewrite failed call=\(AppLog.stem(file))")
+                        // PB-430 (part 2): no AI signed in is the shared sentence, never the engine's raw text
+                        if NoAIGate.isNoAI(d) { done(AIGate.sentence, []); return }
                         done((d["error"] as? String).map { L("transcript.spk.rewriteFailed", ["error": String($0.prefix(200))]) } ?? L("page.mn.failed"), [])
                         return
                     }

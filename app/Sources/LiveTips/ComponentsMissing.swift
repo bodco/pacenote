@@ -20,6 +20,28 @@ enum EngineGate {
     }
 }
 
+/// PB-430 (part 2): the app side of `NoAIGate`: the components are there, no AI is signed in. One shared sentence; the
+/// place that shows it adds `OpenAISettingsButton` (Settings > AI, where the PM signs in or adds a key).
+enum AIGate {
+    static var sentence: String { L(NoAIGate.textKey) }
+    static func isSentence(_ text: String) -> Bool { !text.isEmpty && text == sentence }
+    static var output: [String: Any] { NoAIGate.output(sentence: sentence) }
+}
+
+/// Opens Settings > AI.
+struct OpenAISettingsButton: View {
+    var body: some View {
+        Button(L(NoAIGate.buttonKey)) { SettingsWindow.show(tab: NoAIGate.settingsTab) }.buttonStyle(.pnSecondary).fixedSize()
+    }
+}
+
+/// PB-430 (part 2): the components install finished with every required part there; the screens that remember an
+/// engine error (the Meeting Sheet's preparation form) check again.
+enum ComponentsInstalled {
+    static let note = Notification.Name("PacenoteComponentsInstalled")
+    static func post() { NotificationCenter.default.post(name: note, object: nil) }
+}
+
 /// Opens the components' install (the Setup window).
 struct InstallComponentsButton: View {
     var body: some View {

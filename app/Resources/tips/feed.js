@@ -175,6 +175,7 @@
       at: hmsToMs(it.at || it.t, this.now()),
       // PB-119 r6: updated = the model's HELP NOW answer took the place of an answer card (same uid); the window marks it
       state: 'active', pinned: false, partial: !!it.partial, late: !!it.late, updated: !!it.updated, card: it.card || '', t: it.t || '',
+      noAI: it.no_ai === true,      // PB-430: no AI is signed in: the window shows the shared sentence and Open Settings > AI
       raw: { kind: it.kind || 'tip', gist: it.gist || '', why: it.detail || it.why || '', phrase: it.phrase || '', items: it.items || [] }
     };
     keyLines(c, { gist, phrase, asked, answerKind, heard: it.trigger === 'heard' });

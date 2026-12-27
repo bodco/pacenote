@@ -20,6 +20,7 @@ import jsonschema
 
 from . import call_layout
 from . import call_language
+from . import prepfail
 from . import say_lang
 from . import usage
 from . import codriver
@@ -899,8 +900,19 @@ def brief_covers(question: str, brief: str, share: float = 0.6) -> bool:
     return hit / len(stems) >= share
 
 
+# PB-430: the app's shared sentence for no AI signed in (i18n ai.none, en and uk; a test keeps them equal)
+NO_AI_SENTENCE = {
+    "en": "No AI is connected: sign in to one or add a key in Settings > AI.",
+    "uk": "Жодного AI не підключено: увійдіть в акаунт або додайте ключ у Налаштування > AI.",
+}
+
+
 def deep_item(res: dict, uk: bool) -> dict:
     """The card fields of a deep folder lookup result (or of its failure)."""
+    if res.get("error") and prepfail.no_ai(str(res["error"])):
+        # PB-430: no AI is signed in: the shared sentence (the window adds Open Settings > AI), never the raw text,
+        # which stays in the call's llm log row
+        return {"gist": NO_AI_SENTENCE["uk" if uk else "en"], "level": "info", "no_ai": True}
     if res.get("error"):
         return {"gist": ("🔎 Пошук у папці не вдався: " if uk else "🔎 The folder search failed: ") + str(res["error"])[:90],
                 "level": "info"}
@@ -3622,7 +3634,10 @@ class Engine:
                 return
             ans = {k: res.get(k) for k in ("short", "say", "details", "facts", "sources") if res.get(k)}
             ans["answered"] = res.get("answered") is True
-            fin = dict(ans, route=route, model=model, model_fixed=fixed or None, error=res.get("error"),
+            err = res.get("error")
+            if err and not ans["answered"] and prepfail.no_ai(str(err), route):
+                err = prepfail.NO_AI_CODE      # PB-430: the window says no AI is signed in; the raw text is in the row above
+            fin = dict(ans, route=route, model=model, model_fixed=fixed or None, error=err,
                        switched_from=switched_from or None)
             if ans["answered"]:
                 fin["replaces"] = "preliminary" if pre else None
