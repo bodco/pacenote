@@ -1444,18 +1444,50 @@ class Writer:
             return True
         return difflib.SequenceMatcher(None, a, b).ratio() >= self.cfg["echo_similarity"]
 
+    @staticmethod
+    def _new_words(me: list[str], them: set[str]) -> int:
+        """PB-434: mic words the other side did not say. A word with a small recognition mistake or another ending
+        ("quarter" / "quarters", "надіслати" / "надіслали") counts as said."""
+        def said(w: str) -> bool:
+            return w in them or (len(w) >= 4 and any(len(t) >= 4 and difflib.SequenceMatcher(None, w, t).ratio() >= 0.75
+                                                    for t in them))
+        return sum(1 for w in me if not said(w))
+
+    def _echo_of(self, me: Line, them: list[Line]) -> bool:
+        """PB-434: one rule for both paths (a mic line after the system line, a held mic line a later system line
+        matches). Echo = like one system line within echo_window, or like them joined (an echo split over two system
+        lines), unless the mic line has several words the other side did not say: an echo loses or garbles words, it
+        does not add them, and a reply often repeats much of the question. Uncertain is kept. A removal logs one line
+        with the time, the likeness and the word counts, never the text."""
+        w = self.cfg["echo_window"]
+        near = sorted((t for t in them if abs(t.t - me.t) <= w), key=lambda t: t.t)
+        if not near:
+            return False
+        texts = [t.text for t in near] + ([" ".join(t.text for t in near)] if len(near) > 1 else [])
+        if not any(self._similar(me.text, x) for x in texts):
+            return False
+        mw = norm(me.text).split()
+        tw = [x for t in near for x in norm(t.text).split()]
+        new = self._new_words(mw, set(tw))
+        if new >= 3 or (new >= 2 and new * 4 >= len(mw)):
+            return False
+        a = norm(me.text)
+        likeness = max(difflib.SequenceMatcher(None, a, norm(x)).ratio() for x in texts)
+        log(f"echo: dropped a mic line at {hhmmss(me.t)}, likeness {likeness:.3f}, words: mic {len(mw)}, "
+            f"system {len(tw)}, new {new}")
+        return True
+
     def add(self, line: Line) -> None:
         with self.lock:
-            w = self.cfg["echo_window"]
             if line.channel == "them":
-                # Remove held mic lines that are an echo of this system line.
-                self.held_me = [m for m in self.held_me
-                                if not (abs(m.t - line.t) <= w and self._similar(m.text, line.text))]
+                # Remove held mic lines that are an echo of this system line (with the system lines just before it).
+                them = self.recent_them + [line]
+                self.held_me = [m for m in self.held_me if not self._echo_of(m, them)]
                 self._write(line)
                 self.recent_them.append(line)
                 self.recent_them = [l for l in self.recent_them if line.t - l.t <= 30]
             else:
-                if any(abs(t.t - line.t) <= w and self._similar(t.text, line.text) for t in self.recent_them):
+                if self._echo_of(line, self.recent_them):
                     return  # echo of something already written
                 self.held_me.append(line)
             self._release()
