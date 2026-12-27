@@ -681,3 +681,21 @@ items:
     title_uk: "Одна назва: Meeting Sheet"
     body_en: "The prepared document was called Brief in one place and Meeting Sheet in another. Now it is Meeting Sheet everywhere."
     body_uk: "Підготовлений документ в одному місці звався брифом, а в іншому Meeting Sheet. Тепер він усюди Meeting Sheet."
+  - id: signed_out_closed
+    version: 0.36.3
+    title_en: "Signed out means closed"
+    title_uk: "Вийшли з акаунта, і дзвінки закриті"
+    body_en: "After you sign out, no window of Pacenote shows your calls, notes or settings until the next sign-in."
+    body_uk: "Після виходу з акаунта жодне вікно Pacenote не показує дзвінки, нотатки чи налаштування до наступного входу."
+  - id: replies_kept
+    version: 0.36.3
+    title_en: "Your short answers stay in the transcript"
+    title_uk: "Ваші короткі відповіді лишаються в транскрипті"
+    body_en: "Without headphones a real answer could be taken for an echo and removed. Now it stays, and a quick answer of the other side stands after your question."
+    body_uk: "Без навушників справжню відповідь могло бути прийнято за відлуння і прибрано. Тепер вона лишається, а швидка відповідь співрозмовника стоїть після вашого запитання."
+  - id: says_what_is_missing
+    version: 0.36.3
+    title_en: "Pacenote says what is missing"
+    title_uk: "Pacenote каже, чого бракує"
+    body_en: "Without the components or a connected AI you see one clear sentence and a button that fixes it, not a system error."
+    body_uk: "Без компонентів або підключеного AI ви бачите одне зрозуміле речення і кнопку, що це виправляє, а не системну помилку."
