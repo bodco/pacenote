@@ -24,6 +24,7 @@ import argparse
 import collections
 import datetime as dt
 import difflib
+import functools
 import itertools
 import json
 import os
@@ -106,8 +107,9 @@ DEFAULTS = {
     "min_segment": 0.6,         # s, shorter segments are dropped
     "pre_roll": 0.3,            # s of audio kept before speech start
     "sticky_short": 2.0,        # s, segments shorter than this keep the channel's last language
-    "echo_window": 4.0,         # s, mic line equal to a system line within this window = echo
-    "echo_similarity": 0.6,
+    "echo_window": 4.0,         # s, a mic line is compared with the system lines that start within this window
+    "echo_new_words": 0.25,     # ... and is an echo only when at most this share of its words is new (echo_check)
+    "echo_lag": 0.9,            # ... and the same words were said at the same moment, give or take this many seconds
     "mic_hold": 3.0,            # s, mic lines wait this long for a matching system line
     "mic_hold_window": 4.0,     # s, mic lines are held only when the system channel had speech this recently
     "mic_stall_s": 12.0,        # s without any mic chunk = stalled
@@ -580,6 +582,7 @@ def reset_stop_counts() -> None:
     STOP_DROPPED.update(me=0, them=0)
     CREDIT_DROPPED.update(me=0, them=0)
     CREDIT_SEEN.clear()
+    ECHO_DROPPED.clear()
 
 
 def stop_summary() -> str:
@@ -1396,6 +1399,7 @@ class Line:
     row: str = ""             # the transcript row as written (set by Writer._write)
     row_occ: int = 0          # how many rows with the same text were written before this one: tells identical rows apart
     credit: tuple = (None, 0.0)   # PB-72: (language, seconds) the line adds to the call's language totals once written
+    end: float | None = None  # wall time the speech of the line ended (speech_end); None = unknown (echo_check)
 
 
 def tr_mark(src: str | None) -> str:
@@ -1412,6 +1416,248 @@ def hold_me_line(last_them_speech: float | None, line_t: float, window: float = 
     had speech within `window` s before the line started or later. With nobody else talking
     there is nothing to echo, so the PM's line is written at once."""
     return last_them_speech is not None and last_them_speech >= line_t - window
+
+
+def speech_end(seg: "Segment", cfg: dict) -> float:
+    """When the speech of a segment ended: a segment also holds the silence that closed it."""
+    return seg.t_end - min(float(cfg.get("end_silence", DEFAULTS["end_silence"])), seg.duration / 2)
+
+
+# Echo of the other side in the microphone (speakers instead of headphones). QA live (0.36.1): the old rule compared
+# letters (difflib, 0.6) and dropped "Yes. I will send the security questionnaire answers and the SOC 2 report by Friday"
+# as an echo of the question before it. The rule now: a mic line is an echo only when it brings almost nothing new. When
+# in doubt it stays: a doubled line is better than a lost promise.
+# Words that always count as new unless the other side said the very same one: numbers, dates, yes and no, who does it.
+_ECHO_CLASSES = {
+    "num": """one|1|один|одна|одне|одну two|2|два|дві|двох three|3|три|трьох four|4|чотири|чотирьох five|5|пять|пяти six|6|шість|шести
+        seven|7|сім|семи eight|8|вісім|восьми nine|9|девять|девяти ten|10|десять|десяти eleven|11|одинадцять twelve|12|дванадцять
+        thirteen|13|тринадцять fourteen|14|чотирнадцять fifteen|15|пятнадцять sixteen|16|шістнадцять seventeen|17|сімнадцять
+        eighteen|18|вісімнадцять nineteen|19|девятнадцять twenty|20|двадцять thirty|30|тридцять forty|40|сорок fifty|50|пятдесят
+        sixty|60|шістдесят seventy|70|сімдесят eighty|80|вісімдесят ninety|90|девяносто hundred|сто|сотня thousand|тисяча|тисячі|тисяч
+        million|мільйон|мільйони|мільйонів half|половина|половину first|перший|перша|перше|першого|першу second|другий|друга|друге|другого|другу
+        third|третій|третя|третє|третього|третю четвертий|четверте|четвертого пятий|пяте|пятого|пятій шостий|шосте|шостого|шостій
+        сьомий|сьоме|сьомого|сьомій восьмий|восьме|восьмого|восьмій девятий|девяте|девятого|девятій десятий|десяте|десятого|десятій
+        одинадцятого|одинадцятій дванадцятого|дванадцятій twice|двічі""",
+    "date": """monday|понеділок|понеділка tuesday|вівторок|вівторка wednesday|середа|середу|середи thursday|четвер|четверга
+        friday|пятниця|пятницю|пятниці saturday|субота|суботу|суботи sunday|неділя|неділю|неділі
+        january|січня|січень|січні february|лютого|лютий|лютому march|березня|березень|березні april|квітня|квітень|квітні
+        may|травня|травень|травні june|червня|червень|червні july|липня|липень|липні august|серпня|серпень|серпні
+        september|вересня|вересень|вересні october|жовтня|жовтень|жовтні november|листопада|листопад|листопаді
+        december|грудня|грудень|грудні today|сьогодні tomorrow|завтра yesterday|вчора|учора tonight morning|зранку|вранці
+        evening|ввечері|увечері|вечора noon|опівдні week|тиждень|тижні|тижня|тижнів month|місяць|місяця|місяці|місяців
+        next|наступний|наступного|наступному|наступної|наступну now|зараз later|пізніше soon|скоро незабаром""",
+    "yes": """yes|yeah|yep|так|ага|угу no|nope|ні not|не never|ніколи none ok|okay|окей sure agreed|agree|згоден|згодна|згодні
+        deal|домовились|домовилися correct exactly|точно absolutely definitely|обовязково certainly|звісно|звичайно
+        добре|гаразд cannot""",
+    "who": """i|я we|ми me|мені|мене us|нам|нас my|мій|моя|моє|мої our|наш|наша|наше|наші will would shall promise|обіцяю
+        можу можемо зможу зможемо зроблю зробимо буду будемо візьму беру""",
+}
+ECHO_KEY = {w: (kind, group.split("|")[0]) for kind, words in _ECHO_CLASSES.items()
+            for group in words.split() for w in group.split("|")}
+_ECHO_CONTRACTED = [(re.compile(a), b) for a, b in (
+    (r"\bcan't\b", "can not"), (r"\bcannot\b", "can not"), (r"\bwon't\b", "will not"), (r"n't\b", " not"), (r"'ll\b", " will"),
+    (r"'m\b", " am"), (r"'re\b", " are"), (r"'ve\b", " have"), (r"'d\b", " would"))]
+# Ukrainian: the answer to "надішлеш?" is "надішлю", one letter away: a verb that turned from "you" to "I" or "we" is new
+_ECHO_FIRST = re.compile(r"(?:ю|у|емо|ємо|имо|їмо)(?:ся|сь)?$")
+_ECHO_PROMISE = re.compile(r"..(?:ю|жу|шу|чу|емо|ємо|имо|їмо)(?:ся|сь)?$")      # "надішлю", "перевіримо", without "я"
+_ECHO_SECOND = re.compile(r"(?:еш|єш|иш|їш|ете|єте|ите|їте|іть|йте|ай|яй|и|ж)(?:ся|сь)?$")
+_ECHO_IMPERATIVE = re.compile(r"(?:ити|іти|ати|яти|іть|йте|и|й)(?:ся|сь)?$")
+ECHO_FUZZY = 0.75             # two spellings of one word, as Whisper mishears it ("licenses", "licences")
+ECHO_ALIKE = 0.4              # ... and a word misheard as another one ("terms", "turn"); less alike is a new word
+ECHO_OVERLAP = 0.5            # an echo is heard while the other side speaks: at least this share of a mic line of ...
+ECHO_OVERLAP_WORDS = 7        # ... up to so many words (a longer one is seldom the other side's words again)
+ECHO_SHORT = 5                # words: a shorter line that repeats a part of the other side's may be a confirmation
+ECHO_DROPPED: dict = {}       # reason -> mic lines dropped as echo in this call (status.json, diagnostics)
+
+
+def echo_words(text: str) -> list:
+    """[(word, is a name)]: lower case, no punctuation, contractions opened. A name: a capital inside a sentence."""
+    out, start = [], True
+    for raw in re.sub(r"[\u2019\u02bc`]", "'", text).split():
+        low = raw.lower()
+        for rx, b in _ECHO_CONTRACTED:
+            low = rx.sub(b, low)
+        core = raw.strip("\"'«»()[]")
+        name = not start and core[:1].isupper()
+        parts = [w for w in (re.sub(r"[^\w]", "", x) for x in re.split(r"[\s\-]+", low)) if w]
+        out += [(w, name and w not in ECHO_KEY) for w in parts]
+        if parts:
+            start = raw.rstrip("\"'»)")[-1:] in ".?!…"
+    return out
+
+
+def _echo_turned(mine: str, theirs: str) -> bool:
+    """"надішлеш" -> "надішлю", "оновіть" -> "оновлю": the person speaking took it on."""
+    return (mine != theirs and len(mine) >= 4 and mine[:3] == theirs[:3] and bool(_ECHO_FIRST.search(mine))
+            and bool(_ECHO_SECOND.search(theirs) or _ECHO_IMPERATIVE.search(theirs)))
+
+
+def _echo_new(w: str, name: bool) -> str:
+    """Why a word the other side did not say keeps the line at once: a number, a date, a name, yes or no, who does it."""
+    if w in ECHO_KEY:
+        return "new " + ECHO_KEY[w][0]
+    return "new num" if any(ch.isdigit() for ch in w) else "new name" if name else ""
+
+
+@functools.lru_cache(maxsize=20000)
+def _echo_ratio(a: str, b: str) -> float:
+    """How alike two words are (difflib), each pair measured once: the only slow step of the check."""
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _echo_alike(a: str, b: str, least: float) -> bool:
+    """_echo_ratio(a, b) >= least; most pairs are told apart by their lengths and letters, without measuring."""
+    if a == b:
+        return True
+    both = len(a) + len(b)
+    if 2 * min(len(a), len(b)) < least * both or 2 * sum(min(a.count(c), b.count(c)) for c in set(a)) < least * both:
+        return False
+    return _echo_ratio(a, b) >= least
+
+
+@functools.lru_cache(maxsize=20000)
+def _echo_same(mine: str, theirs: str) -> bool:
+    """One word, maybe misheard. Numbers, dates, yes, no and who does it must be the very same word."""
+    if mine == theirs:
+        return True
+    a, b = ECHO_KEY.get(mine), ECHO_KEY.get(theirs)
+    if a or b:
+        return a == b
+    if min(len(mine), len(theirs)) < 4 or any(ch.isdigit() for ch in mine + theirs) or _echo_turned(mine, theirs):
+        return False
+    return _echo_alike(mine, theirs, ECHO_FUZZY)
+
+
+@functools.lru_cache(maxsize=20000)
+def _echo_glued(a: str, b: str, one: str) -> bool:
+    """Two words on one side, one on the other: "web site", "question here" for "questionnaire"."""
+    if len(one) <= 4 or a in ECHO_KEY or b in ECHO_KEY or one in ECHO_KEY or not _echo_alike(a + b, one, ECHO_FUZZY):
+        return False
+    return _echo_ratio(a + b, one) > max(_echo_ratio(a, one), _echo_ratio(b, one))   # "the invoice" is not one word misheard
+
+
+def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
+    """Is the mic line `me` an echo of the other side's lines `near`? -> (echo, why, share of its words already said).
+    The words are matched in order over all the near lines together (one side may split a phrase the other joined). When
+    the end of the lines is known, a word counts as already said only if it was said at the same moment: an echo is
+    heard while the other side speaks, a reply comes after."""
+    lag, pre = float(cfg.get("echo_lag", DEFAULTS["echo_lag"])), float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    near = sorted(near, key=lambda x: x.t)
+    timed = me.end is not None and all(x.end is not None for x in near)
+    if timed:                                       # said wholly before or after the other side's line: not its echo
+        near = [x for x in near if me.t + pre < x.end and x.t + pre < me.end]
+    mine = echo_words(me.text)
+    theirs = []                                     # (word, when, the line)
+    for k, x in enumerate(near):
+        ws = echo_words(x.text)
+        theirs += [(w, x.t + (x.end - x.t) * i / len(ws) if timed else 0.0, k) for i, (w, _) in enumerate(ws)]
+    n, m = len(mine), len(theirs)
+    if not n or not m:
+        return False, "nothing near", 0.0
+    if timed and n <= ECHO_OVERLAP_WORDS:
+        over, upto = 0.0, me.t + pre                # s of the mic line said while the other side spoke
+        for x in near:
+            over += max(0.0, min(me.end, x.end) - max(upto, x.t + pre))
+            upto = max(upto, x.end)
+        if over < ECHO_OVERLAP * (me.end - me.t - pre):     # the two clocks can differ: a reply may seem to start early
+            return False, "not together", 0.0
+
+    # what each word of mine may be, among the words said at the same moment: {(i, j): [(words, step), ...]}
+    slack = lag + 0.2 * max(0, min(10, n) - 5)      # a long line is seldom said twice
+    reach = [slack + 0.12 * min(8.0, x.end - x.t) if timed else 0.0 for x in near]
+    hits: dict = {}
+    found = set()
+    lost, most = 0, int(n * float(cfg.get("echo_new_words", DEFAULTS["echo_new_words"])))
+    for i in range(n):
+        a, at = mine[i][0], me.t + (me.end - me.t) * i / n if timed else 0.0
+        a2 = mine[i + 1][0] if i + 1 < n else None
+        for j, (b, when, k) in enumerate(theirs):
+            if timed and abs(at - when) > reach[k]:
+                continue
+            got = []
+            if _echo_same(a, b):
+                got.append((1, (1, 1)))
+            if a2 is not None and _echo_glued(a, a2, b):
+                got.append((2, (2, 1)))
+                found.add(i + 1)
+            if j + 1 < m and _echo_glued(b, theirs[j + 1][0], a):
+                got.append((1, (1, 2)))
+            if got:
+                hits[(i, j)] = got
+                found.add(i)
+        if i not in found:                          # new whatever the order: most replies end here, after a few words
+            why = _echo_new(*mine[i])
+            lost += 1
+            if why or lost > most:
+                return False, why or "new words", round(1 - lost / n, 2)
+
+    # best[i][c]: the most words of mine[i:] found in order from column c on; two words may be one glued ("web site").
+    # Only the other side's words that match something are columns: the others never change the way through
+    cols = sorted({j + d for i, j in hits for _, (_, dj) in hits[(i, j)] for d in range(dj)})
+    at_col = {j: c for c, j in enumerate(cols)}
+    row_hits: list = [{} for _ in range(n)]
+    for (i, j), got in hits.items():
+        row_hits[i][at_col[j]] = got
+    w_ = len(cols)
+    best = [[0] * (w_ + 1) for _ in range(n + 2)]
+    step = [[(0, 1)] * w_ for _ in range(n)]
+    for i in range(n - 1, -1, -1):
+        row, below, mine_hits, way = best[i], best[i + 1], row_hits[i], step[i]
+        for c in range(w_ - 1, -1, -1):
+            top = row[c + 1]
+            if below[c] > top:
+                top, way[c] = below[c], (1, 0)
+            for words, (di, dj) in mine_hits.get(c, ()):
+                v = best[i + di][c + dj] + words
+                if v > top:
+                    top, way[c] = v, (di, dj)
+            row[c] = top
+    i = j = 0
+    new, used = [], []
+    while i < n and j < w_:
+        di, dj = step[i][j]
+        if di and dj:
+            used += cols[j:j + dj]
+        elif di:
+            new.append(mine[i])
+        i, j = i + di, j + dj
+    new += mine[i:]
+    share = round(best[0][0] / n, 2)
+    for w, name in new:
+        if _echo_new(w, name):
+            return False, _echo_new(w, name), share
+    if len(new) > most:
+        return False, "new words", share
+    said, taken = {x[0] for x in theirs}, set(used)
+    skipped = {x[0] for k, x in enumerate(theirs) if k not in taken}
+    for w, _ in new:
+        if any(_echo_turned(w, x) for x in said):
+            return False, "new who", share
+        if len(w) >= 4 and not any(_echo_alike(w, x, ECHO_ALIKE) for x in skipped):
+            return False, "new word", share         # it sounds like nothing the other side said: not a mishearing
+    if any(ECHO_KEY.get(theirs[k][0], ("", ""))[1] == "not" for k in range(used[0], used[-1]) if k not in taken):
+        return False, "new no", share               # "is not finished" -> "is finished"
+    whole = {theirs[k][2] for k in used}
+    part = len(used) < 0.8 * sum(1 for x in theirs if x[2] in whole)
+    said_it = [w for w, _ in mine]
+    if n < 3 and not any(said_it == [w for w, _, k in theirs if k == line] for line in range(len(near))):
+        return False, "short", share                # "Yes." over "Yes, that works for us": nobody can tell, so it stays
+    if part and n <= ECHO_SHORT and (not timed or any(ECHO_KEY.get(w, ("",))[0] in ("yes", "who") or _ECHO_PROMISE.search(w)
+                                                      for w in said_it)):
+        return False, "may be a confirmation", share        # "Yes, I will." over "Yes, I will send it"
+    return True, "misheard" if new or share < 1 else "part" if part else "same", share
+
+
+def count_echo_drop(why: str, share: float) -> None:
+    """Count one mic line dropped as echo and log it: the reason and the score, never the text."""
+    ECHO_DROPPED[why] = ECHO_DROPPED.get(why, 0) + 1
+    log(f"echo: mic line dropped ({why}, {share:.2f} of its words said by the other side), "
+        f"{sum(ECHO_DROPPED.values())} in this call")
+
+
+def echo_summary() -> str:
+    by = ", ".join(f"{k} {v}" for k, v in sorted(ECHO_DROPPED.items()))
+    return f"echo: mic lines dropped in this call: {sum(ECHO_DROPPED.values())}" + (f" ({by})" if by else "")
 
 
 class Writer:
@@ -1434,28 +1680,30 @@ class Writer:
         with open(path, "a", encoding="utf-8") as f:
             f.write(header)
 
-    def _similar(self, a: str, b: str) -> bool:
-        a, b = norm(a), norm(b)
-        if not a or not b:
+    def _near(self, them: Line, me: Line) -> bool:
+        return abs(them.t - me.t) <= float(self.cfg["echo_window"]) or (
+            them.end is not None and me.end is not None and them.t < me.end and me.t < them.end)
+
+    def _echo(self, me: Line) -> bool:
+        """Is this mic line an echo of the other side's lines written so far (echo_check)? A drop is counted."""
+        near = [t for t in self.recent_them if self._near(t, me)]
+        if not near:
             return False
-        if min(len(a.split()), len(b.split())) < 3:
-            return a == b          # short replies ("так", "ok") are often said by both sides
-        if a in b or b in a:
-            return True
-        return difflib.SequenceMatcher(None, a, b).ratio() >= self.cfg["echo_similarity"]
+        echo, why, share = echo_check(me, near, self.cfg)
+        if echo:
+            count_echo_drop(why, share)
+        return echo
 
     def add(self, line: Line) -> None:
         with self.lock:
-            w = self.cfg["echo_window"]
             if line.channel == "them":
-                # Remove held mic lines that are an echo of this system line.
-                self.held_me = [m for m in self.held_me
-                                if not (abs(m.t - line.t) <= w and self._similar(m.text, line.text))]
                 self._write(line)
                 self.recent_them.append(line)
                 self.recent_them = [l for l in self.recent_them if line.t - l.t <= 30]
+                # Remove held mic lines that are an echo of this system line (with the ones just before it).
+                self.held_me = [m for m in self.held_me if not (self._near(line, m) and self._echo(m))]
             else:
-                if any(abs(t.t - line.t) <= w and self._similar(t.text, line.text) for t in self.recent_them):
+                if self._echo(line):
                     return  # echo of something already written
                 self.held_me.append(line)
             self._release()
@@ -1578,7 +1826,8 @@ TAIL_LIVE_STATES = ("loading_model", "recording", "standby", "stopping")
 class TailModelError(RuntimeError):
     """The speech model of a tail could not load: the segment stays in the spool for the next launch."""
 TAIL_CFG_KEYS = ("model", "langs", "me_lang", "me_langs", "me_label", "them_label", "ui_lang", "prompt", "echo_window",
-                 "echo_similarity", "mic_hold", "mic_hold_window", "lang_warmup_s", "lang_bias", "lang_foreign_min",
+                 "echo_new_words", "echo_lag", "pre_roll", "end_silence", "mic_hold", "mic_hold_window",
+                 "lang_warmup_s", "lang_bias", "lang_foreign_min",
                  "max_no_speech", "slug")
 
 
@@ -1990,7 +2239,7 @@ def finish_tails(state_dir: Path, whisper_factory=None, live=None, abort: thread
             text, lang, tr_from = res
             last_lang[seg.channel] = lang
             writer.add(Line(seg.channel, seg.t_start, lang, apply_dictionary(text, DICT_RULES), translated_from=tr_from,
-                            seq=next(seq)))
+                            seq=next(seq), end=speech_end(seg, cfg)))
 
         def release():
             holder["w"] = None
@@ -8771,7 +9020,7 @@ def main() -> int:
             except Exception as e:  # noqa: BLE001
                 log(f"speakers: {e!r}")
         line_obj = Line(seg.channel, seg.t_start, lang, text, sid=sid, translated_from=translated_from,
-                        seq=next(line_seq), credit=getattr(res, "credit", (None, 0.0)))
+                        seq=next(line_seq), credit=getattr(res, "credit", (None, 0.0)), end=speech_end(seg, cfg))
         writer.add(line_obj)
         if lang_offer is not None:          # PB-267: is another language dominating? (codes and seconds only)
             try:
@@ -9358,6 +9607,7 @@ def main() -> int:
                           listener_age_s=listener_age(),
                           noise_dropped={k: v.noise_dropped for k, v in segs.items()},
                           stop_phrases_dropped=dict(STOP_DROPPED),
+                          echo_dropped=dict(ECHO_DROPPED),       # mic lines dropped as echo, by reason
                           talk_me_pct=(round(100 * talk["me"] / (talk["me"] + talk["them"]))
                                        if talk["me"] + talk["them"] > 30 else None),
                           monologue_s=(round(talk["mono"]) if talk["last_ch"] == "me"
@@ -9432,6 +9682,7 @@ def main() -> int:
         writer.marker(L("мікрофон вимкнено до кінця дзвінка", "microphone muted until the end of the call"))
     writer.close(f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n")
     log(stop_summary())                      # PB-275: the call summary of the stop-phrase filter (counts only)
+    log(echo_summary())
     call_end = now()                         # PB-72: one end time for both saves, the summary below can take a while
     save_call_languages(out, lang_share, call_end, prior_langs)  # PB-72: the measured languages, for the output language
     sheet_live.save_state(out)               # 0.10.0 (Meeting Sheet, phase 7): for the after-call check

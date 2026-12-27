@@ -157,7 +157,9 @@ def text(root: Path, facts: dict | None = None) -> str:
         lines.append(f"  {r['id']}: {r['state']} {r['detail']}".rstrip())
     try:
         st = json.loads((root / "state" / "status.json").read_text(encoding="utf-8"))
-        lines.append(f"last call: state={st.get('state')} lines={st.get('lines')} errors={st.get('errors')}")
+        echo = st.get("echo_dropped") if isinstance(st.get("echo_dropped"), dict) else {}
+        lines.append(f"last call: state={st.get('state')} lines={st.get('lines')} errors={st.get('errors')}"
+                     + (" echo_dropped=" + ",".join(f"{k}:{v}" for k, v in sorted(echo.items())) if echo else ""))
     except (OSError, ValueError):
         lines.append("last call: none")
     for name in ("recorder.log", "tips-engine.log", "window.log", "notes.log"):
