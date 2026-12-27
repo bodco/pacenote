@@ -828,6 +828,12 @@ def active_calls(data: Path) -> list:
     return [o["file"]] if o and o.get("file") else []
 
 
+def offer_unreadable(data: Path) -> bool:
+    """The record of the call that may be continued is there and cannot be read: which call it is, nobody can say."""
+    from . import resumable_call
+    return resumable_call._path(Path(data)).exists() and resumable_call.load(Path(data)) is None
+
+
 def _call_running(data: Path) -> bool:
     from .evidence import app as EA
     try:
@@ -947,6 +953,8 @@ class CopyHold:
     def open_now(self) -> set:
         """The keys of the folder's calls that are not done: unfinished, or written to since the running call began."""
         from . import call_layout as CL
+        if offer_unreadable(self.data):
+            raise ValueError("resumable-call.json")
         out = {CL.parse(s + ".md")["key"] for s in unfinished_calls(self.data, self.p)}
         since = W.call_since(self.data)
         return out | {CL.parse(t.name)["key"] for t in project_calls(self.root) if W.written_since(t, since)}
@@ -978,6 +986,13 @@ class HoldNow:
     def is_open(self, rel: str) -> bool:
         k = self._key(rel)
         return self.opened is not None and k in self.opened or self._continued(k)
+
+    def keep(self, rel: str) -> bool:
+        """For the check and the catch-up: a file neither replaced nor made read-only. With a list that cannot
+        be read, that is every file of a call."""
+        if self._key(rel) is None:
+            return False
+        return self.opened is None or offer_unreadable(self.of.data) or self.is_open(rel)
 
     def hold(self, rel: str) -> bool:
         k, f = self._key(rel), self.of.root / rel

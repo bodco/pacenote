@@ -429,6 +429,9 @@ def hold_of(data, active=()) -> Callable[[str], bool]:
     root = ws_root(data)
 
     def hold(call: str) -> bool:
+        from .sx3_drive import offer_unreadable
+        if offer_unreadable(data):
+            return True
         act = {rel(root, a) for a in (active() if callable(active) else active)}
         tails = finishing_names(data)
         if call in act or tails is None or call.rsplit("/", 1)[-1] in tails or written_since(root / call, call_since(data)):

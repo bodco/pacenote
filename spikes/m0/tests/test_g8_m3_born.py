@@ -260,6 +260,26 @@ def test_continue_call_in_the_middle_of_a_check_keeps_part_two(world, monkeypatc
     assert writable(md) and b"part two" in md.read_bytes()
 
 
+def test_an_offer_that_cannot_be_read_holds_every_call(world, monkeypatch):
+    from livetips_m0 import resumable_call as RC
+    md, late = call(world.root, world.fake), "2026-12-24-1300-late-call"
+    assert world.after()["ok"] and not writable(md)
+    os.chmod(md, stat.S_IREAD | stat.S_IWRITE)
+    md.write_bytes(md.read_bytes() + b"part two\n")
+    new = call(world.root, world.fake, late)
+    (world.data / "state").mkdir(exist_ok=True)
+    RC._path(world.data).write_text("{", encoding="utf-8")
+    monkeypatch.setattr(D, "active_calls", lambda d: [])         # what the unreadable offer gives
+    out = world.after()
+    assert next(a for a in out["answers"] if a["event"] == "mirror")["restored"] == []
+    assert writable(md) and b"part two" in md.read_bytes() and all(writable(f) for f in _files(new))
+    assert W.hold_of(world.data)("p/live/x/2026-12-24-1000-sync.md")
+    RC._path(world.data).unlink()
+    assert not W.hold_of(world.data)("p/live/x/2026-12-24-1000-sync.md")
+    world.after()
+    assert not writable(new)
+
+
 def test_the_workspace_never_wipes_or_registers_the_running_call(tmp_path):
     from livetips_m0.evidence import app as EA
     root = W.ws_root(tmp_path)

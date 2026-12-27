@@ -802,7 +802,7 @@ class Worker:
         m = ph.mirror(mode, events=self._mirror_events(op))
         if mode == M3 and getattr(self, "copy_hold", None) is not None:
             self._give_back(ph)
-            m.hold = self.copy_hold.now().is_open
+            m.hold = self.copy_hold.now().keep
         res = m.check()
         self._problem_check(op, res.status != "done" or bool(res.failed) or bool(res.own_failed))
         self._mirror_answer(op, res)
@@ -814,7 +814,7 @@ class Worker:
             self.emit("catch_up", id=op.get("id"), project=ph.project_id, status="refused", reason="not_m3", written=0, failed=0)
             return
         c = getattr(self, "copy_hold", None)
-        res = ph.switcher(M3).catch_up(hold=c.now().is_open if c is not None else None)
+        res = ph.switcher(M3).catch_up(hold=c.now().keep if c is not None else None)
         self._problem_check(op, res.status != "done")
         self.emit("catch_up", id=op.get("id"), project=ph.project_id, status=res.status, reason=res.reason,
                   written=len(res.written), failed=len(res.failed), conflicts=len(res.conflicts))
