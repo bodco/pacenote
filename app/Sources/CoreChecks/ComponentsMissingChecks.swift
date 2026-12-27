@@ -64,7 +64,7 @@ func componentsMissingPB430() {
     expect(ai != nil && gate != nil && gate!.lowerBound < ai!.lowerBound, "PB-430: the components are checked before the AI")
 
     let memory = src("Memory.swift")
-    expect(!memory.contains("[\"err\": r[\"error\"]") && memory.contains("error = Self.errorText(r, code: code)")
+    expect(!memory.contains("[\"err\": r[\"error\"]") && memory.contains("error: ok ? \"\" : Self.errorText(r, code: code)")
            && memory.contains("if EngineGate.isSentence(error) { InstallComponentsButton() }"),
            "PB-430: Search shows the components sentence with Install, never the raw error")
     let after = src("AfterCall.swift"), page = src("CallPage.swift")
