@@ -4268,7 +4268,11 @@ rules, so it shows the guard is consistent, not that it finds every break.
 Since 0.22.0 Pacenote needs an account. The sign-in screen comes first, before onboarding and Home, and comes back
 when the session ends (you signed out, another device signed you out, the password was changed on another Mac, the
 account was deleted); without a session the app offers only Quit. A live call is never cut: the sign-in screen waits
-until the call ends. For a project you keep on this Mac only, a saved session lets Pacenote work offline as before; a
+until the call ends. Signed out, every way into a window with calls, tasks, search, projects, people, preparations or
+settings (a menu, a button, a link, a shortcut, a notification, Try it, a file dropped on the Dock) opens the sign-in
+screen instead, and signing out closes all such windows. What's New, How Pacenote works, What Pacenote can do and the
+components setup can stay open; About Pacenote shows the standard About panel with the version. A file dropped on the
+Dock and a pacenote:// link wait for the sign-in and then open once (PB-443). For a project you keep on this Mac only, a saved session lets Pacenote work offline as before; a
 first launch without a network says so and offers Retry. For a project kept on the Pacenote server there is no offline
 mode: a preparation needs the server, while a call still records and its files wait on the Mac until the server has
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).

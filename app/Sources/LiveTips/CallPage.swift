@@ -2118,6 +2118,7 @@ struct TranscriptView: View {
 @MainActor
 enum FollowUpWindow {
     static func show(file: String) {
+        guard SignInGate.pass("follow-up", again: { show(file: file) }) else { return }      // PB-443
         guard ModuleGate.allow("followup") else { return }          // 0.18.0 (B3)
         HomeNav.shared.open(.call(file))
         HomeNav.shared.followUp = file

@@ -51,6 +51,7 @@ enum FeatureRegistry {
     }
 
     static func tryIt(_ f: Feature) {
+        guard SignInGate.pass("try it", again: { tryIt(f) }) else { return }      // PB-443: the feature list may stay open, Try it may not
         if let m = f.module, !ModuleGate.allow(m.module, m.level) { return }
         UsageLog.log("feature_try_it", ["feature": f.id])
         f.tryIt()

@@ -173,6 +173,7 @@ enum StorageMoveListWindow {
 
     /// Opens the window for the saved list and marks it asked: a start never opens it again (StorageFirstRunWindow).
     static func show() {
+        guard SignInGate.pass("storage move list", again: { show() }) else { return }      // PB-443
         if let w = window { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let rows = StorageSwitchWindow.moveRows()
         UserDefaults.standard.set(true, forKey: StorageFirstRunWindow.moveAskedKey)
@@ -230,7 +231,8 @@ enum StorageMoveDeleteWindow {
     private static var reply: ((Bool) -> Void)?
 
     static func ask(count: Int, bytes: Int64, projects: Int) async -> Bool {
-        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+        guard SignInGate.pass("storage move delete") else { return false }      // PB-443
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             reply = { c.resume(returning: $0) }
             let view = Localized {
                 StorageMoveDeleteView(count: count, bytes: bytes, projects: projects,

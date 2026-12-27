@@ -701,6 +701,7 @@ final class OnboardingWindow {
     static let model = OnboardingModel()
 
     static func show(resume: Bool = false) {
+        guard SignInGate.pass("onboarding", again: { show(resume: resume) }) else { return }      // PB-443
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { OnboardingView(m: model, close: { window?.close() }) }))
             w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs

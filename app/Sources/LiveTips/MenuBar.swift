@@ -229,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 0.22.0 (D50): where the app is: still reading the Keychain, the sign-in screen, or in (onboarding or Home).
     @MainActor func routeSignIn() {
+        defer { SignInGate.settle() }      // PB-443: a window asked for while the session was read opens now, or is dropped
         let a = PacenoteAccount.shared
         let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
         // (the gate only tells onboarding from Home after sign-in; launchWindows decides whether onboarding opens)
@@ -237,9 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .loading, .afterCall:
             return      // after the call: CallEngine.callEnded routes again
         case .signIn, .twoFactorSetup:      // PB-12: a required two-factor setup holds the app on the sign-in window too
-            HomeWindow.window?.close()
-            SettingsWindow.window?.close()
-            OnboardingWindow.window?.close()
+            SignInGate.closeAll()      // PB-443: every window that went through the gate, not only Home, Settings, Onboarding
             SignInWindow.show()
         case .onboarding, .home:
             let fromSignIn = SignInWindow.isVisible
@@ -251,9 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 0.22.0 (D50): without a session every way into the app opens the sign-in screen (a live call excepted).
+    /// PB-443: the same decision as the windows' own gate (SignInGate); while the session is read the window's gate waits.
     @MainActor func gatedToSignIn() -> Bool {
-        let a = PacenoteAccount.shared
-        guard a.sessionKnown, !a.signedIn || a.twoFactorGate, !callIsLive else { return false }   // PB-12: or the required setup
+        guard SignInGate.decision == .signIn else { return false }   // PB-12: or the required setup
         SignInWindow.show()
         return true
     }
@@ -522,7 +521,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func statusItemClicked(_ sender: Any?) {
-        if MainActor.assumeIsolated({ gatedToSignIn() }) { return }
+        // PB-443: the panel lists calls: not before the session is known, not signed out
+        guard MainActor.assumeIsolated({ SignInGate.pass("menu bar panel", again: { [weak self] in self?.statusItemClicked(nil) }) }) else { return }
         refresh()
         MainActor.assumeIsolated { panel?.toggle() }
         armMenuTimer()                      // PB-274: the 2 s poll while the panel is open
@@ -677,13 +677,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openOnboarding() { MainActor.assumeIsolated { if gatedToSignIn() { return }; OnboardingWindow.show() } }
     @objc func openSettings() { MainActor.assumeIsolated { if gatedToSignIn() { return }; SettingsWindow.show() } }
     @objc func openHowItWorks() { MainActor.assumeIsolated { HowItWorksWindow.show() } }
-    @objc func openAbout() { MainActor.assumeIsolated { SettingsWindow.show(tab: "about") } }
+    /// PB-443: signed out (or before the session is known) the standard macOS About panel with the version, no Settings.
+    @objc func openAbout() {
+        MainActor.assumeIsolated {
+            guard SignInGate.isOpen else { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate(ignoringOtherApps: true); return }
+            SettingsWindow.show(tab: "about")
+        }
+    }
     /// 0.16.0 (D3): Pacenote > Check for Updates…: a version waiting installs (after the call during a call),
     /// otherwise a check whose answer shows in About > Updates.
     @objc func checkForUpdates() {
         let up = UpdateService.shared
         if up.newVersion != nil { up.install() } else { up.checkNow() }
-        MainActor.assumeIsolated { SettingsWindow.show(tab: "about") }
+        openAbout()      // PB-443: signed out the standard About panel, not Settings
     }
     @objc func openSettingsTab() { MainActor.assumeIsolated { SettingsWindow.show() } }
 
@@ -886,7 +892,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showDemo() { UsageLog.log("demo_opened", ["kind": "call"]); openDemo("--prompter-demo") }
     @objc func showDemoPresentation() { UsageLog.log("demo_opened", ["kind": "presentation"]); openDemo("--prompter-demo-presentation") }
     @objc func openFeatures() { MainActor.assumeIsolated { FeaturesWindow.show() } }
-    @objc func openWhatsNew() { MainActor.assumeIsolated { SettingsWindow.show(tab: "help", anchor: SettingsSearch.whatsNewAnchor) } }
+    // PB-443: signed out (or before the session is known) the What's New window, not Settings
+    @objc func openWhatsNew() { MainActor.assumeIsolated { if !SignInGate.isOpen { WhatsNewWindow.show(); return }; SettingsWindow.show(tab: "help", anchor: SettingsSearch.whatsNewAnchor) } }
     func openDemo(_ flag: String) {
         MainActor.assumeIsolated {
             tips?.window?.close()

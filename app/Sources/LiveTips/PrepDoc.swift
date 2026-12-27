@@ -10,6 +10,7 @@ final class PrepDocWindow {
     static var windows: [String: NSWindow] = [:]
 
     static func show(path: String, title: String) {
+        guard SignInGate.pass("prep document", again: { show(path: path, title: title) }) else { return }      // PB-443
         if let w = windows[path] { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let w = NSWindow(contentViewController: NSHostingController(rootView: PrepDocView(path: path, title: title)))
         w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs

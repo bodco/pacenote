@@ -24,6 +24,7 @@ enum SheetPrepWindow {
 
     /// Get ready: Quick or Expert by the default rules (mode nil), or the one asked for; step for Expert.
     static func show(_ m: StartCallModel, mode: SheetMode? = nil, step: Int = 1, live: Bool = false) {
+        guard SignInGate.pass("meeting sheet", again: { show(m, mode: mode, step: step, live: live) }) else { return }      // PB-443
         // PB-99: a second click on Get ready (the first one still opening, or the window already open) brings that window
         // forward and keeps what was typed in it; an explicit mode or step (Add a source, Expert) still opens it anew
         if mode == nil, step == 1, !live, let w = openWindow(for: m) {
@@ -53,6 +54,7 @@ enum SheetPrepWindow {
     static var opening: [UUID: (token: UUID, event: String?)] = [:]
 
     private static func open(_ m: StartCallModel, mode: SheetMode?, step: Int, live: Bool, preload: SheetCache.Preload) {
+        guard SignInGate.pass("meeting sheet", again: { open(m, mode: mode, step: step, live: live, preload: preload) }) else { return }      // PB-443
         SheetLibrary.shared.reload()
         let d = SheetDraft(model: m, preload: preload)
         d.live = live
