@@ -10,7 +10,7 @@ const invoke = vi.fn(async (cmd: string, a?: unknown) => (cmd === "pn_sx3" ? ans
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (_n: string, f: (m: { payload: unknown }) => void) => { push = (p) => f({ payload: p }); return () => {}; } }));
 
-import { ProjectStorage, planText, size } from "../src/storage";
+import { ProjectStorage, moveStopWords, planText, size } from "../src/storage";
 import { translator } from "../src/i18n";
 
 const t = translator("en");
@@ -18,6 +18,26 @@ const calls = (op: string) => invoke.mock.calls.map((c) => c[1] as Args).filter(
 afterEach(() => { cleanup(); invoke.mockClear(); answer = () => ({ ok: true }); push = null; });
 
 describe("where a project is kept", () => {
+  it("PB-438: says why a move stopped in words with counts, never the bare code", () => {
+    for (const lang of ["en", "uk"]) {
+      const tl = translator(lang);
+      const calls = moveStopWords(tl, { reason: "calls_not_synced", calls: ["2026-11-05-weekly-sync"], call_files: 2, upload: 1, fetch: 0 });
+      expect(calls).toContain("2026-11-05-weekly-sync");
+      expect(calls).not.toContain("storage.migrate");
+      expect(calls).not.toMatch(/calls_not_synced|incomplete/);
+      for (const reason of ["folder_missing", "folder_unreadable", "incomplete", "bad_op"]) {
+        const w = moveStopWords(tl, { reason });
+        expect(w).not.toContain("storage.migrate");
+        expect(w).not.toContain(reason);
+      }
+      expect(tl("storage.migrate.keptHere", { n: 2 })).toContain("2");
+    }
+    expect(moveStopWords(t, { reason: "files_not_fetched", fetch: 3 })).toContain("files from Google Drive that did not arrive: 3");
+    expect(moveStopWords(t, { reason: "calls_not_synced", calls: ["a", "b"], call_files: 5, upload: 1 }))
+      .toBe("calls not on the Pacenote server yet: 2 (a, b); open the page of each call once, that sends it, then press Continue; files that did not upload: 1; check the connection, then press Continue");
+    expect(moveStopWords(t, { calls: ["a", "b", "c", "d", "e", "f"], call_files: 6 })).toContain("(a, b, c, d, e, ...)");
+  });
+
   it("says what a switch does in the Mac's words", () => {
     expect(size(1536)).toBe("1.5 KB");
     expect(planText(t, "m1_to_m3", { event: "dry_run", files: 3, bytes: 2048 })).toContain("uploads 3 files (2.0 KB)");

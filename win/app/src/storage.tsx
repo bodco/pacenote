@@ -12,7 +12,7 @@ const MODES: Mode[] = ["local", "server", "server_copy"];
 const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3" };
 type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; blockers?: string[]; code?: string; remove_files?: number; remove_bytes?: number };
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
-  plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string } | null;
+  plan?: Plan | null; answer?: (MoveEnd & { state?: string; reason?: string; code?: string; event?: string }) | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean };
 type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
 
@@ -52,6 +52,22 @@ export function pausedText(t: T, reason: string, lang = "en"): string {
   const got = t(k);
   const own: PausedWords = PAUSED[lang] ?? PAUSED_EN;
   return got && got !== k ? got : own[reason] ?? own.call;
+}
+
+/** PB-438: the engine's end of a move (the final `state` event: `reason` and its counts). */
+export type MoveEnd = { reason?: string | null; code?: string; calls?: string[]; call_files?: number; fetch?: number; upload?: number; kept_here?: number };
+
+/** PB-438: why a move stopped, in words with counts and what to do. Never the bare code ("incomplete", "bad_op"). */
+export function moveStopWords(t: T, a: MoveEnd | null | undefined): string {
+  const why = a?.reason ?? "";
+  if (why === "folder_missing" || why === "folder_unreadable") return t(`storage.migrate.why.${why}`);
+  const parts: string[] = [];
+  const calls = a?.calls ?? [];
+  const named = calls.slice(0, 5).join(", ") + (calls.length > 5 ? ", ..." : "");
+  if ((a?.call_files ?? 0) > 0 || calls.length > 0) parts.push(t("storage.migrate.why.calls", { n: calls.length || (a?.call_files ?? 0), calls: named }));
+  if ((a?.fetch ?? 0) > 0) parts.push(t("storage.migrate.why.fetch", { n: a?.fetch ?? 0 }));
+  if ((a?.upload ?? 0) > 0) parts.push(t("storage.migrate.why.upload", { n: a?.upload ?? 0 }));
+  return parts.length ? parts.join("; ") : t("storage.migrate.why.other");
 }
 
 export const pcWords = (t: T): T => (k, v) => t(k.startsWith("storage.") && PC.has(k.slice(8)) ? `storageWin.${k.slice(8)}` : k, v);
@@ -105,10 +121,14 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     sx3(move ? "start" : "switch", slug, move ? { to: s.to } : { to: s.to, plan_id: s.plan.plan_id }).then((a) => {
       onChanged?.();
       if (a.ok) {
-        setStage({ at: "result", error: false, text: s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`) });
+        const kept = move ? a.answer?.kept_here ?? 0 : 0;
+        const done = s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`);
+        setStage({ at: "result", error: false, text: kept > 0 ? `${done} ${t("storage.migrate.keptHere", { n: kept })}` : done });
       } else {
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
-        setStage({ at: "result", error: true, text: why === "checksum" ? t("storage.switch.checksumFailed") : move ? t("storage.migrate.failed", { reason: why }) : t("storage.switch.interrupted") });
+        // PB-438: a move that stopped says why in words; a missing answer keeps the sign-in or offline words
+        const words = a.answer ? moveStopWords(t, a.answer) : a.signed_in === false || a.offline ? problem(a) : t("storage.migrate.why.other");
+        setStage({ at: "result", error: true, text: why === "checksum" ? t("storage.switch.checksumFailed") : move ? t("storage.migrate.failed", { reason: words }) : t("storage.switch.interrupted") });
       }
     }, (e) => setStage({ at: "result", error: true, text: String(e) }));
   };

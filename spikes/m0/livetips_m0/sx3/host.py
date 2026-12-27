@@ -160,6 +160,11 @@ def _expired(at: Any, now: float) -> bool:
     return t.timestamp() < now
 
 
+class FolderMissing(ValueError):
+    """PB-438: the project folder is not there (an unmounted disk). A ValueError, so every older caller still refuses
+    the op; the worker names it `folder_missing` instead of `bad_op`."""
+
+
 class DownloadFailed(Exception):
     """One object could not be brought down. Carries only a reason code."""
 
@@ -368,7 +373,7 @@ class ProjectHost:
 
     def _need_root(self) -> Path:
         if self.root is None or not self.root.is_dir():
-            raise ValueError("project folder is missing")
+            raise FolderMissing("project folder is missing")
         return self.root
 
     # ---- small ports ---------------------------------------------------------------------------------------------

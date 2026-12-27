@@ -184,7 +184,7 @@ struct StorageSettingsPane: View {
     static func waitText(_ r: StorageWaitRow) -> String {
         let mode = StorageModeText.name(r.target)
         guard let f = r.failure else { return L("storage.wait.line", ["project": r.name, "mode": mode]) }
-        return L("storage.failed.line", ["project": r.name, "mode": mode, "step": L(f.textKey), "code": f.reason])
+        return L("storage.failed.line", ["project": r.name, "mode": mode, "step": L(f.textKey)])
     }
 
     /// PB-372: the move of all projects: its progress while it runs, Continue after a quit, then what moved and what did not.

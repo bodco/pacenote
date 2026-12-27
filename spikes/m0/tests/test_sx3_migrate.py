@@ -406,8 +406,11 @@ def test_a_work_path_recorded_as_a_raw_file_by_an_older_run_is_rerouted(tmp_path
     server = FakeServer()
     r = M.Migration("p1", root, man, inventory=inv, uploader=server, build_archives=None).run()
     _assert_nothing_raw(server, man)
-    assert man.get("live/Misc/.work/notes.bin")["source"] == M.SOURCE_WORK
-    assert man.get("live/Misc/.work/notes.bin")["unit"] == "live/Misc"
+    sp = RENAMED + "/.work/2026-11-05-1430-weekly-sync.speakers.json"
+    assert man.get(sp)["source"] == M.SOURCE_WORK and man.get(sp)["unit"] == RENAMED
+    # PB-438: a name Pacenote does not know stays on this computer: the older entry is dropped, the file is counted
+    assert man.get("live/Misc/.work/notes.bin") is None and r.kept_here == ["live/Misc/.work/notes.bin"]
+    assert (root / "live/Misc/.work/notes.bin").is_file()
     assert r.status == "incomplete"
 
 
@@ -703,3 +706,159 @@ def test_a_server_copy_beside_its_original_is_never_pending_and_an_older_entry_i
     assert all((root / t).is_file() for t in twins)
     assert M.is_server_twin(twins[1]) and not M.is_server_twin("docs/plan (from server).md")
     assert not M.is_server_twin(CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json")
+
+
+# ------------------------------------------------- PB-438: a move that stopped as "incomplete" for ever, no reason
+
+def _pending_entry(man, rel, **extra):
+    man.update(rel, state="pending", kind="transcript", origin="pacenote", source="file", unit=None,
+               call=M.call_folder_of(rel), size=5, mtime_ns=1, **extra)
+
+
+def _files(root):
+    return sorted((p.relative_to(root).as_posix(), p.read_bytes()) for p in root.rglob("*") if p.is_file())
+
+
+def test_pb438_a_pending_entry_whose_file_is_gone_is_dropped_and_the_move_ends(tmp_path):
+    """(a) QA live 27.12: migration.json kept an entry for a file the person removed; every Continue stopped again."""
+    root = project(tmp_path)
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    _pending_entry(man, CALL + "/2026-11-04-0900-old-call.md", last_reason="server_error")
+    _pending_entry(man, "notes/gone.md")
+    _pending_entry(man, CALL + "/.work/2026-11-04-0900-old-call.tips.jsonl", source="work", unit=CALL)
+    gone_call = "live/2026-11-03-removed-call"                  # a call folder removed after its archive failed
+    _pending_entry(man, gone_call + "/.work/2026-11-03-0900-removed-call.tips.jsonl", source="work", unit=gone_call)
+    man.update(gone_call + "/call.work.zip", state="pending", source="archive", unit=gone_call, kind="work_archive",
+               origin="pacenote", last_reason="server_error")
+    before = _files(root)
+    m = M.Migration("p1", root, man, inventory=fake_inventory, uploader=FakeServer(), build_archives=fake_build_archives)
+    r = m.run()
+    assert r.status == "done", r
+    ents = man.entries()
+    assert "notes/gone.md" not in ents and CALL + "/2026-11-04-0900-old-call.md" not in ents
+    assert CALL + "/.work/2026-11-04-0900-old-call.tips.jsonl" not in ents
+    assert not any(k.startswith(gone_call) for k in ents)
+    assert _files(root) == before                               # nothing of the person changed
+    v = m.verify(lambda oid: {"verified_at": 1, "wrapped_key": "k"}, lambda: True)
+    assert v.ready, v.blockers                                  # the move really ends: verify passes too
+
+
+def test_pb438_a_gone_file_that_was_on_the_server_or_waits_for_drive_is_never_dropped(tmp_path):
+    root = project(tmp_path)
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    _pending_entry(man, "notes/replaced.md", replaces="o-old")              # confirmed once: the server has an older one
+    _pending_entry(man, "notes/reading.md", awaiting_object_id="o-wait")    # uploaded, waiting for its read-back
+    man.update("notes/removed-after-move.md", state="confirmed", object_id="o-1", source="file", size=1, mtime_ns=1)
+    _drive_meta(root, ("2026-11-05-1430-weekly-sync.recording-2.mp4", "drive-file-2"))
+    r = M.Migration("p1", root, man, inventory=fake_inventory, uploader=FakeServer(),
+                    build_archives=fake_build_archives).run()
+    ents = man.entries()
+    assert {"notes/replaced.md", "notes/reading.md", "notes/removed-after-move.md"} <= set(ents)
+    assert "video/2026-11-05-1430-weekly-sync.recording-2.mp4" in r.needs_fetch
+    assert r.status != "done"
+
+
+@pytest.mark.parametrize("how", ["missing", "unreadable", "empty"])
+def test_pb438_a_missing_or_unreadable_project_folder_stops_with_that_reason_and_drops_nothing(tmp_path, monkeypatch,
+                                                                                                how):
+    """An unmounted disk or an offline cloud folder looks like "every file is gone": nothing may be dropped then."""
+    root = project(tmp_path)
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    _pending_entry(man, "lessons.md")
+    _pending_entry(man, CALL + "/2026-11-05-1430-weekly-sync.notes.md")
+    before = man.entries()
+    if how == "missing":
+        root = tmp_path / "Unmounted"
+    elif how == "empty":
+        root = tmp_path / "Empty"
+        root.mkdir()
+    else:
+        real = os.scandir
+
+        def scandir(p="."):
+            if os.path.realpath(p) == os.path.realpath(root):
+                raise PermissionError(13, "denied")
+            return real(p)
+        monkeypatch.setattr(M.os, "scandir", scandir)
+    m = M.Migration("p1", root, man, inventory=fake_inventory, uploader=FakeServer(),
+                    build_archives=fake_build_archives)
+    r = m.run()
+    assert r.status == "stopped"
+    assert r.reason == ("folder_missing" if how == "missing" else "folder_unreadable")
+    assert man.entries() == before
+    assert m.report(r)["reason"] == r.reason
+    if how != "missing":
+        assert m.verify(lambda oid: {}, lambda: True).ready is False
+        assert man.entries() == before
+
+
+UNKNOWN_WORK = CALL + "/.work/my scratch notes.txt"
+
+
+def _known_only(r, unit):
+    """The real engine-T2 packs only the names of the call layout; `fake_build_archives` packs everything."""
+    objs = fake_build_archives(r, unit)
+    for o in objs:
+        o.members = tuple(m for m in o.members if m != UNKNOWN_WORK)
+    return objs
+
+
+def test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block(tmp_path):
+    """(b) A file Pacenote does not know in a call's .work/: never sent, never removed, counted, and the move ends."""
+    root = project(tmp_path)
+    (root / UNKNOWN_WORK).write_text("Emily's own notes", encoding="utf-8")
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    man.update(UNKNOWN_WORK, state="pending", kind="work_archive", origin="pacenote", source="work", unit=CALL,
+               call=CALL, size=17, mtime_ns=1, last_reason="not_packed")           # what the stopped move left
+    server = FakeServer()
+    m = M.Migration("p1", root, man, inventory=fake_inventory, uploader=server, build_archives=_known_only)
+    r = m.run()
+    assert r.status == "done", r
+    assert r.kept_here == [UNKNOWN_WORK] and UNKNOWN_WORK not in man.entries()
+    assert all(i.key != UNKNOWN_WORK for i in server.calls)
+    assert (root / UNKNOWN_WORK).read_text(encoding="utf-8") == "Emily's own notes"
+    assert m.report(r)["kept_here"] == 1
+    assert M.is_unknown_work(UNKNOWN_WORK) and M.is_unknown_work(CALL + "/.work/sub/x.json")
+    assert not M.is_unknown_work(CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json")
+    assert not M.is_unknown_work(CALL + "/.work/web/example.com/example-com-pricing.txt")
+    assert not M.is_unknown_work("live/Misc/stray.speakers.json") and not M.is_unknown_work("notes/a.txt")
+
+
+def test_pb438_a_known_work_file_the_builder_fails_on_still_blocks(tmp_path):
+    """Data safety: a builder failure is never read as "unknown name"; a known .work file stays pending and is named."""
+    root = project(tmp_path)
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    m = M.Migration("p1", root, man, inventory=fake_inventory, uploader=FakeServer(), build_archives=lambda r, u: [])
+    r = m.run()
+    sp = CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json"
+    assert r.status == "incomplete" and sp in r.pending and r.kept_here == []
+    rep = m.report(r)
+    assert rep["reason"] == "files_not_uploaded" and rep["upload"] >= 1
+
+
+def test_pb438_calls_not_on_the_server_are_named_with_their_call(tmp_path):
+    """(c) The window must say which calls are not on the server yet."""
+    root = project(tmp_path)
+    server = FakeServer()
+    for rel in (CALL + "/2026-11-05-1430-weekly-sync.md", CALL + "/2026-11-05-1430-weekly-sync.notes.md"):
+        server.answer[rel] = "pending:" + M.CALL_NOT_SYNCED
+    m = mig(tmp_path, root, server)
+    r = m.run()
+    assert r.status == "incomplete"
+    rep = m.report(r)
+    assert rep["reason"] == "calls_not_synced" and rep["calls"] == [CALL.split("/")[-1]]
+    assert rep["call_files"] == 2 and rep["upload"] == 0 and rep["fetch"] == 0
+    server.answer.clear()                                       # the call page sent the call: Continue ends done
+    r = m.run()
+    assert r.status == "done" and m.report(r)["reason"] is None
+
+
+def test_pb438_the_report_counts_files_that_did_not_upload_and_drive_files_that_did_not_arrive(tmp_path):
+    root = project(tmp_path)
+    _drive_meta(root, ("2026-11-05-1430-weekly-sync.recording-2.mp4", "drive-file-2"))
+    server = FakeServer()
+    server.answer["lessons.md"] = "pending"
+    m = mig(tmp_path, root, server)
+    rep = m.report(m.run())
+    assert rep["upload"] == 1 and rep["fetch"] == 1 and rep["calls"] == []
+    assert rep["reason"] == "files_not_fetched"

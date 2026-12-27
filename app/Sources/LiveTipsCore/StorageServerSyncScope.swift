@@ -127,13 +127,17 @@ public struct StorageSwitchFailure: Codable, Equatable {
     }
 
     /// The step a reason word belongs to. Codes only, the end of the i18n key `storage.failed.step.<step>`.
-    public static let steps = ["upload", "fetch", "verify", "download", "files", "mode", "memory", "offline", "worker", "other"]
+    public static let steps = ["upload", "fetch", "verify", "download", "files", "mode", "memory", "offline", "worker", "calls", "folder", "other"]
 
     public static func step(for reason: String?) -> String {
         switch reason ?? "" {
-        case "incomplete", "stopped", "server_error", "parts_incomplete", "call_not_synced", "invalid", "replaces_stale":
+        case "calls_not_synced", "call_not_synced":          // PB-438: calls not on the server yet, the call page sends one
+            return "calls"
+        case "folder_missing", "folder_unreadable":          // PB-438: an unmounted disk, an offline cloud folder
+            return "folder"
+        case "incomplete", "files_not_uploaded", "stopped", "server_error", "parts_incomplete", "invalid", "replaces_stale":
             return "upload"
-        case "needs_fetch", "source_missing":
+        case "needs_fetch", "files_not_fetched", "source_missing":
             return "fetch"
         case "not_verified", "verification_pending", "verify_failed", "hmac_mismatch", "checksum_mismatch":
             return "verify"
@@ -155,6 +159,9 @@ public struct StorageSwitchFailure: Codable, Equatable {
     }
 
     public var textKey: String { "storage.failed.step." + step }
+
+    /// PB-438: the words of a reason code (the step's text key), for every place that would show the bare code.
+    public static func textKey(for reason: String?) -> String { "storage.failed.step." + step(for: reason) }
 
     /// The stored rows (slug -> one JSON string each); a row that does not read is skipped.
     public static func decode(_ all: [String: String]) -> [String: StorageSwitchFailure] {

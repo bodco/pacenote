@@ -40,7 +40,7 @@ from typing import Any, Callable, Dict, Optional
 
 from . import api as A
 from . import inventory as INV
-from .host import Session, decode_dedup_key, engine_mode, wire_mode
+from .host import FolderMissing, Session, decode_dedup_key, engine_mode, wire_mode
 from .migrate import EVENT_BAD_METADATA, EVENT_NEEDS_FETCH, SOURCE_ARCHIVE, pause_reason
 from .mirror import EVENT_RESTORED, MirrorResult
 from .switch import M1, M2, M3, PH_DONE, PH_FLIPPED
@@ -61,6 +61,13 @@ class _Stopping(Exception):
 
 class NeedToken(Exception):
     """The server said 401: ask the app for a fresh token, then run the op again."""
+
+
+def _words(mig, r) -> tuple:
+    """PB-438: (reason, counts) of a stopped move for the window's words (`migrate.report`). The call names go only
+    to the app on stdout, never to a log line."""
+    rep = dict(mig.report(r))
+    return rep.pop("reason") or "incomplete", rep
 
 
 def _num(v: Any, lo: float, hi: float, default: float) -> float:
@@ -357,6 +364,10 @@ class Worker:
                 self.error("manifest", type(e).__name__, id=oid)
                 self._end_failed(op, "manifest")
                 return
+            except FolderMissing:                                # PB-438: an unmounted disk is named, not bad_op
+                self.error("folder_missing", "the project folder is missing", id=oid)
+                self._end_failed(op, "folder_missing")
+                return
             except ValueError as e:
                 self.error("bad_op", str(e)[:120], id=oid)
                 self._end_failed(op, "bad_op")
@@ -451,7 +462,8 @@ class Worker:
             return
         if target == M3:
             ph.switcher(M3).adopt_copy(mig)
-        self.emit("state", id=oid, project=ph.project_id, state="done", reason=None, mode=wire_mode(target))
+        self.emit("state", id=oid, project=ph.project_id, state="done", reason=None, mode=wire_mode(target),
+                  kept_here=len(mig.kept_here()))
         self._queue_backfill(ph, "{}.graph".format(oid) if oid else None)
 
     def _fail(self, op: dict, reason: str, **extra: Any) -> None:
@@ -496,10 +508,11 @@ class Worker:
                     if self._stopping.is_set():
                         raise _Stopping()
                     if time.time() >= end:
-                        self._fail(op, "needs_fetch", refs=r.needs_fetch)
+                        self._fail(op, "needs_fetch", refs=r.needs_fetch, **_words(mig, r)[1])
                         return False
                 continue
-            self._fail(op, "incomplete", pending=len(r.pending), flagged=len(r.flagged), refused=len(r.refused))
+            why, rep = _words(mig, r)                            # PB-438: the reason in counts, never "incomplete"
+            self._fail(op, why, pending=len(r.pending), flagged=len(r.flagged), refused=len(r.refused), **rep)
             return False
 
     def _verify(self, op: dict, ph, mig) -> str:

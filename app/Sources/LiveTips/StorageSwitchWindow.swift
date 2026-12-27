@@ -214,7 +214,7 @@ final class StorageSwitchHost: ObservableObject {
             guard let s = flow?.migrationScreen(dryRun: dry) else { refuse(.noPlan); return }
             stage = .migration(s, note: nil)
         default:
-            stage = .result(MigrationText("storage.migrate.failed", ["reason": Self.outcome(r).reason ?? "error"]), ok: false)
+            stage = .result(MigrationText("storage.migrate.failed", ["reason": L(StorageSwitchFailure.textKey(for: Self.outcome(r).reason ?? "error"))]), ok: false)
         }
     }
 
@@ -419,7 +419,9 @@ final class StorageSwitchHost: ObservableObject {
             refuse(f.refusal ?? .noPlan)
         case .interrupted(let k, let why):
             StorageSwitchWindow.setFailure(slug, StorageSwitchFailure(target: k.target, kind: k.rawValue, reason: why, at: Date()))
-            stage = .result(k.usesMigration ? MigrationText("storage.migrate.failed", ["reason": why]) : (f.message ?? MigrationText("storage.switch.interrupted")), ok: false)
+            // PB-438: the reason in words (the step's text), never the engine's code
+            stage = .result(k.usesMigration ? MigrationText("storage.migrate.failed", ["reason": L(StorageSwitchFailure.textKey(for: why))])
+                                            : (f.message ?? MigrationText("storage.switch.interrupted")), ok: false)
         case .finishing:
             stage = .result(MigrationText("storage.migrate.finishing"), ok: false)
         case .confirming, .running:

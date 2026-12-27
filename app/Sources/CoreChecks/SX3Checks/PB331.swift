@@ -141,6 +141,8 @@ func pb331Failure() {
            && F.step(for: "mode_not_set") == "mode" && F.step(for: "exited") == "worker" && F.step(for: "offline") == "offline"
            && F.step(for: "graph_not_restored") == "memory" && F.step(for: "kept_files") == "files" && F.step(for: "not_verified") == "verify"
            && F.step(for: nil) == "other" && F.step(for: "something_new") == "other" && F.step(for: "local_file_missing") == "other", "PB-331: a failed end names its step")
+    expect(F.step(for: "calls_not_synced") == "calls" && F.step(for: "files_not_uploaded") == "upload" && F.step(for: "files_not_fetched") == "fetch"
+           && F.step(for: "folder_missing") == "folder" && F.step(for: "folder_unreadable") == "folder", "PB-438: the engine's new reasons name their step")
     let at = Date(timeIntervalSince1970: 1_766_400_000)
     let f = F(target: .serverCopy, kind: StorageSwitchKind.toCopy.rawValue, reason: "incomplete", at: at)
     expect(f.step == "upload" && f.textKey == "storage.failed.step.upload", "PB-331: the step and its text key")
@@ -157,8 +159,9 @@ func pb331Failure() {
                                                                    "storage.wait.review", "storage.org.setsForAll", "storage.org.keeps"]
         let missing = keys.filter { ((o[$0] as? String) ?? "").isEmpty }
         expect(missing.isEmpty, "PB-331: the texts are in \(lang).json (missing \(missing))")
-        expect(((o["storage.failed.line"] as? String) ?? "").contains("{code}") && ((o["storage.failed.line"] as? String) ?? "").contains("{step}"),
-               "PB-331: the failure line in \(lang) shows the step and the code")
+        // PB-438: the line names the step in words; the engine's code is never shown
+        expect(!((o["storage.failed.line"] as? String) ?? "").contains("{code}") && ((o["storage.failed.line"] as? String) ?? "").contains("{step}"),
+               "PB-438: the failure line in \(lang) shows the step in words, never the code")
         expect(!keys.contains { ((o[$0] as? String) ?? "").contains("\u{2014}") }, "PB-331: no em dash in \(lang)")
     }
 }

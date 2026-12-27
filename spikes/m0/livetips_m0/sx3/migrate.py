@@ -68,7 +68,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from .. import call_layout as CL
 from .. import filelock
+from . import classify as C
 from .workspace import CONFIRMED, PENDING, ManifestError, _atomic_write
 
 MANIFEST_VERSION = 1
@@ -195,7 +197,63 @@ class RunResult:
     refused: List[str] = field(default_factory=list)   # unusable inventory paths and unreadable Pacenote metadata
                                                         # ("<rel> (unreadable metadata)"); never `done` with any
     call_not_synced: List[str] = field(default_factory=list)   # pending call files whose call has no server row
+    kept_here: List[str] = field(default_factory=list)  # PB-438: .work files with a name Pacenote does not know
     passes: int = 0
+
+
+# PB-438: why a move stopped, for the words of the window (never a bare code). Folder reasons stop the run at once.
+FOLDER_MISSING, FOLDER_UNREADABLE = "folder_missing", "folder_unreadable"
+CALLS_NOT_SYNCED, FILES_NOT_FETCHED, FILES_NOT_UPLOADED = "calls_not_synced", "files_not_fetched", "files_not_uploaded"
+_REC_STEM = re.compile(r"^(\d{4}-\d{2}-\d{2})-\d{4}-([^./]+)\.")
+
+
+def folder_problem(root: Path, pending: bool = False) -> Optional[str]:
+    """None when the project folder can be read now; `folder_missing` (not there: an unmounted disk) or
+    `folder_unreadable` (cannot be listed, or lists as empty while files of it wait: a cloud folder that is offline).
+    Fails closed: the gone-file rule below only runs when this is None."""
+    try:
+        if not os.path.isdir(root):
+            return FOLDER_MISSING
+        with os.scandir(root) as it:
+            empty = next(iter(it), None) is None
+    except OSError:
+        return FOLDER_UNREADABLE
+    return FOLDER_UNREADABLE if empty and pending else None
+
+
+def call_name(rel: str) -> Optional[str]:
+    """The call a file belongs to, as the window names it: its call folder (`2026-11-05-weekly-sync`); a recording in
+    `video/` by its stem's date and title. None for a file of no call."""
+    folder = call_folder_of(rel)
+    if folder is not None:
+        return folder.split("/", 1)[1]
+    m = _REC_STEM.match(rel.rsplit("/", 1)[-1]) if rel.startswith("video/") else None
+    return CL.folder_name(m.group(1), m.group(2)) if m else None
+
+
+def report(r: "RunResult") -> Dict[str, Any]:
+    """PB-438: the stop of a run in counts, for the words of the window. `reason` is the first of: the folder,
+    calls not on the server yet, files from Drive that did not arrive, files that did not upload; None when done.
+    `calls` are call names (shown to the person, never written to a log), `call_files` their pending files, `fetch`
+    the files waiting for Drive, `upload` every other pending or refused file, `kept_here` the unknown .work files."""
+    calls = set(r.call_not_synced)
+    fetch = set(r.needs_fetch) - calls
+    upload = [k for k in r.pending if k not in calls and k not in fetch] + list(r.refused)
+    names = sorted({n for n in (call_name(k) for k in calls) if n})
+    if r.status in ("stopped", "paused", "busy") and r.reason in (FOLDER_MISSING, FOLDER_UNREADABLE):
+        why: Optional[str] = r.reason
+    elif r.status == "done":
+        why = None
+    elif calls:
+        why = CALLS_NOT_SYNCED
+    elif fetch:
+        why = FILES_NOT_FETCHED
+    elif upload:
+        why = FILES_NOT_UPLOADED
+    else:
+        why = r.reason or r.status
+    return {"reason": why, "calls": names, "call_files": len(calls), "fetch": len(fetch), "upload": len(upload),
+            "kept_here": len(r.kept_here)}
 
 
 @dataclass
@@ -217,6 +275,30 @@ def _fingerprint(path: Path):
     except OSError:
         return None, None
     return st.st_size, st.st_mtime_ns
+
+
+def _gone(path: Path) -> bool:
+    """True only when the file is surely not there (no such file or folder). Any other error (no permission, an
+    offline cloud folder) is a doubt, and a doubt keeps the entry."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def _never_on_server(e: Any) -> bool:
+    """A pending entry of a local file that no run ever sent: no object, no revision it replaces, no read-back in
+    flight, no Drive copy owed, no fetched copy waiting, not removed by a local delete."""
+    if not isinstance(e, dict) or e.get("state") == CONFIRMED or e.get("source") not in (SOURCE_FILE, SOURCE_WORK):
+        return False
+    if any(e.get(k) for k in ("object_id", "replaces", "archive", "awaiting_object_id", "needs_fetch",
+                              "local_deleted_at")):
+        return False
+    fetched = e.get("fetched_path")
+    return not (fetched and os.path.isfile(fetched))
 
 
 def _safe_rel(rel: Any) -> Optional[str]:
@@ -251,6 +333,22 @@ def is_server_twin(rel: str) -> bool:
     pending and the project could never move to the server again (QA live, 0.36.1). It stays on this computer, never sent
     and never pending; the original goes as before. Outside `.work/` such a copy is an ordinary file and goes as one."""
     return work_unit(rel) is not None and _SERVER_TWIN.search(rel.rsplit("/", 1)[-1]) is not None
+
+
+def is_unknown_work(rel: str) -> bool:
+    """PB-438: a file in a call's `.work/` whose name is not of the call layout, so engine-T2 never packs it (a note the
+    person put there, a file of another tool). Listed it stayed pending as `not_packed` and the move never ended. It
+    stays on this computer, never sent, never pending, and is counted (`RunResult.kept_here`). By name only, like T2's
+    own rule (`archive._work_names`): a direct child of `.work/` is known when `call_layout` parses it and its suffix
+    is a sidecar of ours; `.work/web/<host>/<page>` is a researched page. A builder that fails is never read as this."""
+    unit = work_unit(rel)
+    if unit is None:
+        return False
+    tail = rel.split("/")[len(unit.split("/")) + 1:]
+    if len(tail) == 1:
+        p = CL.parse(tail[0])
+        return not (p and not CL.visible(tail[0]) and C.sidecar_class(p["rest"]) is not None)
+    return not (len(tail) == 3 and tail[0] == "web")
 
 
 def _stays_here(rel: str) -> bool:
@@ -414,6 +512,7 @@ class Migration:
         self._announced: set = set()                    # needs_fetch is told once per run
         self._refused: set = set()
         self._bad_meta: set = set()                     # unreadable Pacenote metadata, as of the last scan
+        self._kept_here: set = set()                    # PB-438: unknown .work names, as of the last scan
         self._stop: Optional[str] = None
 
     def _event(self, name: str, **fields: Any) -> None:
@@ -433,6 +532,9 @@ class Migration:
         with filelock.locked(str(self.manifest.path) + ".run", timeout=0) as f:
             if f is None:
                 return RunResult("busy")
+            gone = self._folder_problem()
+            if gone is not None:                        # PB-438: never read an absent folder as "every file is gone"
+                return self._result("stopped", gone, 0)
             passes = 0
             for n in range(self.max_passes):
                 passes += 1
@@ -448,7 +550,8 @@ class Migration:
             return self._result(None, None, passes)
 
     def _result(self, status: Optional[str], reason: Optional[str], passes: int) -> RunResult:
-        r = RunResult(status or "incomplete", reason, passes=passes, refused=sorted(self._refused | self._bad_meta))
+        r = RunResult(status or "incomplete", reason, passes=passes, refused=sorted(self._refused | self._bad_meta),
+                      kept_here=sorted(self._kept_here))
         for key, e in sorted(self.manifest.entries().items()):
             if e.get("source") == SOURCE_ARCHIVE:
                 continue                                # the members carry the state of their archive
@@ -465,6 +568,18 @@ class Migration:
         if status is None and not r.pending and not r.refused:
             r.status = "done"
         return r
+
+    @staticmethod
+    def report(r: RunResult) -> Dict[str, Any]:
+        return report(r)
+
+    def kept_here(self) -> List[str]:
+        return sorted(self._kept_here)
+
+    def _folder_problem(self) -> Optional[str]:
+        pending = any(isinstance(e, dict) and e.get("state") != CONFIRMED and e.get("source") != SOURCE_ARCHIVE
+                      for e in self.manifest.entries().values())
+        return folder_problem(self.root, pending)
 
     # ---- verify and the flip signal (engine-T9) ----------------------------------------------------------------
 
@@ -492,6 +607,9 @@ class Migration:
         with self.exclusive() as got:
             if not got:
                 return VerifyResult(False, ["busy"])
+            gone = self._folder_problem()
+            if gone is not None:                                  # PB-438: an absent folder never verifies
+                return VerifyResult(False, [gone])
             blockers: List[str] = []
             if self._scan():
                 blockers.append("second_scan_found_changes")      # new or changed files: the next run uploads them
@@ -541,6 +659,7 @@ class Migration:
         """Merge the inventory into the manifest and mark missing Drive-listed files. Returns how many entries are
         new or changed (a scan that returns 0 found nothing new)."""
         listed = []
+        kept: set = set()
         for e in self.inventory(self.root):
             if _attr(e, "sidecar_class") == MAC_ONLY:
                 continue                                # voice prints never leave the Mac
@@ -549,10 +668,18 @@ class Migration:
                 continue
             if _stays_here(_attr(e, "rel")):
                 continue                                # by name too: T4 calls an unknown one `project_file`
+            if is_unknown_work(_attr(e, "rel")):
+                kept.add(_attr(e, "rel"))               # PB-438: stays on this computer, counted, never pending
+                continue
             listed.append(e)
+        self._kept_here = kept
         rels = [_attr(e, "rel") for e in listed]
         bad_meta: List[str] = []
         fetch = drive_listed(self.root, rels, bad_meta)
+        # PB-438: a pending entry whose file is gone may be dropped only when the folder itself reads now and no
+        # unreadable metadata may name a Drive copy of it
+        can_drop = not bad_meta and self._folder_problem() is None
+        here = set(rels) | {rel for rel, _did, _kind in fetch}
         labels = {rel + " (unreadable metadata)" for rel in bad_meta}   # recomputed: a repaired file stops counting
         for rel in sorted(bad_meta):
             if rel + " (unreadable metadata)" not in self._bad_meta:
@@ -562,10 +689,23 @@ class Migration:
         notices = []
         with self.manifest.txn() as doc:
             ents = doc["entries"]
-            for key in [k for k, v in ents.items() if _stays_here(k)
-                        and not (isinstance(v, dict) and v.get("state") == CONFIRMED)]:
+            for key in [k for k, v in ents.items() if (_stays_here(k) or is_unknown_work(k))
+                        and not (isinstance(v, dict) and (v.get("state") == CONFIRMED
+                                                          or v.get("source") == SOURCE_ARCHIVE))]:
                 del ents[key]                           # listed by an older run: never uploaded, never pending
                 changed += 1
+            if can_drop:
+                for key in [k for k, v in ents.items() if k not in here and _never_on_server(v)
+                            and _gone(self.root / k)]:
+                    del ents[key]                       # PB-438: the person removed it before it ever went up
+                    changed += 1
+                units = {v.get("unit") for v in ents.values() if isinstance(v, dict) and v.get("source") == SOURCE_WORK}
+                for key in [k for k, v in ents.items() if isinstance(v, dict) and v.get("source") == SOURCE_ARCHIVE
+                            and v.get("state") != CONFIRMED and v.get("unit") not in units
+                            and not v.get("object_id") and not v.get("awaiting_object_id")
+                            and not v.get("replaces")]:
+                    del ents[key]                       # a never-sent archive of a call folder that is gone
+                    changed += 1
             for e in listed:
                 rel = _attr(e, "rel")
                 kind = _attr(e, "kind") or "project_file"
