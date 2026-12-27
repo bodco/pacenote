@@ -1660,6 +1660,9 @@ def echo_summary() -> str:
     return f"echo: mic lines dropped in this call: {sum(ECHO_DROPPED.values())}" + (f" ({by})" if by else "")
 
 
+ROW_TIME = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ")
+
+
 class Writer:
     def __init__(self, path: Path, cfg: dict, header: str, them_speech=None):
         self.path = path
@@ -1679,6 +1682,9 @@ class Writer:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(header)
+        # PB-440: the rows from this line on are this writer's; close() puts them in time order (a continued part or a
+        # finished tail never moves the rows of an earlier part)
+        self.start_line = path.read_text(encoding="utf-8", errors="replace").count("\n")
 
     def _near(self, them: Line, me: Line) -> bool:
         return abs(them.t - me.t) <= float(self.cfg["echo_window"]) or (
@@ -1774,6 +1780,46 @@ class Writer:
         tmp.write_text("\n".join(out), encoding="utf-8")
         os.replace(tmp, self.path)
 
+    def _sort(self) -> None:
+        """PB-440: put this writer's rows in time order once, at close (a held mic line is written after a call-side
+        line that started later). Rows move only between two service lines (a marker, a blank line), so the markers and
+        the lines heard in standby keep their place; a call over midnight keeps the next day below. Same lines, same
+        length: the file is rewritten (atomic) only when a row moves."""
+        raw = self.path.read_text(encoding="utf-8").split("\n")
+        head, body = raw[:self.start_line], raw[self.start_line:]
+        out: list[str] = []
+        run: list[tuple[int, int, list[str]]] = []
+
+        def flush() -> None:
+            if run:
+                base = run[0][0]
+                out.extend(ln for _, _, rows in sorted(
+                    run, key=lambda u: (u[0] + (86400 if u[0] < base - 43200 else -86400 if u[0] > base + 43200 else 0),
+                                        u[1])) for ln in rows)
+                run.clear()
+
+        for ln in body:
+            m = ROW_TIME.match(ln)
+            if m:
+                run.append((int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), len(run), [ln]))
+            elif run and ln and not ln.startswith("---"):
+                run[-1][2].append(ln)           # a row's own next line goes with it
+            else:
+                flush()
+                out.append(ln)
+        flush()
+        if out == body:
+            return
+        moved = sum(1 for a, b in zip(out, body) if a != b)
+        tmp = self.path.with_name(self.path.name + ".sort.tmp")
+        try:
+            tmp.write_text("\n".join(head + out), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            tmp.unlink(missing_ok=True)         # never a scratch file left in the call folder
+            raise
+        log(f"transcript: {moved} row(s) put in time order at close")
+
     def _write(self, line: Line) -> None:
         line.row = self._row(line)
         line.row_occ = self.written_rows.get(line.row, 0)
@@ -1806,6 +1852,10 @@ class Writer:
                 self._rewrite()
             except OSError as e:
                 log(f"translate: rewrite failed ({e!r}); the marked lines stay")
+            try:
+                self._sort()                    # PB-440: after the translations, before the footer
+            except (OSError, ValueError) as e:
+                log(f"transcript: time order failed ({e!r}); the rows stay as written")
             self.closed = True
             with open(self.path, "a", encoding="utf-8") as f:
                 f.write(footer)
