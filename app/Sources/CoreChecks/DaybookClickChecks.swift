@@ -19,9 +19,10 @@ func daybookClickChecks() {
 
     // PB-435: Plan a call at the smallest window (648 pt, the form about 320 pt)
     let banner = part(read("Sources/LiveTips/HomeLayout.swift"), from: "struct HomeBanner: View", to: "/// A Recent calls row")
-    expect(banner.contains("ViewThatFits(in: .horizontal)") && banner.contains("words(oneLine: false)"), "PB-435: a Home banner puts its buttons under the words when the row does not fit")
-    expect(banner.contains("fixedSize(horizontal: oneLine, vertical: true)") && !banner.contains("Spacer(minLength: 8)
-            if let e = extra"), "PB-435: the banner words wrap by words, never share the row with the links")
+    expect(banner.contains("ViewThatFits(in: .horizontal)") && banner.contains("FlowLayout(spacing: 14, lineSpacing: 8) { actionItems }"), "PB-435: a Home banner puts its buttons under the words when the row does not fit")
+    expect(banner.contains("words.frame(minWidth: Self.wordsMinWidth, idealWidth: Self.wordsMinWidth, maxWidth: .infinity, alignment: .leading)")
+           && banner.contains("static let wordsMinWidth: CGFloat = 200") && banner.contains("HStack(spacing: 14) { actionItems }.fixedSize()"),
+           "PB-435: the banner words keep a few words a line beside the buttons, and long titles still wrap beside them at the usual width")
     let meeting = part(read("Sources/LiveTips/Daybook/DayPrep.swift"), from: "struct DayMeetingPane", to: "// MARK: Sources")
     expect(meeting.contains("ViewThatFits(in: .horizontal)") && meeting.contains("nameField.frame(minWidth: Self.nameMinWidth)") && meeting.contains("static let nameMinWidth: CGFloat = 200"),
            "PB-435: Meeting name keeps a few words and When goes on its own row when the form is narrow")

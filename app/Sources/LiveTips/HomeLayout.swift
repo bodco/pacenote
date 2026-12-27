@@ -414,12 +414,15 @@ struct HomeBanner: View {
             .accessibilityHidden(true)
     }
 
-    /// The words. `oneLine` keeps each line whole (its ideal width is then the width the wide row needs); otherwise the lines wrap by words.
-    private func words(oneLine: Bool) -> some View {
+    /// PB-435: the least width the words get beside the buttons (a few words a line); with less room the buttons go under the words.
+    static let wordsMinWidth: CGFloat = 200
+
+    /// The words; every line wraps by words.
+    private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).fixedSize(horizontal: oneLine, vertical: true)
-            if !sub.isEmpty { Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: oneLine, vertical: true) }
-            if let p = problem { Text(p).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: oneLine, vertical: true) }
+            Text(title).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)
+            if !sub.isEmpty { Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+            if let p = problem { Text(p).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
         }
     }
 
@@ -436,19 +439,20 @@ struct HomeBanner: View {
     }
 
     /// PB-435: in a narrow window (the smallest is 648 pt, the form about 320) the words used to share the row with the links and the
-    /// button and shrank to a letter or two per line. Now the row stays one line only while it fits; otherwise the buttons go under the words.
+    /// button and shrank to a letter or two per line. Now the row stays one line only while the words keep `wordsMinWidth` (long titles
+    /// and subs wrap beside the buttons as before); otherwise the buttons go under the words.
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 14) {
                 iconView
-                words(oneLine: true)
-                Spacer(minLength: 8)
+                words.frame(minWidth: Self.wordsMinWidth, idealWidth: Self.wordsMinWidth, maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 8)
                 HStack(spacing: 14) { actionItems }.fixedSize()
             }
             HStack(alignment: .top, spacing: 14) {
                 iconView
                 VStack(alignment: .leading, spacing: 10) {
-                    words(oneLine: false)
+                    words
                     FlowLayout(spacing: 14, lineSpacing: 8) { actionItems }
                 }
             }
