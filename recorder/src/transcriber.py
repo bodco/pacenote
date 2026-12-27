@@ -1668,6 +1668,7 @@ class Writer:
         self.lock = threading.Lock()
         self.recent_them: list[Line] = []
         self.held_me: list[Line] = []
+        self.held_them: list[Line] = []   # PB-440: call-side lines waiting behind an earlier mic line still held
         self.lines = 0
         self.last_line_at = None
         self.first_line: dict[str, float] = {}      # PB-245: channel -> wall time of its first written line (logged once)
@@ -1685,7 +1686,7 @@ class Writer:
             them.end is not None and me.end is not None and them.t < me.end and me.t < them.end)
 
     def _echo(self, me: Line) -> bool:
-        """Is this mic line an echo of the other side's lines written so far (echo_check)? A drop is counted."""
+        """Is this mic line an echo of the other side's lines heard so far, written or still waiting (echo_check)? A drop is counted."""
         near = [t for t in self.recent_them if self._near(t, me)]
         if not near:
             return False
@@ -1697,7 +1698,7 @@ class Writer:
     def add(self, line: Line) -> None:
         with self.lock:
             if line.channel == "them":
-                self._write(line)
+                self.held_them.append(line)     # PB-440: written by _release, at once unless an earlier mic line waits
                 self.recent_them.append(line)
                 self.recent_them = [l for l in self.recent_them if line.t - l.t <= 30]
                 # Remove held mic lines that are an echo of this system line (with the ones just before it).
@@ -1723,14 +1724,19 @@ class Writer:
         keep = []
         last_them = self.them_speech()
         win = float(self.cfg.get("mic_hold_window", 4.0))
-        for m in sorted(self.held_me, key=lambda x: x.t):
+        # PB-440: the held lines of both sides in time order. A call-side line never waits for itself, only behind an
+        # earlier mic line that is still held, so a line that arrives while an earlier mic line waits is written in
+        # time order (a quick answer stays below the question); the file is only appended to, readers that follow it by
+        # offset never see a row move.
+        for m in sorted(self.held_me + self.held_them, key=lambda x: x.t):
             # Once one line is kept, the later ones wait too, so the order stays by time.
-            if not keep and (force or now() - m.created >= self.cfg["mic_hold"]
+            if not keep and (m.channel == "them" or force or now() - m.created >= self.cfg["mic_hold"]
                              or not hold_me_line(last_them, m.t, win)):
                 self._write(m)
             else:
                 keep.append(m)
-        self.held_me = keep
+        self.held_me = [m for m in keep if m.channel != "them"]
+        self.held_them = [m for m in keep if m.channel == "them"]
 
     def _row(self, line: Line) -> str:
         label = self.cfg["me_label"] if line.channel == "me" else self.cfg["them_label"]
