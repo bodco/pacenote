@@ -348,6 +348,7 @@ struct DayPrepNotes: View {
             }
             if !draft.note.isEmpty { line(draft.note) { EmptyView() } }
             if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243
+            if EngineGate.isSentence(draft.note) { InstallComponentsButton() }      // PB-430
             SheetNoProjectOffer(draft: draft)
         }
     }
@@ -815,6 +816,7 @@ struct DaySourcesPane: View {
             }
         } else if !draft.candidateNote.isEmpty {
             Text(draft.candidateNote).font(t.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+            if EngineGate.isSentence(draft.candidateNote) { InstallComponentsButton() }      // PB-430
         }
     }
 }
