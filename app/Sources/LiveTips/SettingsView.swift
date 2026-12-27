@@ -1985,7 +1985,9 @@ final class SettingsWindow {
         }
     }
 
-    static func show(tab: String = "general") {
+    /// PB-437: `anchor` scrolls the pane to that part and marks it for a moment (as a search result does), also when
+    /// the window is open on that tab already. Without it the pane opens at its top.
+    static func show(tab: String = "general", anchor: String? = nil) {
         model.integration = nil
         model.projectDetail = nil
         model.tab = tab                                   // 0.8.7 (F1): notion, keys, calendars open under Integrations
@@ -2001,6 +2003,10 @@ final class SettingsWindow {
         }
         window?.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { window?.makeFirstResponder(nil) }   // 0.8.7 (F6): no field is focused on open
+        if let anchor {
+            model.highlight = nil
+            DispatchQueue.main.async { model.highlight = anchor }      // a change after the pane exists, so onChange scrolls
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 }

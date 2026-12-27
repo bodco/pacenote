@@ -886,7 +886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showDemo() { UsageLog.log("demo_opened", ["kind": "call"]); openDemo("--prompter-demo") }
     @objc func showDemoPresentation() { UsageLog.log("demo_opened", ["kind": "presentation"]); openDemo("--prompter-demo-presentation") }
     @objc func openFeatures() { MainActor.assumeIsolated { FeaturesWindow.show() } }
-    @objc func openWhatsNew() { MainActor.assumeIsolated { SettingsWindow.show(tab: "help") } }
+    @objc func openWhatsNew() { MainActor.assumeIsolated { SettingsWindow.show(tab: "help", anchor: SettingsSearch.whatsNewAnchor) } }
     func openDemo(_ flag: String) {
         MainActor.assumeIsolated {
             tips?.window?.close()
