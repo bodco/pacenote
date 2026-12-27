@@ -919,24 +919,24 @@ fn pn_call_start(
         strip::hide(&app);
         live.end();
         notices::tips_back(&app); // Try again belongs to the call
-        if let Err(e) = evidence::run(&python, &core_root, &data, "call_end", &serde_json::json!({}), None, |_| {}) {
-            tips::log_window(&data, &format!("project memory: {e}"));
-        }
+        let end = call::read_status(&data).map(|s| call::view(&s));
+        let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
+        let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
+        // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
+        let part = (ok && !file.is_empty()).then(|| serde_json::json!({"file": file, "request": part_req, "started": part_started}));
+        close_call(
+            part.as_ref(),
+            |part| resumable(&python, &core_root, &data, &["ended"], Some(part)).map(|_| ()),
+            || evidence::run(&python, &core_root, &data, "call_end", &serde_json::json!({}), None, |_| {}).map(|_| ()),
+            |line| tips::log_window(&data, line),
+        );
         expand_card(&app, false); // B11: the after-call screen needs the full window, without taking the focus
         notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
-        let end = call::read_status(&data).map(|s| call::view(&s));
-        let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
-        let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
         let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error, finishing: tail.is_some() });
         if ok && !file.is_empty() {
-            // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
-            let part = serde_json::json!({"file": file, "request": part_req, "started": part_started});
-            if let Err(e) = resumable(&python, &core_root, &data, &["ended"], Some(&part)) {
-                tips::log_window(&data, &format!("continue: state not saved: {e}"));
-            }
             let _ = app.emit("pn://continue-offer", ());
             let had_tail = tail.is_some();
             let minutes = call_began.elapsed().as_secs() / 60; // the call's own length, not the tail's
@@ -3597,6 +3597,23 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, mut patch:
     Ok(v)
 }
 
+/// The end of a call for the core: first the Continue offer (`part`, only for a call that was saved), then call_end. In
+/// between, the storage passes would see a call that is over and that nobody may continue, and could put the server's
+/// older transcript back over a continued one. call_end runs whatever happens to the offer.
+fn close_call(
+    part: Option<&serde_json::Value>,
+    offer: impl FnOnce(&serde_json::Value) -> Result<(), String>,
+    call_end: impl FnOnce() -> Result<(), String>,
+    log: impl Fn(&str),
+) {
+    if let Some(Err(e)) = part.map(offer) {
+        log(&format!("continue: state not saved: {e}"));
+    }
+    if let Err(e) = call_end() {
+        log(&format!("project memory: {e}"));
+    }
+}
+
 /// W15 (A16, PB-130): one step of the core's `livetips_m0.resumable_call` (ended, offer, start).
 fn resumable(python: &std::path::Path, root: &std::path::Path, data: &std::path::Path, args: &[&str], stdin: Option<&serde_json::Value>) -> Result<serde_json::Value, String> {
     let mut c = history::module_cmd(python, root, data, "livetips_m0.resumable_call");
@@ -4428,6 +4445,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod w15_tests {
+    /// Review of the storage fix (0.36.1): the offer to continue is saved while the call still counts as running.
+    #[test]
+    fn the_offer_is_saved_before_the_call_ends_and_the_end_always_runs() {
+        let part = serde_json::json!({"file": "a.app.md"});
+        for (part, saved, want) in [
+            (Some(&part), Ok(()), vec!["offer", "call_end"]),
+            (Some(&part), Err("disk full".to_string()), vec!["offer", "continue: state not saved: disk full", "call_end"]),
+            (None, Ok(()), vec!["call_end"]), // the recorder died, or there is no file
+        ] {
+            let seen = std::cell::RefCell::new(Vec::<String>::new());
+            let see = |s: &str| seen.borrow_mut().push(s.to_string());
+            super::close_call(
+                part,
+                |_| {
+                    see("offer");
+                    saved
+                },
+                || {
+                    see("call_end");
+                    Ok(())
+                },
+                see,
+            );
+            assert_eq!(*seen.borrow(), want);
+        }
+    }
+
     #[test]
     fn an_export_is_named_after_the_call_without_what_windows_refuses() {
         assert_eq!(super::export_name("Weekly sync: Mike / Emily?"), "Weekly sync Mike Emily");
