@@ -315,7 +315,7 @@ class Watch:
 def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[dict],
           emit: Callable[[dict], None], worker_of: Callable[[Host, Path], Any] = make_worker,
           conditions: Optional[Callable[[], dict]] = None, watch_s: float = WATCH_S,
-          hold: Optional[Callable[[str], bool]] = None, copy_hold: Optional[Callable] = None) -> List[dict]:
+          hold: Optional[Callable[[str], bool]] = None, copy_hold: Optional[Any] = None) -> List[dict]:
     """Run `ops` in one in-process worker; the answers in order (None where an op had none). G8: `hold` keeps a
     workspace call from the worker's own wipe after its upload (`workspace_m2.hold_of`).
     PB-279: with `conditions` the worker is told the pause reason of this PC, before the first op and on every change."""
@@ -481,8 +481,9 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
     bop = lambda name, oid, **e: base_op(p, sid, org, name, oid, exclusions=ex, **e)
     # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them
+    joining = CopyHold(data, p)                                 # before any long step: the calls that are done now
     run = lambda ops, feed=conditions, hold=None: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed, hold=hold,
-                                                          copy_hold=lambda _root: copy_hold(data, p))
+                                                          copy_hold=joining)
     if op == "plan":
         to = args.get("to")
         k = kind_of(cur, to) if to in MODES else None
@@ -562,7 +563,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         if not any(o.get("uid") for o in ops) and op != "after_call":
             return {"ok": True, "skipped": "no_graph"}
         res = run(ops, conditions if op == "after_call" else None,
-                  W.hold_of(data, active_calls(data)) if op == "after_call" and cur == "server"
+                  W.hold_of(data, lambda: active_calls(data)) if op == "after_call" and cur == "server"
                   else (lambda call: True) if late else None)
         out = {"ok": all(a is not None and a.get("event") != "error" for a in res), "answers": res, "mode": cur}
         if late:
@@ -921,32 +922,75 @@ def unfinished_calls(data: Path, p: dict) -> List[str]:
     return sorted(set(out))
 
 
-def _call_since(data: Path) -> Optional[float]:
-    """When the call that runs now began (state/call-active.json, written before its recorder starts), or None."""
-    from .evidence import app as EA
-    f = Path(data) / "state" / "ai-state.json"
-    if not _call_running(data):
-        return None
-    t = EA._parse(EA._read_json(EA.call_active_path(f), {}).get("started_at"))
-    return t.timestamp() if t else 0.0                      # unreadable: every call written to stays out
+class CopyHold:
+    """QA live (c0c67962): which files of the project folder may join the read-only copy (M3). A call began while a pass
+    was sending; the pass had listed the unfinished calls before that, sent the new call's first files and made them
+    read-only, so the tips engine died on its first line and the call had no tips.
+    The rule names the calls that are done, never the ones that are not: a file of a call joins only when the call was
+    done when the step began (`done`, made before the long work) and still is when it is asked. A call the list does
+    not know, or a list that cannot be read, stays writable and joins on a later pass. A file of no call is not held."""
 
+    OLD_S = 86400.0                                             # leftovers of a call whose transcript is gone
 
-def copy_hold(data: Path, p: dict) -> Callable[[str], bool]:
-    """QA live (c0c67962): a call began while a pass was sending; the pass had listed the unfinished calls before it, sent
-    the new call's first files and made them read-only, so the tips engine died on its first line and the call had no
-    tips. Asked when files join the copy: the calls not done now, and all that was written since the running call began."""
-    root = Path(p.get("root") or p.get("path") or "")
-    since = _call_since(data)
-    held = unfinished_calls(data, p)
-
-    def fresh(f: Path) -> bool:
+    def __init__(self, data: Path, p: dict) -> None:
+        self.data, self.p, self.root = data, p, Path(p.get("root") or p.get("path") or "")
+        self.began = time.time()
         try:
-            return since is not None and f.stat().st_mtime >= since - 2
+            self.done = self._keys() - self.open_now()
+        except Exception:
+            self.done = set()
+
+    def _keys(self) -> set:
+        from . import call_layout as CL
+        return {CL.parse(t.name)["key"] for t in project_calls(self.root)}
+
+    def open_now(self) -> set:
+        """The keys of the folder's calls that are not done: unfinished, or written to since the running call began."""
+        from . import call_layout as CL
+        out = {CL.parse(s + ".md")["key"] for s in unfinished_calls(self.data, self.p)}
+        since = W.call_since(self.data)
+        return out | {CL.parse(t.name)["key"] for t in project_calls(self.root) if W.written_since(t, since)}
+
+    def now(self) -> "HoldNow":
+        try:
+            return HoldNow(self, self.open_now(), W.call_since(self.data))
+        except Exception:
+            return HoldNow(self, None, None)
+
+
+class HoldNow:
+    """`CopyHold` at one moment. `hold(rel)`: the file stays out of the copy. `is_open(rel)`: its call is known here and not
+    done, so a file of it that the copy already has is given back (an earlier version marked it, or Continue call)."""
+
+    def __init__(self, of: CopyHold, opened: Optional[set], since: Optional[float]) -> None:
+        self.of, self.opened, self.since = of, opened, since
+
+    @staticmethod
+    def _key(rel: str) -> Optional[str]:
+        from . import call_layout as CL
+        m = CL.parse(rel.rsplit("/", 1)[-1])
+        return m["key"] if m and not m["prep"] else None
+
+    def _continued(self, k: Optional[str]) -> bool:
+        """Read now, file by file: Continue call may be pressed in the middle of a long check."""
+        return k is not None and any(self._key(Path(a).name) == k for a in active_calls(self.of.data))
+
+    def is_open(self, rel: str) -> bool:
+        k = self._key(rel)
+        return self.opened is not None and k in self.opened or self._continued(k)
+
+    def hold(self, rel: str) -> bool:
+        k, f = self._key(rel), self.of.root / rel
+        if k is None:
+            return W.written_since(f, self.since)
+        if self.opened is None or k in self.opened or self._continued(k) or W.written_since(f, self.since):
+            return True
+        if k in self.of.done:
+            return False
+        try:                                                    # no transcript when the step began
+            return f.stat().st_mtime > self.of.began - self.of.OLD_S
         except OSError:
             return True
-    if since is not None:
-        held += [W.stem_of(t) for t in project_calls(root) if fresh(t)]
-    return lambda rel: rel.rsplit("/", 1)[-1].startswith(tuple(held)) or fresh(root / rel)
 
 
 def sync_copy(api, api_url: str, data: Path, p: dict, conditions=None, sync=None) -> Dict[str, str]:

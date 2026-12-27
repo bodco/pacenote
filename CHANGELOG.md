@@ -59,7 +59,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed on Windows: a call that starts while files go to the Pacenote server gets its tips.** In a project kept on the
   server with a copy on this PC, a call started right after Pacenote was opened could have its first files made read-only
   by the upload that was still running. The tips then stopped at once and the whole call had none. A call that runs now
-  stays out of the read-only copy until it is finished.
+  stays out of the read-only copy until it is finished. Files an earlier version made read-only are given back,
+  Continue call works for such a call, and a call that runs is never removed from this PC or replaced by the server's
+  older copy.
 - **Fixed on Windows: storage says what is left.** A move cut when Pacenote closed is named at the next start and can be
   continued from the project's storage card, which also counts the files that still wait for the server. A call deleted
   everywhere no longer stays on Home. The check before a move back to this PC no longer counts every file as an expired

@@ -104,11 +104,15 @@ class Mirror:
         self.keep_days = overwritten_keep_days
         self._events = events
         self._now = now
+        self.hold: Optional[Callable[[str], bool]] = None        # Windows: a file of a call that goes on (asked live)
         self._frag = (Path(tmp_dir) / ("mirror-" + project_id)) if tmp_dir is not None else self.root / TMP_DIR
         self._objs: Optional[Dict[Any, Any]] = None              # the server's listing, read once per pass
         self._unpacked: Dict[Any, Optional[Dict[str, bytes]]] = {}   # archive object id -> members, once per pass
 
     # ---- small helpers -------------------------------------------------------------------------------------------
+
+    def _held(self, rel: str) -> bool:
+        return self.hold is not None and self.hold(rel)
 
     def _event(self, name: str, **fields: Any) -> None:
         if self._events is None:
@@ -211,7 +215,7 @@ class Mirror:
         changed: List[Tuple[str, str, Optional[Tuple[int, int]]]] = []
         for rel, e in entries.items():
             p = self._target(rel)
-            if p is None:
+            if p is None or self._held(rel):
                 continue
             if not os.path.lexists(p):
                 missing.append(rel)
@@ -227,7 +231,8 @@ class Mirror:
                 continue                                            # the app's own newer bytes, already taken
             elif h == e.get("hmac_plain"):
                 with contextlib.suppress(OSError):
-                    _make_read_only(p)                              # a watcher event may only be a permission change
+                    if not self._held(rel):
+                        _make_read_only(p)                          # a watcher event may only be a permission change
             elif self._app_written(rel):
                 self._adopt_app_write(rel, p, h, before)
             else:
@@ -384,6 +389,8 @@ class Mirror:
             ok, why = self._fetch(rel, e, tmp, kind)
             if not ok:
                 res.failed[rel] = why                                  # the file stays exactly as it is
+                return False
+            if self._held(rel):                                        # Continue call during the download
                 return False
             if edited_hash is not None:
                 a = self._save_aside(rel, p, edited_hash)

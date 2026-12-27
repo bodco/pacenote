@@ -496,9 +496,11 @@ class Switcher:
         res.status = "done"
         return res
 
-    def _record_landed(self, landed, res: SwitchResult) -> None:
+    def _record_landed(self, landed, res: SwitchResult, hold: Optional[Callable[[str], bool]] = None) -> None:
         """Each landed file hash-checked, made read-only and recorded in the copy manifest (origin pacenote)."""
         for rel, oid, h in landed:
+            if hold is not None and hold(rel):
+                continue
             p = self.root / rel
             try:
                 if self._hash(p) != h:
@@ -512,11 +514,25 @@ class Switcher:
             except OSError:
                 res.failed[rel] = "read_only_failed"
 
-    def catch_up(self) -> SwitchResult:
+    def give_back(self, is_open: Callable[[str], bool]) -> List[str]:
+        """The copy's files of a call that is not done on this PC: writable again and out of the copy manifest. Their
+        bytes are not touched. A busy copy gives back on the next pass."""
+        with self._run_lock() as got:
+            out = [r for r, e in self.state.entries().items() if isinstance(e, dict) and e.get("origin") == "pacenote"
+                   and is_open(r)] if got else []
+            for rel in out:
+                p = self._target(rel)
+                if p is not None and os.path.isfile(p):
+                    _make_writable(p)
+                self._forget(rel)
+            return out
+
+    def catch_up(self, hold: Optional[Callable[[str], bool]] = None) -> SwitchResult:
         """M3: Pacenote's own server files that the copy does not hold yet land in the folder, as `to_copy` lands them
         (QA live, 0.36.1: a call a quit left waiting in the M2 workspace was sent only after the project moved to M3,
         so the switch never brought it into the folder). A path the copy manifest knows is never touched; a file of the
-        person at that path is a conflict and stays. No flip; nothing is deleted."""
+        person at that path is a conflict and stays. No flip; nothing is deleted. `hold(rel)`: a file of a call in the
+        folder that is not done on this PC is neither brought nor made read-only."""
         with self._run_lock() as got:
             if not got:
                 return SwitchResult("busy")
@@ -536,9 +552,10 @@ class Switcher:
                     exp = self._expected(o)
                     if _attr(o, "origin") != "pacenote" or _attr(o, "expired") is True or exp is None:
                         continue
-                    if exp[0] not in known and str(_attr(o, "rel")) not in known:
+                    if exp[0] not in known and str(_attr(o, "rel")) not in known \
+                            and not (hold is not None and hold(str(_attr(o, "rel")))):
                         wanted.append(o)
-                self._record_landed(self._land_all(wanted, keep_both=False, res=res), res)
+                self._record_landed(self._land_all(wanted, keep_both=False, res=res), res, hold)
                 if res.failed or res.conflicts:
                     res.status = "blocked" if res.conflicts and not res.failed else "incomplete"
                     res.reason = "conflict" if res.conflicts and not res.failed else "download_failed"

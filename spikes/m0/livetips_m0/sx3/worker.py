@@ -799,7 +799,11 @@ class Worker:
             mig = ph.migration()
             if mig.flip_mark() is not None:                      # a kill between the M3 ack and adopt_copy
                 ph.switcher(M3).adopt_copy(mig, hold=self._adopt_hold(ph))
-        res = ph.mirror(mode, events=self._mirror_events(op)).check()
+        m = ph.mirror(mode, events=self._mirror_events(op))
+        if mode == M3 and getattr(self, "copy_hold", None) is not None:
+            self._give_back(ph)
+            m.hold = self.copy_hold.now().is_open
+        res = m.check()
         self._problem_check(op, res.status != "done" or bool(res.failed) or bool(res.own_failed))
         self._mirror_answer(op, res)
 
@@ -809,16 +813,23 @@ class Worker:
         if self._mode_of(ph, op) != M3:
             self.emit("catch_up", id=op.get("id"), project=ph.project_id, status="refused", reason="not_m3", written=0, failed=0)
             return
-        res = ph.switcher(M3).catch_up()
+        c = getattr(self, "copy_hold", None)
+        res = ph.switcher(M3).catch_up(hold=c.now().is_open if c is not None else None)
         self._problem_check(op, res.status != "done")
         self.emit("catch_up", id=op.get("id"), project=ph.project_id, status=res.status, reason=res.reason,
                   written=len(res.written), failed=len(res.failed), conflicts=len(res.conflicts))
 
     def _adopt_hold(self, ph) -> Optional[Callable[[str], bool]]:
-        """Windows: which files stay out of the read-only copy, asked at the moment files join it (`copy_hold` of the
-        host, `sx3_drive.copy_hold`). None: the host holds nothing (the Mac records into no M3 folder)."""
-        ask = getattr(self, "copy_hold", None)
-        return ask(ph.root) if ask is not None else None
+        """Windows: which files stay out of the read-only copy, asked file by file at the moment they join it
+        (`copy_hold` of the host, `sx3_drive.CopyHold`). None: the host holds nothing (the Mac)."""
+        c = getattr(self, "copy_hold", None)
+        return c.now().hold if c is not None else None
+
+    def _give_back(self, ph) -> None:
+        """Windows: files the copy has of a call that is not done (an older version marked them while the call started, or
+        the call was continued) are ordinary writable files again and join when the call is done. Before a mirror check,
+        so it never puts the server's older file over them."""
+        ph.switcher(M3).give_back(self.copy_hold.now().is_open)
 
     def op_copy_upload(self, op: dict) -> None:
         """M3 (Windows): the calls recorded into the project folder go to the server, then join the copy (read-only).

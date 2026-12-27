@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import stat
+import time
 import uuid
 from pathlib import Path
 
@@ -112,7 +113,8 @@ def test_a_call_that_is_not_done_is_sent_but_joins_the_copy_only_when_done(world
     assert world.after()["answers"][0]["restored"] == [] and b"Emily" in md.read_bytes()
 
 
-def test_a_call_that_starts_during_the_pass_stays_writable(world, monkeypatch):
+@pytest.mark.parametrize("marked", [True, False], ids=["running", "marker_missing"])
+def test_a_call_that_starts_during_the_pass_stays_writable(world, monkeypatch, marked):
     """QA live (c0c67962): Pacenote opened, a call started 24 s later while the start pass was still sending. Its tips and
     inbox files became read-only, the tips engine died and the whole call had no tips."""
     from livetips_m0.evidence import app as EA
@@ -124,7 +126,8 @@ def test_a_call_that_starts_during_the_pass_stays_writable(world, monkeypatch):
     def start_a_call(*a, **k):                                  # after the pass listed the calls that are not done
         if not new:
             state.parent.mkdir(exist_ok=True)
-            EA.call_start(state, os.getpid())
+            if marked:
+                EA.call_start(state, os.getpid())
             new.append(call(world.root, world.fake, "2026-12-24-1158-measured-call"))
         return {}
     monkeypatch.setattr(D, "sync_copy", start_a_call)
@@ -138,6 +141,142 @@ def test_a_call_that_starts_during_the_pass_stays_writable(world, monkeypatch):
     out = world.after()
     assert out["ok"] and out["waiting"]["files"] == 0 and not writable(new[0]) and not writable(tips)
     assert tips.read_bytes() == b'{"tip": 1}\n' and world.after()["answers"][0]["restored"] == []
+
+
+def _age(md, days=30):
+    t = time.time() - days * 86400
+    for f in [md, *md.parent.rglob("*.*")]:
+        os.utime(f, (t, t))
+    return md
+
+
+def _begin_call(w):
+    from livetips_m0.evidence import app as EA
+    f = w.data / "state" / "ai-state.json"
+    f.parent.mkdir(exist_ok=True)
+    EA.call_start(f, os.getpid())
+    return lambda: EA.call_end(f)
+
+
+def _files(md):
+    return [md, *sorted((md.parent / ".work").iterdir())]
+
+
+def test_a_list_that_cannot_be_read_lets_nothing_join(world, monkeypatch):
+    md = call(world.root, world.fake)
+
+    real, asked = D.CopyHold.open_now, []
+
+    def broken(self):                                           # the list was read when the step began, not after it
+        asked.append(1)
+        if len(asked) > 1:
+            raise OSError("no list")
+        return real(self)
+    monkeypatch.setattr(D.CopyHold, "open_now", broken)
+    assert world.after()["ok"] and all(writable(f) for f in _files(md))
+    monkeypatch.undo()
+    monkeypatch.setattr(D, "context", lambda api, d, slug: (D._reload(d, slug), {}, "", PID))
+    monkeypatch.setattr(D, "active_calls", lambda d: [])
+    assert world.after()["ok"] and not writable(md)
+
+
+def test_a_call_that_starts_during_a_move_stays_writable(world, monkeypatch):
+    reg = world.data / "projects.json"
+    reg.write_text(reg.read_text(encoding="utf-8").replace("server_copy", "local"), encoding="utf-8")
+    old, new = _age(call(world.root, world.fake)), []
+    real = D.presync
+
+    def presync(*a, **k):
+        if not new:
+            _begin_call(world)
+            new.append(call(world.root, world.fake, "2026-12-24-1158-measured-call"))
+        return real(*a, **k)
+    monkeypatch.setattr(D, "presync", presync)
+    out = D.step(Api(), {"op": "start", "slug": "orbit", "dedup_key": KEY, "args": {"to": "server_copy"}}, world.http.base, world.data)
+    assert out["ok"], out
+    assert new and not writable(old) and all(writable(f) for f in _files(new[0]))
+
+
+def test_the_catch_up_leaves_a_call_that_is_not_done(world, monkeypatch):
+    """The server has the files of a call that may still be continued; the copy does not know them yet."""
+    md = call(world.root, world.fake)
+    monkeypatch.setattr(D, "active_calls", lambda d: [str(md)])
+    assert world.after()["ok"] and all(writable(f) for f in _files(md))
+    monkeypatch.setattr(W, "has_calls", lambda d, p: True)      # a late call waits elsewhere: the pass catches up first
+    out = world.after()
+    caught = next(a for a in out["answers"] if a["event"] == "catch_up")
+    assert caught["status"] == "done" and all(writable(f) for f in _files(md)), out
+    monkeypatch.setattr(D, "active_calls", lambda d: [])
+    world.after()
+    assert not writable(md)
+
+
+def test_files_an_older_version_marked_are_given_back_and_continue_works(world, monkeypatch):
+    import datetime as dt
+    from livetips_m0 import resumable_call as RC
+    md = call(world.root, world.fake)
+    assert world.after()["ok"] and not any(writable(f) for f in _files(md) if f.name.endswith("tips.jsonl"))
+    now = dt.datetime.now()
+    (world.data / "state").mkdir(exist_ok=True)
+    RC.save(world.data, RC.at_part_end(None, str(md), now, {"title": "Weekly sync"}, now))
+    assert RC.start_request(world.data, now)["resume_file"] == str(md)
+    assert all(writable(f) for f in _files(md))
+    tips = md.parent / ".work" / (md.name[:-3] + ".tips.jsonl")
+    for f in (md, tips):
+        f.write_bytes(f.read_bytes() + b"part two\n")
+    monkeypatch.setattr(D, "active_calls", lambda d: [str(md)])
+    out = world.after()                                          # the offer is open: nothing is put back over part two
+    assert out["ok"] and next(a for a in out["answers"] if a["event"] == "mirror")["restored"] == []
+    assert all(writable(f) and b"part two" in f.read_bytes() for f in (md, tips))
+    monkeypatch.setattr(D, "active_calls", lambda d: [])
+    assert world.after()["ok"] and not writable(md) and b"part two" in md.read_bytes() and b"part two" in tips.read_bytes()
+    assert next(a for a in world.after()["answers"] if a["event"] == "mirror")["restored"] == []
+
+
+@pytest.mark.parametrize("when", ["_give_back", "_fetch"])
+def test_continue_call_in_the_middle_of_a_check_keeps_part_two(world, monkeypatch, when):
+    """Continue call is pressed after the check gave the open calls back, or while it brings the server's file."""
+    from livetips_m0.sx3 import mirror as MI, worker as WK
+    md = call(world.root, world.fake)
+    assert world.after()["ok"] and not writable(md)
+    cls = WK.Worker if when == "_give_back" else MI.Mirror
+    real, offers = getattr(cls, when), []
+    monkeypatch.setattr(D, "active_calls", lambda d: offers)
+
+    def cut(self, *a, **k):
+        out = real(self, *a, **k)
+        if not offers:
+            offers.append(str(md))
+            os.chmod(md, stat.S_IREAD | stat.S_IWRITE)
+            if when == "_give_back":
+                md.write_bytes(md.read_bytes() + b"part two\n")
+        return out
+    monkeypatch.setattr(cls, when, cut)
+    if when == "_fetch":                                         # its first line is there when the check begins
+        os.chmod(md, stat.S_IREAD | stat.S_IWRITE)
+        md.write_bytes(md.read_bytes() + b"part two\n")
+    out = world.after()
+    assert offers and next(a for a in out["answers"] if a["event"] == "mirror")["restored"] == []
+    assert writable(md) and b"part two" in md.read_bytes()
+
+
+def test_the_workspace_never_wipes_or_registers_the_running_call(tmp_path):
+    from livetips_m0.evidence import app as EA
+    root = W.ws_root(tmp_path)
+    md = root / PID / "live" / "2026-12-24-sync" / "2026-12-24-1000-sync.app.md"
+    md.parent.mkdir(parents=True)
+    md.write_bytes(b"# Live transcript\n")
+    hold = W.hold_of(tmp_path, lambda: offers)                   # made when the pass begins, asked later
+    offers, key = [], W.rel(root, md)
+    assert not hold(key)
+    f = tmp_path / "state" / "ai-state.json"
+    f.parent.mkdir()
+    EA.call_start(f, os.getpid())
+    assert hold(key)                                             # the call began after the hold was made
+    EA.call_end(f)
+    assert not hold(key)
+    offers.append(str(md))
+    assert hold(key)                                             # it ended and may be continued
 
 
 def test_a_service_file_written_later_goes_up_with_its_whole_folder(world):

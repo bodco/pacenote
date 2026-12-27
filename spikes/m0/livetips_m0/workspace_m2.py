@@ -208,7 +208,7 @@ def known(data, active=(), now: Optional[float] = None) -> dict:
     added, reclaimed, errors = [], [], []
     for p in m2_projects(data):
         for md in transcripts(project_dir(data, p)):
-            if _norm(md) in act:
+            if _norm(md) in act or written_since(md, call_since(data)):
                 continue
             r = register(data, md, now=now)
             if not r.get("ok"):
@@ -236,7 +236,7 @@ def register_project(data, p: dict, active=(), now: Optional[float] = None) -> d
     act = {_norm(a) for a in active}
     added, reclaimed, errors = [], [], []
     for md in transcripts(project_dir(data, p)):
-        if _norm(md) in act:
+        if _norm(md) in act or written_since(md, call_since(data)):
             continue
         r = register(data, md, now=now, any_mode=True)
         if not r.get("ok"):
@@ -394,19 +394,44 @@ def finishing_names(data) -> Optional[set]:
     return {Path(r["file"]).name for r in call_tail.records(data) if r["running"] or r["leftover"]}
 
 
+def call_since(data) -> Optional[float]:
+    """When the call that runs now began (state/call-active.json, written before its recorder starts), None without a
+    call. A marker that cannot be read counts as a call since ever: nothing is taken from it."""
+    from .evidence import app as EA
+    f = Path(data) / "state" / "ai-state.json"
+    try:
+        if not EA.call_active(f):
+            return None
+        t = EA._parse(EA._read_json(EA.call_active_path(f), {}).get("started_at"))
+    except Exception:
+        return 0.0
+    return t.timestamp() if t else 0.0
+
+
+def written_since(path, since: Optional[float]) -> bool:
+    """The file may belong to the running call: written since it began (`call_since`), or its time cannot be read."""
+    if since is None:
+        return False
+    try:
+        return os.stat(path).st_mtime >= since - 2
+    except OSError:
+        return True
+
+
 def hold_of(data, active=()) -> Callable[[str], bool]:
     """Which workspace calls stay although the server confirmed every file: the call Continue call may still pick up
     (`active`, transcript paths), a call whose transcript is still being finished (review of 53f7eb92: the finisher
     drops the spool of a transcript that is gone, so the call's last part would be lost) and a call whose judge has
     not written its verdict and a call whose notes are not written yet (`notes_pending`). The call key is its
-    transcript's path in the workspace."""
+    transcript's path in the workspace. Everything is read when it is asked, never when the pass begins (QA live,
+    c0c67962: a call may start or end in between); `active` may be a callable for the same reason. A call that runs
+    now is held too."""
     root = ws_root(data)
-    act = {rel(root, a) for a in active}
-    act.discard(None)
-    tails = finishing_names(data)
 
     def hold(call: str) -> bool:
-        if call in act or tails is None or call.rsplit("/", 1)[-1] in tails:
+        act = {rel(root, a) for a in (active() if callable(active) else active)}
+        tails = finishing_names(data)
+        if call in act or tails is None or call.rsplit("/", 1)[-1] in tails or written_since(root / call, call_since(data)):
             return True
         try:
             return judge_pending(root / call) or notes_pending(data, root / call)
