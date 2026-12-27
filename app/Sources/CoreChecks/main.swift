@@ -11,6 +11,28 @@ func expect(_ ok: @autoclosure () -> Bool, _ what: String = "", line: Int = #lin
     if ok() { passed += 1 } else { failures += 1; print("FAIL line \(line) \(what)") }
 }
 
+/// PB-439: a notice must not size Home and Settings. The real-window check is app/Sources/LiveTips/NoticeWindowCheck.swift
+/// (run by --shots, LT_SHOTS_ONLY=pb439); here the wiring it depends on: both windows come from one maker that turns the
+/// hosting controller's sizing off, Settings keeps its minimum by hand, a saved frame is cut to the screen, the check is run.
+func noticeWindowSizePB439() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    let home = src("HomeWindow.swift"), settings = src("SettingsView.swift"), probe = src("NoticeWindowCheck.swift"), shots = src("ShotMode.swift")
+    let homeMaker = home.components(separatedBy: "static func makeWindow(delegate: AppDelegate, autosave: String) -> NSWindow {").dropFirst().first?
+        .components(separatedBy: "\n    }\n").first ?? ""
+    let settingsMaker = settings.components(separatedBy: "static func makeWindow() -> NSWindow {").dropFirst().first?
+        .components(separatedBy: "\n    }\n").first ?? ""
+    expect(homeMaker.contains("hc.sizingOptions = []") && homeMaker.contains("NSWindow(contentViewController: hc)"), "PB-439: Home's hosting controller does not size the window")
+    expect(settingsMaker.contains("hc.sizingOptions = []") && settingsMaker.contains("NSWindow(contentViewController: hc)"), "PB-439: Settings' hosting controller does not size the window")
+    expect(settingsMaker.contains("w.contentMinSize = NSSize(width: 900, height: 600)"), "PB-439: Settings keeps the view's minimum by hand")
+    expect(homeMaker.contains("w.contentMinSize = minContent()") && home.contains("NSSize(width: PNThemeModel.shared.style == .daybook ? 640 : 680, height: 560)") && homeMaker.contains("WindowFit.cutToScreen(w)"), "PB-439: Home keeps its minimum and cuts a saved frame to the screen")
+    expect(home.components(separatedBy: "NSHostingController(rootView: Localized { HomeView(").count == 2, "PB-439: Home's window has one maker")
+    expect(settings.components(separatedBy: "NSHostingController(rootView: Localized { SettingsView(").count == 2, "PB-439: Settings' window has one maker")
+    expect(probe.contains("HomeWindow.makeWindow(") && probe.contains("SettingsWindow.makeWindow()") && probe.contains("PNStyle.allCases")
+           && probe.contains("level: .error") && probe.contains("\"uk\""), "PB-439: the check opens the real windows, every style, both languages")
+    expect(shots.contains("self.noticeWindowProbe()") && shots.contains("\"pb439\""), "PB-439: --shots runs the check")
+}
+
 /// PB-437: Help menu > What's New in Pacenote opens Settings > Help with the What's new part in view (not the top),
 /// also when Settings is open already; the other doors to Help (no anchor) still open the top.
 func whatsNewMenuTargetPB437() {
@@ -9811,6 +9833,7 @@ teamCallPagePB329()
 leadItemsPB330()
 copyDiagnosticsPlacesPB243()
 componentsMissingPB430()
+noAISignedInPB430()
 await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 appsCryptoPB162()
 await appsTokensPB162()
@@ -9838,5 +9861,7 @@ notesOwedPB377()
 readinessNoPlansPB396()
 memoryAskPB436()
 whatsNewMenuTargetPB437()
+windowGatePB443()
+noticeWindowSizePB439()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

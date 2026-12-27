@@ -835,7 +835,83 @@ def test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block(tm
     assert M.is_unknown_work(UNKNOWN_WORK) and M.is_unknown_work(CALL + "/.work/sub/x.json")
     assert not M.is_unknown_work(CALL + "/.work/2026-11-05-1430-weekly-sync.speakers.json")
     assert not M.is_unknown_work(CALL + "/.work/web/example.com/example-com-pricing.txt")
+    assert M.is_unknown_work(CALL + "/.work/web/example.com/my pricing notes.txt")
+    assert M.is_unknown_work(CALL + "/.work/web/example.com/other-com-pricing.txt")
+    assert not M.is_unknown_work(CALL + "/.work/2026-11-04-0900-other-call.speakers.json")  # known: pending, named
+    # outside a call folder T2 packs no page (classify: own), so such a file stays here too
+    assert M.is_unknown_work("live/Misc/.work/web/example.com/example-com-pricing.txt")
+    assert M.is_unknown_work("live/.work/web/example.com/example-com-pricing.txt")
     assert not M.is_unknown_work("live/Misc/stray.speakers.json") and not M.is_unknown_work("notes/a.txt")
+
+
+WEB_OWN = CALL + "/.work/web/example.com/my pricing notes.txt"       # the person's own file beside a page
+WEB_NEAR = CALL + "/.work/web/example.com/other-com-pricing.txt"     # a page-like name of another host
+
+
+def _real_engine():
+    """The real engine-T4 inventory and the real engine-T2 builder (ProjectHost.build_archives uses no session)."""
+    from livetips_m0.sx3 import host as H
+    from livetips_m0.sx3 import inventory as INV
+    return (lambda r: INV.build_inventory(r).upload), (lambda r, unit: H.ProjectHost.build_archives(None, r, unit))
+
+
+def test_pb438_a_persons_file_in_work_web_stays_here_and_the_move_ends_done(tmp_path):
+    """(b) round 4: a file of the person in `.work/web/<host>/` is not a researched page, so T2 never packs it. It
+    stays here, is never sent, never changed, and the move ends done; a real page of the same folder is still sent."""
+    root = project(tmp_path)
+    for rel, text in ((PAGE, "pricing page"), (WEB_OWN, "Emily's own notes"), (WEB_NEAR, "Mike's copy")):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    man.update(WEB_OWN, state="pending", kind="project_file", origin="own", source="work", unit=CALL,
+               call=CALL, size=17, mtime_ns=1, last_reason="not_packed")           # what the stopped move left
+    inventory, builder = _real_engine()
+    server = FakeServer()
+    m = M.Migration("p1", root, man, inventory=inventory, uploader=server, build_archives=builder)
+    r = m.run()
+    assert r.status == "done", r
+    assert r.kept_here == sorted([WEB_OWN, WEB_NEAR])
+    assert WEB_OWN not in man.entries() and WEB_NEAR not in man.entries()
+    sent = {i.key for i in server.calls}
+    assert WEB_OWN not in sent and WEB_NEAR not in sent and PAGE in sent
+    assert (root / WEB_OWN).read_text(encoding="utf-8") == "Emily's own notes"
+    assert (root / WEB_NEAR).read_text(encoding="utf-8") == "Mike's copy"
+    assert m.report(r)["kept_here"] == 2
+
+
+def test_pb438_every_work_file_is_packed_kept_here_or_stays_by_name(tmp_path):
+    """Root cause of the round-4 blocker: `is_unknown_work` mirrors T2 by hand. With the real T2 and T4, every file under
+    a call's `.work/` is exactly one of: packed (sent), kept here (counted), a file that stays by name, or a sidecar
+    of a known name T2 cannot pack, which stays pending and is named (never silently kept, never done)."""
+    root = project(tmp_path)
+    work = CALL + "/.work/"
+    files = [PAGE, WEB_OWN, WEB_NEAR, work + "web/x.txt", work + "web/example.com/sub/example-com-a.txt",
+             work + "2026-11-04-0900-other-call.speakers.json", work + "2026-11-05-1430-weekly-sync.md",
+             work + "my scratch notes.txt", work + "2026-11-05-1430-weekly-sync.lock"]
+    for rel in files:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("x", encoding="utf-8")
+    inventory, builder = _real_engine()
+    packed = set()
+    for o in builder(root, CALL):
+        packed.update(o.members)
+    every = set()
+    for dp, _dirs, names in os.walk(root / CALL / ".work"):
+        for n in names:
+            every.add(os.path.relpath(os.path.join(dp, n), root).replace(os.sep, "/"))
+    by_name = {rel for rel in every if M._stays_here(rel) or M.is_voice_print(rel)}   # T4 lists no voice print
+    kept = {e.rel for e in inventory(root)
+            if M.is_unknown_work(e.rel) and e.sidecar_class is None and e.rel not in by_name}
+    named = {e.rel for e in inventory(root)                # listed, so pending until sent: never done unnamed
+             if e.rel in every and e.rel not in packed | kept | by_name and not M.is_unknown_work(e.rel)}
+    for rel in sorted(every):
+        homes = [rel in packed, rel in kept, rel in by_name, rel in named]
+        assert homes.count(True) == 1, (rel, homes)
+    assert PAGE in packed and WEB_OWN in kept and WEB_NEAR in kept
+    assert named == {CALL + "/.work/2026-11-04-0900-other-call.speakers.json"}
+    man = M.MigrationManifest(tmp_path / "state" / "m.json", project_root=root)
+    r = M.Migration("p1", root, man, inventory=inventory, uploader=FakeServer(), build_archives=builder).run()
+    assert r.status == "incomplete" and named <= set(r.pending) and set(r.kept_here) == kept
 
 
 def test_pb438_a_known_work_file_the_builder_fails_on_still_blocks(tmp_path):

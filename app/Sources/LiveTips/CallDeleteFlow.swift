@@ -317,6 +317,7 @@ enum DeleteCallPanel {
     static var live: [String: CallDeleteFlow] = [:]
 
     static func show(file: String) {
+        guard SignInGate.pass("delete call", again: { show(file: file) }) else { return }      // PB-443
         window?.close()
         live = live.filter { $0.value.isRunning }
         let running = live[file]

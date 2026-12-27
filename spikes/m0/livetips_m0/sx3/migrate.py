@@ -338,11 +338,13 @@ def is_server_twin(rel: str) -> bool:
 def is_unknown_work(rel: str) -> bool:
     """PB-438: a file in a call's `.work/` whose name is not of the call layout, so engine-T2 never packs it (a note the
     person put there, a file of another tool). Listed it stayed pending as `not_packed` and the move never ended. It
-    stays on this computer, never sent, never pending, and is counted (`RunResult.kept_here`). By name only, like T2's
-    own rule (`archive._work_names`): a direct child of `.work/` is known when `call_layout` parses it and its suffix
-    is a sidecar of ours; `.work/web/<host>/<page>` is a researched page. `_scan` keeps a file here only when T4 gives
-    it no sidecar class too, so a file the inventory calls ours is always packed and sent. A builder that fails is
-    never read as this."""
+    stays on this computer, never sent, never pending, and is counted (`RunResult.kept_here`). By name only: a direct
+    child of `.work/` is known when `call_layout` parses it and its suffix is a sidecar of ours (such a sidecar T2
+    cannot pack, as in a renamed call folder, stays pending and is named, never kept silently); a file deeper in
+    `.work/` is known only when `classify` calls it a researched page, the very test `archive.upload_objects` packs by
+    (round 4: the person's own file in `.work/web/<host>/` stayed pending for ever). `_scan` keeps a file here only
+    when T4 gives it no sidecar class too, so a file the inventory calls ours is always packed and sent. A builder
+    that fails is never read as this."""
     unit = work_unit(rel)
     if unit is None:
         return False
@@ -350,7 +352,7 @@ def is_unknown_work(rel: str) -> bool:
     if len(tail) == 1:
         p = CL.parse(tail[0])
         return not (p and not CL.visible(tail[0]) and C.sidecar_class(p["rest"]) is not None)
-    return not (len(tail) == 3 and tail[0] == "web")
+    return C.classify(rel).kind != "web_pages"
 
 
 def _stays_here(rel: str) -> bool:

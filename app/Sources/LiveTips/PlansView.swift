@@ -302,6 +302,7 @@ struct PlansView: View {
 enum PlansWindow {
     static var window: NSWindow?
     static func show(org: String? = nil, from: String) {
+        guard SignInGate.pass("plans", again: { show(org: org, from: from) }) else { return }      // PB-443
         UsageLog.log("plans_opened", ["from": from])
         window?.close()
         let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)

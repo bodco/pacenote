@@ -505,6 +505,7 @@ final class MenuBarPanelController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        guard SignInGate.pass("menu bar panel") else { return }   // PB-443: the panel lists calls, whoever opens it
         AnalyticsTracker.shared.screen("menu_bar_panel")      // 0.19.0 (S4)
         AnalyticsTracker.shared.markShown("menu_bar_panel")   // PB-346: left again in close()
         model.showDev = NSEvent.modifierFlags.contains(.option)

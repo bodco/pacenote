@@ -88,6 +88,7 @@ enum ReassignPanel {
     static var window: NSWindow?
 
     static func show(file: String) {
+        guard SignInGate.pass("change project", again: { show(file: file) }) else { return }      // PB-443
         window?.close()
         let w = NSWindow(contentViewController: NSHostingController(rootView: Localized {
             ReassignPickerView(file: file, done: { window?.close() })

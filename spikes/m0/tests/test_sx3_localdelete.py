@@ -243,9 +243,11 @@ def test_an_own_file_is_never_deleted_wherever_it_sits(tmp_path):
     assert all(after[r] == before[r] for r in own)
 
 
-def test_pb438_a_work_file_with_an_unknown_name_is_never_deleted_after_the_move(tmp_path):
-    """PB-438 (b): a .work file Pacenote does not know stays on this computer, also after the flip and a delete."""
-    unknown = CALL + "/.work/my scratch notes.txt"
+@pytest.mark.parametrize("tail", ["my scratch notes.txt", "web/example.com/my pricing notes.txt"])
+def test_pb438_a_work_file_with_an_unknown_name_is_never_deleted_after_the_move(tmp_path, tail):
+    """PB-438 (b): a .work file Pacenote does not know stays on this computer, also after the flip and a delete; also
+    the person's own file in `.work/web/<host>/` (round 4)."""
+    unknown = CALL + "/.work/" + tail
     h = setup(tmp_path, extra={unknown: b"Mike's own notes"})
     def inv(root):                                         # what the real engine-T4 lists for it: own, no class
         return [SimpleNamespace(rel=e.rel, size=e.size, kind="project_file", origin="own", sidecar_class=None,

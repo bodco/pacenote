@@ -1470,6 +1470,7 @@ extension PrompterController {
                 MainActor.assumeIsolated { (NSApp.delegate as? AppDelegate)?.openHome() }
                 window.close()           // the call goes on; Tips in the floating controls or the menu bar opens it again
             case "settings": MainActor.assumeIsolated { CallSettingsWindow.show(for: self) }
+            case "ai-settings": MainActor.assumeIsolated { SettingsWindow.show(tab: "ai") }     // PB-430: no AI is signed in
             case "project":      // 0.10.1 (A3): "Project: My calls · Change"
                 let f = transcriptPath
                 if !f.isEmpty { MainActor.assumeIsolated { ReassignPanel.show(file: f) } }

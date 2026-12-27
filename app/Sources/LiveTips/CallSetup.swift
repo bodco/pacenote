@@ -1020,6 +1020,7 @@ final class StartCallWindow {
     /// A1 (2026-11-14, owner п.5): "Start a call now" opens the Meeting Sheet (Quick) like every other entry.
     /// While a call is live the old form stays: it is the one that can switch to the new call.
     static func startNow(delegate: AppDelegate, prepared: StartCallModel? = nil) {
+        guard SignInGate.pass("start call", again: { startNow(delegate: delegate, prepared: prepared) }) else { return }      // PB-443
         if delegate.callIsLive { show(delegate: delegate, prepared: prepared); return }
         window?.close()
         // PB-122-int-I: a double click on New call opens one Get ready window. The untitled call of the first click is still
@@ -1039,6 +1040,7 @@ final class StartCallWindow {
     /// A1 (2026-11-14): Get ready for a known call. Without a project it opens Expert at step 1 (the project picker
     /// is there), not the old Prepare form; with one, Quick or Expert by the default rules.
     static func getReady(_ m: StartCallModel) {
+        guard SignInGate.pass("get ready", again: { getReady(m) }) else { return }      // PB-443
         // PB-99: a second click while its window is opening or open brings that window forward: no second window and
         // no second Up next entry for a calendar call (Home makes a new model for an event on each click)
         if let w = SheetPrepWindow.openWindow(for: m) { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
@@ -1050,6 +1052,7 @@ final class StartCallWindow {
     /// One window for the three forms. While a call is live it plans an upcoming call (Save, or switch with a
     /// confirmation); Prepare asks first what the preparation is based on (owner, 2026-10-27).
     static func show(delegate: AppDelegate, prepared: StartCallModel? = nil, planOnly: Bool = false, mode wanted: CallSetupMode? = nil) {
+        guard SignInGate.pass("call form", again: { show(delegate: delegate, prepared: prepared, planOnly: planOnly, mode: wanted) }) else { return }      // PB-443
         // 2026-11-13 (owner, urgent): Plan a call opens the Meeting Sheet (Expert, step 1 Meeting), not the old form.
         // While a call is live the old form stays: it is the one that can switch to the planned call.
         if planOnly && prepared == nil && wanted == nil && !delegate.callIsLive {

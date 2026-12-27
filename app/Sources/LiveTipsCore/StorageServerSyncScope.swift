@@ -150,7 +150,8 @@ public struct StorageSwitchFailure: Codable, Equatable {
         return out.isEmpty ? [MigrationText(textKey(for: reason))] : out
     }
 
-    /// The texts of this stored failure (counts only, no call names).
+    /// The texts of this stored failure: counts and the names of up to six calls not on the server yet, kept only in
+    /// the app's own settings and never written to a log.
     public var why: [MigrationText] { Self.why(reason: reason, report: report) }
 
     /// PB-438: the line of files a move leaves on this computer (unknown names in `.work`); nil when there are none.

@@ -9,6 +9,7 @@ enum MemoryWindow {
     static var window: NSWindow?
     static let model = MemoryModel()      // PB-436: one state for the one window, every opening updates it
     static func show(project: String? = nil) {
+        guard SignInGate.pass("search", again: { show(project: project) }) else { return }      // PB-443
         guard ModuleGate.allow("search") else { return }            // 0.18.0 (B3)
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { MemoryView(model: model).frame(minWidth: 560, minHeight: 420) }))
@@ -75,6 +76,7 @@ struct MemoryView: View {
             if busy { HStack(spacing: 8) { PNSpinner(size: 16); Text(L("memory.searching")).foregroundStyle(PN.C.text2) } }
             if !error.isEmpty { Text(error).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
             if EngineGate.isSentence(error) { InstallComponentsButton() }      // PB-430
+            if AIGate.isSentence(error) { OpenAISettingsButton() }      // PB-430 (part 2): no AI signed in
             if !answer.isEmpty { result }
             Spacer()
         }

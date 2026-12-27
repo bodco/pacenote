@@ -166,6 +166,7 @@ enum AnswerCards {
     }
 
     static func show(project: Project) {
+        guard SignInGate.pass("answer cards", again: { show(project: project) }) else { return }      // PB-443
         guard !project.root.isEmpty else { return }
         let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { AnswerCardsEditor(root: project.root, name: project.name) }))
         w.tabbingMode = .disallowed

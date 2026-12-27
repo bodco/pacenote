@@ -225,6 +225,9 @@ extension View {
             NoticeBanner()
             self
         }
+        // PB-439: the window does not grow to its content; when the notice and the page together are taller than the window
+        // the page loses its bottom, never the notice's top
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

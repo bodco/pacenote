@@ -606,6 +606,8 @@ enum TranscribeWindow {
     static let notificationId = "pacenote-transcribe-done"
 
     static func show(file: URL? = nil) {
+        // PB-443: a file dropped on the Dock (or opened with Pacenote) waits through the sign-in and opens once
+        guard SignInGate.pass("transcribe", keep: file != nil, again: { show(file: file) }) else { return }
         guard ModuleGate.allow("transcribe") else { return }        // 0.18.0 (B3)
         // review round 10 (acceptance 6): the catalog's screen, so stall lines and heartbeats name this window
         AnalyticsTracker.shared.screen("transcribe_window")

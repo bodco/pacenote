@@ -1156,6 +1156,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 |---|---|
 | Red "Claude is not listening" in the window | Claude's turn ended and nothing reads the call. Write "continue" in the Cowork chat. Install the keepalive plugin (section 4) so it does not happen |
 | "Pacenote's components are not installed on this Mac yet." in Search, Review follow-up, Prepare, the preparation form or Help > Ask about Pacenote | The speech engine and its tools are not installed (or were removed). Press Install components: it opens the same install window as Home and Settings > Components. Other failures of these places say a short sentence; the details are in the app log |
+| "No AI is connected: sign in to one or add a key in Settings > AI." in Call memory, the tips window, Help > Ask about Pacenote or the notes notice after End call | No AI is signed in (for example the ChatGPT account signed out of Codex). Press Open Settings > AI and sign in or add a key. The transcript is saved: make the notes later on the call page. A failure of a signed-in AI (a limit, no credit, a rejected key) keeps its own sentence |
 | No ⚡ cards appear, the fact search finds nothing | Cards and facts come from the prep: `<transcript>.cards.json` or `.facts.json` is missing (the Meeting Sheet is still being built, or the sweep returned without them). `lt prep-check "<transcript>"` says what is missing; `--fix` derives cards from the facts. Refresh in ⚙ Context or prep ahead |
 | Red "Мікрофон не пишеться" (mic is not recording), `mic=stalled` | The mic stream froze (often after an unmute in the meeting app). The recorder restarts it by itself and switches to the Mac mic after 2 failures; press "Use Mac mic" to switch at once. `lt status` shows `mic_frames_growing=yes\|NO`. If it keeps happening with one headset, set `audio.mic: mac_mic` |
 | The mic switched to the Mac by itself | The automatic switch after 2 failed restarts. Press "Back to headset" in the alert, or ⚙ Call, Mic |
@@ -4279,7 +4280,11 @@ rules, so it shows the guard is consistent, not that it finds every break.
 Since 0.22.0 Pacenote needs an account. The sign-in screen comes first, before onboarding and Home, and comes back
 when the session ends (you signed out, another device signed you out, the password was changed on another Mac, the
 account was deleted); without a session the app offers only Quit. A live call is never cut: the sign-in screen waits
-until the call ends. For a project you keep on this Mac only, a saved session lets Pacenote work offline as before; a
+until the call ends. Signed out, every way into a window with calls, tasks, search, projects, people, preparations or
+settings (a menu, a button, a link, a shortcut, a notification, Try it, a file dropped on the Dock) opens the sign-in
+screen instead, and signing out closes all such windows. What's New, How Pacenote works, What Pacenote can do and the
+components setup can stay open; About Pacenote shows the standard About panel with the version. A file dropped on the
+Dock and a pacenote:// link wait for the sign-in and then open once (PB-443). For a project you keep on this Mac only, a saved session lets Pacenote work offline as before; a
 first launch without a network says so and offers Retry. For a project kept on the Pacenote server there is no offline
 mode: a preparation needs the server, while a call still records and its files wait on the Mac until the server has
 them. Signing in alone sends nothing from your calls: what goes to the server depends on the project's mode (below).
