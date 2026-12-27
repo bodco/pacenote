@@ -1,0 +1,14 @@
+{
+ "rc": 0,
+ "verified": true,
+ "steps": {
+  "swift": 0,
+  "core": 0
+ },
+ "sha": "7967c3f36e3d",
+ "note": "snapshot of uncommitted changes on top of ed95fbdae",
+ "log": "MACBUILD app 7967c3f36e in pool slot 3 (same name cache) on MacBook-Pro-2, 43 GB free\n=== MACBUILD step swift RC 0 (2s)\n...\n[0/1] Planning build\nBuilding for production...\n[0/3] Write swift-version--1AB21518FC5DEDBE.txt\nBuild complete! (0.93s)\n=== MACBUILD step core RC 0 (93s)\n...\nBuilding for production...\n[0/2] Write swift-version--1AB21518FC5DEDBE.txt\nBuild of product 'CoreChecks' complete! (0.17s)\npb164 micro-benchmark (temp files, not the app): AppConfig 200x uncached=17.59 ms vs cached=1.23 ms; 20-meeting switch sync=1.91 ms (avg 0.10 ms) vs cached=0.008 ms (avg 0.0004 ms)\nPB-183: 1000 commitments sorted in 75.9 ms (best of 3, budget 500 ms)\nPB-274: ri_energy_nj of CoreChecks 211242310452 -> 211731127129 nJ (1)\ncore checks: 40710 passed, 0 failed\nMACBUILD_RESULT {\"swift\": 0, \"core\": 0}\n\n",
+ "seconds": 444,
+ "how": "via pacenote-mac",
+ "queued_s": 447
+}

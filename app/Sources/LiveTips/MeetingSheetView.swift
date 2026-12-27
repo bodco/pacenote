@@ -182,7 +182,7 @@ struct MeetingSheetTab: View {
                         if !doc.note.isEmpty { Text(doc.note).font(PN.Font.caption).foregroundStyle(PN.C.pending) }
                         // PB-100: the last fact of a block deleted and the block is no longer shown: Undo stays here
                         if let u = doc.undo, !(u.blockID == s.block(.myFocus)?.id ? myFocusShown(s) : s.shownBlocks.contains(where: { $0.id == u.blockID })) {
-                            PageCard(spacing: 4) { SheetUndoRow(doc: doc, undo: u) }
+                            PageCard(spacing: 4) { SheetUndoRow(doc: doc, undo: u) }.id("sheet-undo-top")
                         }
                         myFocus(s).id("sheet-block-" + (s.block(.myFocus)?.id ?? "my_focus"))
                         ForEach(s.shownBlocks.filter { $0.type != .myFocus }) { b in
@@ -200,6 +200,12 @@ struct MeetingSheetTab: View {
                 .background(GeometryReader { g in
                     Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w }
                 })
+                // PB-432: the Undo of a block that just went away sits at the top: bring it into view
+                .onChange(of: doc.undo?.fact.id) { _, id in
+                    guard id != nil, let u = doc.undo, let s = doc.sheet,
+                          !(u.blockID == s.block(.myFocus)?.id ? myFocusShown(s) : s.shownBlocks.contains(where: { $0.id == u.blockID })) else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("sheet-undo-top", anchor: .top) }
+                }
             }
         } else {
             PageCard { PageEmpty(icon: "doc.text", title: L("sheet.ui.err.read"), text: doc.path) }

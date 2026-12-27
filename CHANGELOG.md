@@ -11,6 +11,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Mac: a ticked task kept on this computer shows under Done and All.** With Notion not connected, ticking a task in Tasks made it vanish: Done said "No open tasks" and All listed open ones only, so a task added with New task could not be found again. Done and All now list ticked tasks of a call and added by hand, they can be ticked back there, and an empty Done says "No done tasks yet". Tasks of a deleted call stay out of every filter (PB-431).
 - **Mac: in a narrow window the notice "Call analysis is available" and Meeting name in Plan a call read as words.** At the smallest window width the title of a Home notice was cut to one or two letters per line; it now wraps by words and the buttons go under the text when the row has no room (all Home notices). Meeting name keeps room for a few words, and When moves to its own row when they do not fit side by side. At the usual width nothing changes (PB-435).
 - **Help menu > What's New in Pacenote shows the news.** The menu item opened the top of Settings > Help, and the list of changes stood far below it. It now opens Settings > Help scrolled to What's new and marks it for a moment, also when Settings is already open on Help or on another tab. The other ways to open Help still open its top (PB-437).
+- **Fixed: Move up and Move down in a Meeting Sheet block menu now move a block past the next block you see (Mac).** A block next to a hidden empty block (one that shows only when something is found) seemed not to move, because the move swapped with the hidden one. Also, after you delete the only fact of a block, the Undo line is scrolled into view instead of staying above the visible part of the sheet (PB-432).
+
 
 
 
