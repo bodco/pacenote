@@ -10,6 +10,7 @@ final class HomeWindow {
     static var window: NSWindow?
 
     static func show(delegate: AppDelegate) {
+        guard SignInGate.pass("home", again: { show(delegate: delegate) }) else { return }      // PB-443
         if let w = window {
             w.title = L("home.window.title")
             w.makeKeyAndOrderFront(nil)

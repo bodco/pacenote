@@ -615,6 +615,7 @@ enum StorageSwitchWindow {
     private static var observers: [String: NSObjectProtocol] = [:]
 
     static func open(project p: Project, target: StorageMode, firstRun: Bool = false) {
+        guard SignInGate.pass("storage switch", again: { open(project: p, target: target, firstRun: firstRun) }) else { return }      // PB-443
         if let w = windows[p.slug] {
             // the same run, or the same choice: shown again. Another choice while nothing runs: a new window for it
             if hosts[p.slug]?.running == true || hosts[p.slug]?.target == target {

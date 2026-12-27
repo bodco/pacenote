@@ -128,6 +128,7 @@ enum OwnFilesWindow {
     private static var windows: [String: NSWindow] = [:]
 
     static func show(slug: String, name: String) {
+        guard SignInGate.pass("own files", again: { show(slug: slug, name: name) }) else { return }      // PB-443
         // the view is built again on every show: after M3 -> M2 -> M3 M3Host has a new model for the slug
         let host = NSHostingController(rootView: ScrollView { OwnFilesView(model: M3Host.shared.model(slug: slug)) })
         if let w = windows[slug] {

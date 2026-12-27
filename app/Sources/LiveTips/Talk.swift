@@ -183,6 +183,7 @@ enum TalkWindow {
     static var models: [String: TalkModel] = [:]
 
     static func show(base: String, title: String, call: StartCallModel?, proposal: TalkProposal? = nil, openAgain: Bool = false) {
+        guard SignInGate.pass("talk", again: { show(base: base, title: title, call: call, proposal: proposal, openAgain: openAgain) }) else { return }      // PB-443
         if let w = windows[base] {
             if let p = proposal, !p.isEmpty { models[base]?.proposal = p }
             if openAgain { models[base]?.askAgain = true }

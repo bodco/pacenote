@@ -21,6 +21,7 @@ final class PacenoteBrowser: NSObject, NSWindowDelegate {
 
     /// Opens the window on `url` (or brings it to the front and goes to `url`). Static, on the main actor.
     static func open(url: URL, liveFolder: URL? = nil, onCapture: @escaping (CapturedPage) -> Void) {
+        guard SignInGate.pass("browser", again: { open(url: url, liveFolder: liveFolder, onCapture: onCapture) }) else { return }      // PB-443
         if let b = current {
             b.model.onCapture = onCapture
             if let l = liveFolder { b.model.liveFolder = l }

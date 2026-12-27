@@ -188,6 +188,7 @@ enum CallSettingsWindow {
     static let model = CallSettingsModel()
 
     static func show(for tips: PrompterController) {
+        guard SignInGate.pass("call settings", again: { show(for: tips) }) else { return }      // PB-443
         model.tips = tips
         model.load()
         if window == nil {

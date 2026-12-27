@@ -1988,6 +1988,7 @@ final class SettingsWindow {
     /// PB-437: `anchor` scrolls the pane to that part and marks it for a moment (as a search result does), also when
     /// the window is open on that tab already. Without it the pane opens at its top.
     static func show(tab: String = "general", anchor: String? = nil) {
+        guard SignInGate.pass("settings", again: { show(tab: tab, anchor: anchor) }) else { return }      // PB-443
         model.integration = nil
         model.projectDetail = nil
         model.tab = tab                                   // 0.8.7 (F1): notion, keys, calendars open under Integrations

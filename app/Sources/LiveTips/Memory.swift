@@ -9,6 +9,7 @@ enum MemoryWindow {
     static var window: NSWindow?
     static let model = MemoryModel()      // PB-436: one state for the one window, every opening updates it
     static func show(project: String? = nil) {
+        guard SignInGate.pass("search", again: { show(project: project) }) else { return }      // PB-443
         guard ModuleGate.allow("search") else { return }            // 0.18.0 (B3)
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { MemoryView(model: model).frame(minWidth: 560, minHeight: 420) }))

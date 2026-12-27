@@ -1165,6 +1165,7 @@ enum SheetViewWindow {
     static var windows: [String: NSWindow] = [:]
 
     static func show(path: String, model m: StartCallModel) {
+        guard SignInGate.pass("sheet view", again: { show(path: path, model: m) }) else { return }      // PB-443
         if let w = windows[path], w.isVisible { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         AnalyticsTracker.shared.begin("sheet_open")      // S5: perf sheet_open, to the sheet on screen (SheetWindowBody)
         let doc = SheetDoc(path: path)
