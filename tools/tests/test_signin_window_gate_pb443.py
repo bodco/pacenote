@@ -43,6 +43,9 @@ ALLOW = {
     "ShotMode.p085": "screenshot mode (--shots), demo data, no AppDelegate",
     "ShotMode.stripDragProbe": "screenshot mode (--shots), demo data, no AppDelegate",
     "StealthDelegate.applicationDidFinishLaunching": "developer test window (--stealth-window), no data",
+    "NoticeWindowCheck.run": "screenshot mode (--shots) size check (PB-439), invisible windows, demo text",
+    "HomeWindow.makeWindow": "builds the window for HomeWindow.show (gated) and the --shots size check",
+    "SettingsWindow.makeWindow": "builds the window for SettingsWindow.show (gated) and the --shots size check",
     "DeleteCallPanel.makeWindow": "builds the window for DeleteCallPanel.show (gated) and the --shots size check",
     "FloatingCallController.makePanel": "the floating call strip, only while a call is live (AC 2)",
     "PrompterController.makeCallWindow": "the tips window of a live call (AC 2)",
@@ -130,6 +133,14 @@ def test_every_window_front_has_the_gate_or_a_reason():
 def test_the_allow_list_has_no_stale_names():
     stale = sorted(n for n in ALLOW if n not in FUNCS or not any(WINDOW.search(b) for b in FUNCS[n]))
     assert not stale, stale
+
+
+def test_home_and_settings_are_built_only_by_their_gated_show_and_the_size_check():
+    # makeWindow has no gate of its own, so nobody else may call it
+    callers = {n for n, bodies in FUNCS.items() for x in bodies
+               if re.search(r"\b(?:HomeWindow|SettingsWindow)\.makeWindow\(", x)
+               or (n.split(".")[0] in ("HomeWindow", "SettingsWindow") and re.search(r"(?<![.\w])makeWindow\(", x))}
+    assert callers == {"HomeWindow.show", "SettingsWindow.show", "NoticeWindowCheck.run"}, callers
 
 
 def test_the_entry_points_that_push_into_home_or_open_by_id_have_the_gate():
