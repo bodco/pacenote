@@ -214,7 +214,7 @@ public enum SystemCheck {
     }
 
     /// PB-434: the only shape of the echo filter's recorder.log lines (reason and score, never words).
-    static let echoShape = #"echo: mic lines? dropped (\([a-z ]+, [0-9.]+ of its words said by the other side\), [0-9]+ in this call|in this call: [0-9]+( \([a-z0-9 ,]+\))?)$"#
+    static let echoShape = #"^\d{2}:\d{2}:\d{2} echo: mic lines? dropped (\([a-z ]+, [0-9.]+ of its words said by the other side\), [0-9]+ in this call|in this call: [0-9]+( \([a-z0-9 ,]+\))?)$"#
 
     /// recorder.log also carries the live transcriber's own lines (the call's title, dropped phrases, speech). Only these
     /// shapes are kept: a run header, the helper probe failure (with the stderr lines that follow it), the restore line,

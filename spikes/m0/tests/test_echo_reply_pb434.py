@@ -25,10 +25,15 @@ def T():
     return transcriber
 
 
-def _run(T, tmp_path, them, me, held):
+def _run(T, tmp_path, them, me, held, at=None):
+    """The mic line starts at the case's "at" (seconds after the other side's start, inside the old 4 s window, so it
+    may overlap their speech), or 0.4 s after their end."""
     t0 = 1_800_000_000.0
-    a = T.Line("them", t0, "en", them, end=t0 + len(them.split()) / 2.6)
-    b = T.Line("me", a.end + 0.4, "en", me, end=a.end + 0.4 + len(me.split()) / 2.6)
+    timed = "end" in T.Line.__dataclass_fields__                       # the old Line has no end: the test still runs there
+    a_end = t0 + len(them.split()) / 2.6
+    a = T.Line("them", t0, "en", them, **({"end": a_end} if timed else {}))
+    start = t0 + at if at is not None else a_end + 0.4
+    b = T.Line("me", start, "en", me, **({"end": start + len(me.split()) / 2.6} if timed else {}))
     md = tmp_path / "c.md"
     w = T.Writer(md, dict(T.DEFAULTS, mic_hold=3600), "", them_speech=lambda: T.now() + 10 ** 9)
     for ln in ([b, a] if held else [a, b]):
@@ -43,7 +48,7 @@ def test_the_qa_pairs_are_cases_and_stay(T, tmp_path, cid, held):
     them, me = QA[cid]
     c = CASES[cid]
     assert c["kind"] == "reply" and c.get("qa") and c["them"] == [them] and c["me"] == me
-    assert f"{T.DEFAULTS['me_label']} (en): {me}" in _run(T, tmp_path, them, me, held)
+    assert f"{T.DEFAULTS['me_label']} (en): {me}" in _run(T, tmp_path, them, me, held, c.get("at"))
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["add", "held"])
