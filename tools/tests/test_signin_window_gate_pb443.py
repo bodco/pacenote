@@ -33,7 +33,6 @@ ALLOW = {
     "RecordingPicker.show": "the window picker of a call recording that is starting (AC 2)",
     "RecordingPicker.flash": "the highlight of a picked window while a call recording starts (AC 2)",
     "MeetingLauncher.show": "the note of a meeting link that opens as a call starts (AC 2), started from gated windows",
-    "MenuBarPanelController.show": "the menu bar panel opens only from statusItemClicked, which is gated",
     "MenuBarPanelController.windowForShots": "screenshot mode only",
     "DayMenuController.show": "a pop-up menu inside Home (Daybook), which is gated and closed on sign-out",
     "GooglePicker.show": "Google's file picker opened from inside the gated Meeting Sheet; no Pacenote data in it",
@@ -190,6 +189,32 @@ def test_about_signed_out_is_the_standard_panel_and_sign_out_closes_every_window
     assert "SignInGate.closeAll()" in route, "sign out and an ended session close every gated window, not three"
     gate = (SRC / "SignInGate.swift").read_text(encoding="utf-8")
     assert "WindowGate.decide(" in gate, "the app gate uses the one decision of LiveTipsCore"
+
+
+def test_an_open_question_never_brings_the_menu_bar_panel_back_signed_out():
+    # the panel lists Up next and shows the question's call or task: a question that moves to the panel when its
+    # window closes (AskCenter.reevaluate) must not open it signed out, and sign-out drops the question first
+    menu = _strip((SRC / "MenuBar.swift").read_text(encoding="utf-8"))
+    start = menu.index("AskCenter.showPanel =")
+    closure = menu[start:menu.index("AskCenter.changed =", start)]
+    assert "SignInGate.isOpen" in closure and "AskCenter.shared.cancel()" in closure, \
+        "showPanel checks the gate and answers the question as Cancel when the panel may not open"
+    close_all = body("SignInGate.closeAll")
+    assert "AskCenter.shared.cancel()" in close_all
+    assert close_all.index("AskCenter.shared.cancel()") < close_all.index(".close()"), \
+        "the question goes before the windows close, so nothing moves it to the panel"
+    # Quit during a call asks in the panel: the gate must see the same fresh live state, or the question is cancelled
+    q0 = menu.index("func applicationShouldTerminate")
+    quit = menu[q0:menu.index("AskCenter.shared.ask(", q0)]
+    assert "lastStatus = EngineStatus.load(" in quit, "Quit refreshes the polled status before it asks in the panel"
+
+
+def test_a_menu_request_while_the_session_is_read_does_not_replace_a_kept_one():
+    # a file dropped on the Dock (keep) waits through the Keychain read and the sign-in; a later menu click must not
+    # take its one slot
+    p = body("SignInGate.pass")
+    wait = p[p.index("case .wait:"):p.index("case .signIn:")]
+    assert "pending?.keep" in wait, "a request without keep does not overwrite a kept one"
 
 
 def test_a_file_dropped_signed_out_waits_for_the_sign_in():

@@ -41,7 +41,8 @@ enum SignInGate {
             }
             return true
         case .wait:
-            if let again { pending = Request(name: name, at: Date(), keep: keep, again: again) }
+            // a kept request (a file dropped on the Dock) is not replaced by a later one that would not wait
+            if let again, keep || pending?.keep != true { pending = Request(name: name, at: Date(), keep: keep, again: again) }
             AppLog.app("window gate: \(name) waits for the session")
             return false
         case .signIn:
@@ -71,7 +72,10 @@ enum SignInGate {
     /// Sign out, or a session the server ended: every window that went through the gate closes, the way its close
     /// button closes it (what a window keeps on close, it keeps here too), and Home starts at Home after the next
     /// sign-in. The menu bar panel closes too. Nothing comes back: every way in asks the gate again.
+    /// The open question goes first, as Cancel (Unsaved saves on Cancel): a closing window would otherwise move it to
+    /// the menu bar panel. routeSignIn calls this only when the gate is closed, so a live call's questions stay.
     static func closeAll() {
+        AskCenter.shared.cancel()
         if let p = pending, !p.keep { pending = nil }
         HomeNav.shared.path = []
         HomeNav.shared.followUp = nil

@@ -146,7 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // 0.26.0 (block 2): questions inline where the PM clicked; the panel opens when that place is not on screen
             AskCenter.tipsVisible = { [weak self] in self?.tips?.window?.isVisible == true }
-            AskCenter.showPanel = { [weak self] in if self?.panel?.isOpen != true { self?.panel?.show() } }
+            AskCenter.showPanel = { [weak self] in
+                // PB-443: the panel shows Up next and the question's call or task: signed out it stays closed, and the
+                // question is answered as Cancel instead of waiting where nobody sees it
+                guard SignInGate.isOpen else { AskCenter.shared.cancel(); return }
+                if self?.panel?.isOpen != true { self?.panel?.show() }
+            }
             AskCenter.changed = { [weak self] in self?.tips?.pushAsk() }
         }
         refresh()
@@ -844,6 +849,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let live = AskRules.isLive(running: CallEngine.shared.isRunning, state: EngineStatus.load(path: CallEngine.shared.statusPath).state)
         guard live else { return .terminateNow }
         MainActor.assumeIsolated {
+            // PB-443: the sign-in gate reads the polled status; a fresh live one keeps it open, so a signed-out Quit
+            // during a call (an orphan recorder too) still shows its question instead of being cancelled
+            if !callIsLive { lastStatus = EngineStatus.load(path: CallEngine.shared.statusPath) }
             AskCenter.shared.ask(kind: "quit", origin: .panel, title: L("alert.quit.title"), info: L("alert.quit.body"),
                                  choices: [Ask.Choice(id: "quit", title: L("alert.quit.confirm"), role: .danger), .cancel()],
                                  cancelled: { NSApp.reply(toApplicationShouldTerminate: false) }) { _ in
