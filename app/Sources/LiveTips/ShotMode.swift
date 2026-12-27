@@ -135,6 +135,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         // PB-428: the Delete call window's size check runs first (exit 2 = fail); LT_SHOTS_ONLY=pb428 runs only it.
         steps.append { [unowned self] in self.deleteWindowProbe() }
         if env["LT_SHOTS_ONLY"] == "pb428" { steps.append { exit(0) }; next(); return }
+        steps.append { [unowned self] in self.noticeWindowProbe() }      // PB-439: the longest notice in the real Home and Settings
+        if env["LT_SHOTS_ONLY"] == "pb439" { steps.append { exit(0) }; next(); return }
         let all = env["LT_SHOTS_ALL"] == "1", tipsOnly = env["LT_SHOTS_ONLY"] == "tips"
         for lang in ["en", "uk"] {
         steps.append { [unowned self] in SettingsWindow.model.config.uiLanguage = lang; self.next(after: 0.3) }
@@ -215,6 +217,20 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if ok { self.log("pb428 delete window check: OK"); self.next(); return }
             // the gate keeps only the end of stderr: the failed checks alone, the sizes are in shots.log
             let m = "FAILED pb428 delete window check (sizes in shots.log): " + fails.joined(separator: "; ")
+            self.log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
+            exit(2)
+        })
+    }
+
+    /// PB-439: NoticeWindowCheck, reported like the PB-428 check (shots.log, stderr on a failure, exit code 2).
+    func noticeWindowProbe() {
+        var fails: [String] = []
+        NoticeWindowCheck.run(report: { [unowned self] line in
+            self.log("pb439 " + line)
+            if line.hasPrefix("FAIL") { fails.append(String(line.dropFirst(5))) }
+        }, finished: { [unowned self] ok in
+            if ok { self.log("pb439 notice window check: OK"); self.next(); return }
+            let m = "FAILED pb439 notice window check (sizes in shots.log): " + fails.prefix(6).joined(separator: "; ")
             self.log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
             exit(2)
         })

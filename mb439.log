@@ -1,0 +1,20 @@
+MACBUILD app bdf5b44fef in pool slot 2 (same name cache) on MacBook-Pro-2, 43 GB free
+=== MACBUILD step swift RC 0 (2s)
+...
+[0/1] Planning build
+Building for production...
+[0/3] Write swift-version--1AB21518FC5DEDBE.txt
+Build complete! (1.06s)
+=== MACBUILD step core RC 0 (91s)
+...
+Building for production...
+[0/2] Write swift-version--1AB21518FC5DEDBE.txt
+Build of product 'CoreChecks' complete! (0.16s)
+pb164 micro-benchmark (temp files, not the app): AppConfig 200x uncached=17.08 ms vs cached=1.17 ms; 20-meeting switch sync=1.83 ms (avg 0.09 ms) vs cached=0.007 ms (avg 0.0004 ms)
+PB-183: 1000 commitments sorted in 73.1 ms (best of 3, budget 500 ms)
+PB-274: ri_energy_nj of CoreChecks 210267635375 -> 210759940022 nJ (1)
+core checks: 40794 passed, 0 failed
+MACBUILD_RESULT {"swift": 0, "core": 0}
+
+
+mac-build: RC 0, snapshot of uncommitted changes on top of 4658c74b9, steps {"swift": 0, "core": 0}
