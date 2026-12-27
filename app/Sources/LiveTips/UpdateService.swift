@@ -382,7 +382,7 @@ struct UpdatePromptView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)    // PB-428: the prompt's window sizes itself, so the notes keep their height
             }
             if live || up.installAfterCall {
                 Text(L("upd.afterCall.note")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.onMe)

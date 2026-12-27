@@ -6,6 +6,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Fixed on the Mac: Ask about this call searches the project of that call.** Once Call memory had been opened, Ask about this call on the page of a call of another project still searched the first project and showed its question, answer or error. Now every Ask about this call opens Call memory with the project of that call, also when the window is already open. A new project, from that button or from the Project field, clears the question, answer and error of the one before, and an answer that comes back after the project changed is never shown. A call whose project is not in the Project list chooses no project, so you pick one. Search from the side bar or with Command F keeps the project you chose last (PB-436).
+- **Fixed on the Mac: the Delete call window opens tall enough to show every place.** The window was only the title, one sentence and the buttons, with the list of places and the ticks out of sight, and the result view kept that height. The window now fits its list (up to 520 pt, then it scrolls) and grows when the loading line turns into the list and into the result. The update prompt's list of changes got the same sizing (PB-428).
+
 
 ## 0.36.2 (2026-12-27)
 
