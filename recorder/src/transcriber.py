@@ -24,6 +24,7 @@ import argparse
 import collections
 import datetime as dt
 import difflib
+import functools
 import itertools
 import json
 import os
@@ -1462,6 +1463,8 @@ _ECHO_SECOND = re.compile(r"(?:еш|єш|иш|їш|ете|єте|ите|їте|�
 _ECHO_IMPERATIVE = re.compile(r"(?:ити|іти|ати|яти|іть|йте|и|й)(?:ся|сь)?$")
 ECHO_FUZZY = 0.75             # two spellings of one word, as Whisper mishears it ("licenses", "licences")
 ECHO_ALIKE = 0.4              # ... and a word misheard as another one ("terms", "turn"); less alike is a new word
+ECHO_OVERLAP = 0.5            # an echo is heard while the other side speaks: at least this share of a mic line of ...
+ECHO_OVERLAP_WORDS = 7        # ... up to so many words (a longer one is seldom the other side's words again)
 ECHO_SHORT = 5                # words: a shorter line that repeats a part of the other side's may be a confirmation
 ECHO_DROPPED: dict = {}       # reason -> mic lines dropped as echo in this call (status.json, diagnostics)
 
@@ -1488,6 +1491,30 @@ def _echo_turned(mine: str, theirs: str) -> bool:
             and bool(_ECHO_SECOND.search(theirs) or _ECHO_IMPERATIVE.search(theirs)))
 
 
+def _echo_new(w: str, name: bool) -> str:
+    """Why a word the other side did not say keeps the line at once: a number, a date, a name, yes or no, who does it."""
+    if w in ECHO_KEY:
+        return "new " + ECHO_KEY[w][0]
+    return "new num" if any(ch.isdigit() for ch in w) else "new name" if name else ""
+
+
+@functools.lru_cache(maxsize=20000)
+def _echo_ratio(a: str, b: str) -> float:
+    """How alike two words are (difflib), each pair measured once: the only slow step of the check."""
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _echo_alike(a: str, b: str, least: float) -> bool:
+    """_echo_ratio(a, b) >= least; most pairs are told apart by their lengths and letters, without measuring."""
+    if a == b:
+        return True
+    both = len(a) + len(b)
+    if 2 * min(len(a), len(b)) < least * both or 2 * sum(min(a.count(c), b.count(c)) for c in set(a)) < least * both:
+        return False
+    return _echo_ratio(a, b) >= least
+
+
+@functools.lru_cache(maxsize=20000)
 def _echo_same(mine: str, theirs: str) -> bool:
     """One word, maybe misheard. Numbers, dates, yes, no and who does it must be the very same word."""
     if mine == theirs:
@@ -1497,16 +1524,15 @@ def _echo_same(mine: str, theirs: str) -> bool:
         return a == b
     if min(len(mine), len(theirs)) < 4 or any(ch.isdigit() for ch in mine + theirs) or _echo_turned(mine, theirs):
         return False
-    m = difflib.SequenceMatcher(None, mine, theirs)
-    return m.real_quick_ratio() >= ECHO_FUZZY and m.quick_ratio() >= ECHO_FUZZY and m.ratio() >= ECHO_FUZZY
+    return _echo_alike(mine, theirs, ECHO_FUZZY)
 
 
+@functools.lru_cache(maxsize=20000)
 def _echo_glued(a: str, b: str, one: str) -> bool:
     """Two words on one side, one on the other: "web site", "question here" for "questionnaire"."""
-    if len(one) <= 4 or {a, b, one} & ECHO_KEY.keys():
+    if len(one) <= 4 or a in ECHO_KEY or b in ECHO_KEY or one in ECHO_KEY or not _echo_alike(a + b, one, ECHO_FUZZY):
         return False
-    like = [difflib.SequenceMatcher(None, x, one).ratio() for x in (a + b, a, b)]
-    return like[0] >= ECHO_FUZZY and like[0] > max(like[1:])        # "the invoice" is not one word misheard
+    return _echo_ratio(a + b, one) > max(_echo_ratio(a, one), _echo_ratio(b, one))   # "the invoice" is not one word misheard
 
 
 def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
@@ -1527,51 +1553,88 @@ def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
     n, m = len(mine), len(theirs)
     if not n or not m:
         return False, "nothing near", 0.0
+    if timed and n <= ECHO_OVERLAP_WORDS:
+        over, upto = 0.0, me.t + pre                # s of the mic line said while the other side spoke
+        for x in near:
+            over += max(0.0, min(me.end, x.end) - max(upto, x.t + pre))
+            upto = max(upto, x.end)
+        if over < ECHO_OVERLAP * (me.end - me.t - pre):     # the two clocks can differ: a reply may seem to start early
+            return False, "not together", 0.0
 
-    def together(i: int, j: int) -> bool:
-        x = near[theirs[j][2]]
-        return not timed or abs(me.t + (me.end - me.t) * i / n - theirs[j][1]) \
-            <= lag + 0.12 * min(8.0, x.end - x.t) + 0.2 * max(0, min(10, n) - 5)   # a long line is seldom said twice
+    # what each word of mine may be, among the words said at the same moment: {(i, j): [(words, step), ...]}
+    slack = lag + 0.2 * max(0, min(10, n) - 5)      # a long line is seldom said twice
+    reach = [slack + 0.12 * min(8.0, x.end - x.t) if timed else 0.0 for x in near]
+    hits: dict = {}
+    found = set()
+    lost, most = 0, int(n * float(cfg.get("echo_new_words", DEFAULTS["echo_new_words"])))
+    for i in range(n):
+        a, at = mine[i][0], me.t + (me.end - me.t) * i / n if timed else 0.0
+        a2 = mine[i + 1][0] if i + 1 < n else None
+        for j, (b, when, k) in enumerate(theirs):
+            if timed and abs(at - when) > reach[k]:
+                continue
+            got = []
+            if _echo_same(a, b):
+                got.append((1, (1, 1)))
+            if a2 is not None and _echo_glued(a, a2, b):
+                got.append((2, (2, 1)))
+                found.add(i + 1)
+            if j + 1 < m and _echo_glued(b, theirs[j + 1][0], a):
+                got.append((1, (1, 2)))
+            if got:
+                hits[(i, j)] = got
+                found.add(i)
+        if i not in found:                          # new whatever the order: most replies end here, after a few words
+            why = _echo_new(*mine[i])
+            lost += 1
+            if why or lost > most:
+                return False, why or "new words", round(1 - lost / n, 2)
 
-    # best[i][j]: the most words of mine[i:] found in order in theirs[j:]; two words may be one glued ("web site")
-    best = [[0] * (m + 1) for _ in range(n + 1)]
-    step = [[None] * (m + 1) for _ in range(n + 1)]
+    # best[i][c]: the most words of mine[i:] found in order from column c on; two words may be one glued ("web site").
+    # Only the other side's words that match something are columns: the others never change the way through
+    cols = sorted({j + d for i, j in hits for _, (_, dj) in hits[(i, j)] for d in range(dj)})
+    at_col = {j: c for c, j in enumerate(cols)}
+    row_hits: list = [{} for _ in range(n)]
+    for (i, j), got in hits.items():
+        row_hits[i][at_col[j]] = got
+    w_ = len(cols)
+    best = [[0] * (w_ + 1) for _ in range(n + 2)]
+    step = [[(0, 1)] * w_ for _ in range(n)]
     for i in range(n - 1, -1, -1):
-        for j in range(m - 1, -1, -1):
-            opts = [(best[i][j + 1], (0, 1)), (best[i + 1][j], (1, 0))]
-            if together(i, j):
-                a, b = mine[i][0], theirs[j][0]
-                if _echo_same(a, b):
-                    opts.append((best[i + 1][j + 1] + 1, (1, 1)))
-                if i + 1 < n and _echo_glued(a, mine[i + 1][0], b):
-                    opts.append((best[i + 2][j + 1] + 2, (2, 1)))
-                if j + 1 < m and _echo_glued(b, theirs[j + 1][0], a):
-                    opts.append((best[i + 1][j + 2] + 1, (1, 2)))
-            best[i][j], step[i][j] = max(opts, key=lambda o: o[0])
+        row, below, mine_hits, way = best[i], best[i + 1], row_hits[i], step[i]
+        for c in range(w_ - 1, -1, -1):
+            top = row[c + 1]
+            if below[c] > top:
+                top, way[c] = below[c], (1, 0)
+            for words, (di, dj) in mine_hits.get(c, ()):
+                v = best[i + di][c + dj] + words
+                if v > top:
+                    top, way[c] = v, (di, dj)
+            row[c] = top
     i = j = 0
     new, used = [], []
-    while i < n and j < m:
+    while i < n and j < w_:
         di, dj = step[i][j]
         if di and dj:
-            used += range(j, j + dj)
+            used += cols[j:j + dj]
         elif di:
             new.append(mine[i])
         i, j = i + di, j + dj
     new += mine[i:]
     share = round(best[0][0] / n, 2)
     for w, name in new:
-        if w in ECHO_KEY or any(ch.isdigit() for ch in w):
-            return False, "new " + (ECHO_KEY[w][0] if w in ECHO_KEY else "num"), share
-        if name:
-            return False, "new name", share
-        if any(_echo_turned(w, x[0]) for x in theirs):
-            return False, "new who", share
-        if len(w) >= 4 and not any(difflib.SequenceMatcher(None, w, x[0]).ratio() >= ECHO_ALIKE
-                                   for k, x in enumerate(theirs) if k not in used):
-            return False, "new word", share         # it sounds like nothing the other side said: not a mishearing
-    if len(new) > int(n * float(cfg.get("echo_new_words", DEFAULTS["echo_new_words"]))):
+        if _echo_new(w, name):
+            return False, _echo_new(w, name), share
+    if len(new) > most:
         return False, "new words", share
-    if any(ECHO_KEY.get(theirs[k][0], ("", ""))[1] == "not" for k in range(used[0], used[-1]) if k not in used):
+    said, taken = {x[0] for x in theirs}, set(used)
+    skipped = {x[0] for k, x in enumerate(theirs) if k not in taken}
+    for w, _ in new:
+        if any(_echo_turned(w, x) for x in said):
+            return False, "new who", share
+        if len(w) >= 4 and not any(_echo_alike(w, x, ECHO_ALIKE) for x in skipped):
+            return False, "new word", share         # it sounds like nothing the other side said: not a mishearing
+    if any(ECHO_KEY.get(theirs[k][0], ("", ""))[1] == "not" for k in range(used[0], used[-1]) if k not in taken):
         return False, "new no", share               # "is not finished" -> "is finished"
     whole = {theirs[k][2] for k in used}
     part = len(used) < 0.8 * sum(1 for x in theirs if x[2] in whole)
@@ -1612,11 +1675,13 @@ class Writer:
         with open(path, "a", encoding="utf-8") as f:
             f.write(header)
 
+    def _near(self, them: Line, me: Line) -> bool:
+        return abs(them.t - me.t) <= float(self.cfg["echo_window"]) or (
+            them.end is not None and me.end is not None and them.t < me.end and me.t < them.end)
+
     def _echo(self, me: Line) -> bool:
         """Is this mic line an echo of the other side's lines written so far (echo_check)? A drop is counted."""
-        w = float(self.cfg["echo_window"])
-        near = [t for t in self.recent_them if abs(t.t - me.t) <= w
-                or (t.end is not None and me.end is not None and t.t < me.end and me.t < t.end)]
+        near = [t for t in self.recent_them if self._near(t, me)]
         if not near:
             return False
         echo, why, share = echo_check(me, near, self.cfg)
@@ -1631,7 +1696,7 @@ class Writer:
                 self.recent_them.append(line)
                 self.recent_them = [l for l in self.recent_them if line.t - l.t <= 30]
                 # Remove held mic lines that are an echo of this system line (with the ones just before it).
-                self.held_me = [m for m in self.held_me if not self._echo(m)]
+                self.held_me = [m for m in self.held_me if not (self._near(line, m) and self._echo(m))]
             else:
                 if self._echo(line):
                     return  # echo of something already written

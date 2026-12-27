@@ -98,13 +98,58 @@ def test_the_tail_a_quit_left_uses_the_same_rule(T):
     assert "echo_similarity" not in T.DEFAULTS and "echo_similarity" not in T.TAIL_CFG_KEYS
 
 
-def test_a_long_line_is_checked_fast(T):
-    import time
-    them = [_line(T, "them", i * 8.0, "we should look at the numbers again " * 5) for i in range(4)]
-    me = _line(T, "me", 0.2, "we should look at the figures again " * 12)
-    t = time.perf_counter()
-    T.echo_check(me, them, T.DEFAULTS)
-    assert time.perf_counter() - t < 1.0
+@pytest.mark.parametrize("shift", [-0.5, 0.5])
+@pytest.mark.parametrize("c", [c for c in CASES if c["kind"] == "reply"], ids=lambda c: c["id"])
+def test_a_clock_half_a_second_off_loses_no_reply(T, tmp_path, c, shift):
+    """The microphone and the call are timed by their own sample counts, which can differ (gap_resync). A reply that
+    seems to start while the other side still speaks stays; the price is an echo that stays too."""
+    assert kept(T, tmp_path, c, "add", shift=shift)
+
+
+def _measured(T):
+    return T._echo_ratio.cache_info().misses
+
+
+def _forget(T):
+    for f in (T._echo_ratio, T._echo_same, T._echo_glued):
+        f.cache_clear()
+
+
+def _words(n, seed):
+    import random
+    r = random.Random(seed)
+    return ["".join(r.choice("abcdefghijklmnoprstuvw") for _ in range(r.randint(2, 10))) for _ in range(n)]
+
+
+def test_the_check_measures_few_word_pairs_and_each_only_once(T):
+    """It runs under the Writer's lock, again for a held line when the other side's next line comes. Comparing two words
+    letter by letter is the slow step, so it is counted here (seconds depend on the PC): 76b4f4fa measured up to three
+    times for every pair of words said near each other, thousands for a long line."""
+    them, t = [], 0.0
+    for k in range(4):                                                 # the longest: merged chunks of 75 words
+        them.append(T.Line("them", T0 + t, "en", " ".join(_words(75, k)), end=T0 + t + 28.0))
+        t += 28.5
+    mine = T.Line("me", T0 + 0.1, "en", " ".join(_words(75, 99)), end=T0 + 28.1)
+    _forget(T)
+    assert T.echo_check(mine, them, T.DEFAULTS)[0] is False
+    assert _measured(T) <= 60                                          # other words: it ends after a few of them
+    echo = T.Line("me", T0 + 0.1, "en", them[0].text, end=T0 + 28.1)
+    _forget(T)
+    assert T.echo_check(echo, them, T.DEFAULTS)[:2] == (True, "same")
+    first = _measured(T)
+    assert first <= 250
+    assert T.echo_check(echo, them, T.DEFAULTS)[0] and _measured(T) == first     # a held line again: nothing new
+
+
+def test_a_held_line_is_checked_again_only_for_a_line_near_it(T, tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(T, "echo_check", lambda me, near, cfg: seen.append(me.text) or (False, "", 0.0))
+    w = T.Writer(tmp_path / "c.md", dict(T.DEFAULTS, mic_hold=3600), "", them_speech=lambda: T.now() + 10 ** 9)
+    w.add(_line(T, "me", 0.0, "The first held line"))
+    w.add(_line(T, "me", 20.0, "The second held line"))
+    w.add(_line(T, "them", 0.1, "Something said at the start"))
+    w.add(_line(T, "them", 20.1, "Something said much later"))
+    assert seen == ["The first held line", "The second held line"]
 
 
 def counts(T, tmp_path, timed=True, shift=0.0):
