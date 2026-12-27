@@ -49,8 +49,6 @@ public struct CallSpeakers: Equatable {
 
     public init() {}
 
-    static let rx = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\]\\s+(.+?)(?:\\s+\\[(S\\d+)\\])?\\s+\\((\\w{2,})\\):\\s?(.*)$")
-
     /// md: the raw transcript; snapshot: speakers.json; voicesFile: voices.json (only remember/auto are read).
     /// PB-109: the speaker names of a call's speakers.json (its roster and its clusters, as engine.py writes them),
     /// in file order, without empties and repeats.
@@ -69,11 +67,9 @@ public struct CallSpeakers: Equatable {
     public static func parse(md: String, snapshot: [String: Any]?, voicesFile: [String: Any]?, me: String) -> CallSpeakers {
         var s = CallSpeakers()
         for raw in md.split(separator: "\n", omittingEmptySubsequences: true) {
-            let l = String(raw)
-            guard let m = rx.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) else { continue }
-            func g(_ i: Int) -> String { Range(m.range(at: i), in: l).map { String(l[$0]) } ?? "" }
-            let label = g(2).trimmingCharacters(in: .whitespaces)
-            s.lines.append(Line(id: s.lines.count, t: g(1), label: label, tag: g(3).isEmpty ? nil : g(3), lang: g(4), text: g(5), me: label == me))
+            // PB-429: the shared reader, so a line without a language (the sample call of 0.36.2 and earlier) reads too
+            guard let p = TranscriptLineFormat.parse(String(raw)) else { continue }
+            s.lines.append(Line(id: s.lines.count, t: p.time, label: p.label, tag: p.speaker.isEmpty ? nil : p.speaker, lang: p.lang, text: p.text, me: p.label == me))
         }
         guard let o = snapshot else { return s }
         s.editable = true

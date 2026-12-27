@@ -118,14 +118,10 @@ struct TranscriptLine: Identifiable, Hashable {
 
     static func read(_ file: String, me: String) -> [TranscriptLine] {
         guard let s = try? String(contentsOfFile: file, encoding: .utf8) else { return [] }
-        let rx = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\]\\s+(.+?)(?:\\s+\\[(S\\d+)\\])?\\s+\\((yue|haw|\\w{2})\\):\\s?(.*)$")
         var out: [TranscriptLine] = []
         for ln in s.split(separator: "\n", omittingEmptySubsequences: true) {
-            let l = String(ln)
-            guard let m = rx.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) else { continue }
-            func g(_ i: Int) -> String { Range(m.range(at: i), in: l).map { String(l[$0]) } ?? "" }
-            let label = g(2).trimmingCharacters(in: .whitespaces)
-            out.append(TranscriptLine(id: out.count, t: g(1), who: label + (g(3).isEmpty ? "" : " " + g(3)), text: g(5), me: label == me))
+            guard let p = TranscriptLineFormat.parse(String(ln)) else { continue }
+            out.append(TranscriptLine(id: out.count, t: p.time, who: p.label + (p.speaker.isEmpty ? "" : " " + p.speaker), text: p.text, me: p.label == me))
         }
         return out
     }
