@@ -560,6 +560,7 @@
   "storage.migrate.graph",
   "storage.migrate.progress",
   "storage.migrate.start",
+  "storage.migrate.then",
   "storage.orgNoLocal",
   "storage.serverDown",
   "storage.switch.checking",
