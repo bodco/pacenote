@@ -1660,9 +1660,6 @@ def echo_summary() -> str:
     return f"echo: mic lines dropped in this call: {sum(ECHO_DROPPED.values())}" + (f" ({by})" if by else "")
 
 
-ROW_TIME = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] ")
-
-
 class Writer:
     def __init__(self, path: Path, cfg: dict, header: str, them_speech=None):
         self.path = path
@@ -1671,6 +1668,7 @@ class Writer:
         self.lock = threading.Lock()
         self.recent_them: list[Line] = []
         self.held_me: list[Line] = []
+        self.held_them: list[Line] = []   # PB-440: call-side lines waiting behind an earlier mic line still held
         self.lines = 0
         self.last_line_at = None
         self.first_line: dict[str, float] = {}      # PB-245: channel -> wall time of its first written line (logged once)
@@ -1682,9 +1680,6 @@ class Writer:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as f:
             f.write(header)
-        # PB-440: the rows from this line on are this writer's; close() puts them in time order (a continued part or a
-        # finished tail never moves the rows of an earlier part)
-        self.start_line = path.read_text(encoding="utf-8", errors="replace").count("\n")
 
     def _near(self, them: Line, me: Line) -> bool:
         return abs(them.t - me.t) <= float(self.cfg["echo_window"]) or (
@@ -1703,7 +1698,7 @@ class Writer:
     def add(self, line: Line) -> None:
         with self.lock:
             if line.channel == "them":
-                self._write(line)
+                self.held_them.append(line)     # PB-440: written by _release, at once unless an earlier mic line waits
                 self.recent_them.append(line)
                 self.recent_them = [l for l in self.recent_them if line.t - l.t <= 30]
                 # Remove held mic lines that are an echo of this system line (with the ones just before it).
@@ -1729,14 +1724,19 @@ class Writer:
         keep = []
         last_them = self.them_speech()
         win = float(self.cfg.get("mic_hold_window", 4.0))
-        for m in sorted(self.held_me, key=lambda x: x.t):
+        # PB-440: the held lines of both sides in time order. A call-side line never waits for itself, only behind an
+        # earlier mic line that is still held, so a line that arrives while an earlier mic line waits is written in
+        # time order (a quick answer stays below the question); the file is only appended to, readers that follow it by
+        # offset never see a row move.
+        for m in sorted(self.held_me + self.held_them, key=lambda x: x.t):
             # Once one line is kept, the later ones wait too, so the order stays by time.
-            if not keep and (force or now() - m.created >= self.cfg["mic_hold"]
+            if not keep and (m.channel == "them" or force or now() - m.created >= self.cfg["mic_hold"]
                              or not hold_me_line(last_them, m.t, win)):
                 self._write(m)
             else:
                 keep.append(m)
-        self.held_me = keep
+        self.held_me = [m for m in keep if m.channel != "them"]
+        self.held_them = [m for m in keep if m.channel == "them"]
 
     def _row(self, line: Line) -> str:
         label = self.cfg["me_label"] if line.channel == "me" else self.cfg["them_label"]
@@ -1780,46 +1780,6 @@ class Writer:
         tmp.write_text("\n".join(out), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def _sort(self) -> None:
-        """PB-440: put this writer's rows in time order once, at close (a held mic line is written after a call-side
-        line that started later). Rows move only between two service lines (a marker, a blank line), so the markers and
-        the lines heard in standby keep their place; a call over midnight keeps the next day below. Same lines, same
-        length: the file is rewritten (atomic) only when a row moves."""
-        raw = self.path.read_text(encoding="utf-8").split("\n")
-        head, body = raw[:self.start_line], raw[self.start_line:]
-        out: list[str] = []
-        run: list[tuple[int, int, list[str]]] = []
-
-        def flush() -> None:
-            if run:
-                base = run[0][0]
-                out.extend(ln for _, _, rows in sorted(
-                    run, key=lambda u: (u[0] + (86400 if u[0] < base - 43200 else -86400 if u[0] > base + 43200 else 0),
-                                        u[1])) for ln in rows)
-                run.clear()
-
-        for ln in body:
-            m = ROW_TIME.match(ln)
-            if m:
-                run.append((int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), len(run), [ln]))
-            elif run and ln and not ln.startswith("---"):
-                run[-1][2].append(ln)           # a row's own next line goes with it
-            else:
-                flush()
-                out.append(ln)
-        flush()
-        if out == body:
-            return
-        moved = sum(1 for a, b in zip(out, body) if a != b)
-        tmp = self.path.with_name(self.path.name + ".sort.tmp")
-        try:
-            tmp.write_text("\n".join(head + out), encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError:
-            tmp.unlink(missing_ok=True)         # never a scratch file left in the call folder
-            raise
-        log(f"transcript: {moved} row(s) put in time order at close")
-
     def _write(self, line: Line) -> None:
         line.row = self._row(line)
         line.row_occ = self.written_rows.get(line.row, 0)
@@ -1852,10 +1812,6 @@ class Writer:
                 self._rewrite()
             except OSError as e:
                 log(f"translate: rewrite failed ({e!r}); the marked lines stay")
-            try:
-                self._sort()                    # PB-440: after the translations, before the footer
-            except (OSError, ValueError) as e:
-                log(f"transcript: time order failed ({e!r}); the rows stay as written")
             self.closed = True
             with open(self.path, "a", encoding="utf-8") as f:
                 f.write(footer)

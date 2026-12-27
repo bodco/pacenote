@@ -1,6 +1,6 @@
-"""PB-440: the live tips engine follows the transcript by offset while the call ends. A row it has read stays read
-after the end-of-call time order (poll-then-close); a mic line released by close itself and moved above a read row is
-the known edge, pinned as xfail until LiveRun matches consumed rows by seq (a follow-up outside this card)."""
+"""PB-440: the live tips engine follows the transcript by offset while the call ends. It gets every line once, in time
+order, also the owner's last mic line that close itself releases (review round 1: a rewrite at close moved that line
+above a row the engine had read, so the engine never got it)."""
 import json
 import sys
 import threading
@@ -33,13 +33,8 @@ class Eng:
             self.history.append(ln)
 
 
-LIVE_SKIP = ("PB-440 follow-up: after the end-of-call rewrite LiveRun skips the first rows_seen rows by count, so a "
-             "row it had not read yet that the time order lifts above a read row (a mic line released by close itself) "
-             "never reaches the engine; LiveRun should match the consumed rows by seq")
-
-
 @pytest.mark.parametrize("poll_between", [
-    pytest.param(False, id="close-before-poll", marks=pytest.mark.xfail(strict=True, reason=LIVE_SKIP)),
+    pytest.param(False, id="close-before-poll"),
     pytest.param(True, id="poll-then-close")])
 def test_the_live_engine_gets_every_line_once(T, tmp_path, poll_between):
     md, tm = tmp_path / "c.md", tmp_path / "c.md.timing.jsonl"
@@ -60,7 +55,7 @@ def test_the_live_engine_gets_every_line_once(T, tmp_path, poll_between):
     w.on_written = timing
     t0 = 1_800_000_000.0
     w.add(T.Line("me", t0, "en", Q, seq=1, end=t0 + 2))          # held
-    w.add(T.Line("them", t0 + 2.5, "en", A, seq=2, end=t0 + 4))  # written at once
+    w.add(T.Line("them", t0 + 2.5, "en", A, seq=2, end=t0 + 4))  # waits behind the held question
     for _ in range(3):
         run.step()
     if poll_between:
@@ -72,4 +67,36 @@ def test_the_live_engine_gets_every_line_once(T, tmp_path, poll_between):
         run.step()
     texts = [h.text for h in eng.history]
     assert texts.count(A) <= 1 and texts.count(Q) <= 1, texts      # never a line twice
-    assert sorted(texts) == sorted([Q, A]), texts
+    assert texts == [Q, A], texts                                   # every line, in time order
+
+
+def test_the_owners_last_line_after_a_read_row_reaches_the_engine(T, tmp_path):
+    """Review round 1: the call-side row is read by the engine, the owner's last mic line is still held at End call
+    and released by close itself; the engine must still get it (a guard, it passes on main too)."""
+    md, tm = tmp_path / "c.md", tmp_path / "c.md.timing.jsonl"
+    tm.write_text("", encoding="utf-8")
+    eng = Eng()
+    run = LiveRun({"me_label": T.DEFAULTS["me_label"]}, eng, md, from_start=True)
+    w = T.Writer(md, dict(T.DEFAULTS), "# Live transcript: test\n\n", them_speech=lambda: T.now() + 10 ** 9)
+
+    def publish(line):
+        with tm.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(event="row", seq=line.seq, t=T.hhmmss(line.t), ch=line.channel,
+                                    text=line.text)) + "\n")
+    def timing(line):                    # the recorder's timing record of a written line
+        with tm.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(dict(t=T.hhmmss(line.t), ch=line.channel, seg_end="10:00:02.000",
+                                    written="10:00:03.000", seq=line.seq)) + "\n")
+    w.on_row = publish
+    w.on_written = timing
+    t0 = 1_800_000_000.0
+    last ="I'll send the plan tomorrow."
+    w.add(T.Line("them", t0, "en", A, seq=1, end=t0 + 2))           # written at once
+    for _ in range(3):
+        run.step()
+    assert [h.text for h in eng.history] == [A]
+    w.add(T.Line("me", t0 + 3, "en", last, seq=2, end=t0 + 5))      # held at End call
+    w.close("\n--- end of recording ---\n")
+    for _ in range(3):
+        run.step()
+    assert [h.text for h in eng.history] == [A, last]
