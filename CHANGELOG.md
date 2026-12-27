@@ -49,6 +49,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   wizard made in this mode sent nothing at all, your own files included. Now each call goes up after it ends and joins
   the read-only copy when it is finished (no longer offered to continue, its notes and rating written). Calls recorded
   before this version are sent at the next start.
+- **Fixed on Windows: a call that starts while files go to the Pacenote server gets its tips.** In a project kept on the
+  server with a copy on this PC, a call started right after Pacenote was opened could have its first files made read-only
+  by the upload that was still running. The tips then stopped at once and the whole call had none. A call that runs now
+  stays out of the read-only copy until it is finished.
 - **Fixed on Windows: storage says what is left.** A move cut when Pacenote closed is named at the next start and can be
   continued from the project's storage card, which also counts the files that still wait for the server. A call deleted
   everywhere no longer stays on Home. The check before a move back to this PC no longer counts every file as an expired

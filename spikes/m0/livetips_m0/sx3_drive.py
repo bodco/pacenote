@@ -315,7 +315,7 @@ class Watch:
 def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[dict],
           emit: Callable[[dict], None], worker_of: Callable[[Host, Path], Any] = make_worker,
           conditions: Optional[Callable[[], dict]] = None, watch_s: float = WATCH_S,
-          hold: Optional[Callable[[str], bool]] = None) -> List[dict]:
+          hold: Optional[Callable[[str], bool]] = None, copy_hold: Optional[Callable] = None) -> List[dict]:
     """Run `ops` in one in-process worker; the answers in order (None where an op had none). G8: `hold` keeps a
     workspace call from the worker's own wipe after its upload (`workspace_m2.hold_of`).
     PB-279: with `conditions` the worker is told the pause reason of this PC, before the first op and on every change."""
@@ -323,6 +323,8 @@ def drive(api: CS.Api, api_url: str, data: Path, slug: str, key: str, ops: List[
     w = worker_of(host, data)
     if hold is not None:
         w.workspace_hold = hold
+    if copy_hold is not None:
+        w.copy_hold = copy_hold
     if not w.hello({"op": "hello", "v": 1, "api": api_url, "token": api.token(), "dedup_key": key}):
         return [{"event": "error", "code": (host.events[-1] if host.events else {}).get("code") or "no_worker"}]
     t = threading.Thread(target=w.reader, name="sx3-drive-reader", daemon=True)
@@ -479,7 +481,8 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
     ex = L.exclusions(data, slug)                               # G8: the engine applies the list to every op
     bop = lambda name, oid, **e: base_op(p, sid, org, name, oid, exclusions=ex, **e)
     # PB-279: the pauses hold for the move, the switch and the upload after a call; a check (plan) never waits on them
-    run = lambda ops, feed=conditions, hold=None: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed, hold=hold)
+    run = lambda ops, feed=conditions, hold=None: drive(api, api_url, data, slug, key, ops, emit, worker_of, feed, hold=hold,
+                                                          copy_hold=lambda _root: copy_hold(data, p))
     if op == "plan":
         to = args.get("to")
         k = kind_of(cur, to) if to in MODES else None
@@ -916,6 +919,34 @@ def unfinished_calls(data: Path, p: dict) -> List[str]:
         if wait:
             out.append(W.stem_of(t))
     return sorted(set(out))
+
+
+def _call_since(data: Path) -> Optional[float]:
+    """When the call that runs now began (state/call-active.json, written before its recorder starts), or None."""
+    from .evidence import app as EA
+    f = Path(data) / "state" / "ai-state.json"
+    if not _call_running(data):
+        return None
+    t = EA._parse(EA._read_json(EA.call_active_path(f), {}).get("started_at"))
+    return t.timestamp() if t else 0.0                      # unreadable: every call written to stays out
+
+
+def copy_hold(data: Path, p: dict) -> Callable[[str], bool]:
+    """QA live (c0c67962): a call began while a pass was sending; the pass had listed the unfinished calls before it, sent
+    the new call's first files and made them read-only, so the tips engine died on its first line and the call had no
+    tips. Asked when files join the copy: the calls not done now, and all that was written since the running call began."""
+    root = Path(p.get("root") or p.get("path") or "")
+    since = _call_since(data)
+    held = unfinished_calls(data, p)
+
+    def fresh(f: Path) -> bool:
+        try:
+            return since is not None and f.stat().st_mtime >= since - 2
+        except OSError:
+            return True
+    if since is not None:
+        held += [W.stem_of(t) for t in project_calls(root) if fresh(t)]
+    return lambda rel: rel.rsplit("/", 1)[-1].startswith(tuple(held)) or fresh(root / rel)
 
 
 def sync_copy(api, api_url: str, data: Path, p: dict, conditions=None, sync=None) -> Dict[str, str]:

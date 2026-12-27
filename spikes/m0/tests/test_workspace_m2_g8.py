@@ -286,7 +286,7 @@ def _drive_setup(tmp_path, monkeypatch, answer):
     monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
     seen = {}
 
-    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None, copy_hold=None):
         seen["ops"], seen["hold"] = ops, hold
         return [answer]
     monkeypatch.setattr(D, "drive", fake_drive)
@@ -539,7 +539,7 @@ def _late_setup(tmp_path, monkeypatch, answers, registered=True):
     monkeypatch.setattr(D, "context", lambda api, d, slug: (p, {}, "", PID))
     seen = {}
 
-    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None, copy_hold=None):
         seen["ops"], seen["hold"] = [o["op"] for o in ops], hold
         if answers.get("confirm"):
             ws = Workspace(W.ws_root(data))
@@ -614,7 +614,7 @@ def test_a_switch_check_counts_only_the_projects_own_waiting_files(tmp_path, mon
     # QA live (0.36.1): one call waiting in another project's workspace refused every move as pending_unknown
     D, data, md, key, seen = _late_setup(tmp_path, monkeypatch, {"switch_plan": {"event": "switch_plan", "blockers": []}})
 
-    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None, copy_hold=None):
         seen["ops"] = ops
         return [{"event": "switch_plan", "blockers": []}]
     monkeypatch.setattr(D, "drive", fake_drive)
@@ -637,7 +637,7 @@ def _switch_setup(tmp_path, monkeypatch, registered=False):
     monkeypatch.setattr(D, "org_storage", lambda api, sid: {"org_mode": None, "unknown": False})
     seen = {"ops": []}
 
-    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None, copy_hold=None):
         # the worker's own rule: a pending file of this project's workspace blocks the switch (pending_here)
         seen["ops"] += [o["op"] for o in ops]
         pend = [r for r, e in Workspace(W.ws_root(data)).entries().items() if r.startswith("orbit/") and e.get("state") == "pending"]
@@ -722,7 +722,7 @@ def _unsynced(tmp_path, monkeypatch, mode, sync="done", caught=True):
         return {"ok": True, "outcome": "done"}
     monkeypatch.setattr(CS, "sync_call", fake_sync)
 
-    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None):
+    def fake_drive(api, url, d, slug, key, ops, emit, worker_of, feed, hold=None, copy_hold=None):
         ph = s.project(PID)
         ph.workspace_hold = hold                                                 # as the worker sets it
         a = {"upload_pending": lambda: dict(ph.upload_pending(W.project_dir(data, p)), event="pending"),

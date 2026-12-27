@@ -450,7 +450,7 @@ class Worker:
             self._fail(op, "mode_not_set")
             return
         if target == M3:
-            ph.switcher(M3).adopt_copy(mig)
+            ph.switcher(M3).adopt_copy(mig, hold=self._adopt_hold(ph))
         self.emit("state", id=oid, project=ph.project_id, state="done", reason=None, mode=wire_mode(target))
         self._queue_backfill(ph, "{}.graph".format(oid) if oid else None)
 
@@ -798,7 +798,7 @@ class Worker:
         if mode == M3 and not ph.manifest("switch.json").entries():
             mig = ph.migration()
             if mig.flip_mark() is not None:                      # a kill between the M3 ack and adopt_copy
-                ph.switcher(M3).adopt_copy(mig)
+                ph.switcher(M3).adopt_copy(mig, hold=self._adopt_hold(ph))
         res = ph.mirror(mode, events=self._mirror_events(op)).check()
         self._problem_check(op, res.status != "done" or bool(res.failed) or bool(res.own_failed))
         self._mirror_answer(op, res)
@@ -813,6 +813,12 @@ class Worker:
         self._problem_check(op, res.status != "done")
         self.emit("catch_up", id=op.get("id"), project=ph.project_id, status=res.status, reason=res.reason,
                   written=len(res.written), failed=len(res.failed), conflicts=len(res.conflicts))
+
+    def _adopt_hold(self, ph) -> Optional[Callable[[str], bool]]:
+        """Windows: which files stay out of the read-only copy, asked at the moment files join it (`copy_hold` of the
+        host, `sx3_drive.copy_hold`). None: the host holds nothing (the Mac records into no M3 folder)."""
+        ask = getattr(self, "copy_hold", None)
+        return ask(ph.root) if ask is not None else None
 
     def op_copy_upload(self, op: dict) -> None:
         """M3 (Windows): the calls recorded into the project folder go to the server, then join the copy (read-only).
@@ -841,7 +847,9 @@ class Worker:
             if r.reason == "not_enabled":
                 raise A.NotEnabled(503, "not_enabled", "sx3_not_enabled", "")
             held = [h for h in op.get("hold") or [] if isinstance(h, str) and h]
-            adopted = sw.adopt_copy(mig, hold=lambda rel: any(rel.rsplit("/", 1)[-1].startswith(h) for h in held))
+            now = self._adopt_hold(ph)                           # read after the upload: a call may have started since
+            adopted = sw.adopt_copy(mig, hold=lambda rel: any(rel.rsplit("/", 1)[-1].startswith(h) for h in held)
+                                    or now is not None and now(rel))
             here = {k for k in r.pending if (ph.root / k).is_file()}          # a deleted call's leftovers wait for nothing
             no_record = here & set(r.call_not_synced)
         tell(r.status, r.reason, files=len(here - no_record), not_synced=len(no_record), confirmed=len(r.confirmed),

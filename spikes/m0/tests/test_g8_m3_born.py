@@ -112,6 +112,34 @@ def test_a_call_that_is_not_done_is_sent_but_joins_the_copy_only_when_done(world
     assert world.after()["answers"][0]["restored"] == [] and b"Emily" in md.read_bytes()
 
 
+def test_a_call_that_starts_during_the_pass_stays_writable(world, monkeypatch):
+    """QA live (c0c67962): Pacenote opened, a call started 24 s later while the start pass was still sending. Its tips and
+    inbox files became read-only, the tips engine died and the whole call had no tips."""
+    from livetips_m0.evidence import app as EA
+    old = call(world.root, world.fake)
+    for f in (world.root / "live").rglob("*.*"):
+        os.utime(f, (1_700_000_000, 1_700_000_000))             # it ended long ago
+    state, new = world.data / "state" / "ai-state.json", []
+
+    def start_a_call(*a, **k):                                  # after the pass listed the calls that are not done
+        if not new:
+            state.parent.mkdir(exist_ok=True)
+            EA.call_start(state, os.getpid())
+            new.append(call(world.root, world.fake, "2026-12-24-1158-measured-call"))
+        return {}
+    monkeypatch.setattr(D, "sync_copy", start_a_call)
+    out = world.after()
+    assert out["ok"] and not writable(old), "the finished call joins the copy as before"
+    service = sorted((new[0].parent / ".work").iterdir())
+    assert service and all(writable(f) for f in [new[0], *service])
+    EA.call_end(state)                                           # the call ended: the next pass takes it
+    tips = new[0].parent / ".work" / (new[0].name[:-3] + ".tips.jsonl")
+    tips.write_bytes(b'{"tip": 1}\n')
+    out = world.after()
+    assert out["ok"] and out["waiting"]["files"] == 0 and not writable(new[0]) and not writable(tips)
+    assert tips.read_bytes() == b'{"tip": 1}\n' and world.after()["answers"][0]["restored"] == []
+
+
 def test_a_service_file_written_later_goes_up_with_its_whole_folder(world):
     md = call(world.root, world.fake)
     world.after()
