@@ -669,3 +669,15 @@ items:
     title_uk: "Діагностика показує, що навантажує Mac"
     body_en: "The performance log now also runs outside a call and names Pacenote's share next to the rest of the Mac. Help > Export diagnostics."
     body_uk: "Журнал продуктивності тепер працює і поза дзвінком та показує частку Pacenote поруч з рештою Mac. Help > Експорт діагностики."
+  - id: phone_prepare
+    version: 0.36.2
+    title_en: "Prepare a call from your phone"
+    title_uk: "Підготовка дзвінка з телефона"
+    body_en: "In the phone app, open a call and tap Prepare my call. If this Mac is off, the server can prepare it. The phone shows your calls for a week ahead."
+    body_uk: "У застосунку на телефоні відкрийте дзвінок і натисніть «Підготувати мій дзвінок». Якщо цей Mac вимкнений, це може зробити сервер. Телефон показує дзвінки на тиждень наперед."
+  - id: meeting_sheet_name
+    version: 0.36.2
+    title_en: "One name: Meeting Sheet"
+    title_uk: "Одна назва: Meeting Sheet"
+    body_en: "The prepared document was called Brief in one place and Meeting Sheet in another. Now it is Meeting Sheet everywhere."
+    body_uk: "Підготовлений документ в одному місці звався брифом, а в іншому Meeting Sheet. Тепер він усюди Meeting Sheet."
