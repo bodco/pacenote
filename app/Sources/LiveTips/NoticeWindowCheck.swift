@@ -88,13 +88,16 @@ enum NoticeWindowCheck {
                     // the text wraps inside the window: the banner, while open, at the window's width is a few lines, not a column
                     let banner = NSHostingController(rootView: Localized { NoticeBanner() })
                     let bannerHeight = banner.sizeThatFits(in: NSSize(width: w.contentLayoutRect.width, height: 10_000)).height
+                    // the same notice on one line (a width no window has): the wrapped one must be several lines taller
+                    let oneLine = banner.sizeThatFits(in: NSSize(width: 40_000, height: 10_000)).height
                     center.dismiss(id)
                     later {
                         let after = w.frame
                         center.clearRecent()
                         let tag = "\(name) \(c.style.rawValue) \(c.uk ? "uk" : "en")"
-                        report("banner \(tag): \(bannerHeight) pt at \(w.contentLayoutRect.width) pt wide")
-                        check(bannerHeight > 20 && bannerHeight < 300, "\(tag): the notice wraps inside the window (\(bannerHeight) pt)")
+                        report("banner \(tag): \(bannerHeight) pt at \(w.contentLayoutRect.width) pt wide, \(oneLine) pt on one line")
+                        check(oneLine > 10 && bannerHeight >= oneLine + 24 && bannerHeight < 300 && bannerHeight < w.contentLayoutRect.height / 2,
+                              "\(tag): the notice wraps inside the window into a few lines (\(bannerHeight) pt, one line \(oneLine) pt)")
                         report("sizes \(tag): before \(before.size), notice \(with.size), closed \(after.size)")
                         check(sameSize(before, with), "\(tag): the notice does not change the window (\(before.height) to \(with.height) pt)")
                         check(sameSize(before, after), "\(tag): closing the notice leaves the window as it was")

@@ -11,8 +11,6 @@ func expect(_ ok: @autoclosure () -> Bool, _ what: String = "", line: Int = #lin
     if ok() { passed += 1 } else { failures += 1; print("FAIL line \(line) \(what)") }
 }
 
-/// PB-437: Help menu > What's New in Pacenote opens Settings > Help with the What's new part in view (not the top),
-/// also when Settings is open already; the other doors to Help (no anchor) still open the top.
 /// PB-439: a notice must not size Home and Settings. The real-window check is app/Sources/LiveTips/NoticeWindowCheck.swift
 /// (run by --shots, LT_SHOTS_ONLY=pb439); here the wiring it depends on: both windows come from one maker that turns the
 /// hosting controller's sizing off, Settings keeps its minimum by hand, a saved frame is cut to the screen, the check is run.
@@ -35,6 +33,8 @@ func noticeWindowSizePB439() {
     expect(shots.contains("self.noticeWindowProbe()") && shots.contains("\"pb439\""), "PB-439: --shots runs the check")
 }
 
+/// PB-437: Help menu > What's New in Pacenote opens Settings > Help with the What's new part in view (not the top),
+/// also when Settings is open already; the other doors to Help (no anchor) still open the top.
 func whatsNewMenuTargetPB437() {
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
