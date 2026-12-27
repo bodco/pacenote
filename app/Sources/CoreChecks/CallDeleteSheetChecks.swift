@@ -321,14 +321,19 @@ func callDeleteSheetPB6() {
     let scrollTails = sheetView.components(separatedBy: "\n").filter { $0.contains(".frame(maxHeight: 520)") }
     expect(scrollTails.count == 2 && scrollTails.allSatisfy { $0.contains(".fixedSize(horizontal: false, vertical: true)") },
            "PB-428: the sheet's list and the result's list take their content's height up to 520 pt (fixedSize after the frame)")
-    expect(flow.contains("flow.$phase") && flow.contains("static func fit(") && flow.contains("w.setContentSize(size)"),
-           "PB-428: the window follows the flow's phase and takes the fitting size (loading, list, result)")
+    expect(flow.contains("flow.sizeWatch = flow.$phase") && flow.contains("static func fit(") && flow.contains("w.setContentSize(size)")
+           && flow.contains("let w = makeWindow(flow: flow)") && !flow.contains("static var phaseWatch"),
+           "PB-428: the window (one factory for show and the check) follows its own flow's phase and takes the fitting size")
+    expect(flow.contains(".visibleFrame") && flow.contains("max(vis.minY"),
+           "PB-428: the grown window stays on its screen (no taller than the visible frame, moved up when needed)")
     let updateLines = src("UpdateService.swift").components(separatedBy: "\n").filter { $0.contains(".frame(maxHeight: 220)") }
     expect(updateLines.count == 1 && updateLines[0].contains(".fixedSize(horizontal: false, vertical: true)"),
            "PB-428: the update prompt's list of changes (a self-sizing window) takes its content's height up to 220 pt")
-    let measure = src("CallDeleteWindowCheck.swift"), mainSrc = src("main.swift")
-    expect(measure.contains("NSHostingView(") && measure.contains(".fittingSize") && mainSrc.contains("--check-delete-window"),
-           "PB-428: `LiveTips --check-delete-window` measures the fitting size of the real hosting view for loading, list and result")
+    let measure = src("CallDeleteWindowCheck.swift"), shots = src("ShotMode.swift")
+    expect(measure.contains("NSHostingView(") && measure.contains(".fittingSize") && measure.contains("DeleteCallPanel.makeWindow(flow: winFlow)"),
+           "PB-428: the size check measures the real hosting view and the real window for loading, list and result")
+    expect(shots.contains("self.deleteWindowProbe()") && shots.contains("CallDeleteWindowCheck.run") && shots.contains("exit(2)"),
+           "PB-428: --shots (the gate's appshots step) runs the size check first and exits 2 when it fails")
 
     // MARK: main thread (4.6, test 12): opening, confirming, retrying and stopping reach no file and wait for nothing
     let srcRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

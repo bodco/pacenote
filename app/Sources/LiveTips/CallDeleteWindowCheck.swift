@@ -2,17 +2,20 @@ import AppKit
 import LiveTipsCore
 import SwiftUI
 
-// PB-428: `LiveTips --check-delete-window` (hidden developer flag, run by QA and the Mac gate; prints one line per check
-// and exits 1 when one fails). It measures the fitting size of the real hosting view of the "Delete call…" window,
-// the one the window itself takes, for the loading line, the list, a long list and the result, and when the same
-// view grows after its phase changes. The offscreen shots draw a fixed 540 x 640, so they cannot see a window that is
-// too short. Fixed demo facts only (Mike Carter, Emily Parker); nothing is read from disk, nothing runs.
+// PB-428: the size check of the "Delete call…" window. `ShotMode` runs it as the first step of `--shots` (alone with
+// LT_SHOTS_ONLY=pb428) and ends `--shots` with exit code 2 when a check fails (every line in shots.log, the failed ones on
+// stderr). The team gate's appshots step runs `--shots` for a diff with a view, window or sheet file in
+// app/Sources/LiveTips and at a release, so this file's own changes bring it in. It measures the fitting size of the real hosting view for the loading
+// line, the list, a long list and the result, and the real window (`DeleteCallPanel.makeWindow`, invisible) while its
+// phase turns from loading into the list and into the result. The offscreen shots draw a fixed 540 x 640, so they cannot
+// see a window that is too short. Fixed demo facts only (Mike Carter, Emily Parker); nothing is read from disk, nothing runs.
 @MainActor
 enum CallDeleteWindowCheck {
-    static func run() -> Int32 {
+    /// Every line goes to `report`; `finished` gets true when every check passed (about 1.2 s later, on the main queue).
+    static func run(report: @escaping @MainActor (String) -> Void, finished: @escaping @MainActor (Bool) -> Void) {
         var failed = false
         func check(_ ok: Bool, _ what: String) {
-            print((ok ? "ok   " : "FAIL ") + what)
+            report((ok ? "ok   " : "FAIL ") + what)
             if !ok { failed = true }
         }
         func fit(_ flow: CallDeleteFlow) -> NSSize {
@@ -53,7 +56,7 @@ enum CallDeleteWindowCheck {
         let list = fit(CallDeleteFlow(file: file, shot: .sheet(sheet)))
         let big = fit(CallDeleteFlow(file: file, shot: .sheet(long)))
         let done = fit(CallDeleteFlow(file: file, shot: .result(result, running: false)))
-        print("fitting sizes: loading \(loading), list \(list), long list \(big), result \(done)")
+        report("fitting sizes: loading \(loading), list \(list), long list \(big), result \(done)")
 
         check(loading.width == 540 && list.width == 540 && big.width == 540 && done.width == 540, "the window is 540 wide in every state")
         // the faulty window was 540 x 199: its lists shrank to nothing when squeezed, so the squeezed height is the test
@@ -69,17 +72,30 @@ enum CallDeleteWindowCheck {
         check(big.height > list.height, "long list: taller than the five-place list, up to the cap (\(big.height) pt)")
         check(big.height < list.height + 520, "long list: the 520 pt cap holds, the rest scrolls (\(big.height) pt)")
 
-        // one view, the phase changes: the loading window becomes the list, then the result
-        let flow = CallDeleteFlow(file: file, shot: .loading)
-        let hc = NSHostingController(rootView: Localized { CallDeleteView(flow: flow) })
-        let tight = NSSize(width: 540, height: 1)      // the window may not shrink below what it shows
-        let before = hc.sizeThatFits(in: tight)
-        flow.phase = .sheet(sheet)
-        let afterList = hc.sizeThatFits(in: tight)
-        flow.phase = .result(result, running: false)
-        let afterResult = hc.sizeThatFits(in: tight)
-        check(afterList.height > before.height + 100, "the loading window grows when the list arrives (\(before.height) to \(afterList.height) pt)")
-        check(afterResult.height > before.height + 100, "the window follows the phase into the result (\(afterResult.height) pt)")
-        return failed ? 1 : 0
+        // the real window, opened on the loading line as `show` opens it: it grows into the list, then the result. The
+        // window follows its phase through a main-queue watch, so each height is read on a later turn of the main queue.
+        let winFlow = CallDeleteFlow(file: file, shot: .loading)
+        let w = DeleteCallPanel.makeWindow(flow: winFlow)
+        w.alphaValue = 0
+        w.orderFront(nil)
+        func content() -> CGFloat { w.contentRect(forFrameRect: w.frame).height }
+        func later(_ f: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { f() } }
+        later {
+            let opened = content()
+            winFlow.phase = .sheet(sheet)
+            later {
+                let asList = content()
+                winFlow.phase = .result(result, running: false)
+                later {
+                    let asResult = content()
+                    w.close()
+                    report("window heights: loading \(opened), list \(asList), result \(asResult)")
+                    check(asList > opened + 100, "the loading window grows when the list arrives (\(opened) to \(asList) pt)")
+                    check(abs(asList - list.height) < 2, "window grows into the list: \(asList) pt, fits \(list.height) pt")
+                    check(abs(asResult - done.height) < 2, "window follows into the result: \(asResult) pt, fits \(done.height) pt")
+                    finished(!failed)
+                }
+            }
+        }
     }
 }
