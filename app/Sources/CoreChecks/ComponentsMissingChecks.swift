@@ -88,6 +88,8 @@ func componentsMissingPB430() {
     expect(!svc.contains("failed = error.localizedDescription"), "PB-430: a sheet build never says the raw launch error")
     expect(draft.contains("SheetCLI.formError(r, key: \"sheet.ui.err.sources\"") && draft.contains("SheetCLI.formError(r, key: \"sheet.ui.err.candidates\""),
            "PB-430: Sources and the project folder say the components sentence alone, not inside another sentence")
+    expect(draft.contains("SheetCLI.formError(r, key: \"sheet.ui.size.local\", what: \"size\")") && !draft.contains("SheetCLI.error("),
+           "PB-430: the size check (Quick step 4, Expert Check) keeps the components sentence alone and never the raw engine output")
     expect(form.components(separatedBy: "if EngineGate.isSentence(draft.note) { InstallComponentsButton() }").count - 1 == 2
            && day.contains("if EngineGate.isSentence(draft.note) { InstallComponentsButton() }")
            && form.contains("if EngineGate.isSentence(draft.candidateNote)") && day.contains("if EngineGate.isSentence(draft.candidateNote)"),

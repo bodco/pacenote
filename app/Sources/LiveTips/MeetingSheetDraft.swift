@@ -712,7 +712,8 @@ final class SheetDraft: ObservableObject {
                 let st: SizeState = total > w - reserve ? .tooMuch : total > Int(Double(w - reserve) * 0.85) ? .near : .fits
                 self.size = try? JSONDecoder().decode(SizeReport.self, from: JSONSerialization.data(withJSONObject: [
                     "route": self.route, "window": w, "reserve": reserve, "total_tokens": total, "state": st.rawValue]))
-                self.note = SheetCLI.error(r).map { L("sheet.ui.size.local", ["e": $0]) } ?? ""
+                // PB-430: the components sentence alone (the form adds Install), never the raw engine output
+                self.note = SheetCLI.formError(r, key: "sheet.ui.size.local", what: "size") ?? ""
             }
             if self.size?.state == .tooMuch && self.plan == "one" { self.plan = "" }
         }
