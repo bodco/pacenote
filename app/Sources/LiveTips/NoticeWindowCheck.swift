@@ -4,8 +4,8 @@ import PacenoteDesign
 import SwiftUI
 
 // PB-439: the notice check of Home and Settings. `ShotMode` runs it as a step of `--shots` (alone with LT_SHOTS_ONLY=pb439)
-// and ends `--shots` with exit code 2 when a check fails (every line in shots.log, the failed ones on stderr); the team
-// gate's appshots step runs it for a diff with a window file in app/Sources/LiveTips. It opens the real windows
+// and ends `--shots` with exit code 2 when a check fails (every line in shots.log; the size lines, the failed ones and a
+// closing line on stderr). It runs wherever `--shots` runs, for example the Mac build's appshots step. It opens the real windows
 // (`HomeWindow.makeWindow`, `SettingsWindow.makeWindow`, invisible, under a probe-only autosave name), posts the longest
 // notice (an error, so it stays) in English and Ukrainian in every style, and compares the window frame before the notice,
 // with it and after it is closed. An offscreen shot draws a fixed size and cannot see a window that grows.
