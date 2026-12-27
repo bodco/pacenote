@@ -1686,7 +1686,7 @@ class Writer:
             them.end is not None and me.end is not None and them.t < me.end and me.t < them.end)
 
     def _echo(self, me: Line) -> bool:
-        """Is this mic line an echo of the other side's lines written so far (echo_check)? A drop is counted."""
+        """Is this mic line an echo of the other side's lines heard so far, written or still waiting (echo_check)? A drop is counted."""
         near = [t for t in self.recent_them if self._near(t, me)]
         if not near:
             return False

@@ -1,4 +1,4 @@
-"""PB-440: the saved transcript goes by time. A mic line waits up to mic_hold for a possible echo while a line of the
+"""PB-440: a quick answer stays below the question in the saved transcript. A mic line waits up to mic_hold for a possible echo while a line of the
 call side was written at once, so the client's quick answer landed above the owner's question. Now a call-side line
 waits behind an earlier mic line that is still held, so those rows are appended in time order. The file is only ever
 appended to (the live engine follows it by offset), rows never cross a marker (pause, mute, call started, call
