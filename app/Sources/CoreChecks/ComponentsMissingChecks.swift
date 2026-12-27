@@ -95,11 +95,29 @@ func componentsMissingPB430() {
     expect(draft.contains("self.evidenceFailed = p == nil") && form.contains("missing: draft.evidenceMissing"),
            "PB-430: Looking for related items ends")
 
+    // Help > Ask about Pacenote: the built-in help comes with the components, so without them it says so with Install,
+    // never "The answer is not available right now" (which contradicted the promise of the built-in help next to it)
+    let none = AskAbout.componentsMissing
+    expect(none.componentsMissing && !none.hasText && !none.answered && !none.gap && !AskAbout.unavailable.componentsMissing,
+           "PB-430: Ask about has its own components state, apart from unavailable")
+    let ask = src("SettingsAskAbout.swift")
+    let askGate = ask.range(of: "guard ComponentsGate.installedOnDisk(python: python, dir: dir) else {")
+    let askRun = ask.range(of: "AskAbout.runEngine(p")
+    expect(askGate != nil && askRun != nil && askGate!.lowerBound < askRun!.lowerBound
+           && ask.contains("!c.engine.sidecarDir.isEmpty else { done(AskAbout.componentsMissing); return }"),
+           "PB-430: Ask about checks the components before the engine starts")
+    expect(ask.contains("if a.componentsMissing {") && ask.contains("Text(EngineGate.sentence)") && ask.contains("InstallComponentsButton()")
+           && ask.contains("if !a.componentsMissing { supportButton(t) }"),
+           "PB-430: Ask about shows the shared sentence with Install, not the retry text")
+
     // 3. The words, en and uk, with no file name and no system text
     let dir = repo.appendingPathComponent("Resources/i18n")
     for lang in ["en", "uk"] {
         let d = (try? Data(contentsOf: dir.appendingPathComponent(lang + ".json"))) ?? Data()
         let t = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]) ?? [:]
+        expect(!((t["ask.needsComponents"] as? String) ?? "").isEmpty
+               && ((t["ask.privacy"] as? String) ?? "").contains(lang == "uk" ? "компонентів Pacenote" : "Pacenote's components"),
+               "PB-430: \(lang) Ask about says the built-in help comes with the components, next to the promise and in the answer")
         for k in ["components.missing", "components.install", "ev.wiz.unavailable"] {
             expect(!((t[k] as? String) ?? "").isEmpty, "PB-430: \(lang).json has \(k)")
         }
