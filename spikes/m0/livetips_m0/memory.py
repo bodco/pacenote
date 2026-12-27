@@ -14,13 +14,16 @@ Prints JSON {"ok", "answer", "quote", "file", "t", "title", "date", "found"}.
 import argparse
 import collections
 import fnmatch
+import os
 import re
+import sys
 from pathlib import Path
 from typing import List, Optional
 
 from . import call_language
 from . import call_layout
 from . import callinfo
+from . import prepfail
 from . import rehearsal_memory as RM
 from .context import index_snippets
 from .oneshot import ask_json, emit
@@ -262,6 +265,11 @@ def main(argv=None) -> int:
         extra = {"also": a.also} if a.also else {}               # without --also the call stays as before PB-195
         emit(ask(a.root, a.q, list(a.lt) if a.lt else None, a.model, a.lang, **extra))
     except Exception as e:  # noqa: BLE001
+        # PB-430: no AI signed in is its own answer (the app says so with Settings > AI); the raw text goes to the log
+        if prepfail.no_ai(str(e), os.environ.get("LT_AI_ROUTE", "")):
+            print("memory: no AI signed in: " + str(e)[:300], file=sys.stderr)
+            emit({"ok": False, "error": "", "code": prepfail.NO_AI_CODE})
+            return 1
         emit({"ok": False, "error": str(e)[:300]})
         return 1
     return 0

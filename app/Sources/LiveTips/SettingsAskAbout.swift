@@ -144,6 +144,7 @@ struct AskAboutSection: View {
             if a.isCard {
                 Text(L("ask.card")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
+            if a.noAI { noAIRow }      // PB-430 (part 2): why no AI answered, and where to sign in
             ForEach(Array(a.blocks.enumerated()), id: \.offset) { _, b in blockView(b) }
             // PB-193: a partial answer says what the docs do not
             if a.verdict == .partial && !a.missing.isEmpty {
@@ -178,11 +179,21 @@ struct AskAboutSection: View {
                 Text(EngineGate.sentence).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                 Text(L("ask.needsComponents")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 InstallComponentsButton()
+            } else if a.noAI {
+                noAIRow       // PB-430 (part 2): the shared sentence and Settings > AI, no retry text, no support mail
             } else if a.verdict == .unavailable {
                 Text(L("ask.unavailable")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
             } else if hasSupport { Text(L("ask.none")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
             else { Text(L("ask.noneNoMail")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
-            if !a.componentsMissing { supportButton(t) }
+            if !a.componentsMissing && !a.noAI { supportButton(t) }
+        }
+    }
+
+    /// PB-430 (part 2): no AI is signed in: the shared sentence with Open Settings > AI.
+    private var noAIRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(AIGate.sentence).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+            OpenAISettingsButton()
         }
     }
 

@@ -27,7 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import call_language, call_layout, filelock, prompt_additions as PA, routing, thread_files
+from . import call_language, call_layout, filelock, prepfail, prompt_additions as PA, routing, thread_files
 from . import rehearsal_memory as RM
 from .transcript import hms_to_s, muted_spans
 from typing import Dict, List, Optional
@@ -1391,6 +1391,9 @@ def _run(a, t_main: float) -> int:
                          config=a.project_config, **kw)
     except Exception as e:  # noqa: BLE001
         res = {"ok": False, "path": None, "coverage": None, "cost_usd": None, "error": f"{type(e).__name__}: {e}"[:400]}
+        # PB-430: the app's notice says no AI is signed in (with Settings > AI), not "could not be written"
+        if prepfail.no_ai(str(e), os.environ.get("LT_AI_ROUTE", "")):
+            res["code"] = prepfail.NO_AI_CODE
     print(json.dumps(res, ensure_ascii=False))
     return 0 if res["ok"] else 1
 

@@ -55,7 +55,9 @@ enum PyTool {
             let line = text.split(separator: "\n").last(where: { $0.hasPrefix("{") }).map(String.init) ?? ""
             let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
                 ?? ["ok": false, "error": L("py.failed")]
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(obj) } }
+            // PB-430 (part 2): no AI signed in is the shared sentence (the window adds Open Settings > AI); the tool
+            // wrote the raw text to its log (after-call.log)
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(NoAIGate.isNoAI(obj) ? AIGate.output : obj) } }
         }
         // PB-164 (fix round 8): the log is opened off the main thread (the app folder may wait on a synced disk); the
         // tool then starts on the main thread, as before
@@ -69,9 +71,8 @@ enum PyTool {
                 MainActor.assumeIsolated {
                     guard installed else { done(EngineGate.output); return }
                     // 0.8.2: the "After the call" way from Settings > AI (the key or Claude Code, with auto-switch).
-                    if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) {
-                        done(["ok": false, "error": L("prep.err.noKey"), ComponentsGate.readableKey: true]); return
-                    }
+                    // PB-430 (part 2): no AI way can run it: the shared no-AI sentence, not "No Claude API key"
+                    if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) { done(AIGate.output); return }
                     p.standardError = log
                     do {
                         if let launcher {

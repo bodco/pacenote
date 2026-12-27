@@ -92,3 +92,25 @@ def runtime(route: str, text: str) -> str:
 
 def key(cause) -> str:
     return KEYS.get(cause or "other", KEYS["other"])
+
+
+# PB-430: a failed AI request that means no AI is signed in. The words of a signed-out account (Codex's "not logged in
+# with ChatGPT", Claude Code's "Please run /login") and the engine's own "no AI way" mean it on any route (a switch may
+# have ended on an account); an account route's other sign-in words (out_reason "auth") too. A rejected API key, a
+# limit, no credit, a used-up quota, a timeout or a server error is a real failure with its own sentence: never this.
+# The same rule is LiveTipsCore NoAIGate.matches; both run on tests/fixtures/no_ai_cases_pb430.json.
+NO_AI_CODE = "no_ai"
+ACCOUNT_ROUTES = ("code", "codex")
+NO_AI_WORDS = ("not logged in", "/login", "no ai way", "noroute")
+
+
+def no_ai(text, route: str = "") -> bool:
+    """True when the error text of a failed request says no AI is signed in (see NO_AI_WORDS)."""
+    e = (text or "").lower()
+    if not e:
+        return False
+    account = route in ACCOUNT_ROUTES
+    reason = out_reason(route if account else "codex", text)
+    if reason not in (None, "auth"):
+        return False
+    return _any(e, NO_AI_WORDS) or (account and reason == "auth")

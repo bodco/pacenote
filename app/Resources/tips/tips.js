@@ -46,6 +46,8 @@
       holdWait: 'Not the answer yet: the answer is coming',
       next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'Meeting Sheet ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
+      // PB-430: no AI is signed in: the shared sentence (i18n ai.none) and the button to Settings > AI
+      noAI: { text: 'No AI is connected: sign in to one or add a key in Settings > AI.', open: 'Open Settings > AI' },
       card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window',
         askPh: 'Ask about the project', askBtn: 'Ask', asked: 'Asked, answer in the Questions tab', askedOpen: 'Open Questions', askedAgain: 'Ask another' },
       tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Meeting Sheet', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
@@ -162,6 +164,7 @@
       holdWait: 'Це ще не відповідь: відповідь готується',
       next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'Meeting Sheet готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
+      noAI: { text: 'Жодного AI не підключено: увійдіть в акаунт або додайте ключ у Налаштування > AI.', open: 'Відкрити Налаштування > AI' },
       card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно',
         askPh: 'Запитай про проєкт', askBtn: 'Спитати', asked: 'Запитано, відповідь у вкладці «Питання»', askedOpen: 'Відкрити питання', askedAgain: 'Ще одне' },
       tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Meeting Sheet', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
@@ -740,6 +743,9 @@
   const SPIN = '<span class="pn-spin" aria-hidden="true"></span>';
   const EXPAND = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 1.5h4v4M12.5 1.5 8 6M5.5 12.5h-4v-4M1.5 12.5 6 8"/></svg>';
   const hhmm = (at) => { const d = new Date(at); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  /** PB-430: the button that opens Settings > AI (the Mac's Settings window on its AI tab, Settings on Windows). */
+  function noAIButton(cls) { return `<button class="${cls}" type="button" data-act="menu" data-item="ai-settings">${esc(T().noAI.open)}</button>`; }
+
   function renderCard() {
     const el = $('tcard'); if (!el) return;
     const t = T(), c2 = t.card || STR.en.card;
@@ -790,7 +796,8 @@
       const len = String(keyText || '').length;
       body = `<div class="tc-tip${len > 150 ? ' xlong' : len > 90 ? ' long' : ''}" aria-live="polite">
         ${qLine ? `<div class="tc-q">${esc(qLine)}</div>` : ''}
-        ${keyText ? `<div class="tc-key">${esc(keyText)}</div>` : ''}
+        ${keyText ? `<div class="tc-key">${esc(c.noAI ? t.noAI.text : keyText)}</div>` : ''}
+        ${c.noAI ? noAIButton('tc-link') : ''}
         ${detail ? `<div class="tc-detail">${esc(detail)}</div>` : ''}
         <div class="tc-src"><span class="tc-chip">${esc(kindLabel(c))}</span>${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}${c.source ? `<span>${esc(t.from)} <b>${esc(c.source)}</b></span>` : ''}</div>
       </div>`;
@@ -895,7 +902,8 @@
       <div class="head"><span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.kind === 'finish' ? '' : `<span class="meta"${c.unverified ? ` title="${esc(t.unverified)}"` : ''}>${esc(meta)}</span>`}${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}${S.ui.heroOverride === c.id ? `<button class="ghost backauto" type="button" data-act="hero-auto" title="Esc">${esc(t.backAuto)}</button>` : ''}</div>
       ${qText ? `<div class="q">${esc(qText)}</div>` : ''}
       ${c.kind === 'finish' && (c.finishItems || []).length ? `<ul class="items fin">${c.finishItems.map((x) => `<li>${esc(x)}</li>`).join('')}${c.finishMore ? `<li class="more"><button class="ghost" type="button" data-act="agenda-toggle">${esc(c.finishMore)}</button></li>` : ''}</ul>` : ''}
-      ${keyText ? `<div class="say key"${editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(keyText)}</div>` : ''}
+      ${keyText ? `<div class="say key"${editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(c.noAI ? t.noAI.text : keyText)}</div>` : ''}
+      ${c.noAI ? `<div class="acts">${noAIButton('btn2')}</div>` : ''}
       ${c.why && !c.commit ? `<div class="why">${esc(c.why)}</div>` : ''}
       ${line ? `<div class="phrase"${!editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(line)}</div>` : ''}
       ${(c.items || []).length && c.kind !== 'finish' && !S.ui.heroMin[c.id] ? itemsHtml(c) : ''}
@@ -2057,7 +2065,9 @@
         if (a.facts.length) h += `<div class="facts"><div class="lbl">${esc(th.facts)}</div><ul>${a.facts.map((f) => `<li>${esc(f.text)}${f.date || f.owner ? ` <span class="meta">${esc([f.date, f.owner].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('')}</ul></div>`;
         if (a.sources.length) h += `<div class="sources"><div class="lbl">${esc(th.sources)}</div>${a.sources.map((x) => `<button class="src" type="button" data-act="open-source" data-ref="${esc(x.ref)}"><span class="ref">${esc(x.ref)}</span>${x.quote ? `<span class="quote">${esc(x.quote)}</span>` : ''}</button>`).join('')}</div>`;
         // review PB-179 r3 (B1): a broken search says so, never reads as "not found" (the error itself goes in the tooltip)
-        if (!a.answered && a.error) h += `<p class="meta th-error" role="status" title="${esc(a.error)}">${esc(a.error === 'server_sources_unavailable' ? th.serverNA : th.failed)}</p>`;
+        // PB-430: no AI signed in says so with Open Settings > AI (the raw text stays in the engine's log)
+        if (!a.answered && a.error === 'no_ai') h += `<p class="meta th-error" role="status">${esc(T().noAI.text)}</p>${noAIButton('btn2')}`;
+        else if (!a.answered && a.error) h += `<p class="meta th-error" role="status" title="${esc(a.error)}">${esc(a.error === 'server_sources_unavailable' ? th.serverNA : th.failed)}</p>`;
         if (a.modelFixed) h += `<p class="meta modelfixed">${esc(th.modelFixed)}</p>`;
       }
       return `<div class="th-step">${h}</div>`;

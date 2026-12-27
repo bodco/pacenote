@@ -109,7 +109,7 @@ func componentsMissingPB430() {
            && ask.contains("!c.engine.sidecarDir.isEmpty else { done(AskAbout.componentsMissing); return }"),
            "PB-430: Ask about checks the components before the engine starts")
     expect(ask.contains("if a.componentsMissing {") && ask.contains("Text(EngineGate.sentence)") && ask.contains("InstallComponentsButton()")
-           && ask.contains("if !a.componentsMissing { supportButton(t) }"),
+           && ask.contains("if !a.componentsMissing && !a.noAI { supportButton(t) }"),      // PB-430 part 2: no AI has no support button either
            "PB-430: Ask about shows the shared sentence with Install, not the retry text")
 
     // 3. The words, en and uk, with no file name and no system text

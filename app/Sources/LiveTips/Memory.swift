@@ -76,6 +76,7 @@ struct MemoryView: View {
             if busy { HStack(spacing: 8) { PNSpinner(size: 16); Text(L("memory.searching")).foregroundStyle(PN.C.text2) } }
             if !error.isEmpty { Text(error).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
             if EngineGate.isSentence(error) { InstallComponentsButton() }      // PB-430
+            if AIGate.isSentence(error) { OpenAISettingsButton() }      // PB-430 (part 2): no AI signed in
             if !answer.isEmpty { result }
             Spacer()
         }

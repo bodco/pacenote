@@ -882,12 +882,22 @@ def _call(provider, model: str, system: str, user: str, max_tokens: int, meter: 
             if usd is not None:
                 meter["usd"] = (meter["usd"] or 0.0) + usd
         if getattr(c, "error", None):
+            _note_no_ai(meter, c.error)
             return None
         from .engine import first_json
         obj = first_json(c.text or "")
         return obj if isinstance(obj, dict) else {}
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        _note_no_ai(meter, e)
         return None
+
+
+def _note_no_ai(meter: Optional[dict], err) -> None:
+    """PB-430: a call that failed because no AI is signed in marks the question (`meter["no_ai"]`): the answer then
+    says so (reason no_ai, Settings > AI in the app) instead of "not available right now"; the error text stays out."""
+    from . import prepfail
+    if meter is not None and prepfail.no_ai(str(err or ""), os.environ.get("LT_AI_ROUTE", "")):
+        meter["no_ai"] = True
 
 
 STEP1_RETRY = ("Your previous reply held no id that exists in map_data. Reply with one JSON object only and copy at "
@@ -1004,14 +1014,17 @@ def _ask(question: str, lang: str, history, repo_root, provider, model: str, sup
 
     def card_fallback(reason: str) -> dict:
         """No model answer: the card the words confidently match, else the card whose meaning is close (spec 10), else
-        `unavailable`. The server is asked only when the words did not decide."""
+        `unavailable`. The server is asked only when the words did not decide. PB-430: with no AI signed in (reason
+        no_ai) a card answer carries the reason too, so the app says why no AI was used and where to sign in."""
         res = card_or_unavailable(lexical_pick(question, dmap, turns, repo_root), dmap, lang, repo_root, reason)
-        if res.get("verdict") != "unavailable" or not sem_ready():
-            return res
-        close = [r for r in sem.rank() if r["kind"] == "card" and r["score"] >= docs_semantic.OFFTOPIC_COSINE][:2]
-        by_id = {c["id"]: c for c in load_cards(repo_root, lang)}
-        chosen = [by_id[dmap.get(r["id"])["card_id"]] for r in close if dmap.get(r["id"])["card_id"] in by_id]
-        return card_answer(chosen, lang) if chosen else res
+        if res.get("verdict") == "unavailable" and sem_ready():
+            close = [r for r in sem.rank() if r["kind"] == "card" and r["score"] >= docs_semantic.OFFTOPIC_COSINE][:2]
+            by_id = {c["id"]: c for c in load_cards(repo_root, lang)}
+            chosen = [by_id[dmap.get(r["id"])["card_id"]] for r in close if dmap.get(r["id"])["card_id"] in by_id]
+            res = card_answer(chosen, lang) if chosen else res
+        if reason == "no_ai":
+            res["reason"] = "no_ai"
+        return res
 
     def from_rows(rows) -> dict:
         return assemble_material(dmap, [r["id"] for r in rows if r["kind"] != "card"],
@@ -1036,6 +1049,8 @@ def _ask(question: str, lang: str, history, repo_root, provider, model: str, sup
             if m["cards"] or m["pieces"]:
                 mat, origin = m, ("step1" if attempt == 0 else "retry")
             break
+    if meter.get("no_ai"):                                  # PB-430: no AI is signed in: step 2 would fail the same way
+        return dict(card_fallback("no_ai"), qhash=qhash)
     if off is not None:                                     # the model says off-topic: a strong card match reopens it once
         rows = lexical_pick(query(), dmap, turns, repo_root)
         if _best_card_cover(rows) < OFFTOPIC_COVER:         # the words are no candidate: the meaning may be
@@ -1087,7 +1102,7 @@ def _ask(question: str, lang: str, history, repo_root, provider, model: str, sup
                 res["gap"] = False
             kind, missing = v["verdict"], v["missing"]
     else:                                   # step 2 failed: the card the question matches, else unavailable, no gap
-        res = card_fallback("timeout" if meter["timed_out"] else "error")
+        res = card_fallback("no_ai" if meter.get("no_ai") else "timeout" if meter["timed_out"] else "error")
     res["qhash"] = qhash
     if res["gap"]:
         record_gap(support_dir if support_dir is not None else support_dir_default(), question, lang, qhash,
