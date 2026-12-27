@@ -743,7 +743,7 @@
   const SPIN = '<span class="pn-spin" aria-hidden="true"></span>';
   const EXPAND = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 1.5h4v4M12.5 1.5 8 6M5.5 12.5h-4v-4M1.5 12.5 6 8"/></svg>';
   const hhmm = (at) => { const d = new Date(at); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  /** PB-430: the button that opens Settings > AI (the Mac's Settings window on its AI tab, Settings on Windows). */
+  // PB-430: the button that opens Settings > AI (the Settings window on its AI tab).
   function noAIButton(cls) { return `<button class="${cls}" type="button" data-act="menu" data-item="ai-settings">${esc(T().noAI.open)}</button>`; }
 
   function renderCard() {
