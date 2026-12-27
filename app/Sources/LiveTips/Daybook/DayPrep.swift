@@ -655,12 +655,16 @@ struct DayMeetingPane: View {
             }
             SheetPeopleView(draft: draft, head: false)
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    field(L("sheet.ui.s1.name")) { TextField("", text: $model.title, prompt: Text("")).modifier(DaySetEmptyHint(text: model.effectiveTitle, empty: model.title.isEmpty, side: .leading)).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
-                    field(L("sheet.ui.s1.when")) {
-                        DayWhen(date: $model.callDate)
+                // PB-435: Meeting name keeps at least DayMeetingPane.nameMinWidth; when When does not fit beside it, When goes on its own row
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 14) {
+                        nameField.frame(minWidth: Self.nameMinWidth)
+                        whenField
                     }
-                    .fixedSize()
+                    VStack(alignment: .leading, spacing: 14) {
+                        nameField
+                        whenField
+                    }
                 }
                 FlowLayout(spacing: 14, lineSpacing: 14) {
                     field(L("sheet.ui.s1.project")) {
@@ -710,6 +714,17 @@ struct DayMeetingPane: View {
 
     private func field<V: View>(_ name: String, @ViewBuilder _ v: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 6) { Text(name).font(t.homeText(13)).foregroundStyle(PN.C.text2); v() }
+    }
+
+    /// PB-435: the least width Meeting name gets beside When (a few words); with less room When takes its own row.
+    static let nameMinWidth: CGFloat = 200
+
+    private var nameField: some View {
+        field(L("sheet.ui.s1.name")) { TextField("", text: $model.title, prompt: Text("")).modifier(DaySetEmptyHint(text: model.effectiveTitle, empty: model.title.isEmpty, side: .leading)).dayField().accessibilityLabel(L("sheet.ui.s1.name")) }
+    }
+
+    private var whenField: some View {
+        field(L("sheet.ui.s1.when")) { DayWhen(date: $model.callDate) }.fixedSize()
     }
 
 

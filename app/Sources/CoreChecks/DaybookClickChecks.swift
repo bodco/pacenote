@@ -17,6 +17,15 @@ func daybookClickChecks() {
     expect(hero.contains("DayHeadRow {") && team.contains("DayHeadRow {"), "Daybook: the people go under the time in a narrow window")
     expect(part(read("Sources/LiveTips/Daybook/DayHome.swift"), from: "private func when(", to: "// MARK: ahead").contains("ViewThatFits"), "Daybook: the time of a call is never cut")
 
+    // PB-435: Plan a call at the smallest window (648 pt, the form about 320 pt)
+    let banner = part(read("Sources/LiveTips/HomeLayout.swift"), from: "struct HomeBanner: View", to: "/// A Recent calls row")
+    expect(banner.contains("ViewThatFits(in: .horizontal)") && banner.contains("words(oneLine: false)"), "PB-435: a Home banner puts its buttons under the words when the row does not fit")
+    expect(banner.contains("fixedSize(horizontal: oneLine, vertical: true)") && !banner.contains("Spacer(minLength: 8)
+            if let e = extra"), "PB-435: the banner words wrap by words, never share the row with the links")
+    let meeting = part(read("Sources/LiveTips/Daybook/DayPrep.swift"), from: "struct DayMeetingPane", to: "// MARK: Sources")
+    expect(meeting.contains("ViewThatFits(in: .horizontal)") && meeting.contains("nameField.frame(minWidth: Self.nameMinWidth)") && meeting.contains("static let nameMinWidth: CGFloat = 200"),
+           "PB-435: Meeting name keeps a few words and When goes on its own row when the form is narrow")
+
     let theme = read("../Packages/PacenoteDesign/Sources/PacenoteDesign/PacenoteTheme.swift")
     expect(theme.contains("t.style == .classic || t.style == .daybook ? nil : .uppercase"), "Daybook: no headings in capitals")
 
