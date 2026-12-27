@@ -5884,6 +5884,8 @@
  "day.tasks.anyState": "Відкриті й виконані",
  "day.tasks.filter": "Чиї задачі, відкриті чи виконані, проєкт і дзвінок",
  "day.tasks.none": "Відкритих задач немає",
+ "day.tasks.noneDone": "Виконаних задач ще немає",
+ "day.tasks.noneAll": "Задач немає",
  "day.tasks.noMatch": "Нічого не знайдено",
  "day.tasks.g.overdue": "Прострочено",
  "day.tasks.g.today": "Сьогодні",
