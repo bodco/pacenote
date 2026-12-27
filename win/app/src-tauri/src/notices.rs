@@ -46,6 +46,8 @@ pub enum Act {
     Folder(String),
     /// Turn the microphone on in Pacenote (a set, never a toggle).
     Unmute,
+    /// Start the call's tips engine again.
+    RetryTips,
     /// Copy the diagnostics text (diag.rs).
     CopyDiagnostics,
 }
@@ -219,6 +221,7 @@ pub struct Texts {
     pub notes_failed: &'static str,
     pub no_ai: &'static str,
     pub engine_failed: &'static str,
+    pub tips_stopped: &'static str,
     pub recorder_stopped: &'static str,
     pub shortcut_taken: &'static str,
     pub copy_diag: &'static str,
@@ -249,6 +252,7 @@ pub fn texts(lang: &str) -> Texts {
             notes_failed: "Нотатки цього дзвінка не написано. Причина в logs\\notes.log.",
             no_ai: "Підказки не йдуть: немає ключа Claude і Claude Code. Додайте ключ у Налаштуваннях.",
             engine_failed: "Рушій підказок не запустився. Дзвінок записується, підказок не буде. Причина в logs\\window.log.",
+            tips_stopped: "Підказки зупинилися. Запис і транскрипт ідуть далі.",
             recorder_stopped: "Запис зупинився сам. Транскрипт до цієї миті збережено.",
             shortcut_taken: "Інша програма вже тримає комбінацію {key}. Дзвінок іде без неї.",
             link_not_found: "Цього дзвінка немає на цьому ПК.",
@@ -277,6 +281,7 @@ pub fn texts(lang: &str) -> Texts {
             notes_failed: "The notes of this call were not written. The cause is in logs\\notes.log.",
             no_ai: "No tips: there is no Claude key and no Claude Code. Add a key in Settings.",
             engine_failed: "The tips engine did not start. The call is recorded without tips. The cause is in logs\\window.log.",
+            tips_stopped: "Tips stopped. The recording and the transcript go on.",
             recorder_stopped: "The recording stopped by itself. The transcript up to now is saved.",
             shortcut_taken: "Another app already holds {key}. The call goes on without it.",
             link_not_found: "This call is not on this PC.",
@@ -342,6 +347,8 @@ pub struct State {
     pub center: Mutex<Center>,
     /// PB-104: the recorder's muted-mic count this app has acted on, and the open notice's id.
     pub mic: Mutex<(i64, Option<u64>)>,
+    /// The open "tips stopped" notice of the call.
+    pub tips: Mutex<Option<u64>>,
 }
 
 fn main_visible(app: &AppHandle) -> bool {
@@ -475,6 +482,25 @@ pub fn feed_status(app: &AppHandle, s: &Value) {
     }
 }
 
+/// The tips engine is down for this call: one sentence with Try again (keeper.rs).
+pub fn tips_stopped(app: &AppHandle, text: &str) {
+    tips_back(app); // one at a time
+    let id = post(app, text, Level::Error, Some((Act::RetryTips, texts(&crate::ui_lang()).try_again.into())));
+    if let Ok(mut t) = app.state::<State>().tips.lock() {
+        *t = Some(id);
+    }
+}
+
+/// Tips run again, or the call ended: Try again has nothing to do any more.
+pub fn tips_back(app: &AppHandle) {
+    let st = app.state::<State>();
+    let Some(id) = st.tips.lock().ok().and_then(|mut t| t.take()) else { return };
+    let gone = st.center.lock().map(|mut c| c.dismiss(id)).unwrap_or(false);
+    if gone {
+        changed(app);
+    }
+}
+
 fn act(app: &AppHandle, a: Act) -> Result<(), String> {
     match a {
         Act::Settings => {
@@ -493,6 +519,10 @@ fn act(app: &AppHandle, a: Act) -> Result<(), String> {
             let data = crate::line::data_dir(&crate::line::current(), crate::line::appdata())?;
             let id = crate::line::current().credential_target;
             std::thread::spawn(move || crate::write_notes(&app, &core.python, &core.root, &data, &id, std::path::PathBuf::from(f)));
+            Ok(())
+        }
+        Act::RetryTips => {
+            crate::retry_tips(app);
             Ok(())
         }
         Act::CopyDiagnostics => {
@@ -653,7 +683,7 @@ mod tests {
     fn notices_carry_no_em_dash() {
         for l in ["en", "uk"] {
             let t = texts(l);
-            for s in [t.end_info, t.mic_muted, t.notes_failed, t.no_ai, t.engine_failed, t.recorder_stopped, t.shortcut_taken] {
+            for s in [t.end_info, t.mic_muted, t.notes_failed, t.no_ai, t.engine_failed, t.tips_stopped, t.recorder_stopped, t.shortcut_taken] {
                 assert!(!s.contains('\u{2014}'));
             }
         }

@@ -132,8 +132,10 @@ language (they follow the language of Windows).
    Controls that need something Windows does not have yet (the preparation strip, the project bar, the Meeting
    Sheet and switching calls from the menu) are not shown there.
    Without a Claude API key and without Claude Code, HELP NOW and a typed question show a line that tips need the key
-   (add it in the main window); if tips did not start or stopped for another reason, a line says so and where the reason is
-   (`logs\window.log`, `logs\tips-engine.log`). The window follows the interface language chosen for the call, and remembers its size and place between
+   (add it in the main window). If the tips engine stops during a call, Pacenote starts it again once by itself; the tips
+   you have stay and are not repeated, and what was said meanwhile gets no tip. If it stops again within five minutes, or
+   did not start at all, a notice says so with Try again, and a question gets a line with where the reason is
+   (`logs\window.log`, `logs\tips-engine.log`). The recording, the transcript and the notes go on all the time. The window follows the interface language chosen for the call, and remembers its size and place between
    calls (it comes back to the top right if that monitor is gone).
    Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
@@ -631,7 +633,7 @@ as on the Mac. The window's menu opens Home, Settings and the Windows sound sett
 ## Notices and questions
 
 What Pacenote has to tell you comes as a notice in the main window, never a Windows alert: the AI way is missing, the
-tips engine stopped, the notes were not written (with Try again), a shortcut is taken, the microphone is muted while
+tips engine stopped (with Try again), the notes were not written (with Try again), a shortcut is taken, the microphone is muted while
 you speak. A notice with an action has its button, and the tray's tooltip says when one is waiting. A question (End
 the call? Quit during a call?) shows in the window you are in, one at a time; End call in the tips window and in the
 tray asks first.

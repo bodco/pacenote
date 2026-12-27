@@ -14,6 +14,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   line of yours goes only when the other side said nearly all its words at the same moment; a new date, number, name,
   yes or no, or promise always keeps it. In doubt the line stays, so now and then an echo can appear twice. The log
   counts every removed line with the reason, without its words (Mac and Windows).
+- **Tips that stop in a call come back.** When the tips engine died during a call, the call went on without tips and
+  nothing said so. Now Pacenote starts it again once by itself: it knows what was said and which tips you already have,
+  so nothing comes twice. If it stops again, a notice says so, with Try again. The recording, the transcript and the
+  notes never wait for it (Windows).
 - **The last minutes of a call are no longer lost after a quit.** When Pacenote quit or crashed before the end of a
   call was transcribed, the next start threw that audio away if the transcript was not where it had been: a call moved to
   another project, a project folder on a drive that was offline, or a transcript that could not be written. Now the call

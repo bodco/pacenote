@@ -59,6 +59,7 @@ pub mod strip;
 pub mod speakers;
 pub mod stall;
 pub mod judge;
+mod keeper;
 pub mod winact;
 pub mod m2;
 pub mod m3watch;
@@ -88,6 +89,13 @@ struct TipsPage {
     pending: Mutex<Vec<String>>,
     /// The call's tips engine (`tips::Engine` as u8): without a running one HELP NOW and questions answer with a line.
     engine: std::sync::atomic::AtomicU8,
+    /// Try again on the "tips stopped" notice, taken by the call's loop.
+    retry: AtomicBool,
+}
+
+/// Try again: the call's loop starts the engine (nothing to do when tips run or no call does).
+fn retry_tips(app: &AppHandle) {
+    app.state::<TipsPage>().retry.store(true, Ordering::SeqCst);
 }
 
 impl TipsPage {
@@ -910,6 +918,7 @@ fn pn_call_start(
         }
         strip::hide(&app);
         live.end();
+        notices::tips_back(&app); // Try again belongs to the call
         if let Err(e) = evidence::run(&python, &core_root, &data, "call_end", &serde_json::json!({}), None, |_| {}) {
             tips::log_window(&data, &format!("project memory: {e}"));
         }
@@ -1029,7 +1038,7 @@ struct Live {
     req: serde_json::Value,
     identifier: String,
     started: bool,
-    engine: Option<Child>,
+    engine: keeper::Keeper,
     tips: Option<tips::Tail>,
     transcript: Option<tips::Tail>,
     /// W12: the call's `<stem>.speakers.json` (names by voice), pushed to the page on every change
@@ -1052,11 +1061,91 @@ struct Live {
     onyou_busy: Arc<AtomicBool>,
 }
 
+/// What a start of the tips engine needs, on its own so a restart runs off the call's loop.
+struct EngineStart {
+    app: AppHandle,
+    data: PathBuf,
+    req: serde_json::Value,
+    identifier: String,
+    python: PathBuf,
+    core: PathBuf,
+    file: String,
+    tips_file: String,
+    inbox: String,
+}
+
+impl EngineStart {
+    /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
+    /// `join`: the call runs already (a restart).
+    fn run(&self, join: bool) -> Result<Child, tips::Engine> {
+        // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
+        let key = match secret::get(&secret::target(&self.identifier)) {
+            Ok(Some(k)) => Some(k),
+            Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
+            Ok(None) => {
+                tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
+                let t = notices::texts(&ui_lang());
+                notices::post(&self.app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
+                return Err(tips::Engine::NoKey);
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                return Err(tips::Engine::Failed);
+            }
+        };
+        let state = self.data.join("state");
+        let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        tips::carry_over_spend(&self.data, &chrono_now().chars().take(7).collect::<String>());
+        let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, self.req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en")));
+        // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
+        match settings::run(&self.python, &self.core, &self.data, "sidecar", None) {
+            Ok(v) => settings::merge_sidecar(&mut cfg, &v["sidecar"]),
+            Err(e) => tips::log_window(&self.data, &format!("settings for the tips engine: {e} (defaults used)")),
+        }
+        // B16: the call's project memory (EvidenceLive.sidecarBlock), when it is on and the call is in a project
+        match evidence::run(&self.python, &self.core, &self.data, "live", &serde_json::json!({"file": self.file}), None, |_| {}) {
+            Ok(v) => evidence::merge_live(&mut cfg, &v["block"]),
+            Err(e) => tips::log_window(&self.data, &format!("project memory for the tips engine: {e}")),
+        }
+        // G4: the Company playbook's copy of the call's organization (CompanyPlaybook.sidecarBlock), searched here only
+        if let Some(pb) = company::block(&self.data, self.req.get("project_dir").and_then(|v| v.as_str()).unwrap_or("")) {
+            cfg["company_playbook"] = pb;
+        }
+        // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
+        if let Some(p) = ai::read_plan(&self.data) {
+            ai::merge_sidecar(&mut cfg, &p);
+        }
+        let cfg_path = state.join("sidecar-config.json");
+        if let Err(e) = std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()) {
+            tips::log_window(&self.data, &format!("tips engine not started: sidecar-config.json: {e}"));
+            return Err(tips::Engine::Failed);
+        }
+        let md = PathBuf::from(&self.file);
+        let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let out = self.data.join("runs").join(stem);
+        let status = state.join("status.json");
+        let (tips_out, inbox_p) = (PathBuf::from(&self.tips_file), PathBuf::from(&self.inbox));
+        let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
+        match tips::engine(&self.python, &self.core, &self.data, &files, key.as_deref(), join).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+            Ok(child) => {
+                let _ = job::adopt(&child);
+                tips::log_window(&self.data, &format!("tips engine started (AI: {})", tips::ai_route(key.as_deref())));
+                Ok(child)
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                Err(tips::Engine::Failed)
+            }
+        }
+    }
+}
+
 impl Live {
     fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
+        app.state::<TipsPage>().retry.store(false, Ordering::SeqCst);
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: keeper::Keeper::new(keeper::CALM), tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -1084,23 +1173,25 @@ impl Live {
             self.adopt_prep(python, core, file);
             self.speakers = Some(speakers::Watch::new(file));
             self.threads = winact::threads_file(tips_file).map(tips::Tail::new);
-            let state = match self.start_engine(app, python, core, file, tips_file, s, &ui) {
+            let state = match self.engine_start(app, python, core, s).run(false) {
                 Ok(c) => {
-                    self.engine = Some(c);
+                    self.engine.first(c);
                     tips::Engine::Running
                 }
-                Err(e) => e,
+                Err(e) => {
+                    if e == tips::Engine::Failed {
+                        notices::tips_stopped(app, notices::texts(&ui_lang()).engine_failed);
+                    }
+                    e
+                }
             };
             page.engine.store(state as u8, Ordering::SeqCst);
             slice7::call_started(app, &self.data, &self.req, s, python, core); // W14: talk, recording, consent, PowerPoint
         }
-        // an engine that stopped during the call: questions get a line instead of going to an inbox nobody reads
+        // an engine that stopped during the call starts again once, in the background; then the person decides
         let ending = matches!(s.get("state").and_then(|v| v.as_str()), Some("stopping" | "stopped"));
-        if let Some(c) = self.engine.as_mut().filter(|_| !ending) {
-            if page.engine.load(Ordering::SeqCst) == tips::Engine::Running as u8 && matches!(c.try_wait(), Ok(Some(_))) {
-                page.engine.store(tips::Engine::Failed as u8, Ordering::SeqCst);
-                tips::log_window(&self.data, "tips engine stopped during the call (logs/tips-engine.log)");
-            }
+        if !ending {
+            self.keep_engine(app, python, core, s, file);
         }
         let raw = with_minutes_left(s, self.event_end_ms, now_ms()).to_string();
         if raw != self.last_status {
@@ -1180,68 +1271,42 @@ impl Live {
         });
     }
 
-    /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
-    fn start_engine(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Result<Child, tips::Engine> {
-        // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
-        let key = match secret::get(&secret::target(&self.identifier)) {
-            Ok(Some(k)) => Some(k),
-            Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
-            Ok(None) => {
-                tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
-                let t = notices::texts(&ui_lang());
-                notices::post(app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
-                return Err(tips::Engine::NoKey);
-            }
-            Err(e) => {
-                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                return Err(tips::Engine::Failed);
-            }
+    fn engine_start(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, s: &serde_json::Value) -> EngineStart {
+        let of = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        EngineStart {
+            app: app.clone(), data: self.data.clone(), req: self.req.clone(), identifier: self.identifier.clone(),
+            python: python.to_path_buf(), core: core.to_path_buf(), file: of("file"), tips_file: of("tips_file"), inbox: of("inbox_file"),
+        }
+    }
+
+    /// keeper.rs: the engine that died is started again once; if that one dies too, the window says so with Try again.
+    fn keep_engine(&mut self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, s: &serde_json::Value, file: &str) {
+        let page = app.state::<TipsPage>();
+        let retry = page.retry.swap(false, Ordering::SeqCst);
+        let start = self.engine_start(app, python, core, s);
+        let (data, state) = (self.data.clone(), self.data.join("state"));
+        // the engine reads the status itself and may end with the call before this loop saw it: ask the file as it is now
+        let going = || {
+            call::read_status(&data).is_some_and(|n| {
+                n.get("file").and_then(|v| v.as_str()) == Some(file) && !matches!(n.get("state").and_then(|v| v.as_str()), Some("stopping" | "stopped"))
+            })
         };
-        let state = self.data.join("state");
-        let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        tips::carry_over_spend(&self.data, &chrono_now().chars().take(7).collect::<String>());
-        let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
-        // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
-        match settings::run(python, core, &self.data, "sidecar", None) {
-            Ok(v) => settings::merge_sidecar(&mut cfg, &v["sidecar"]),
-            Err(e) => tips::log_window(&self.data, &format!("settings for the tips engine: {e} (defaults used)")),
-        }
-        // B16: the call's project memory (EvidenceLive.sidecarBlock), when it is on and the call is in a project
-        match evidence::run(python, core, &self.data, "live", &serde_json::json!({"file": file}), None, |_| {}) {
-            Ok(v) => evidence::merge_live(&mut cfg, &v["block"]),
-            Err(e) => tips::log_window(&self.data, &format!("project memory for the tips engine: {e}")),
-        }
-        // G4: the Company playbook's copy of the call's organization (CompanyPlaybook.sidecarBlock), searched here only
-        if let Some(pb) = company::block(&self.data, self.req.get("project_dir").and_then(|v| v.as_str()).unwrap_or("")) {
-            cfg["company_playbook"] = pb;
-        }
-        // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
-        if let Some(p) = ai::read_plan(&self.data) {
-            ai::merge_sidecar(&mut cfg, &p);
-        }
-        let cfg_path = state.join("sidecar-config.json");
-        if let Err(e) = std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()) {
-            tips::log_window(&self.data, &format!("tips engine not started: sidecar-config.json: {e}"));
-            return Err(tips::Engine::Failed);
-        }
-        let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let md = PathBuf::from(file);
-        let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-        let out = self.data.join("runs").join(stem);
-        let status = state.join("status.json");
-        let (tips_out, inbox_p) = (PathBuf::from(tips_file), PathBuf::from(&inbox));
-        let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
-        match tips::engine(python, core, &self.data, &files, key.as_deref()).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
-            Ok(child) => {
-                let _ = job::adopt(&child);
-                tips::log_window(&self.data, &format!("tips engine started (AI: {})", tips::ai_route(key.as_deref())));
-                Ok(child)
+        let Some(e) = self.engine.step(retry, going, |since| keeper::listens(&state, since), || Box::new(move || start.run(true))) else { return };
+        page.engine.store(e as u8, Ordering::SeqCst);
+        match e {
+            tips::Engine::Restarting => {
+                tips::log_window(&self.data, if retry { "tips engine: starting again (Try again)" } else { "tips engine stopped during the call, starting it again once (logs/tips-engine.log)" });
+                notices::tips_back(app);
+                if retry {
+                    page.push(app, tips::toast_js(tips::engine_restarting_line(&ui_lang())));
+                }
             }
-            Err(e) => {
-                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                notices::post(app, notices::texts(&ui_lang()).engine_failed, notices::Level::Error, None);
-                Err(tips::Engine::Failed)
+            tips::Engine::Running => tips::log_window(&self.data, "tips engine: running again"),
+            tips::Engine::Failed => {
+                tips::log_window(&self.data, "tips engine: stopped again, tips are off until Try again (logs/tips-engine.log)");
+                notices::tips_stopped(app, notices::texts(&ui_lang()).tips_stopped);
             }
+            _ => {}
         }
     }
 
@@ -2037,6 +2102,9 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
     // PB-294: no engine to answer (no key, or it failed): a line in the window instead of an inbox nobody reads
     if let Some(js) = tips::no_engine_reply(&act, tips::Engine::from_u8(page.engine.load(Ordering::SeqCst)), &ui_lang()) {
         page.push(&app, js);
+        if page.engine.load(Ordering::SeqCst) == tips::Engine::Failed as u8 {
+            notices::tips_stopped(&app, notices::texts(&ui_lang()).tips_stopped); // its Try again, if it was closed
+        }
         return Ok(());
     }
     match act {

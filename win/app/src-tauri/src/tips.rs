@@ -134,6 +134,15 @@ pub fn engine_failed_line(ui_lang: &str) -> &'static str {
     }
 }
 
+/// The line while the engine starts again.
+pub fn engine_restarting_line(ui_lang: &str) -> &'static str {
+    if ui_lang == "uk" {
+        "Підказки запускаються знову. Спитайте ще раз за кілька секунд."
+    } else {
+        "Tips are starting again. Ask once more in a few seconds."
+    }
+}
+
 /// JS that shows a line in the page (its warning toast, as the Mac uses for its own notes).
 pub fn toast_js(text: &str) -> String {
     format!("window.toastMsg && window.toastMsg({})", serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
@@ -147,8 +156,10 @@ pub enum Engine {
     Running = 1,
     /// No Claude key in Credential Manager and no Claude Code on PATH (W12's route "code").
     NoKey = 2,
-    /// It could not start, or it stopped during the call.
+    /// It could not start, or it stopped during the call and again after its restart (keeper.rs).
     Failed = 3,
+    /// It stopped during the call and is being started again.
+    Restarting = 4,
 }
 
 impl Engine {
@@ -157,6 +168,7 @@ impl Engine {
             1 => Engine::Running,
             2 => Engine::NoKey,
             3 => Engine::Failed,
+            4 => Engine::Restarting,
             _ => Engine::Waiting,
         }
     }
@@ -171,6 +183,8 @@ pub fn no_engine_reply(a: &Action, engine: Engine, ui_lang: &str) -> Option<Stri
     match engine {
         Engine::NoKey => Some(toast_js(no_key_line(ui_lang))),
         Engine::Failed => Some(toast_js(engine_failed_line(ui_lang))),
+        // the restarted engine skips what was written before it reads the call: a question asked now would be lost
+        Engine::Restarting => Some(toast_js(engine_restarting_line(ui_lang))),
         Engine::Waiting | Engine::Running => None,
     }
 }
@@ -384,8 +398,9 @@ pub struct EngineFiles<'a> {
     pub state: &'a Path,
 }
 
-/// `python -m livetips_m0.live ...` from <core>/spikes/m0, the key in the child's environment only.
-pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: Option<&str>) -> Result<Command, String> {
+/// `python -m livetips_m0.live ...` from <core>/spikes/m0, the key in the child's environment only. `join`: the engine
+/// starts again in a running call: what is in the files already is known to it and not answered again.
+pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: Option<&str>, join: bool) -> Result<Command, String> {
     let dir = core.join("spikes").join("m0");
     let log = fs::OpenOptions::new()
         .create(true)
@@ -394,8 +409,9 @@ pub fn engine(python: &Path, core: &Path, data: &Path, f: &EngineFiles, key: Opt
         .map_err(|e| format!("tips-engine.log: {e}"))?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let mut c = Command::new(python);
-    c.args(["-m", "livetips_m0.live", "--config"]).arg(f.config).arg("--md").arg(f.md).arg("--from-start")
-        .arg("--out").arg(f.out).arg("--status").arg(f.status).args(["--idle-min", "0"])
+    c.args(["-m", "livetips_m0.live", "--config"]).arg(f.config).arg("--md").arg(f.md);
+    c.arg(if join { "--context-so-far" } else { "--from-start" });
+    c.arg("--out").arg(f.out).arg("--status").arg(f.status).args(["--idle-min", "0"])
         .arg("--state-dir").arg(f.state).arg("--tips-out").arg(f.tips_out).arg("--inbox").arg(f.inbox)
         .current_dir(&dir);
     crate::sidecar::core_env(&mut c, data);
@@ -1033,7 +1049,11 @@ mod tests {
         for m in [json!({"action": "mute", "on": true}), json!({"action": "setting", "key": "tips_paused", "value": "on"}), json!({"action": "menu", "item": "end-call"}), json!({"action": "rate", "verdict": "used", "key": "k1"})] {
             assert_eq!(no_engine_reply(&action(&m), Engine::NoKey, "en"), None, "{m}");
         }
-        assert_eq!([0u8, 1, 2, 3, 9].map(Engine::from_u8), [Engine::Waiting, Engine::Running, Engine::NoKey, Engine::Failed, Engine::Waiting]);
+        assert_eq!([0u8, 1, 2, 3, 4, 9].map(Engine::from_u8), [Engine::Waiting, Engine::Running, Engine::NoKey, Engine::Failed, Engine::Restarting, Engine::Waiting]);
+        for lang in ["en", "uk"] {
+            assert_eq!(no_engine_reply(&action(&asks[0]), Engine::Restarting, lang), Some(toast_js(engine_restarting_line(lang))));
+            assert!(!engine_restarting_line(lang).contains('\u{2014}'));
+        }
         assert_eq!(Engine::from_u8(Engine::NoKey as u8), Engine::NoKey);
     }
 
@@ -1103,6 +1123,19 @@ mod tests {
                 "{\"kind\":\"context_restore_agenda\",\"t\":\"10:31:40\"}".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn a_restarted_engine_joins_the_call_and_the_first_one_reads_it_from_the_start() {
+        let d = tmp("join");
+        fs::create_dir_all(d.join("logs")).unwrap();
+        let p = |n: &str| d.join(n);
+        let (cfg, md, st, t, i, o) = (p("c.json"), p("a.md"), p("status.json"), p("t.jsonl"), p("i.jsonl"), p("runs"));
+        let f = EngineFiles { config: &cfg, md: &md, status: &st, tips_out: &t, inbox: &i, out: &o, state: &d };
+        let args = |join| engine(Path::new("python"), &d, &d, &f, None, join).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert!(args(false).contains(&"--from-start".to_string()));
+        assert!(args(true).contains(&"--context-so-far".to_string()) && !args(true).contains(&"--from-start".to_string()));
+        assert!(args(true).contains(&"--tips-out".to_string()), "the restarted engine writes into the same tips file");
     }
 
     #[test]
@@ -1238,7 +1271,7 @@ mod real {
         let out = data.join("runs").join("real-tips");
         let status = state.join("status.json");
         let f = EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox, out: &out, state: &state };
-        let mut eng = engine(&py, &core, &data, &f, Some(&key)).unwrap().spawn().unwrap();
+        let mut eng = engine(&py, &core, &data, &f, Some(&key), false).unwrap().spawn().unwrap();
         crate::job::adopt(&eng).unwrap();
         let mut tail = Tail::new(&tips_out);
         let mut items = vec![];
