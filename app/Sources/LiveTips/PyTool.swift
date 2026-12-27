@@ -25,12 +25,9 @@ enum PyTool {
                                done: @escaping ([String: Any]) -> Void) {
         let notion = notionToken != nil
         let c = AppConfigStore.shared.config
-        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
-            done(["ok": false, "error": L("py.noEngine")]); return
-        }
+        // PB-430: no program path at all is the same as no components (the file itself is checked off the main thread below)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(EngineGate.output); return }
         let store = SecretStore(service: BuildVariant.appBundleID)
-        // 0.8.2: the "After the call" way from Settings > AI (the key or Claude Code, with auto-switch).
-        if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) { done(["ok": false, "error": L("prep.err.noKey")]); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         // PB-127 (review 3): every Notion page run (fill, Regenerate, a move) has the call page's own task lines
@@ -62,16 +59,29 @@ enum PyTool {
         }
         // PB-164 (fix round 8): the log is opened off the main thread (the app folder may wait on a synced disk); the
         // tool then starts on the main thread, as before
+        // PB-430: the shared components check runs here too (file access), before the AI check: without the components
+        // the window says so and offers their install, never the system's "The file python doesn't exist."
+        let engine = c.engine
         BackgroundIO.workQueue.async {
-            let log = FileHandle.forAppending(path: logPath)
+            let installed = EngineGate.installed(engine)
+            let log = installed ? FileHandle.forAppending(path: logPath) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    guard installed else { done(EngineGate.output); return }
+                    // 0.8.2: the "After the call" way from Settings > AI (the key or Claude Code, with auto-switch).
+                    if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) {
+                        done(["ok": false, "error": L("prep.err.noKey"), ComponentsGate.readableKey: true]); return
+                    }
                     p.standardError = log
                     do {
                         if let launcher {
                             guard try launcher(p) else { done(["ok": false, "error": "", "stopped": true]); return }
                         } else { try p.run() }
-                    } catch { done(["ok": false, "error": error.localizedDescription]) }
+                    } catch {
+                        // the raw launch error goes to the log (domain and number), the window gets a sentence
+                        let text = EngineGate.launchFailed("tool " + module, error, fallback: L("py.failed"))
+                        done(EngineGate.isSentence(text) ? EngineGate.output : ["ok": false, "error": text])
+                    }
                 }
             }
         }
