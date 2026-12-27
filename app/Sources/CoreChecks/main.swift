@@ -5171,6 +5171,11 @@ func orgSetup0170() {
     expect(OrgSetup.teamBody(name: " Sales ", leadID: "u1")?["lead_user_id"] as? String == "u1" && OrgSetup.teamBody(name: "", leadID: "") == nil
            && OrgSetup.teamBody(name: "Ops", leadID: "")?["lead_user_id"] == nil, "orgsetup: team body")
 
+    // PB-433: a long list of teams scrolls inside a fixed height; a short one stays as it was
+    expect(!OrgSetup.teamsListScrolls(0) && !OrgSetup.teamsListScrolls(3) && !OrgSetup.teamsListScrolls(OrgSetup.teamsListRows)
+           && OrgSetup.teamsListScrolls(OrgSetup.teamsListRows + 1) && OrgSetup.teamsListScrolls(50), "orgsetup: teams list scrolls only when long")
+    expect(OrgSetup.teamsListMaxHeight >= Double(OrgSetup.teamsListRows) * 20 && OrgSetup.teamsListMaxHeight <= 200, "orgsetup: teams list height fits the window")
+
     let p0 = OrgSetup.policy(["allow_private_calls": false, "share_meeting_sheets": true, "require_transcript_in_drive": false])
     expect(p0 == .init(allowPrivateCalls: false, shareMeetingSheets: true) && OrgSetup.policy([:]) == .init(), "orgsetup: policy")
     var p1 = p0; p1.allowPrivateCalls = true
