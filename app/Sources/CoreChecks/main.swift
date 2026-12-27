@@ -3251,6 +3251,18 @@ func meetingSheetUI0100() {
     expect(SheetEdit.block(&b, id: second, .moveUp) && b.shownBlocks.first?.id == second, "block: move up")
     expect(SheetEdit.block(&b, id: second, .moveDown) && b.shownBlocks.map(\.id) == shown, "block: move down back")
     expect(!SheetEdit.block(&b, id: shown[0], .moveUp), "block: first cannot go up")
+    // PB-432: a hidden empty only-if-found block between two shown blocks does not eat a move
+    if shown.count >= 3, let hi = b.blocks.firstIndex(where: { $0.id == shown[1] }) {
+        var hb = b
+        hb.blocks[hi].onlyIfData = true; hb.blocks[hi].facts = []
+        let vis = hb.shownBlocks.map(\.id)
+        expect(vis.count == shown.count - 1 && !vis.contains(shown[1]), "block: empty only-if-found is hidden \(vis.count)")
+        if vis.count >= 2 {
+            expect(SheetEdit.block(&hb, id: vis[1], .moveUp) && hb.shownBlocks.map(\.id).prefix(2).elementsEqual([vis[1], vis[0]]), "block: move up passes a hidden empty block")
+            expect(SheetEdit.block(&hb, id: vis[1], .moveDown) && hb.shownBlocks.map(\.id).prefix(2).elementsEqual([vis[0], vis[1]]), "block: move down passes a hidden empty block")
+            expect(!SheetEdit.block(&hb, id: vis[0], .moveUp), "block: first shown cannot go up past hidden ones")
+        }
+    } else { expect(false, "block: fixture has 3 shown blocks") }
     expect(SheetEdit.block(&b, id: second, .hide) && !b.shownBlocks.contains { $0.id == second }, "block: hide")
     expect(SheetEdit.block(&b, id: second, .show) && b.shownBlocks.contains { $0.id == second }, "block: show")
     expect(SheetEdit.block(&b, id: second, .delete) && !b.blocks.contains { $0.id == second }, "block: delete")

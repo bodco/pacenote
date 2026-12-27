@@ -213,7 +213,14 @@ public enum SheetEdit {
         case .moveUp, .moveDown:
             let sorted = s.blocks.indices.sorted { s.blocks[$0].order < s.blocks[$1].order }
             guard let pos = sorted.firstIndex(of: i) else { return false }
-            let other = a == .moveUp ? pos - 1 : pos + 1
+            // PB-432: move past the next block the person sees (shownBlocks); hidden blocks are skipped over.
+            // A block that is itself not shown moves among all blocks as before.
+            let shownIDs = Set(s.shownBlocks.map(\.id))
+            let step = a == .moveUp ? -1 : 1
+            var other = pos + step
+            if shownIDs.contains(id) {
+                while other >= 0 && other < sorted.count && !shownIDs.contains(s.blocks[sorted[other]].id) { other += step }
+            }
             guard other >= 0 && other < sorted.count else { return false }
             // Renumber in order first so equal orders never block a move.
             for (k, bi) in sorted.enumerated() { s.blocks[bi].order = k }
