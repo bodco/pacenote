@@ -72,6 +72,7 @@ def test_a_visible_file_and_a_file_outside_a_call_stay_read_only(tmp_path):
 def test_the_helper_is_used_only_for_files_the_mirror_lets_the_app_rewrite():
     sites = {"spikes/m0/livetips_m0/call_sync.py": [".sync.json"],
              "spikes/m0/livetips_m0/quality.py": [".quality.json"],
+             "spikes/m0/livetips_m0/quality_judge.py": [".quality.json"],
              "spikes/m0/livetips_m0/gmeet.py": [".meet.md", ".speakers.json"],
              "spikes/m0/livetips_m0/wrapup_notion.py": [".notion-blocks.json", ".notion-blocks.pending.json"],
              "recorder/src/transcriber.py": [".named.md"],
@@ -100,6 +101,15 @@ def test_the_quality_file_of_the_copy_takes_a_new_section(tmp_path):
     p = read_only(CL.sidecar_of(md, ".quality.json"), json.dumps({"local": {"said": 1}}))
     quality.write(p, {"judge": {"status": "ok"}})
     assert json.loads(p.read_text(encoding="utf-8")) == {"local": {"said": 1}, "judge": {"status": "ok"}}
+
+
+def test_the_judges_verdict_is_written_into_the_copy(tmp_path):
+    from livetips_m0 import quality_judge as QJ
+    md = call(tmp_path)
+    p = read_only(CL.sidecar_of(md, ".quality.json"), json.dumps({"local": {"said": 1}}))
+    QJ.write_quality(p, {"judge": {"state": "done"}})
+    d = json.loads(p.read_text(encoding="utf-8"))
+    assert d["local"] == {"said": 1} and d["judge"] == {"state": "done"}
 
 
 def test_the_meet_record_and_the_notion_records_of_the_copy_are_written(tmp_path):

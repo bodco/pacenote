@@ -321,6 +321,8 @@ def test_the_recorders_status_says_that_a_call_runs(world, marker):
     assert all(writable(f) for f in _files(md))
     say("recording", 2 ** 22 + 1)                                # the recorder is gone: no call
     assert W.live_call(world.data) is None
+    (st / "status.json").write_text("{", encoding="utf-8")       # not readable: the upload waits
+    assert D._call_running(world.data) and D.windows_conditions(world.data)()["call"] is True
     say("stopped", os.getpid())
     assert W.live_call(world.data) is None and world.after()["ok"] and not writable(md)
 

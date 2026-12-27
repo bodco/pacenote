@@ -141,8 +141,7 @@ def windows_conditions(data: Path) -> Callable[[], dict]:
     def read() -> dict:
         c: Dict[str, Any] = {"call": False, "on_battery": False, "percent": None, "metered": False}
         try:
-            from .evidence import app as EA
-            c["call"] = bool(EA.call_active(Path(data) / "state" / "ai-state.json") or W.live_call(data))
+            c["call"] = _call_running(data)                     # unsure: the upload waits, as during a call
         except Exception:
             pass
         try:
