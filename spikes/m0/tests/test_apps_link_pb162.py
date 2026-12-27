@@ -977,3 +977,57 @@ def test_a_need_answered_without_its_field_is_not_an_empty_answer(tmp_path):
         host.ai()
     inp.put({"token": None})
     assert host.token("tok_01") is None
+
+
+# --- PB-412 (T20): the token's daily number of asks on the executor ---------------------------------------------------
+
+def _tok(n):
+    return {"routes": list(R.ROUTES), "app_ceiling": 0, "apps_may_use_keys": False, "daily_asks": n}
+
+
+def test_the_daily_number_of_asks_refuses_the_next_ask_with_a_sealed_rate_limited(run, caplog):
+    caplog.set_level(logging.DEBUG)
+    r = run(token=_tok(2))
+    answers = []
+    for crid in ("c-one", "c-two", "c-three"):
+        _, sk = r.ask(crid=crid)
+        frame = r.fake.reply()
+        answers.append((frame, open_reply(frame, sk)))
+    assert [a["status"] for _, a in answers[:2]] == ["answered", "answered"]
+    frame, out = answers[2]
+    assert frame["outer_status"] == 429                          # sealed: the executor made it after the seal
+    assert out["type"] == "rate_limited" and out["status"] == 429 and out["scope"] == "day"
+    assert isinstance(out["retry_after"], int) and 0 < out["retry_after"] <= 86400
+    assert r.host.legs["local"].calls == 2                       # the refused ask called nothing
+    assert CANARY_Q not in caplog.text and "tok_01" not in caplog.text and "c-three" not in caplog.text
+
+
+def test_a_retry_of_a_known_ask_over_the_daily_number_still_gets_its_held_answer(run):
+    r = run(token=_tok(1))
+    _, sk = r.ask(crid="first")
+    assert open_reply(r.fake.reply(), sk)["status"] == "answered"
+    _, sk2 = r.ask(crid="second")
+    assert open_reply(r.fake.reply(), sk2)["type"] == "rate_limited"
+    _, sk3 = r.ask(crid="first")                                 # a retry is not a new ask: no count, no refusal
+    assert open_reply(r.fake.reply(), sk3)["status"] == "answered"
+    assert r.host.legs["local"].calls == 1
+
+
+def test_a_refused_daily_ask_burns_no_id_and_the_count_survives_a_restart(run, tmp_path):
+    r = run(token=_tok(1))
+    _, sk = r.ask(crid="first")
+    assert open_reply(r.fake.reply(), sk)["status"] == "answered"
+    r.close()
+    r2 = run(token=_tok(1))                                      # a new process, the same state folder
+    _, sk2 = r2.ask(crid="second")
+    assert open_reply(r2.fake.reply(), sk2)["type"] == "rate_limited"
+    lines = [json.loads(x) for x in (tmp_path / "ai-asks.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [x["crid"] for x in lines if x["event"] == "started"] == ["first"]     # the refusal wrote no started line
+
+
+@pytest.mark.parametrize("setting,want", [(None, 500), (0, 500), (-3, 500), (True, 500), ("5", 500), (2.5, 500),
+                                          (3, 3), (10 ** 9, 500)])
+def test_the_daily_number_is_the_token_setting_never_above_the_rule_and_never_unlimited(setting, want):
+    tok = {} if setting is None else {"daily_asks": setting}
+    assert L.daily_limit(rules(), tok) == want
+    assert L.daily_limit(rules(), None) == 500

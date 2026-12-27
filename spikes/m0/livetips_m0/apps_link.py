@@ -487,7 +487,18 @@ class Executor:
             if isinstance(out.get("usage"), dict):
                 out["usage"]["cost_usd"] = book.cost_usd      # 5.5: the sum of this ask's ledger rows (T11 open item)
             return out
+        go.daily_limit = daily_limit(rules, tok)
         return go
+
+
+def daily_limit(rules: dict, tok: Optional[dict]) -> int:
+    """PB-412 (8.2, T20): the daily number of asks of a token on this executor: the person's `daily_asks` for the token,
+    never above `rate_per_day` of rules/apps.yaml. A missing or malformed setting is the rule's number, never no limit."""
+    top = rules["limits"]["rate_per_day"]
+    n = (tok or {}).get("daily_asks")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        return min(n, top)
+    return top
 
 
 def _iso(t: float) -> str:

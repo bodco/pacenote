@@ -187,7 +187,9 @@ class Executor:
         answer of 6.2, sealed: a run that raised after its `started` line is the ask_outcome_unknown its retries get
         (5.6); a record that cannot be written or read (no call was made) is executor_busy."""
         try:
-            out = self.record.ask(req, go_for(req))
+            go = go_for(req)
+            # PB-412 (T20): the token's daily number of asks rides on the `go` the link built from the token's settings
+            out = self.record.ask(req, go, daily_limit=getattr(go, "daily_limit", self.rules["limits"]["rate_per_day"]))
         except Exception:  # noqa: BLE001  never a raw error to the relay, never its text
             try:
                 out = self.record.known(req)
