@@ -213,9 +213,12 @@ public enum SystemCheck {
         return LogFile.redact(out.joined(separator: "\n") + "\n", home: home)
     }
 
+    /// PB-434: the only shape of the echo filter's recorder.log lines (reason and score, never words).
+    static let echoShape = #"echo: mic lines? dropped (\([a-z ]+, [0-9.]+ of its words said by the other side\), [0-9]+ in this call|in this call: [0-9]+( \([a-z0-9 ,]+\))?)$"#
+
     /// recorder.log also carries the live transcriber's own lines (the call's title, dropped phrases, speech). Only these
     /// shapes are kept: a run header, the helper probe failure (with the stderr lines that follow it), the restore line,
-    /// and lines that name an exit, a kill or an error of a process.
+    /// lines that name an exit, a kill or an error of a process, and the echo filter's lines (PB-434).
     public static func safeRecorderLines(_ log: String, tail: Int = 60) -> [String] {
         let timed = #"^\d{2}:\d{2}:\d{2} "#
         let speech = ["live-transcriber:", "stop-phrase", "title", "transcript", "speaker", "said", "text="]
@@ -236,6 +239,8 @@ public enum SystemCheck {
                 }
             }
             if line.hasPrefix("===") || low.contains("core files changed outside the app") { kept.append(raw); continue }
+            // PB-434: the echo filter's own lines (reason and score, never words) stay, only in their exact shape
+            if low.contains("echo: mic line"), line.range(of: echoShape, options: .regularExpression) != nil { kept.append(raw); continue }
             if speech.contains(where: { low.contains($0) }) { continue }
             if low.contains("audiocap") && (low.contains("exited") || low.contains("killed") || low.contains("signal")) { kept.append(raw); continue }
             if low.contains("error") && low.contains("exit") { kept.append(raw) }
