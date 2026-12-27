@@ -6,6 +6,10 @@ Quality records that are not tests themselves.
 |---|---|
 | [regression-inventory.md](regression-inventory.md) | Every bug of the last ~3 months: ID, symptom, cause, what catches it now or why nothing can. Add a row with every fix. |
 | [smoke-first-run.md](smoke-first-run.md) | The living manual checklist of the first run and the main scenarios. Run before every release candidate. |
+| [test-plan.md](test-plan.md) | The regression plan for the four apps: suites, what to run for which change, what stops a release, who does what. |
+| [cases/](cases/) | The test cases with their IDs: [app](cases/app.md) (Mac and Windows), [pwa](cases/pwa.md), [console](cases/console.md). `check_cases.py` checks the lists. |
+| [ui/](ui/README.md) | Scripts that click through the console and the phone against a local server with made-up data. |
+| [runs/](runs/) | One short summary per UI run. Screenshots and logs stay out of git. |
 | [prove_old_code.py](prove_old_code.py) | Proves that a regression test fails on the old code (see below). |
 
 ## Gate rule: a fix needs a regression test

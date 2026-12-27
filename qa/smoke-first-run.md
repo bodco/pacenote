@@ -7,7 +7,8 @@ here and a row to [regression-inventory.md](regression-inventory.md); when it ca
 
 Rules: use a Mac that has never run Pacenote (or a fresh macOS user), never your own account and real calls. Example
 people are Mike and Emily. Do not paste a log into a ticket without reading it for private data. Never start a
-browser or the app from an agent (agents run only the gate); this list is for a person.
+browser or the installed app from an agent for this list; it is for a person. (UI runs by an agent use an isolated build and
+a local server only, see [test-plan.md](test-plan.md), section 5.)
 
 ## 0. Before you start (every run)
 
