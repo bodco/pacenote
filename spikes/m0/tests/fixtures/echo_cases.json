@@ -1,5 +1,5 @@
 {
- "about": "Constructed lines (no real call). kind echo: the mic heard the other side; reply: the person's own words. them: the other side's lines, one after another with 0.8 s between (or [start, text]). at: seconds from the start of the first them line to the start of the mic line; default: echo 0.15, reply 0.4 after the other side ends. Speech is 2.6 words a second. qa: seen by QA on 0.36.1. doubled: an echo the rule leaves on purpose (it could be the person). Ids with -h were written after the rule, to check it on lines it was not shaped on.",
+ "about": "Constructed lines (no real call). kind echo: the mic heard the other side; reply: the person's own words. them: the other side's lines, one after another with 0.8 s between (or [start, text]). at: seconds from the start of the first them line to the start of the mic line; default: echo 0.15, reply 0.4 after the other side ends. Speech is 2.6 words a second. qa: seen by QA on 0.36.1. doubled: an echo the rule leaves on purpose (it could be the person). Ids with -h were written after the rule, to check it on lines it was not shaped on. Ids with -o: a short reply said over the other side, in words it also says (review of 76b4f4fa).",
  "cases": [
   {
    "id": "en-r01",
@@ -642,6 +642,7 @@
   },
   {
    "id": "uk-e12",
+   "doubled": true,
    "lang": "uk",
    "kind": "echo",
    "at": 1.1,
@@ -1020,6 +1021,167 @@
     "Скиньте це всій команді."
    ],
    "me": "Скину це всій команді."
+  },
+  {
+   "id": "en-o01",
+   "lang": "en",
+   "kind": "reply",
+   "at": 1.0,
+   "them": [
+    "Yes, that works for us, let us go on."
+   ],
+   "me": "Yes."
+  },
+  {
+   "id": "en-o02",
+   "lang": "en",
+   "kind": "reply",
+   "at": 2.1,
+   "them": [
+    "Is Friday okay for you, yes? Then we go on with the demo."
+   ],
+   "me": "Yes."
+  },
+  {
+   "id": "en-o03",
+   "lang": "en",
+   "kind": "reply",
+   "at": 2.0,
+   "them": [
+    "Do we need the audit, yes or no, before the launch?"
+   ],
+   "me": "No."
+  },
+  {
+   "id": "en-o04",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.6,
+   "them": [
+    "Okay, sure, we can also move the date."
+   ],
+   "me": "Okay, sure."
+  },
+  {
+   "id": "en-o05",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.6,
+   "them": [
+    "I will send the notes and you will check them."
+   ],
+   "me": "I will."
+  },
+  {
+   "id": "en-o06",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Yes, I will send it"
+   ],
+   "me": "Yes, I will."
+  },
+  {
+   "id": "en-o07",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Sounds good, let us start with the budget."
+   ],
+   "me": "Sounds good."
+  },
+  {
+   "id": "en-o08",
+   "lang": "en",
+   "kind": "reply",
+   "at": 1.2,
+   "them": [
+    "So we agree that I will do it today."
+   ],
+   "me": "I will do it."
+  },
+  {
+   "id": "en-o09",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.2,
+   "them": [
+    "Okay.",
+    "Sure."
+   ],
+   "me": "Okay, sure."
+  },
+  {
+   "id": "uk-o01",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 1.0,
+   "them": [
+    "Так, давайте зробимо це у п'ятницю зранку."
+   ],
+   "me": "Так."
+  },
+  {
+   "id": "uk-o02",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 1.6,
+   "them": [
+    "Нам потрібен аудит, так чи ні, до запуску?"
+   ],
+   "me": "Ні."
+  },
+  {
+   "id": "uk-o03",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Добре, домовились, тоді рухаємось далі по плану."
+   ],
+   "me": "Добре, домовились."
+  },
+  {
+   "id": "uk-o04",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Так, я зроблю це до кінця тижня."
+   ],
+   "me": "Так, я зроблю."
+  },
+  {
+   "id": "uk-o05",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.6,
+   "them": [
+    "Я надішлю нотатки, а ви їх перевірите."
+   ],
+   "me": "Я надішлю."
+  },
+  {
+   "id": "uk-o07",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Надішлю звіт завтра, або вже після наради."
+   ],
+   "me": "Надішлю звіт завтра."
+  },
+  {
+   "id": "uk-o06",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Так, ми це зробимо, але трохи пізніше."
+   ],
+   "me": "Так, ми це зробимо."
   }
  ]
 }

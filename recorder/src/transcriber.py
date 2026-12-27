@@ -1459,6 +1459,7 @@ _ECHO_CONTRACTED = [(re.compile(a), b) for a, b in (
     (r"'m\b", " am"), (r"'re\b", " are"), (r"'ve\b", " have"), (r"'d\b", " would"))]
 # Ukrainian: the answer to "надішлеш?" is "надішлю", one letter away: a verb that turned from "you" to "I" or "we" is new
 _ECHO_FIRST = re.compile(r"(?:ю|у|емо|ємо|имо|їмо)(?:ся|сь)?$")
+_ECHO_PROMISE = re.compile(r"..(?:ю|жу|шу|чу|емо|ємо|имо|їмо)(?:ся|сь)?$")      # "надішлю", "перевіримо", without "я"
 _ECHO_SECOND = re.compile(r"(?:еш|єш|иш|їш|ете|єте|ите|їте|іть|йте|ай|яй|и|ж)(?:ся|сь)?$")
 _ECHO_IMPERATIVE = re.compile(r"(?:ити|іти|ати|яти|іть|йте|и|й)(?:ся|сь)?$")
 ECHO_FUZZY = 0.75             # two spellings of one word, as Whisper mishears it ("licenses", "licences")
@@ -1638,8 +1639,12 @@ def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
         return False, "new no", share               # "is not finished" -> "is finished"
     whole = {theirs[k][2] for k in used}
     part = len(used) < 0.8 * sum(1 for x in theirs if x[2] in whole)
-    if part and not timed and n <= ECHO_SHORT:
-        return False, "may be a confirmation", share
+    said_it = [w for w, _ in mine]
+    if n < 3 and not any(said_it == [w for w, _, k in theirs if k == line] for line in range(len(near))):
+        return False, "short", share                # "Yes." over "Yes, that works for us": nobody can tell, so it stays
+    if part and n <= ECHO_SHORT and (not timed or any(ECHO_KEY.get(w, ("",))[0] in ("yes", "who") or _ECHO_PROMISE.search(w)
+                                                      for w in said_it)):
+        return False, "may be a confirmation", share        # "Yes, I will." over "Yes, I will send it"
     return True, "misheard" if new or share < 1 else "part" if part else "same", share
 
 

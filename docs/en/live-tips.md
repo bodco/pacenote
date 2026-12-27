@@ -5860,7 +5860,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    when it brings almost nothing new: nearly all its words were said by the other side at the same moment (`echo_window`
    4 s, `echo_new_words` 0.25, `echo_lag` 0.9 s in `DEFAULTS`; misheard, split and joined words count as the same). A
    number, date, name, yes or no, or "I will" the other side did not say keeps the line, and so does a line said after
-   the other side stopped, even in the same words. In doubt it stays, so an echo can now and then appear twice. Every
+   the other side stopped, even in the same words, and a short one said over a longer one ("Yes.", "Yes, I will."). In
+   doubt it stays, so an echo can now and then appear twice. Every
    removed line is logged with the reason and score, never its words, and `status.json` has the counts (`echo_dropped`).
 53. **Planned at 0.5.8, built since.** Calendars (0.6.6, section 14.1c), the offer to start tips when a call
    app takes the microphone (0.8, section 14.1d) and call notes in the project folder after every call, also
