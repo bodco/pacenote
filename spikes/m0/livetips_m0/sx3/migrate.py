@@ -340,7 +340,9 @@ def is_unknown_work(rel: str) -> bool:
     person put there, a file of another tool). Listed it stayed pending as `not_packed` and the move never ended. It
     stays on this computer, never sent, never pending, and is counted (`RunResult.kept_here`). By name only, like T2's
     own rule (`archive._work_names`): a direct child of `.work/` is known when `call_layout` parses it and its suffix
-    is a sidecar of ours; `.work/web/<host>/<page>` is a researched page. A builder that fails is never read as this."""
+    is a sidecar of ours; `.work/web/<host>/<page>` is a researched page. `_scan` keeps a file here only when T4 gives
+    it no sidecar class too, so a file the inventory calls ours is always packed and sent. A builder that fails is
+    never read as this."""
     unit = work_unit(rel)
     if unit is None:
         return False
@@ -668,9 +670,9 @@ class Migration:
                 continue
             if _stays_here(_attr(e, "rel")):
                 continue                                # by name too: T4 calls an unknown one `project_file`
-            if is_unknown_work(_attr(e, "rel")):
-                kept.add(_attr(e, "rel"))               # PB-438: stays on this computer, counted, never pending
-                continue
+            if is_unknown_work(_attr(e, "rel")) and _attr(e, "sidecar_class") is None:
+                kept.add(_attr(e, "rel"))               # PB-438: T4 gives it no class and T2 never packs its name:
+                continue                                # it stays on this computer, counted, never pending
             listed.append(e)
         self._kept_here = kept
         rels = [_attr(e, "rel") for e in listed]
@@ -689,7 +691,7 @@ class Migration:
         notices = []
         with self.manifest.txn() as doc:
             ents = doc["entries"]
-            for key in [k for k, v in ents.items() if (_stays_here(k) or is_unknown_work(k))
+            for key in [k for k, v in ents.items() if (_stays_here(k) or k in kept)
                         and not (isinstance(v, dict) and (v.get("state") == CONFIRMED
                                                           or v.get("source") == SOURCE_ARCHIVE))]:
                 del ents[key]                           # listed by an older run: never uploaded, never pending

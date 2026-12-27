@@ -574,8 +574,19 @@ struct StorageSwitchView: View {
                 ProgressView(value: min(1, max(0, fraction))).progressViewStyle(.linear)
                 Text(T(t)).font(PN.Font.caption)
             } buttons: { closeButton }
-        case .result(let t, _):
-            frame { Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) } buttons: {
+        case .result(let t, let ok):
+            frame {
+                if ok && t.key == "storage.migrate.done" {
+                    // PB-438: the ended move (also after the local delete or Keep) says done with a check and the count
+                    Text(L("storage.migrate.doneTitle")).font(PN.sys(13, .semibold))
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").frame(width: 18).foregroundStyle(PN.C.accent)
+                        Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            } buttons: {
                 closeButton
                 if host.flow?.canContinue == true && !host.running {
                     // PB-331: no default-key shortcut, so a held Enter never starts a stopped move again within seconds

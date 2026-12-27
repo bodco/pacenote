@@ -143,6 +143,13 @@ func pb331Failure() {
            && F.step(for: nil) == "other" && F.step(for: "something_new") == "other" && F.step(for: "local_file_missing") == "other", "PB-331: a failed end names its step")
     expect(F.step(for: "calls_not_synced") == "calls" && F.step(for: "files_not_uploaded") == "upload" && F.step(for: "files_not_fetched") == "fetch"
            && F.step(for: "folder_missing") == "folder" && F.step(for: "folder_unreadable") == "folder", "PB-438: the engine's new reasons name their step")
+    // PB-438: a move that ended has a done title and a done line with the count, never "Check before moving"
+    var moved = StorageMigrationScreen(project: "Orbit", target: .server, folder: .notSynced,
+                                       dryRun: MigrationDryRun(files: 12, bytes: 1_000, recordingBytes: 0, excluded: [], removeFiles: 0, removeBytes: 0))
+    expect(moved.title.key == "storage.migrate.dryRun.title" && moved.doneLine == nil, "PB-438: before the move the check title, no done line")
+    moved.phase = .done
+    expect(moved.title.key == "storage.migrate.doneTitle" && moved.doneLine == MigrationText("storage.migrate.done", ["n": "12"]),
+           "PB-438: the ended move says done with the number of files")
     let at = Date(timeIntervalSince1970: 1_766_400_000)
     let f = F(target: .serverCopy, kind: StorageSwitchKind.toCopy.rawValue, reason: "incomplete", at: at)
     expect(f.step == "upload" && f.textKey == "storage.failed.step.upload", "PB-331: the step and its text key")
@@ -156,7 +163,8 @@ func pb331Failure() {
         let file = repo.appendingPathComponent("app/Resources/i18n/\(lang).json")
         let o = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: file)) ?? Data())) as? [String: Any]) ?? [:]
         let keys = F.steps.map { "storage.failed.step.\($0)" } + ["storage.failed.line", "storage.failed.retry", "storage.wait.title", "storage.wait.line",
-                                                                   "storage.wait.review", "storage.org.setsForAll", "storage.org.keeps"]
+                                                                   "storage.wait.review", "storage.org.setsForAll", "storage.org.keeps",
+                                                                   "storage.migrate.doneTitle"]
         let missing = keys.filter { ((o[$0] as? String) ?? "").isEmpty }
         expect(missing.isEmpty, "PB-331: the texts are in \(lang).json (missing \(missing))")
         // PB-438: the line names the step in words; the engine's code is never shown

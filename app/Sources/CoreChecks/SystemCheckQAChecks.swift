@@ -48,4 +48,8 @@ func systemCheckQAPB205() {
     expect(afterProbe.contains(where: { $0.contains("dyld") }) && afterProbe.contains(where: { $0.contains("entitlements") })
            && afterProbe.contains(where: { $0.contains("Speaker device") }) && !afterProbe.contains(where: { $0.contains("Mike") }),
            "PB-205 round 2: stderr lines after a probe failure stay, speech-like lines among them are dropped")
+    let echo = S.safeRecorderLines("10:00:01 echo: mic line dropped (same, 1.00 of its words said by the other side), 1 in this call\n10:30:00 echo: mic lines dropped in this call: 3 (misheard 1, same 2)\n10:00:02 echo: mic line dropped Mike said the budget is late\n10:00:03 transcript: Mike said hello\n10:00:04 Mike: echo: mic line dropped (same, 1.00 of its words said by the other side), 1 in this call")
+    expect(echo.count == 2 && echo[0].contains("(same, 1.00") && echo[1].contains("in this call: 3")
+           && !echo.contains(where: { $0.contains("Mike") }),
+           "PB-434: the echo filter's lines (reason and score) stay in the system check, any other shape with words is dropped")
 }

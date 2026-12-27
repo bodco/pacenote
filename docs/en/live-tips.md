@@ -1769,8 +1769,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     it), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
     or cannot be read now (then nothing is changed). Continue goes on once the cause is gone. A file you removed before
     it was uploaded no longer holds the move, and a file in a call's `.work` folder whose name Pacenote does not know
-    stays on this computer, is never sent and never removed, and the end of the move says how many such files stay.
-    After the move Pacenote reads
+    stays on this computer, is never sent and never removed, and on Windows the end of the move says how many such files stay.
+    A move that ended shows "Move done" with a check and the number of files on the server, in place of the check
+    before moving. After the move Pacenote reads
     your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
     limit, and uploads them; the move screen shows "N of M read". When the limit is used up the rest continues later and
     nothing is lost: every upload after a call starts it again until it is done, also for a project moved
@@ -6114,6 +6115,13 @@ address", `references/sweep.md`, `references/presentation.md`).
    (Settings > AI > Preparation (beta), three switches, off by default, 14.1u): Pacenote's tools first, a fact check
    that marks a claim with no source "(unverified)" and corrects a claim a newer source says otherwise in place with a
    short note, and research in parallel by up to five helpers; a limit per preparation on the API key.
+107. **Echo without headphones (0.36.3).** The microphone then hears the other side too. A mic line is removed as an echo only
+   when it brings almost nothing new: nearly all its words were said by the other side at the same moment (`echo_window`
+   4 s, `echo_new_words` 0.25, `echo_lag` 0.9 s in `DEFAULTS`; misheard, split and joined words count as the same). A
+   number, date, name, yes or no, or "I will" the other side did not say keeps the line, and so does a line said after
+   the other side stopped, even in the same words, and a short one said over a longer one ("Yes.", "Yes, I will."). In
+   doubt it stays, so an echo can now and then appear twice. Every removed line is logged with the reason and score,
+   never its words, and `status.json` has the counts (`echo_dropped`).
 
 
 ### Live context and freshness

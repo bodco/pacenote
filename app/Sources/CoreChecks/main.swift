@@ -11,6 +11,29 @@ func expect(_ ok: @autoclosure () -> Bool, _ what: String = "", line: Int = #lin
     if ok() { passed += 1 } else { failures += 1; print("FAIL line \(line) \(what)") }
 }
 
+/// PB-437: Help menu > What's New in Pacenote opens Settings > Help with the What's new part in view (not the top),
+/// also when Settings is open already; the other doors to Help (no anchor) still open the top.
+func whatsNewMenuTargetPB437() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    let anchor = SettingsSearch.whatsNewAnchor
+    let entry = SettingsSearch.entries.first { $0.id == anchor }
+    expect(entry?.pane == "help" && entry?.projectPage == false, "PB-437: the What's new anchor is a search entry on the Help pane")
+    let menu = src("MenuBar.swift"), news = src("WhatsNewWindow.swift"), win = src("SettingsView.swift")
+    let body = menu.components(separatedBy: "@objc func openWhatsNew()").dropFirst().first?.components(separatedBy: "\n").first ?? ""
+    expect(body.contains("SettingsWindow.show(tab: \"help\", anchor: SettingsSearch.whatsNewAnchor)"), "PB-437: the menu item opens Help at the What's new anchor")
+    // the anchor sits on the title line: the pane centers the anchor, and the whole history is far taller than the window
+    let titleLine = news.components(separatedBy: "\n").first { $0.contains("Text(L(\"wn.history\"))") } ?? ""
+    // the view spells the name out (check d2 looks for the literal); the constant must be the same name
+    expect(anchor == "help.whatsnew", "PB-437: the anchor constant is the name the view uses")
+    expect(titleLine.contains(".settingsAnchor(\"help.whatsnew\")"), "PB-437: the What's new title carries the anchor")
+    expect(news.components(separatedBy: ".settingsAnchor(").count == 2, "PB-437: the anchor is set once, on the title only")
+    expect(win.contains("static func show(tab: String = \"general\", anchor: String? = nil)"), "PB-437: show takes an optional anchor")
+    expect(menu.components(separatedBy: "SettingsWindow.show(tab: \"help\")").count == 1, "PB-437: no door to Help still lacks the anchor by mistake")
+    // other doors to Help keep opening its top: tab "help" without an anchor stays valid
+    expect(SettingsSearch.entries.filter { $0.pane == "help" }.map(\.id).contains(anchor), "PB-437: Help pane entries include the anchor")
+}
+
 func frameRoundTripAcrossChunks() {
     let frames = [Frame(kind: .heartbeat, payload: Data("{\"t\":1}".utf8)),
                   Frame(kind: .micAudio, payload: Data(repeating: 7, count: 640))]
@@ -3251,6 +3274,18 @@ func meetingSheetUI0100() {
     expect(SheetEdit.block(&b, id: second, .moveUp) && b.shownBlocks.first?.id == second, "block: move up")
     expect(SheetEdit.block(&b, id: second, .moveDown) && b.shownBlocks.map(\.id) == shown, "block: move down back")
     expect(!SheetEdit.block(&b, id: shown[0], .moveUp), "block: first cannot go up")
+    // PB-432: a hidden empty only-if-found block between two shown blocks does not eat a move
+    if shown.count >= 3, let hi = b.blocks.firstIndex(where: { $0.id == shown[1] }) {
+        var hb = b
+        hb.blocks[hi].onlyIfData = true; hb.blocks[hi].facts = []
+        let vis = hb.shownBlocks.map(\.id)
+        expect(vis.count == shown.count - 1 && !vis.contains(shown[1]), "block: empty only-if-found is hidden \(vis.count)")
+        if vis.count >= 2 {
+            expect(SheetEdit.block(&hb, id: vis[1], .moveUp) && hb.shownBlocks.map(\.id).prefix(2).elementsEqual([vis[1], vis[0]]), "block: move up passes a hidden empty block")
+            expect(SheetEdit.block(&hb, id: vis[1], .moveDown) && hb.shownBlocks.map(\.id).prefix(2).elementsEqual([vis[0], vis[1]]), "block: move down passes a hidden empty block")
+            expect(!SheetEdit.block(&hb, id: vis[0], .moveUp), "block: first shown cannot go up past hidden ones")
+        }
+    } else { expect(false, "block: fixture has 3 shown blocks") }
     expect(SheetEdit.block(&b, id: second, .hide) && !b.shownBlocks.contains { $0.id == second }, "block: hide")
     expect(SheetEdit.block(&b, id: second, .show) && b.shownBlocks.contains { $0.id == second }, "block: show")
     expect(SheetEdit.block(&b, id: second, .delete) && !b.blocks.contains { $0.id == second }, "block: delete")
@@ -4884,6 +4919,25 @@ func projectsWizard0170() {
     for s in [SampleProject.transcript, SampleProject.notes, SampleProject.task, sp.about, sp.client, sp.goal] {
         expect(!s.contains("\u{2014}"), "sample: no long dash")
     }
+    sampleCallLinesPB429()
+}
+
+/// PB-429: the sample call shows its four lines, in the file as made now and in the one earlier versions wrote
+/// (no language tag), read by the same reader the call page and Transcript use.
+func sampleCallLinesPB429() {
+    func lines(_ text: String) -> [CallSpeakers.Line] { CallSpeakers.parse(md: text, snapshot: nil, voicesFile: nil, me: "Me").lines }
+    let now = lines(SampleProject.transcript)
+    expect(now.count == 4 && now.first?.label == "Mike" && now.first?.t == "00:00:05" && now.allSatisfy { $0.lang == "en" } && now.last?.text.hasPrefix("Good.") == true,
+           "pb429: the sample call has its four lines on the call page (\(now.count))")
+    let legacy = "# Call: Sample kickoff\n- source: sample\n\n[00:00:05] Mike: Thanks for joining.\n[00:00:21] Emily: Most people ask for e-bikes.\n[00:01:02] Emily: I can share the first design next Tuesday.\n[00:01:40] Mike: Good. Let's keep the deposit: 20 euros.\n"
+    let old = lines(legacy)
+    expect(old.count == 4 && old[1].label == "Emily" && old.allSatisfy { $0.lang.isEmpty && $0.tag == nil } && old[3].text == "Good. Let's keep the deposit: 20 euros.",
+           "pb429: a sample call of an earlier version shows its lines too (\(old.count))")
+    let real = lines("[10:00:24] Other [S2] (en): Hello: there")
+    expect(real.count == 1 && real[0].label == "Other" && real[0].tag == "S2" && real[0].lang == "en" && real[0].text == "Hello: there", "pb429: a line with a language still reads as before")
+    let colon = lines("[10:00:24] Dr: Smith (en): hi")
+    expect(colon.first?.label == "Dr: Smith" && colon.first?.text == "hi", "pb429: a colon in a label with a language stays in the label")
+    expect(lines("# Call: Sample kickoff\n- source: sample\nnot a line\n--- end of recording 00:02:00 ---\n").isEmpty, "pb429: a header or a marker is not a line")
 }
 
 func itemIDs0170() {
@@ -5116,6 +5170,11 @@ func orgSetup0170() {
     expect(t.map(\.name) == ["Delivery", "Sales"] && t[0].leadID == "" && t[1].memberIDs == ["u2"], "orgsetup: teams")
     expect(OrgSetup.teamBody(name: " Sales ", leadID: "u1")?["lead_user_id"] as? String == "u1" && OrgSetup.teamBody(name: "", leadID: "") == nil
            && OrgSetup.teamBody(name: "Ops", leadID: "")?["lead_user_id"] == nil, "orgsetup: team body")
+
+    // PB-433: a long list of teams scrolls inside a fixed height; a short one stays as it was
+    expect(!OrgSetup.teamsListScrolls(0) && !OrgSetup.teamsListScrolls(3) && !OrgSetup.teamsListScrolls(OrgSetup.teamsListRows)
+           && OrgSetup.teamsListScrolls(OrgSetup.teamsListRows + 1) && OrgSetup.teamsListScrolls(50), "orgsetup: teams list scrolls only when long")
+    expect(OrgSetup.teamsListMaxHeight >= Double(OrgSetup.teamsListRows) * 20 && OrgSetup.teamsListMaxHeight <= 200, "orgsetup: teams list height fits the window")
 
     let p0 = OrgSetup.policy(["allow_private_calls": false, "share_meeting_sheets": true, "require_transcript_in_drive": false])
     expect(p0 == .init(allowPrivateCalls: false, shareMeetingSheets: true) && OrgSetup.policy([:]) == .init(), "orgsetup: policy")
@@ -8056,7 +8115,8 @@ func allLanguagesPB381() {
     has("Rehearsal.swift", "\"--answers\", tmp, \"--lang\", lang,", "a rehearsal is scored in the call's language")
     has("OrgCardViews.swift", "LanguageMenu(codes: languageCodes)", "the organization card has the whole list")
     has("Languages.swift", "LazyVStack(alignment: .leading, spacing: 1)", "the list draws only the rows in sight")
-    has("PyTool.swift", "(yue|haw|", "the call page reads Cantonese and Hawaiian lines")
+    let yueHaw = CallSpeakers.parse(md: "[00:00:05] Mike (yue): hi\n[00:00:06] Mike (haw): hi", snapshot: nil, voicesFile: nil, me: "Me").lines
+    expect(yueHaw.map(\.lang) == ["yue", "haw"] && yueHaw.allSatisfy { $0.label == "Mike" && $0.text == "hi" }, "pb381: the call page reads Cantonese and Hawaiian lines")
 }
 
 /// PB-32 S1 (FB2, D56, rules/output_language.yaml): the output language resolver gives the same answers as the Python one
@@ -9281,6 +9341,7 @@ mainThreadRound10PB164()
 mainThreadRound11PB164()
 indexBandPB340()
 commitmentSortPB183()
+trackerDoneChecksPB431()
 recordingMetaLockPB164()
 switchTimingPB164()
 supportFolderPB155()
@@ -9774,5 +9835,7 @@ systemTapBufferPB358()
 slowSpeechNoticePB343()
 notesOwedPB377()
 readinessNoPlansPB396()
+memoryAskPB436()
+whatsNewMenuTargetPB437()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

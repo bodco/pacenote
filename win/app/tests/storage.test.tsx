@@ -62,6 +62,9 @@ describe("where a project is kept", () => {
     expect(screen.getByRole("status").textContent).toContain("1 of 4 recent calls");
     await act(async () => { finish({ ok: true, mode: "server_copy", answer: { state: "done" } }); });
     expect(screen.getByRole("status").textContent).toContain("Moved. 3 files are on the Pacenote server.");
+    // PB-438: the ended move says so with a check, and the check before moving is gone
+    expect(screen.getByTestId("storage-moved").textContent).toContain("✓ Move done");
+    expect(screen.queryByText("Check before moving")).toBeNull();
     expect(calls("start")[0]!.args).toEqual({ to: "server_copy" });
     expect(changed).toHaveBeenCalled();
   });

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import LiveTipsCore
 import SwiftUI
 
@@ -30,6 +31,8 @@ final class CallDeleteFlow: ObservableObject {
     private var projectSlug = ""
     private var ids = DeleteIDs()
     var onClose: () -> Void = {}
+    /// PB-428: the window's watch of `phase` (it fits the window to each phase), kept per flow.
+    var sizeWatch: AnyCancellable?
 
     init(file: String) { self.file = file }
 
@@ -319,16 +322,48 @@ enum DeleteCallPanel {
         let running = live[file]
         let flow = running ?? CallDeleteFlow(file: file)
         live[file] = flow
-        let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { CallDeleteView(flow: flow) }))
-        w.styleMask = [.titled, .closable]
-        w.title = L("call.delete.title")
-        w.isReleasedWhenClosed = false
-        w.level = .floating
-        flow.onClose = { [weak w] in w?.close() }
+        let w = makeWindow(flow: flow)
         w.center()
         window = w
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if running == nil { flow.loadSheet() }
+    }
+
+    /// The window of one flow, the way `show` opens it. PB-428: `CallDeleteWindowCheck` (run inside `--shots`) measures
+    /// this same window, so the gate sees its real height.
+    static func makeWindow(flow: CallDeleteFlow) -> NSWindow {
+        let host = NSHostingController(rootView: Localized { CallDeleteView(flow: flow) })
+        let w = NSWindow(contentViewController: host)
+        w.styleMask = [.titled, .closable]
+        w.title = L("call.delete.title")
+        w.isReleasedWhenClosed = false
+        w.level = .floating
+        flow.onClose = { [weak w] in w?.close() }
+        // PB-428: the window grows from the loading line to the list and to the result. The watch belongs to the flow,
+        // so a second "Delete call…" window for another call does not take it from the first one.
+        flow.sizeWatch = flow.$phase.dropFirst().receive(on: DispatchQueue.main).sink { [weak w, weak host] _ in
+            guard let w, let host else { return }
+            fit(w, host.view)
+        }
+        return w
+    }
+
+    /// PB-428: the window takes the fitting size of what it shows now, its top edge staying where it is, and stays on
+    /// its screen: never taller than the visible frame, moved up when its bottom would leave it.
+    static func fit(_ w: NSWindow, _ view: NSView) {
+        view.layoutSubtreeIfNeeded()
+        var size = view.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let top = w.frame.maxY
+        let vis = (w.screen ?? NSScreen.main)?.visibleFrame
+        if let vis {
+            let chrome = w.frame.height - w.contentRect(forFrameRect: w.frame).height
+            size.height = min(size.height, vis.height - chrome)
+        }
+        w.setContentSize(size)
+        var y = top - w.frame.height
+        if let vis { y = max(vis.minY, min(top, vis.maxY) - w.frame.height) }
+        w.setFrameOrigin(NSPoint(x: w.frame.minX, y: y))
     }
 }

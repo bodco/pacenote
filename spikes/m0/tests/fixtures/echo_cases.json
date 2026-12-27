@@ -1,0 +1,1218 @@
+{
+ "about": "Constructed lines (no real call). kind echo: the mic heard the other side; reply: the person's own words. them: the other side's lines, one after another with 0.8 s between (or [start, text]). at: seconds from the start of the first them line to the start of the mic line; default: echo 0.15, reply 0.4 after the other side ends. Speech is 2.6 words a second. qa: seen by QA on 0.36.1. doubled: an echo the rule leaves on purpose (it could be the person). Ids with -h were written after the rule, to check it on lines it was not shaped on. Ids with -o: a short reply said over the other side, in words it also says (review of 76b4f4fa). Ids with -q: the three pairs of the live QA of 27.12 on 0.36.2 (PB-434).",
+ "cases": [
+  {
+   "id": "en-r01",
+   "qa": true,
+   "lang": "en",
+   "kind": "reply",
+   "at": 4.0,
+   "them": [
+    "Can you send the report and our security questionnaire answers together?"
+   ],
+   "me": "Yes. I will send the security questionnaire answers and the SOC 2 report by Friday"
+  },
+  {
+   "id": "en-r02",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Can you send the report by Friday?"
+   ],
+   "me": "The report by Friday."
+  },
+  {
+   "id": "en-r03",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Can you send the report by Friday?"
+   ],
+   "me": "I can send the report by Friday."
+  },
+  {
+   "id": "en-r04",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Can you send the report by Friday?"
+   ],
+   "me": "Yes, I can send the report by Friday."
+  },
+  {
+   "id": "en-r05",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "So we ship the release on Monday?"
+   ],
+   "me": "We ship the release on Tuesday."
+  },
+  {
+   "id": "en-r06",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "The budget is fifteen thousand dollars, right?"
+   ],
+   "me": "The budget is fifty thousand dollars."
+  },
+  {
+   "id": "en-r07",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "The meeting is at 10 on Thursday."
+   ],
+   "me": "The meeting is at 11 on Thursday."
+  },
+  {
+   "id": "en-r08",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Will Mike review the contract tomorrow?"
+   ],
+   "me": "Emily will review the contract tomorrow."
+  },
+  {
+   "id": "en-r09",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Is the migration finished on production?"
+   ],
+   "me": "The migration is not finished on production."
+  },
+  {
+   "id": "en-r10",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "You can deploy it on Friday evening."
+   ],
+   "me": "We can't deploy it on Friday evening."
+  },
+  {
+   "id": "en-r11",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Friday?"
+   ],
+   "me": "Friday."
+  },
+  {
+   "id": "en-r12",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "By Friday?"
+   ],
+   "me": "By Friday."
+  },
+  {
+   "id": "en-r13",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Do you agree with the new price?"
+   ],
+   "me": "Agree with the new price, yes."
+  },
+  {
+   "id": "en-r14",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Please update the staging server before the demo."
+   ],
+   "me": "I'll update the staging server before the demo."
+  },
+  {
+   "id": "en-r15",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "We need the security report, the invoice and the signed contract."
+   ],
+   "me": "The security report, the invoice and the signed contract."
+  },
+  {
+   "id": "en-r16",
+   "lang": "en",
+   "kind": "reply",
+   "at": 2.0,
+   "them": [
+    "Could you check the login page for the new customers today?"
+   ],
+   "me": "Sure, I will check the login page today."
+  },
+  {
+   "id": "en-r17",
+   "lang": "en",
+   "kind": "reply",
+   "at": -3.0,
+   "them": [
+    "We will send the invoice on Monday, great."
+   ],
+   "me": "We will send the invoice on Monday."
+  },
+  {
+   "id": "en-r18",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "What about the payment page?"
+   ],
+   "me": "The payment page is broken."
+  },
+  {
+   "id": "en-r19",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Do we have two weeks for testing?"
+   ],
+   "me": "We have three weeks for testing."
+  },
+  {
+   "id": "en-r20",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "So the next step is the design review"
+   ],
+   "me": "The next step is the budget review."
+  },
+  {
+   "id": "en-r21",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Should I talk to David about the access?"
+   ],
+   "me": "Talk to David about the access."
+  },
+  {
+   "id": "en-r22",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Is it the API or the database?"
+   ],
+   "me": "The database."
+  },
+  {
+   "id": "en-e01",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "We can ship the release on Monday."
+   ],
+   "me": "We can ship the release on Monday."
+  },
+  {
+   "id": "en-e02",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Can you send the report and our security questionnaire answers together?"
+   ],
+   "me": "Can you send the report in our security questionnaire answers together?"
+  },
+  {
+   "id": "en-e03",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Can you send the report and our security questionnaire answers together?"
+   ],
+   "me": "Can you send the report and our security question here answers together?"
+  },
+  {
+   "id": "en-e04",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "The customers complain that the export takes too long on big accounts."
+   ],
+   "me": "customers complain that the export takes to long on big account"
+  },
+  {
+   "id": "en-e05",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Please open the Pacenote settings and turn the switch off."
+   ],
+   "me": "Please open the pace note settings and turn the switch off."
+  },
+  {
+   "id": "en-e06",
+   "lang": "en",
+   "kind": "echo",
+   "at": 2.6,
+   "them": [
+    "The first part is about the budget and the second part is about hiring."
+   ],
+   "me": "the budget and the second part is about hiring."
+  },
+  {
+   "id": "en-e07",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "The first part is about the budget and the second part is about hiring."
+   ],
+   "me": "The first part is about the budget"
+  },
+  {
+   "id": "en-e08",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Let us look at the roadmap.",
+    "The payments come first."
+   ],
+   "me": "Let us look at the roadmap. The payments come first."
+  },
+  {
+   "id": "en-e09",
+   "lang": "en",
+   "kind": "echo",
+   "at": 1.7,
+   "them": [
+    "Can you send the report by Friday?"
+   ],
+   "me": "report by Friday?"
+  },
+  {
+   "id": "en-e10",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Thank you."
+   ],
+   "me": "Thank you."
+  },
+  {
+   "id": "en-e11",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Yes."
+   ],
+   "me": "Yes."
+  },
+  {
+   "id": "en-e12",
+   "lang": "en",
+   "kind": "echo",
+   "at": 0.4,
+   "them": [
+    "I will talk to Emily about the contract on Wednesday."
+   ],
+   "me": "I will talk to Emily about the contract on Wednesday."
+  },
+  {
+   "id": "en-e13",
+   "lang": "en",
+   "kind": "echo",
+   "at": 0.3,
+   "them": [
+    "The integration with the calendar works but the reminders arrive late."
+   ],
+   "me": "integration with the calendar works but the reminder arrives late"
+  },
+  {
+   "id": "en-e14",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "We'll need about 25 licenses for the support team."
+   ],
+   "me": "We will need about 25 licences for the support team."
+  },
+  {
+   "id": "en-e15",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Our website traffic doubled after the campaign last month."
+   ],
+   "me": "Our web site traffic doubled after the campaign last month."
+  },
+  {
+   "id": "en-e16",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "The vendor wants to change the terms of the agreement again."
+   ],
+   "me": "The vendor wants to change the turn of the agreement a gain."
+  },
+  {
+   "id": "en-e17",
+   "lang": "en",
+   "kind": "echo",
+   "at": 5.4,
+   "them": [
+    "When the client opens the page for the first time he sees an empty table and thinks that nothing works at all."
+   ],
+   "me": "an empty table and thinks that nothing works at all."
+  },
+  {
+   "id": "en-e18",
+   "lang": "en",
+   "kind": "echo",
+   "at": 0.1,
+   "them": [
+    "The server was down for the whole night."
+   ],
+   "me": "The server was down for the hole night."
+  },
+  {
+   "id": "uk-r01",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Ви можете надіслати звіт і відповіді на анкету з безпеки разом?"
+   ],
+   "me": "Так, я надішлю відповіді на анкету з безпеки і звіт до п'ятниці."
+  },
+  {
+   "id": "uk-r02",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Надішлеш звіт до п'ятниці?"
+   ],
+   "me": "Надішлю звіт до п'ятниці."
+  },
+  {
+   "id": "uk-r03",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Ти можеш підготувати договір на понеділок?"
+   ],
+   "me": "Можу підготувати договір на понеділок."
+  },
+  {
+   "id": "uk-r04",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Можеш скинути звіт до п'ятниці?"
+   ],
+   "me": "Звіт до п'ятниці."
+  },
+  {
+   "id": "uk-r05",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Реліз викочуємо у вівторок ввечері?"
+   ],
+   "me": "Реліз викочуємо у четвер ввечері."
+  },
+  {
+   "id": "uk-r06",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Бюджет п'ятнадцять тисяч доларів, так?"
+   ],
+   "me": "Бюджет п'ятдесят тисяч доларів."
+  },
+  {
+   "id": "uk-r07",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Зустріч десятого червня о десятій."
+   ],
+   "me": "Зустріч десятого липня о десятій."
+  },
+  {
+   "id": "uk-r08",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Договір перевіряє Mike завтра?"
+   ],
+   "me": "Договір перевіряє Emily завтра."
+  },
+  {
+   "id": "uk-r09",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Міграція на продакшені завершена?"
+   ],
+   "me": "Міграція на продакшені не завершена."
+  },
+  {
+   "id": "uk-r10",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "У п'ятницю?"
+   ],
+   "me": "У п'ятницю."
+  },
+  {
+   "id": "uk-r11",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Оновіть, будь ласка, тестовий сервер перед демо."
+   ],
+   "me": "Оновлю тестовий сервер перед демо."
+  },
+  {
+   "id": "uk-r12",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 1.5,
+   "them": [
+    "Перевірте сторінку входу для нових клієнтів сьогодні"
+   ],
+   "me": "Добре, перевіримо сторінку входу сьогодні."
+  },
+  {
+   "id": "uk-r13",
+   "lang": "uk",
+   "kind": "reply",
+   "at": -3.0,
+   "them": [
+    "Рахунок надішлемо в понеділок, чудово."
+   ],
+   "me": "Рахунок надішлемо в понеділок."
+  },
+  {
+   "id": "uk-r14",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "А що зі сторінкою оплати?"
+   ],
+   "me": "Сторінка оплати не працює."
+  },
+  {
+   "id": "uk-r15",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Маємо два тижні на тестування?"
+   ],
+   "me": "Маємо три тижні на тестування."
+  },
+  {
+   "id": "uk-r16",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Нам потрібні звіт з безпеки, рахунок і підписаний договір."
+   ],
+   "me": "Звіт з безпеки, рахунок і підписаний договір."
+  },
+  {
+   "id": "uk-r17",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Ви згодні з новою ціною?"
+   ],
+   "me": "Згодні з новою ціною."
+  },
+  {
+   "id": "uk-r18",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Поговорити з David про доступи?"
+   ],
+   "me": "Поговори з David про доступи."
+  },
+  {
+   "id": "uk-e01",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Це дуже добре, дякую вам за час."
+   ],
+   "me": "Це дуже добре, дякую вам за час."
+  },
+  {
+   "id": "uk-e02",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Ви можете надіслати звіт і відповіді на анкету з безпеки разом?"
+   ],
+   "me": "Ви можете надіслати звіти відповіді на анкету з безпеки разом?"
+  },
+  {
+   "id": "uk-e03",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Клієнти скаржаться, що експорт триває надто довго на великих акаунтах."
+   ],
+   "me": "Клієнти скаржаться що експорт триває надто довго на великих аккаунтах"
+  },
+  {
+   "id": "uk-e04",
+   "lang": "uk",
+   "kind": "echo",
+   "at": 2.8,
+   "them": [
+    "Перша частина про бюджет, а друга частина про найм нових людей."
+   ],
+   "me": "а друга частина про найм нових людей."
+  },
+  {
+   "id": "uk-e05",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Перша частина про бюджет, а друга частина про найм нових людей."
+   ],
+   "me": "Перша частина про бюджет"
+  },
+  {
+   "id": "uk-e06",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Подивімося на план.",
+    "Спочатку йдуть платежі."
+   ],
+   "me": "Подивімося на план. Спочатку йдуть платежі."
+  },
+  {
+   "id": "uk-e07",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Дякую."
+   ],
+   "me": "Дякую."
+  },
+  {
+   "id": "uk-e08",
+   "lang": "uk",
+   "kind": "echo",
+   "at": 0.4,
+   "them": [
+    "Я поговорю з Emily про договір у середу."
+   ],
+   "me": "Я поговорю з Emily про договір у середу."
+  },
+  {
+   "id": "uk-e09",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Інтеграція з календарем працює, але нагадування приходять із запізненням."
+   ],
+   "me": "Інтеграція з календарем працює, але нагадування приходить із запізнення."
+  },
+  {
+   "id": "uk-e10",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Нам треба приблизно 25 ліцензій для команди підтримки."
+   ],
+   "me": "Нам треба приблизно 25 ліцензії для команди підтримки."
+  },
+  {
+   "id": "uk-e11",
+   "doubled": true,
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Постачальник знову хоче змінити умови договору."
+   ],
+   "me": "Постачальник знову хоче змінити умову договору."
+  },
+  {
+   "id": "uk-e12",
+   "doubled": true,
+   "lang": "uk",
+   "kind": "echo",
+   "at": 1.1,
+   "them": [
+    "Можеш скинути звіт до п'ятниці?"
+   ],
+   "me": "до п'ятниці?"
+  },
+  {
+   "id": "uk-e13",
+   "lang": "uk",
+   "kind": "echo",
+   "at": 0.1,
+   "them": [
+    "Сервер не працював усю ніч."
+   ],
+   "me": "Сервер не працював всю ніч."
+  },
+  {
+   "id": "uk-e14",
+   "lang": "uk",
+   "kind": "echo",
+   "at": 4.2,
+   "them": [
+    "Коли клієнт відкриває сторінку вперше, він бачить порожню таблицю і думає, що нічого взагалі не працює."
+   ],
+   "me": "порожню таблицю і думає, що нічого взагалі не працює."
+  },
+  {
+   "id": "en-he01",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "I think we should move the demo to next Thursday because the client is travelling."
+   ],
+   "me": "I think we should move the demo to next Thursday because the client is traveling."
+  },
+  {
+   "id": "en-he02",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "The dashboard shows the wrong numbers for the second quarter."
+   ],
+   "me": "The dash board shows the wrong number for the second quarter."
+  },
+  {
+   "id": "en-he03",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Could you share the screen and walk us through the new onboarding flow?"
+   ],
+   "me": "could you share the screen and work us through the new on boarding flow"
+  },
+  {
+   "id": "en-he04",
+   "lang": "en",
+   "kind": "echo",
+   "at": 0.5,
+   "them": [
+    "Our legal team will review the data processing agreement next week."
+   ],
+   "me": "legal team will review the data processing agreement next week."
+  },
+  {
+   "id": "en-he05",
+   "lang": "en",
+   "kind": "echo",
+   "at": 2.8,
+   "them": [
+    "We lost two engineers last month so the backend work is slower."
+   ],
+   "me": "so the backend work is slower."
+  },
+  {
+   "id": "en-he06",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "Okay.",
+    "Let us start with the open questions from last time."
+   ],
+   "me": "Okay. Let us start with the open questions from last time."
+  },
+  {
+   "id": "en-he07",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "The pilot starts with ten users in the Boston office."
+   ],
+   "me": "The pilot starts with 10 users in the Boston office."
+  },
+  {
+   "id": "en-he08",
+   "lang": "en",
+   "kind": "echo",
+   "at": 0.3,
+   "them": [
+    "Emily from procurement has to approve the purchase order first."
+   ],
+   "me": "Emily from procurement has to approve the purchase order first."
+  },
+  {
+   "id": "en-he09",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "It crashes every time I upload a large file."
+   ],
+   "me": "It crashes every time I upload a large while."
+  },
+  {
+   "id": "en-he10",
+   "lang": "en",
+   "kind": "echo",
+   "them": [
+    "What is the timeline for the mobile app?"
+   ],
+   "me": "What is the time line for the mobile lap?"
+  },
+  {
+   "id": "en-hr01",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Could you share the notes from the last meeting?"
+   ],
+   "me": "I'll share the notes from the last meeting tonight."
+  },
+  {
+   "id": "en-hr02",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Is the client happy with the first version?"
+   ],
+   "me": "The client is happy with the first version."
+  },
+  {
+   "id": "en-hr03",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "We should invite the design team to the call."
+   ],
+   "me": "Invite the design team to the call, and Emily too."
+  },
+  {
+   "id": "en-hr04",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Does the price include support for a year?"
+   ],
+   "me": "The price includes support for six months."
+  },
+  {
+   "id": "en-hr05",
+   "lang": "en",
+   "kind": "reply",
+   "at": 1.9,
+   "them": [
+    "Can we get access to the test environment?"
+   ],
+   "me": "You will get access to the test environment tomorrow."
+  },
+  {
+   "id": "en-hr06",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "So you will own the migration plan?"
+   ],
+   "me": "I will own the migration plan."
+  },
+  {
+   "id": "en-hr07",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "The contract ends in March, correct?"
+   ],
+   "me": "The contract ends in May."
+  },
+  {
+   "id": "en-hr08",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Do you want the long version or the short version?"
+   ],
+   "me": "The short version."
+  },
+  {
+   "id": "en-hr09",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Send it to the whole team."
+   ],
+   "me": "To the whole team, okay."
+  },
+  {
+   "id": "en-hr10",
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Did the backup finish last night?"
+   ],
+   "me": "The backup did finish last night."
+  },
+  {
+   "id": "uk-he01",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Думаю, нам варто перенести демо на наступний четвер, бо клієнт у відрядженні."
+   ],
+   "me": "Думаю нам варто перенести демо на наступний четвер бо клієнт у відряджені"
+  },
+  {
+   "id": "uk-he02",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Дашборд показує неправильні цифри за другий квартал."
+   ],
+   "me": "Дошборд показує неправильні цифри за другий квартал"
+  },
+  {
+   "id": "uk-he03",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Можете поділитися екраном і показати новий онбординг?"
+   ],
+   "me": "Можете поділитись екраном і показати новий он бординг?"
+  },
+  {
+   "id": "uk-he04",
+   "lang": "uk",
+   "kind": "echo",
+   "at": 0.4,
+   "them": [
+    "Наші юристи переглянуть угоду наступного тижня."
+   ],
+   "me": "Наші юристи переглянуть угоду наступного тижня."
+  },
+  {
+   "id": "uk-he05",
+   "lang": "uk",
+   "kind": "echo",
+   "at": 2.4,
+   "them": [
+    "Минулого місяця пішли два інженери, тому бекенд рухається повільніше."
+   ],
+   "me": "тому бекенд рухається повільніше."
+  },
+  {
+   "id": "uk-he06",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Гаразд.",
+    "Почнімо з відкритих питань з минулого разу."
+   ],
+   "me": "Гаразд. Почнімо з відкритих питань з минулого разу."
+  },
+  {
+   "id": "uk-he07",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Він падає щоразу, коли я завантажую великий файл."
+   ],
+   "me": "Він падає що разу коли я завантажую великий файл."
+  },
+  {
+   "id": "uk-he08",
+   "lang": "uk",
+   "kind": "echo",
+   "them": [
+    "Які терміни по мобільному застосунку?"
+   ],
+   "me": "Які терміни по мобільному за стосунку?"
+  },
+  {
+   "id": "uk-hr01",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Поділишся нотатками з минулої зустрічі?"
+   ],
+   "me": "Поділюся нотатками з минулої зустрічі."
+  },
+  {
+   "id": "uk-hr02",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Клієнт задоволений першою версією?"
+   ],
+   "me": "Клієнт задоволений першою версією."
+  },
+  {
+   "id": "uk-hr03",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Ціна включає підтримку на рік?"
+   ],
+   "me": "Ціна включає підтримку на пів року."
+  },
+  {
+   "id": "uk-hr04",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Отже, ви відповідаєте за план міграції?"
+   ],
+   "me": "Ми відповідаємо за план міграції."
+  },
+  {
+   "id": "uk-hr05",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Договір закінчується в березні, правильно?"
+   ],
+   "me": "Договір закінчується в травні."
+  },
+  {
+   "id": "uk-hr06",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Запросіть дизайнерів на дзвінок."
+   ],
+   "me": "Запрошу дизайнерів на дзвінок."
+  },
+  {
+   "id": "uk-hr07",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Довгу версію чи коротку версію?"
+   ],
+   "me": "Коротку версію."
+  },
+  {
+   "id": "uk-hr08",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 1.6,
+   "them": [
+    "Дасте нам доступ до тестового середовища?"
+   ],
+   "me": "Дамо доступ до тестового середовища завтра."
+  },
+  {
+   "id": "uk-hr09",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Резервна копія вночі зробилася?"
+   ],
+   "me": "Резервна копія вночі зробилася."
+  },
+  {
+   "id": "uk-hr10",
+   "lang": "uk",
+   "kind": "reply",
+   "them": [
+    "Скиньте це всій команді."
+   ],
+   "me": "Скину це всій команді."
+  },
+  {
+   "id": "en-o01",
+   "lang": "en",
+   "kind": "reply",
+   "at": 1.0,
+   "them": [
+    "Yes, that works for us, let us go on."
+   ],
+   "me": "Yes."
+  },
+  {
+   "id": "en-o02",
+   "lang": "en",
+   "kind": "reply",
+   "at": 2.1,
+   "them": [
+    "Is Friday okay for you, yes? Then we go on with the demo."
+   ],
+   "me": "Yes."
+  },
+  {
+   "id": "en-o03",
+   "lang": "en",
+   "kind": "reply",
+   "at": 2.0,
+   "them": [
+    "Do we need the audit, yes or no, before the launch?"
+   ],
+   "me": "No."
+  },
+  {
+   "id": "en-o04",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.6,
+   "them": [
+    "Okay, sure, we can also move the date."
+   ],
+   "me": "Okay, sure."
+  },
+  {
+   "id": "en-o05",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.6,
+   "them": [
+    "I will send the notes and you will check them."
+   ],
+   "me": "I will."
+  },
+  {
+   "id": "en-o06",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Yes, I will send it"
+   ],
+   "me": "Yes, I will."
+  },
+  {
+   "id": "en-o07",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Sounds good, let us start with the budget."
+   ],
+   "me": "Sounds good."
+  },
+  {
+   "id": "en-o08",
+   "lang": "en",
+   "kind": "reply",
+   "at": 1.2,
+   "them": [
+    "So we agree that I will do it today."
+   ],
+   "me": "I will do it."
+  },
+  {
+   "id": "en-o09",
+   "lang": "en",
+   "kind": "reply",
+   "at": 0.2,
+   "them": [
+    "Okay.",
+    "Sure."
+   ],
+   "me": "Okay, sure."
+  },
+  {
+   "id": "uk-o01",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 1.0,
+   "them": [
+    "Так, давайте зробимо це у п'ятницю зранку."
+   ],
+   "me": "Так."
+  },
+  {
+   "id": "uk-o02",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 1.6,
+   "them": [
+    "Нам потрібен аудит, так чи ні, до запуску?"
+   ],
+   "me": "Ні."
+  },
+  {
+   "id": "uk-o03",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Добре, домовились, тоді рухаємось далі по плану."
+   ],
+   "me": "Добре, домовились."
+  },
+  {
+   "id": "uk-o04",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Так, я зроблю це до кінця тижня."
+   ],
+   "me": "Так, я зроблю."
+  },
+  {
+   "id": "uk-o05",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.6,
+   "them": [
+    "Я надішлю нотатки, а ви їх перевірите."
+   ],
+   "me": "Я надішлю."
+  },
+  {
+   "id": "uk-o07",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Надішлю звіт завтра, або вже після наради."
+   ],
+   "me": "Надішлю звіт завтра."
+  },
+  {
+   "id": "uk-o06",
+   "lang": "uk",
+   "kind": "reply",
+   "at": 0.3,
+   "them": [
+    "Так, ми це зробимо, але трохи пізніше."
+   ],
+   "me": "Так, ми це зробимо."
+  },
+  {
+   "id": "en-q01",
+   "qa": true,
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Will you confirm the pilot start on Monday?"
+   ],
+   "me": "I will confirm the pilot start on Tuesday."
+  },
+  {
+   "id": "en-q02",
+   "qa": true,
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Is Friday okay for the demo?"
+   ],
+   "me": "Yes, Friday is okay for the demo, at three."
+  },
+  {
+   "id": "uk-q01",
+   "qa": true,
+   "lang": "uk",
+   "kind": "reply",
+   "at": 3.0,
+   "them": [
+    "Ви зможете надіслати звіт і відповіді на анкету безпеки до пʼятниці?"
+   ],
+   "me": "Так, я зможу надіслати звіт і відповіді на анкету безпеки в середу."
+  }
+ ]
+}

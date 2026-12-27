@@ -78,7 +78,7 @@ function sx3<R = Answer>(op: string, slug: string, args: Record<string, unknown>
 
 type Stage = { at: "idle" } | { at: "checking"; to: Mode } | { at: "confirm"; to: Mode; kind: string; plan: Plan }
   | { at: "refused"; text: string } | { at: "running"; to: Mode; kind: string; line: string; graph: string }
-  | { at: "result"; text: string; error: boolean };
+  | { at: "result"; text: string; error: boolean; moved?: boolean };
 
 /** The storage part of one project in Settings > Projects. `mode` is projects.json's `storage_mode`. */
 export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false, onChanged }:
@@ -123,7 +123,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.ok) {
         const kept = move ? a.answer?.kept_here ?? 0 : 0;
         const done = s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`);
-        setStage({ at: "result", error: false, text: kept > 0 ? `${done} ${t("storage.migrate.keptHere", { n: kept })}` : done });
+        setStage({ at: "result", error: false, moved: move, text: kept > 0 ? `${done} ${t("storage.migrate.keptHere", { n: kept })}` : done });
       } else {
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         // PB-438: a move that stopped says why in words; a missing answer keeps the sign-in or offline words
@@ -163,7 +163,14 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         </div>
       )}
       {stage.at === "running" && <p role="status">{stage.line}{stage.graph ? <><br />{stage.graph}</> : null}</p>}
-      {stage.at === "result" && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
+      {stage.at === "result" && stage.moved && (
+        // PB-438: a move that ended says so with a check and the number of files
+        <div className="note" role="status" data-testid="storage-moved">
+          <h3><span aria-hidden="true">✓ </span>{t("storage.migrate.doneTitle")}</h3>
+          <p>{stage.text}</p>
+        </div>
+      )}
+      {stage.at === "result" && !stage.moved && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
       {mode !== "local" && (
         <p>
           <button disabled={busy} onClick={doExport} title={t("storage.export.sub")}>{t("storage.export.title")}</button>{" "}

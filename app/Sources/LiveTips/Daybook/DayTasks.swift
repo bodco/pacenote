@@ -271,7 +271,7 @@ private struct DayTasks: View {
     private var nothing: some View {
         let needs = !screen.notionOn && screen.tab != "tasks"
         return VStack(alignment: .leading, spacing: 14) {
-            Text(L(needs ? "tracker.foot.local" : screen.find.isEmpty ? "day.tasks.none" : "day.tasks.noMatch")).font(t.homeText(15)).foregroundStyle(PN.C.text2)
+            Text(L(needs ? "tracker.foot.local" : screen.find.isEmpty ? CommitmentRegister.emptyTasksKey(status: screen.status) : "day.tasks.noMatch")).font(t.homeText(15)).foregroundStyle(PN.C.text2)
                 .fixedSize(horizontal: false, vertical: true)
             if needs { Button(L("export.connectNotion")) { SettingsWindow.show(tab: "notion") }.buttonStyle(PNSolidButtonStyle(height: DayBar.height)) }
         }

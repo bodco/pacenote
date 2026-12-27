@@ -546,6 +546,7 @@
   "storage.m3.name",
   "storage.m3.sub",
   "storage.migrate.done",
+  "storage.migrate.doneTitle",
   "storage.migrate.dryRun.title",
   "storage.migrate.failed",
   "storage.migrate.finishing",

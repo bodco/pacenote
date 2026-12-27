@@ -304,12 +304,18 @@ struct OrgSetupView: View {
 
     @ViewBuilder var teamsStep: some View {
         if !m.teams.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
+            let lines = VStack(alignment: .leading, spacing: 2) {
                 ForEach(m.teams) { t in
                     let lead = t.leadID == acct.me?.userID ? L("orgcard.you") : m.members.first { $0.id == t.leadID }?.name ?? "?"
                     Text(t.name + " · " + (t.leadID.isEmpty ? L("orgsetup.teams.noLeadLine") : L("orgsetup.teams.lead", ["who": lead])))
                         .font(PN.Font.body)
                 }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if OrgSetup.teamsListScrolls(m.teams.count) {      // PB-433: a long list scrolls, the rest keeps its place
+                ScrollView { lines }.frame(height: CGFloat(OrgSetup.teamsListMaxHeight))
+            } else {
+                lines
             }
         }
         HStack {

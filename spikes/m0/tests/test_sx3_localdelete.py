@@ -243,6 +243,24 @@ def test_an_own_file_is_never_deleted_wherever_it_sits(tmp_path):
     assert all(after[r] == before[r] for r in own)
 
 
+def test_pb438_a_work_file_with_an_unknown_name_is_never_deleted_after_the_move(tmp_path):
+    """PB-438 (b): a .work file Pacenote does not know stays on this computer, also after the flip and a delete."""
+    unknown = CALL + "/.work/my scratch notes.txt"
+    h = setup(tmp_path, extra={unknown: b"Mike's own notes"})
+    def inv(root):                                         # what the real engine-T4 lists for it: own, no class
+        return [SimpleNamespace(rel=e.rel, size=e.size, kind="project_file", origin="own", sidecar_class=None,
+                                needs_split=False) if e.rel == unknown else e for e in fake_inventory(root)]
+    h.m.inventory = inv
+    r = h.m.run()
+    assert r.status == "done" and r.kept_here == [unknown] and unknown not in h.man.entries()
+    flipped(h)
+    before = snapshot(h.root)[unknown]
+    plan = h.ld.plan()
+    assert unknown not in plan.delete and unknown not in plan.waiting
+    h.ld.apply(plan.plan_id)
+    assert snapshot(h.root)[unknown] == before == b"Mike's own notes"
+
+
 def test_a_fresh_inventory_that_says_own_keeps_a_file_the_manifest_called_pacenote(tmp_path):
     h = flipped(migrated(setup(tmp_path)))
     h.m.inventory = own_inventory(own=("lessons.md",))     # the person's file now: T4 no longer calls it Pacenote's

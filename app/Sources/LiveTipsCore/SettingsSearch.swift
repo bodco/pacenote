@@ -38,6 +38,8 @@ public struct SettingsSearchEntry: Equatable, Sendable {
 public enum SettingsSearch {
     public static let hubspotGroupKey = "settingsHubSpotGroup"
     static let groupKeys = [hubspotGroupKey]
+    /// PB-437: the news part of Settings > Help; the Help menu item opens Help scrolled to it.
+    public static let whatsNewAnchor = "help.whatsnew"
 
     /// 0.25 (R5, owner 18.11): every pane shows what is needed on top and the rest under one collapsed Advanced.
     /// Whether a pane's Advanced is open is kept in UserDefaults under `advancedKey(scope)` ("1" open, "0" closed).

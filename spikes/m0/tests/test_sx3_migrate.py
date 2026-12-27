@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from livetips_m0.sx3 import classify as C
 from livetips_m0.sx3 import migrate as M
 from livetips_m0.sx3.workspace import ManifestError
 
@@ -711,8 +712,10 @@ def test_a_server_copy_beside_its_original_is_never_pending_and_an_older_entry_i
 # ------------------------------------------------- PB-438: a move that stopped as "incomplete" for ever, no reason
 
 def _pending_entry(man, rel, **extra):
-    man.update(rel, state="pending", kind="transcript", origin="pacenote", source="file", unit=None,
-               call=M.call_folder_of(rel), size=5, mtime_ns=1, **extra)
+    fields = dict(state="pending", kind="transcript", origin="pacenote", source="file", unit=None,
+                  call=M.call_folder_of(rel), size=5, mtime_ns=1)
+    fields.update(extra)
+    man.update(rel, **fields)
 
 
 def _files(root):
@@ -803,6 +806,17 @@ def _known_only(r, unit):
     return objs
 
 
+def _real_shape(r):
+    """`fake_inventory`, with the unknown .work file as the real engine-T4 lists it (`C.classify`: own, no class)."""
+    out = []
+    for e in fake_inventory(r):
+        if e.rel == UNKNOWN_WORK:
+            info = C.classify(e.rel)
+            e.kind, e.origin, e.sidecar_class, e.needs_split = info.kind, info.origin, info.sidecar_class, False
+        out.append(e)
+    return out
+
+
 def test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block(tmp_path):
     """(b) A file Pacenote does not know in a call's .work/: never sent, never removed, counted, and the move ends."""
     root = project(tmp_path)
@@ -811,7 +825,7 @@ def test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block(tm
     man.update(UNKNOWN_WORK, state="pending", kind="work_archive", origin="pacenote", source="work", unit=CALL,
                call=CALL, size=17, mtime_ns=1, last_reason="not_packed")           # what the stopped move left
     server = FakeServer()
-    m = M.Migration("p1", root, man, inventory=fake_inventory, uploader=server, build_archives=_known_only)
+    m = M.Migration("p1", root, man, inventory=_real_shape, uploader=server, build_archives=_known_only)
     r = m.run()
     assert r.status == "done", r
     assert r.kept_here == [UNKNOWN_WORK] and UNKNOWN_WORK not in man.entries()
