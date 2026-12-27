@@ -280,6 +280,51 @@ def test_an_offer_that_cannot_be_read_holds_every_call(world, monkeypatch):
     assert not writable(new)
 
 
+def test_a_marked_call_whose_notes_are_owed_is_given_back(world, monkeypatch):
+    md = call(world.root, world.fake)
+    assert world.after()["ok"] and not writable(md)
+    monkeypatch.setattr(W, "judge_pending", lambda t, now=None: True)      # may be another computer's rating
+    assert world.after()["ok"] and not writable(md)
+    monkeypatch.setattr(W, "notes_pending", lambda data, t, now=None: True)
+    assert world.after()["ok"] and all(writable(f) for f in _files(md))
+
+
+def test_the_first_list_cannot_be_read_so_an_old_call_waits(world, monkeypatch):
+    md = _age(call(world.root, world.fake))
+    real, n = D.CopyHold.open_now, []
+
+    def once(self):
+        n.append(1)
+        if len(n) == 1:
+            raise OSError("no list")
+        return real(self)
+    monkeypatch.setattr(D.CopyHold, "open_now", once)
+    assert world.after()["ok"] and all(writable(f) for f in _files(md))
+    assert world.after()["ok"] and not writable(md)
+
+
+@pytest.mark.parametrize("marker", ["six_hours_old", "not_written"])
+def test_the_recorders_status_says_that_a_call_runs(world, marker):
+    import datetime as dt
+    from livetips_m0.evidence import app as EA
+    md = call(world.root, world.fake)
+    st = world.data / "state"
+    st.mkdir(exist_ok=True)
+    began = EA._now() - dt.timedelta(hours=6, minutes=5)
+    if marker == "six_hours_old":
+        EA.call_start(st / "ai-state.json", os.getpid(), now=began)
+    say = lambda state, pid: (st / "status.json").write_text(json.dumps(
+        {"state": state, "pid": pid, "file": str(md), "started_at": began.isoformat(timespec="seconds")}), encoding="utf-8")
+    say("recording", os.getpid())
+    assert D._call_running(world.data)
+    world.after()
+    assert all(writable(f) for f in _files(md))
+    say("recording", 2 ** 22 + 1)                                # the recorder is gone: no call
+    assert W.live_call(world.data) is None
+    say("stopped", os.getpid())
+    assert W.live_call(world.data) is None and world.after()["ok"] and not writable(md)
+
+
 def test_the_workspace_never_wipes_or_registers_the_running_call(tmp_path):
     from livetips_m0.evidence import app as EA
     root = W.ws_root(tmp_path)

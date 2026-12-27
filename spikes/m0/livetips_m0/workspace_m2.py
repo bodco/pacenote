@@ -394,15 +394,33 @@ def finishing_names(data) -> Optional[set]:
     return {Path(r["file"]).name for r in call_tail.records(data) if r["running"] or r["leftover"]}
 
 
+def live_call(data) -> Optional[dict]:
+    """The recorder's own word (state/status.json): the call it records now, or None. The marker call-active.json is
+    taken away after six hours, and its write may fail; the recorder's process is still there. Raises when the file
+    is there and cannot be read."""
+    from . import filelock
+    try:
+        s = json.loads((Path(data) / "state" / "status.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(s, dict) or s.get("state") in (None, "", "stopped", "error"):
+        return None
+    return s if isinstance(s.get("pid"), int) and filelock.pid_alive(s["pid"]) else None
+
+
 def call_since(data) -> Optional[float]:
     """When the call that runs now began (state/call-active.json, written before its recorder starts), None without a
     call. A marker that cannot be read counts as a call since ever: nothing is taken from it."""
     from .evidence import app as EA
     f = Path(data) / "state" / "ai-state.json"
     try:
-        if not EA.call_active(f):
-            return None
-        t = EA._parse(EA._read_json(EA.call_active_path(f), {}).get("started_at"))
+        if EA.call_active(f):
+            t = EA._parse(EA._read_json(EA.call_active_path(f), {}).get("started_at"))
+        else:
+            live = live_call(data)
+            if live is None:
+                return None
+            t = EA._parse(live.get("started_at"))
     except Exception:
         return 0.0
     return t.timestamp() if t else 0.0

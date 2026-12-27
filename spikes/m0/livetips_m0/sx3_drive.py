@@ -142,7 +142,7 @@ def windows_conditions(data: Path) -> Callable[[], dict]:
         c: Dict[str, Any] = {"call": False, "on_battery": False, "percent": None, "metered": False}
         try:
             from .evidence import app as EA
-            c["call"] = bool(EA.call_active(Path(data) / "state" / "ai-state.json"))
+            c["call"] = bool(EA.call_active(Path(data) / "state" / "ai-state.json") or W.live_call(data))
         except Exception:
             pass
         try:
@@ -571,7 +571,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             verify = verify_of(key)
             landed = caught is not None and caught.get("event") == "catch_up" and caught.get("status") == "done"
             if not why_paused(res) and up and up.get("event") == "pending" and landed and verify is not None:
-                out["workspace"] = W.wipe_confirmed(data, p, verify, active=active_calls(data))
+                out["workspace"] = W.wipe_confirmed(data, p, verify, active=lambda: active_calls(data))
             out["late"] = {"pending": up, "catch_up": caught, "known": out_known}
             # the app asks again (every 5 minutes) until the workspace of this project is empty, as for M2 below
             out["waiting"] = {**W.waiting(data, slug), "held": len(W.transcripts(W.project_dir(data, p)))}
@@ -597,7 +597,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
             up = next((a for a in res if a and "files" in a), None)
             verify = verify_of(key)
             if not why and up is not None and up.get("stopped") is None and verify is not None:
-                out["workspace"] = W.wipe_confirmed(data, p, verify, active=active_calls(data))
+                out["workspace"] = W.wipe_confirmed(data, p, verify, active=lambda: active_calls(data))
             out["known"] = known
             # the app asks again while anything waits, or a confirmed call stays only for its Continue offer
             out["waiting"] = {**W.waiting(data, slug), "held": W.held_calls(data, slug, active_calls(data))}
@@ -837,7 +837,7 @@ def offer_unreadable(data: Path) -> bool:
 def _call_running(data: Path) -> bool:
     from .evidence import app as EA
     try:
-        return bool(EA.call_active(Path(data) / "state" / "ai-state.json"))
+        return bool(EA.call_active(Path(data) / "state" / "ai-state.json") or W.live_call(data))
     except Exception:
         return True                                         # unsure: the transcript waits, as during a call
 
@@ -909,18 +909,17 @@ def _sync_first(api, api_url: str, data: Path, p: dict, root: Path, calls: list,
 def unfinished_calls(data: Path, p: dict) -> List[str]:
     """The stems of the calls in an M3 project's folder that are not done on this PC (`workspace_m2.hold_of`'s rule: may
     still be continued, the transcript is being finished, the notes or the rating are owed): they are sent, and join
-    the read-only copy only when done, so nothing Pacenote still writes meets a read-only file. Calls the copy has
-    are done."""
+    the read-only copy only when done, so nothing Pacenote still writes meets a read-only file. A read-only transcript
+    is in the copy already; it is not done when this PC still has work for it (an earlier version marked it too soon).
+    Its rating does not count: a call another computer recorded may wait for its own there."""
     root = Path(p.get("root") or p.get("path") or "")
     act = {os.path.normcase(os.path.abspath(str(a))) for a in active_calls(data)}
     tails = W.finishing_names(data)
     out = []
     for t in project_calls(root):
-        if not os.access(t, os.W_OK):                           # read-only: in the copy already
-            continue
         try:
             wait = tails is None or t.name in tails or os.path.normcase(os.path.abspath(str(t))) in act \
-                or W.judge_pending(t) or W.notes_pending(data, t)
+                or W.notes_pending(data, t) or (os.access(t, os.W_OK) and W.judge_pending(t))
         except (OSError, ValueError):
             wait = True
         if wait:
@@ -942,9 +941,10 @@ class CopyHold:
         self.data, self.p, self.root = data, p, Path(p.get("root") or p.get("path") or "")
         self.began = time.time()
         try:
-            self.done = self._keys() - self.open_now()
+            self.there = self._keys()                           # the calls with a transcript when the step began
+            self.done = self.there - self.open_now()
         except Exception:
-            self.done = set()
+            self.there = self.done = None                       # not known: no file of a call joins in this step
 
     def _keys(self) -> set:
         from . import call_layout as CL
@@ -1000,8 +1000,10 @@ class HoldNow:
             return W.written_since(f, self.since)
         if self.opened is None or k in self.opened or self._continued(k) or W.written_since(f, self.since):
             return True
-        if k in self.of.done:
-            return False
+        if self.of.done is None:
+            return True
+        if k in self.of.there:
+            return k not in self.of.done
         try:                                                    # no transcript when the step began
             return f.stat().st_mtime > self.of.began - self.of.OLD_S
         except OSError:
