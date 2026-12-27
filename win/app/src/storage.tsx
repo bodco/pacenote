@@ -38,7 +38,7 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
 }
 
 /** The Mac's words that name the Mac have their own Windows keys (storageWin.*, "this PC"). */
-const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
+const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "migrate.then", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
   "toLocal.m", "toServer.m", "toServerFromCopy.m"]);
 /** PB-279: the Mac's pause texts (storage.migrate.paused.*), used until win/app/src/i18n/shared.json lists the keys. */
 type PausedWords = { call: string; battery: string; metered: string } & Record<string, string>;
@@ -63,7 +63,8 @@ export function moveStopWords(t: T, a: MoveEnd | null | undefined): string {
   if (why === "folder_missing" || why === "folder_unreadable") return t(`storage.migrate.why.${why}`);
   const parts: string[] = [];
   const calls = a?.calls ?? [];
-  const named = calls.slice(0, 5).join(", ") + (calls.length > 5 ? ", ..." : "");
+  const list = calls.slice(0, 5).join(", ") + (calls.length > 5 ? ", ..." : "");
+  const named = list ? ` (${list})` : "";
   if ((a?.call_files ?? 0) > 0 || calls.length > 0) parts.push(t("storage.migrate.why.calls", { n: calls.length || (a?.call_files ?? 0), calls: named }));
   if ((a?.fetch ?? 0) > 0) parts.push(t("storage.migrate.why.fetch", { n: a?.fetch ?? 0 }));
   if ((a?.upload ?? 0) > 0) parts.push(t("storage.migrate.why.upload", { n: a?.upload ?? 0 }));
@@ -128,7 +129,10 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         // PB-438: a move that stopped says why in words; a missing answer keeps the sign-in or offline words
         const words = a.answer ? moveStopWords(t, a.answer) : a.signed_in === false || a.offline ? problem(a) : t("storage.migrate.why.other");
-        setStage({ at: "result", error: true, text: why === "checksum" ? t("storage.switch.checksumFailed") : move ? t("storage.migrate.failed", { reason: words }) : t("storage.switch.interrupted") });
+        // PB-438: the files kept here, then the button that is really here (choose the mode again, Move this project)
+        const kept = (a.answer?.kept_here ?? 0) > 0 ? ` ${t("storage.migrate.keptHere", { n: a.answer?.kept_here ?? 0 })}` : "";
+        const stopped = `${t("storage.migrate.failed", { reason: words })}${kept} ${t("storage.migrate.then")}`;
+        setStage({ at: "result", error: true, text: why === "checksum" ? t("storage.switch.checksumFailed") : move ? stopped : t("storage.switch.interrupted") });
       }
     }, (e) => setStage({ at: "result", error: true, text: String(e) }));
   };

@@ -1155,6 +1155,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | Symptom | Cause and fix |
 |---|---|
 | Red "Claude is not listening" in the window | Claude's turn ended and nothing reads the call. Write "continue" in the Cowork chat. Install the keepalive plugin (section 4) so it does not happen |
+| "Pacenote's components are not installed on this Mac yet." in Search, Review follow-up, Prepare, the preparation form or Help > Ask about Pacenote | The speech engine and its tools are not installed (or were removed). Press Install components: it opens the same install window as Home and Settings > Components. Other failures of these places say a short sentence; the details are in the app log |
 | No ⚡ cards appear, the fact search finds nothing | Cards and facts come from the prep: `<transcript>.cards.json` or `.facts.json` is missing (the Meeting Sheet is still being built, or the sweep returned without them). `lt prep-check "<transcript>"` says what is missing; `--fix` derives cards from the facts. Refresh in ⚙ Context or prep ahead |
 | Red "Мікрофон не пишеться" (mic is not recording), `mic=stalled` | The mic stream froze (often after an unmute in the meeting app). The recorder restarts it by itself and switches to the Mac mic after 2 failures; press "Use Mac mic" to switch at once. `lt status` shows `mic_frames_growing=yes\|NO`. If it keeps happening with one headset, set `audio.mic: mac_mic` |
 | The mic switched to the Mac by itself | The automatic switch after 2 failed restarts. Press "Back to headset" in the alert, or ⚙ Call, Mic |
@@ -1767,9 +1768,12 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     changes only when everything matches (a call whose file is not confirmed yet waits). A move that stops says why,
     with counts and what to do: calls that are not on the Pacenote server yet (by name; opening the call's page sends
     it), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
-    or cannot be read now (then nothing is changed). Continue goes on once the cause is gone. A file you removed before
+    or cannot be read now (then nothing is changed). The same words stand in the stopped window, after Continue and in
+    the line of Settings > Storage. Once the cause is gone, press
+    Continue in the window or Try again in Settings > Storage on the Mac; on Windows choose where to keep the project
+    again and press Move this project. A file you removed before
     it was uploaded no longer holds the move, and a file in a call's `.work` folder whose name Pacenote does not know
-    stays on this computer, is never sent and never removed, and on Windows the end of the move says how many such files stay.
+    stays on this computer, is never sent and never removed, and the end of the move says how many such files stay.
     A move that ended shows "Move done" with a check and the number of files on the server, in place of the check
     before moving. After the move Pacenote reads
     your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
@@ -5413,7 +5417,8 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   says what the guide does cover and then lists **What I could not find**, so you see where the gap is.
 - **Without AI.** When no AI is connected, you get the matching built-in help card (in the language of the interface)
   instead, never a raw piece of the docs. It says so under the answer. If no card fits, Pacenote says the answer is not
-  available right now and offers **Write to support**; it does not claim the guide has no answer.
+  available right now and offers **Write to support**; it does not claim the guide has no answer. The built-in help
+  comes with Pacenote's components: when they are not installed, it says so, with **Install components**.
 - **Which AI and what is sent.** The AI chosen for preparation answers. What is sent: your question (cut to 600
   characters), the last two questions and answers of this conversation, the map of the public guide and the help cards,
   and the sections and cards chosen for the answer. Nothing from your calls, projects, people, files or settings values.

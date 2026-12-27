@@ -13,6 +13,8 @@ struct StorageMigrationView: View {
     let screen: StorageMigrationScreen
     /// A line under the progress (done, failed, finishing on the server), already localized; nil = none.
     var note: String? = nil
+    /// PB-438: "Files that stay on this computer: N" once the move ended, already localized; nil = none.
+    var keptHere: String? = nil
     var onStart: () -> Void = {}
     var onResume: () -> Void = {}
     var onClose: () -> Void = {}
@@ -31,6 +33,9 @@ struct StorageMigrationView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "checkmark.circle.fill").frame(width: 18).foregroundStyle(PN.C.accent)
                     Text(T(d)).font(PN.sys(13, .medium)).fixedSize(horizontal: false, vertical: true)
+                }
+                if let keptHere {
+                    Text(keptHere).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                 }
                 if let note, note != T(d) {
                     Text(note).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)

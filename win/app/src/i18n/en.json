@@ -430,6 +430,7 @@
   "storageWin.m2.sub": "Calls and files are kept on the Pacenote server, encrypted. This PC downloads what a call needs and clears it after the call. Your own files in the project folder stay where they are.",
   "storageWin.m3.name": "Pacenote server and a copy on this PC",
   "storageWin.migrate.failed": "The move stopped: {reason}. Nothing was removed from this PC.",
+  "storageWin.migrate.then": "Then choose where to keep the project again and press Move this project.",
   "storageWin.orgNoLocal": "Your organization keeps its projects on the Pacenote server, so This PC only is not available here.",
   "storageWin.toCopy.m": "Pacenote uploads {n} files ({size}) and checks each one on the server. Nothing is removed from this PC: Pacenote's files stay in the folder as a read-only copy.",
   "storageWin.toCopy.progress": "Copied {done} of {n} files to this PC",

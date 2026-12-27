@@ -110,7 +110,9 @@ public struct StorageWaitRow: Equatable {
 }
 
 /// PB-331: a move or switch that ended failed, kept per project so Settings > Storage shows it with Try again. The step
-/// code says which step stopped (never a file or a project name); nothing retries by itself.
+/// code says which step stopped (never a file or a project name); nothing retries by itself. PB-438: `report` keeps the
+/// counts of the stop and at most 5 call names (this Mac's UserDefaults only, never a log), so the line says the same words
+/// as the window: how many, which calls, and what to do.
 public struct StorageSwitchFailure: Codable, Equatable {
     public static let defaultsKey = "pn.sx3.switchFailures"
 
@@ -121,9 +123,40 @@ public struct StorageSwitchFailure: Codable, Equatable {
     public var reason: String
     public var step: String
     public var at: Date
+    /// PB-438: the counts of the stop (and at most 5 call names); nil in a row written before it.
+    public var report: SX3Engine.StopReport?
 
-    public init(target: StorageMode, kind: String, reason: String, at: Date) {
+    public init(target: StorageMode, kind: String, reason: String, at: Date, report: SX3Engine.StopReport? = nil) {
         self.target = target; self.kind = kind; self.reason = reason; step = Self.step(for: reason); self.at = at
+        // the count stays whole; only the names the words show are kept (5, and a sixth so "..." still shows)
+        self.report = report.map { var r = $0; r.callCount = max(r.callCount, r.calls.count); r.calls = Array(r.calls.prefix(6)); return r }
+    }
+
+    /// PB-438: why a move stopped, one text per cause with its count and what to fix: the folder, the calls not on the
+    /// server yet (named when the report has their names), the files from Drive, the files that did not upload. With no
+    /// count it is the step's words (the server could not be reached, the storage engine stopped). Never the bare code.
+    public static func why(reason: String?, report r: SX3Engine.StopReport?) -> [MigrationText] {
+        if let w = reason, w == "folder_missing" || w == "folder_unreadable" { return [MigrationText("storage.migrate.why." + w)] }
+        var out: [MigrationText] = []
+        if let r {
+            let calls = r.callsWaiting
+            if calls > 0 {
+                let named = r.calls.prefix(5).joined(separator: ", ") + (r.calls.count > 5 ? ", ..." : "")
+                out.append(MigrationText("storage.migrate.why.calls", ["n": "\(calls)", "calls": named.isEmpty ? "" : " (\(named))"]))
+            }
+            if r.fetch > 0 { out.append(MigrationText("storage.migrate.why.fetch", ["n": "\(r.fetch)"])) }
+            if r.upload > 0 { out.append(MigrationText("storage.migrate.why.upload", ["n": "\(r.upload)"])) }
+        }
+        return out.isEmpty ? [MigrationText(textKey(for: reason))] : out
+    }
+
+    /// The texts of this stored failure (counts only, no call names).
+    public var why: [MigrationText] { Self.why(reason: reason, report: report) }
+
+    /// PB-438: the line of files a move leaves on this computer (unknown names in `.work`); nil when there are none.
+    public static func keptHere(_ r: SX3Engine.StopReport?) -> MigrationText? {
+        guard let n = r?.keptHere, n > 0 else { return nil }
+        return MigrationText("storage.migrate.keptHere", ["n": "\(n)"])
     }
 
     /// The step a reason word belongs to. Codes only, the end of the i18n key `storage.failed.step.<step>`.

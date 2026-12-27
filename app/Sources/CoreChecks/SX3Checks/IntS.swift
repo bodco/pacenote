@@ -50,7 +50,7 @@ private func intsPorts(_ store: NSMutableDictionary, writes: IntSLog<String>) ->
 /// `StorageSwitchFlow.finish(status:reason:)`.
 private func intsOutcome(_ r: Result<SX3Engine.Event, Error>) -> (status: String, reason: String?) {
     switch r {
-    case .success(.state(let s, let reason)): return s == "done" ? ("done", nil) : ("failed", reason ?? s)
+    case .success(.state(let s, let reason, _)): return s == "done" ? ("done", nil) : ("failed", reason ?? s)
     case .success: return ("failed", "unexpected")
     case .failure(let e):
         if case .refused(let code, _)? = e as? SX3Hub.Failure { return (code == "busy" ? "busy" : "refused", code) }

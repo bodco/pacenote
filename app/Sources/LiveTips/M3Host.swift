@@ -32,7 +32,7 @@ final class M3Host {
             MainActor.assumeIsolated {
                 if case let .mode(project, word) = e, let m = SX3Engine.mode(wire: word) {
                     self?.modeChanged(serverID: project, mode: m)
-                } else if case let .state(s, _) = e, s == "done" || s == "failed" {
+                } else if case let .state(s, _, _) = e, s == "done" || s == "failed" {
                     // a start or a switch ended (the copy adopted or not): the registry now says what is true, also
                     // for a switch away that failed (its early drop is undone)
                     self?.leaving = []

@@ -34,8 +34,27 @@ describe("where a project is kept", () => {
     }
     expect(moveStopWords(t, { reason: "files_not_fetched", fetch: 3 })).toContain("files from Google Drive that did not arrive: 3");
     expect(moveStopWords(t, { reason: "calls_not_synced", calls: ["a", "b"], call_files: 5, upload: 1 }))
-      .toBe("calls not on the Pacenote server yet: 2 (a, b); open the page of each call once, that sends it, then press Continue; files that did not upload: 1; check the connection, then press Continue");
+      .toBe("calls not on the Pacenote server yet: 2 (a, b); open the page of each call once, that sends it; files that did not upload: 1; check the connection");
     expect(moveStopWords(t, { calls: ["a", "b", "c", "d", "e", "f"], call_files: 6 })).toContain("(a, b, c, d, e, ...)");
+    expect(moveStopWords(t, { reason: "calls_not_synced", call_files: 3 })).toContain("yet: 3; open");      // no names: no empty brackets
+  });
+
+  it("PB-438: a stopped move names the button that is here (Move this project), never Continue, and the files kept here", async () => {
+    for (const lang of ["en", "uk"] as Lang[]) {
+      const tl = translator(lang);
+      answer = (a) => (a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", plan: { event: "dry_run", files: 3, bytes: 900 } }
+        : { ok: false, mode: "local", answer: { state: "failed", reason: "files_not_uploaded", upload: 2, kept_here: 1 } });
+      render(<ProjectStorage t={tl} slug="nw" mode="local" lang={lang} />);
+      fireEvent.click(screen.getAllByRole("radio")[2]!);
+      fireEvent.click(await screen.findByText(tl("storage.migrate.start")));
+      const line = (await screen.findByText((_, el) => el?.tagName === "P" && el.className === "error")).textContent ?? "";
+      expect(line).toContain(tl("storage.migrate.start"));
+      expect(line).toContain(tl("storageWin.migrate.then"));
+      expect(line).not.toContain(lang === "en" ? "Continue" : "Продовжити");
+      expect(line).toContain(tl("storage.migrate.keptHere", { n: 1 }));
+      expect(line).not.toMatch(/files_not_uploaded|incomplete/);
+      cleanup();
+    }
   });
 
   it("says what a switch does in the Mac's words", () => {

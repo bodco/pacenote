@@ -379,10 +379,15 @@ public enum EvidenceSourcesText {
         return Line(n == 1 ? "ev.src.count.one" : "ev.src.count", ["n": "\(n)", "t": t])
     }
 
-    /// The wizard row (spec 9.2): the readiness, then how many items the build would add.
-    public static func wizard(_ p: EvidencePreview?, off: Bool, locale: String = "en", tz: TimeZone = .current) -> [Line] {
+    /// The wizard row (spec 9.2): the readiness, then how many items the build would add. PB-430: a preview that ended
+    /// without a result (`failed`) no longer says it is looking; without the components (`missing`) it says that.
+    public static func wizard(_ p: EvidencePreview?, off: Bool, failed: Bool = false, missing: Bool = false,
+                              locale: String = "en", tz: TimeZone = .current) -> [Line] {
         if off { return [Line("ev.wiz.off")] }
-        guard let p = p else { return [Line("ev.wiz.checking")] }
+        guard let p = p else {
+            if missing { return [Line("components.missing")] }
+            return [Line(failed ? "ev.wiz.unavailable" : "ev.wiz.checking")]
+        }
         var out = readiness(p.readiness, client: nil, locale: locale, tz: tz)
         if ["unavailable", "empty", "off"].contains(p.readiness.cls) { return out }
         out.append(p.items.isEmpty ? Line("ev.src.none") : Line(p.items.count == 1 ? "ev.wiz.items.one" : "ev.wiz.items", ["n": "\(p.items.count)"]))

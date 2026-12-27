@@ -421,6 +421,7 @@ struct HomeView: View {
             SX3PendingBanner()       // PB-122-int-C (D7): "Files waiting for the server: N"
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
             if SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+            if EngineGate.isSentence(note) { InstallComponentsButton() }      // PB-430
         }
         .padding(.horizontal, 32).padding(.top, 20)
     }
