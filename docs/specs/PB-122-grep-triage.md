@@ -206,6 +206,9 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `storage.flagged.sub` | stays true | same |
 | `storage.quota.hit` | stays true | same |
 | `storage.failed.step.files` | stays true | PB-331: the switch stopped because files were kept in the project folder (`kept_files`, `conflict`); nothing was removed or overwritten |
+| `storage.failed.step.folder` | stays true | PB-438: "available offline" is an instruction for a cloud folder (the move needs the project folder readable), not a promise about Pacenote |
+| `storage.migrate.why.folder_unreadable` | stays true | same |
+| `storage.migrate.keptHere` | stays true | PB-438: a .work file whose name Pacenote does not know (`migrate.is_unknown_work`) is left out of the move: dropped from migration.json, never uploaded, left unchanged on disk and counted as `kept_here` (`test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block`) |
 | `lead.err.later` | stays true | PB-330: the lead's own unsent text stays in `lead-items-outbox.json` on this Mac, for that account only, and `LeadItemsStore.load` sends it when the call is opened |
 | `lead.notSent` | stays true | PB-330: the state of that text until the server has it |
 | `storage.notSynced.now` | stays true | PB-332: a true count of files the server has not confirmed (UK "Не синхронізовано") |

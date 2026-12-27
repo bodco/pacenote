@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => inv
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (_n: string, f: (m: { payload: unknown }) => void) => { push = (p) => f({ payload: p }); return () => {}; } }));
 
 import { ProjectStorage, moveStopWords, planText, size } from "../src/storage";
-import { translator } from "../src/i18n";
+import { translator, type Lang } from "../src/i18n";
 
 const t = translator("en");
 const calls = (op: string) => invoke.mock.calls.map((c) => c[1] as Args).filter((a) => a.op === op);
@@ -19,7 +19,7 @@ afterEach(() => { cleanup(); invoke.mockClear(); answer = () => ({ ok: true }); 
 
 describe("where a project is kept", () => {
   it("PB-438: says why a move stopped in words with counts, never the bare code", () => {
-    for (const lang of ["en", "uk"]) {
+    for (const lang of ["en", "uk"] as Lang[]) {
       const tl = translator(lang);
       const calls = moveStopWords(tl, { reason: "calls_not_synced", calls: ["2026-11-05-weekly-sync"], call_files: 2, upload: 1, fetch: 0 });
       expect(calls).toContain("2026-11-05-weekly-sync");
