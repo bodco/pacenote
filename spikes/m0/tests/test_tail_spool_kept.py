@@ -182,3 +182,37 @@ def test_a_project_root_written_another_way_is_still_the_project(T, left, tmp_pa
     away = tmp_path / "drive-offline"
     shutil.move(str(root), str(away))
     assert finish(T, state) == 0 and len(spool.pending()) == 4      # offline, not deleted
+
+
+def test_the_finisher_keeps_a_reply_and_drops_an_echo_like_the_live_call(T, tmp_path):
+    """QA live (0.36.1): the echo rule is one for the live call and the tail a quit left (test_echo_keeps_replies). The
+    record is from an older version: it still carries echo_similarity."""
+    ask = "Can you send the report and our security questionnaire answers together?"
+    said = {1: ("them", 0.0, 4.6, ask), 2: ("me", 0.15, 4.6, ask),
+            3: ("me", 4.4, 6.5, "Yes. I will send the security questionnaire answers and the SOC 2 report by Friday"),
+            4: ("them", 14.0, 1.9, "By Friday morning?"), 5: ("me", 16.0, 1.9, "By Friday morning.")}
+    state = tmp_path / "state"
+    (tmp_path / "control").mkdir()
+    state.mkdir()
+    out = tmp_path / "proj" / "live" / FOLDER / NAME
+    out.parent.mkdir(parents=True)
+    out.write_text("# Live transcript: Weekly sync\n\n", encoding="utf-8")
+    projects(tmp_path, tmp_path / "proj")
+    q: "queue.Queue" = queue.Queue()
+    for k, (ch, t, secs, _) in said.items():
+        q.put(T.Segment(ch, 1_800_000_000.0 + t, 1_800_000_000.0 + t + secs,
+                        np.full(int(T.SR * secs), k / 100, dtype=np.float32), voiced_s=secs - 1.0))
+    status = {"state": "stopping", "file": str(out)}
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    spool, _ = T.tail_begin(state, tmp_path / "control", out, q, None, status, lambda: None,
+                            cfg={"model": "fake", "langs": ["en"], "me_lang": "en"}, pid=dead.pid)
+    spool.write(cfg={**rec(spool)["cfg"], "echo_window": 4.0, "echo_similarity": 0.6})
+
+    class Says(T.FakeWhisper):
+        def transcribe(self, audio, language, prompt):
+            return said[int(round(float(np.max(audio)) * 100))][3], "en"
+
+    assert T.finish_tails(state, whisper_factory=lambda cfg: Says(cfg), live=lambda: False) == 1
+    rows = [r.split(": ", 1)[1] for r in out.read_text("utf-8").splitlines() if r.startswith("[")]
+    assert rows == [said[1][3], said[3][3], said[4][3], said[5][3]]

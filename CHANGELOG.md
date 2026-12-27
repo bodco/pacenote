@@ -7,6 +7,13 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## 0.36.1 (2026-12-24)
 
+- **Your reply is no longer taken for an echo of the question.** Without headphones the microphone hears the other side
+  too, and Pacenote removes that echo from the transcript. It compared letters, so a real answer in similar words was
+  removed as well ("Yes. I will send the security questionnaire answers and the SOC 2 report by Friday" after "Can you
+  send the report and our security questionnaire answers together?"), and the promise was missing from the notes. Now a
+  line of yours goes only when the other side said nearly all its words at the same moment; a new date, number, name,
+  yes or no, or promise always keeps it. In doubt the line stays, so now and then an echo can appear twice. The log
+  counts every removed line with the reason, without its words (Mac and Windows).
 - **The last minutes of a call are no longer lost after a quit.** When Pacenote quit or crashed before the end of a
   call was transcribed, the next start threw that audio away if the transcript was not where it had been: a call moved to
   another project, a project folder on a drive that was offline, or a transcript that could not be written. Now the call

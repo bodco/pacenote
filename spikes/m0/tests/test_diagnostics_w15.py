@@ -58,7 +58,7 @@ def test_the_bundle_has_only_redacted_text_files(tmp_path):
     (root / "state").mkdir()
     (root / "logs" / "recorder.log").write_text(f"key {FAKE_KEY}\n", encoding="utf-8")
     (root / "logs" / "recorder.log.1").write_text("old\n", encoding="utf-8")
-    (root / "state" / "status.json").write_text(json.dumps({"state": "stopped", "lines": 4}), encoding="utf-8")
+    (root / "state" / "status.json").write_text(json.dumps({"state": "stopped", "lines": 4, "errors": 0, "echo_dropped": {"same": 3, "part": 1}}), encoding="utf-8")
     (root / "state" / "blob.bin").write_bytes(b"\x00\x01")
     (root / "models").mkdir()
     (root / "models" / "w.bin").write_bytes(b"\x00")
@@ -69,7 +69,7 @@ def test_the_bundle_has_only_redacted_text_files(tmp_path):
         assert names == ["logs/recorder.log", "logs/recorder.log.1", "state/status.json", "versions.txt"]
         body = zf.read([n for n in zf.namelist() if n.endswith("recorder.log")][0]).decode()
         assert FAKE_KEY not in body and CUT in body
-        assert "last call: state=stopped lines=4" in zf.read([n for n in zf.namelist() if n.endswith("versions.txt")][0]).decode()
+        assert "last call: state=stopped lines=4 errors=0 echo_dropped=part:1,same:3" in zf.read([n for n in zf.namelist() if n.endswith("versions.txt")][0]).decode()
 
 
 def test_the_one_shot_answers_json(tmp_path):
