@@ -300,7 +300,7 @@ file also holds the rows for the PM's choices (an unticked file in five path for
 also states, an unticked item), the revoke after build (state-only pass, log then index pass and compact, the ledger
 case) and the four readiness cases. Since G3 S5 the revoke rows also read the sheet files of the stem: a build states
 one fact per item of the hidden call, citing that item alone (`sheet_before`, more than 0), and after the hide no
-`.sheet.json`, `.sheet.v{n}.json`, Markdown, brief, cards, facts, agenda or report file holds one (`sheet_left`, 0;
+`.sheet.json`, `.sheet.v{n}.json`, Markdown, Meeting Sheet, cards, facts, agenda or report file holds one (`sheet_left`, 0;
 the gold file is unchanged). On 28.11: 6 and 0 for each row of the small set; 12, 12 and 6, and 0, on the scale set.
 
 **Why an overlay.** On the frozen fixture the decisions, the risk and all register tasks but one carry no graph
@@ -480,7 +480,7 @@ spec 5.2 step 2. The bench's own walk arguments (6, 6, k) are unchanged, so ever
 unchanged. Fix round 1 (below) adds three changes: a row that renders the same text as a kept row of its source is
 dropped, `per_source` 2 to 3, `linked` 12 to 14, and the prep gold's ledger row moves to version 2.
 
-**Starting point.** The "C 3 of 9" in the S2B brief is the selection without the taken list (`prep.selection`). The
+**Starting point.** The "C 3 of 9" in the S2B description is the selection without the taken list (`prep.selection`). The
 gate is measured through the build, and there C already found 7 of 9 hop facts (B 0 of 9), so the hop line passed
 before this step. Four other lines failed: v1 coverage, reason validity, PM choices and the ledger case.
 

@@ -123,7 +123,7 @@ read only when needed.
 | `SKILL.md` (core) | The job in one sentence, six invariants, the priority order, the start checklist (each step with "done when"), the per-poll checklist, the `@@` line table, health and mic stall handling, triggers, tip diet and format, stop |
 | `references/start.md` | Paths, project, the meeting concept (audience, type, mode), languages, fast start, the Whisper prompt |
 | `references/speech.md` | Your speech or status round at the start, leading a stand-up, the opening |
-| `references/sweep.md` | The context sweep in a subagent: brief, Insight Bank, instant cards, fact book |
+| `references/sweep.md` | The context sweep in a subagent: Meeting Sheet, Insight Bank, instant cards, fact book |
 | `references/window.md` | Window protocol: quick asks, ratings, settings and acks, `find:`, focus, language switching, chat questions, context refresh |
 | `references/checks.md` | Answer check and questioning stretches (client and boss calls) |
 | `references/culture.md` | Culture lens for client calls |
@@ -148,7 +148,7 @@ proactive tips (only if on) > the plan (speech, checklist). The live topic alway
 plan.
 
 **Each poll** is one mechanical pass: anything urgent (`@@SOS`, `@@DUE`, an unacked
-`@@SET`)? A 🔴 trigger or a typed question? A fact from the brief, cards or fact book that
+`@@SET`)? A 🔴 trigger or a typed question? A fact from the Meeting Sheet, cards or fact book that
 fits the last ~60 s? Otherwise silence, and the next poll.
 
 What `read_delta.py` prints besides the new lines:
@@ -197,7 +197,7 @@ What `read_delta.py` prints besides the new lines:
 With speaker identification on, lines of the other side carry a voice tag (`[S2]`); the
 file stays append-only, and on stop the recorder writes `<title>.named.md` with the names
 you gave. Next to the transcript live the call's working files: `<title>.brief.md` (the Live
-Brief), `<title>.cards.json` (instant cards), `<title>.facts.json` (the fact book),
+Meeting Sheet), `<title>.cards.json` (instant cards), `<title>.facts.json` (the fact book),
 `<title>.state.json` (read offsets, poll stats and the skill's own keys: tips given, answers,
 action items), `<title>.polls.jsonl` (every poll), `<title>.tips.jsonl` and
 `<title>.inbox.jsonl` (the window), `<title>.speakers.json` and `<title>.semantic.jsonl`
@@ -206,7 +206,7 @@ action items), `<title>.polls.jsonl` (every poll), `<title>.tips.jsonl` and
 #### Call folders
 
 Since 0.26.2 every call has a folder, `<project>/live/<YYYY-MM-DD>-<title>/`; calls with the same title on the same day
-share it. On top: the transcript (`.md`, `.app.md`), the meeting notes (`.notes.md`), the brief (`.brief.md`) and the
+share it. On top: the transcript (`.md`, `.app.md`), the meeting notes (`.notes.md`), the Meeting Sheet (`.brief.md`) and the
 preparation sheet (`prep-*.sheet.md`). Every working file named above (`.state.json`, `.cards.json`, `.facts.json`,
 `.tips.jsonl`, `.inbox.jsonl`, `.actions.jsonl`, `.quality.json`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
 it. `commitments.jsonl`, `rehearsal-lessons.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
@@ -230,7 +230,7 @@ written in the last minutes waits for the next launch; a clashing file stays whe
 - Optional: the [PM Control Tower](https://github.com/bodco/pm-control-tower) plugin with a project config in `projects/<slug>.md`. The skill
   takes the team, meetings, `Local Paths` and Notion IDs (`meetings_db`, `project_page_id`,
   `workspace_page_id`) from there.
-- The Notion connector in Cowork (for the Live Brief and the Meetings DB page). Without it
+- The Notion connector in Cowork (for the Live Meeting Sheet and the Meetings DB page). Without it
   tips still work, but without Notion context and without the page after the call.
 
 ---
@@ -323,7 +323,7 @@ project, do the prep first, and write `live tips` right before the call.
    and this folder <path> first". Meeting details, goals, questions, pages and folders to
    load first go here.
 2. Right before the call: `live tips <project>`. The skill sees everything prepared
-   earlier in the session and builds the Live Brief around it: goals and questions from
+   earlier in the session and builds the Live Meeting Sheet around it: goals and questions from
    the prep become the checklist, the named pages and folder become the core of the topic
    map. It is a priority, not a limit: the rest of the project context (decisions, risks,
    tracker, past meetings) is still loaded and used when the conversation goes elsewhere.
@@ -420,7 +420,7 @@ recommendation, how the prompter performed).
 
 **Client calls: culture lens and answer check.** With audience `client` and a
 `## Cultural Profile` section in the project config, the prep adds a short culture lens to
-the brief (where our culture and the client's differ most, and per attendee how to read
+the Meeting Sheet (where our culture and the client's differ most, and per attendee how to read
 them). Ready phrases follow it (softer disagreement for an indirect client, short and
 explicit for a direct one), and a downgraded complaint ("a bit concerning") or a change of
 tone shows as a 🟠 signal. The answer check (did you answer what was asked, are the facts
@@ -457,21 +457,21 @@ lists your questions with the answers.
 **Prep ahead, and how early to start.** For an important call write "підготуй live tips до
 <call>" (prepare live tips for <call>) any time before it. The skill reads every source in a
 subagent (meetings, threads, topics, decisions, risks, reports, the tracker, project
-documents, the newest files in the project folder, `live/lessons.md`) and saves the brief,
+documents, the newest files in the project folder, `live/lessons.md`) and saves the Meeting Sheet,
 the instant cards and the fact book. At the start a prep younger than 3 hours is picked up
 (`lt prep-check --adopt-prep`), so facts are there from the first second. Without a prep,
-start a minute before the call or during it: the recording starts at once, the brief is built
+start a minute before the call or during it: the recording starts at once, the Meeting Sheet is built
 in the first 1-3 minutes, and you can ask for a fresh one any time (⚙ Context, Refresh, or
 "refresh context").
 
 **Which prep is picked up.** Only a prep whose title matches the call title is used. The match
 ignores case, spaces and hyphens, and one title may contain the other: "Weekly Standup" matches
-`prep-...-acme-weekly-stand-up`. A prep made for another call is never used, so its brief and
+`prep-...-acme-weekly-stand-up`. A prep made for another call is never used, so its Meeting Sheet and
 internal facts cannot leak into the wrong meeting. Give the prep and the call the same title.
 
 **The prep is done only when the files exist.** A sweep that returns a nice summary but no
 `cards.json` and `facts.json` gave you nothing instant. So the sweep counts as done only when
-`lt prep-check "<transcript>"` prints `verdict: OK` (brief, cards, facts and, for a
+`lt prep-check "<transcript>"` prints `verdict: OK` (Meeting Sheet, cards, facts and, for a
 presentation, the outline are present and valid). On `FIX` the skill runs `--fix` (cards
 derived from the facts) and writes what is still missing between polls; until then
 `read_delta` keeps printing `@@DUE prep`.
@@ -503,7 +503,7 @@ preparation's primary document: each section gives a fact or card marked `"prima
 3. The chat shows `Запис іде: <file>. Мови: я en, дозволені en+es.` ("Recording: …") with
    the detected audience and type, your speech appears in the window within ~30-40 s, and
    a minute or two later the sources line (which Current State and documents were used), the
-   meeting checklist from the Live Brief (open topics, decisions, risks, promises from
+   meeting checklist from the Live Meeting Sheet (open topics, decisions, risks, promises from
    previous meetings, tickets) and "Підкажу, коли буде що додати." ("I will prompt you when
    there is something to add").
 4. From then on the skill speaks only when a trigger fires, and only with a fact. Silence is
@@ -512,7 +512,7 @@ preparation's primary document: each section gives a fact or card marked `"prima
 | Level | When |
 |---|---|
 | 🔴 immediately | A direct question to you; "your turn"; a request that looks like a new requirement; you name a date or an estimate; a contradiction with a recorded decision; a dissatisfaction signal; on client and boss calls, you state a fact that contradicts the tracker or decisions |
-| 🟠 as soon as it is ready | A fact for the topic being discussed right now (from the brief, cards or fact book); a decision, owner or date discussed but not fixed |
+| 🟠 as soon as it is ready | A fact for the topic being discussed right now (from the Meeting Sheet, cards or fact book); a decision, owner or date discussed but not fixed |
 | 🟠 at most once per `active_rate_seconds` | A question unanswered for ~2 min; the other side switched to another language (short gist); 2/3 of the time with checklist items uncovered; 5 min before the end with decisions not obtained |
 | 🟠 only with proactive on, at most once per `comment_rate_seconds` | Comment moments and initiative tips (`references/proactive.md`) |
 | silent | Action items, new requests, commitments: they go into the wrap-up |
@@ -547,9 +547,9 @@ often holds the output open before anyone talks); after the start the "Can't hea
 shows for a call that was never heard at all.
 
 **Context refresh during a call.** For an unexpected call, or when the talk moves to
-something the brief does not cover: press ⚙ Context, Refresh, or write "онови контекст" / "refresh context" /
+something the Meeting Sheet does not cover: press ⚙ Context, Refresh, or write "онови контекст" / "refresh context" /
 "глянь треди по X" (look at the threads about X). A subagent re-reads the sources plus the
-topics of the last 10 minutes, the brief and the cards are updated, and the skill catches up
+topics of the last 10 minutes, the Meeting Sheet and the cards are updated, and the skill catches up
 with everything said meanwhile: 1-3 minutes without new facts, nothing is lost.
 
 **The loop must not fall silent.** Tips exist only while Claude's turn runs. The skill never
@@ -677,7 +677,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
     with a soft halo and stays readable at low opacity), always on top, the interface
     language (English by default, or Ukrainian), Stealth (below) and the "Local AI (Ollama)"
     switch (the semantic layer on or off for this call).
-  - **Context:** "Brief from HH:MM" and Refresh (a context refresh, above).
+  - **Context:** "Meeting Sheet from HH:MM" and Refresh (a context refresh, above).
   - **Diagnostics:** what the old status line showed: recording state, line count, delays,
     warnings.
   - **Help:** every button and option explained in the window itself.
@@ -886,7 +886,7 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
   the semantic summary line in the log gives the batches and the skipped lines. The built-in engine uses 2 processor threads and
   indexing runs at background priority (`defaults write <bundle id> embedThreads -int 4`
   gives the engine more threads). Since 0.26.3 the built-in engine is not kept running: it starts when a call, the
-  index or a brief needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
+  index or a Meeting Sheet needs it (about a second) and quits after 10 minutes without work, so it frees its memory between
   calls; after a call it quits within a minute once nothing uses it (`embed_release_s`, 40 s), while the call's
   quality check, project memory or `lt index` still work it stays up; during a call it stays up (`defaults write <bundle id> embedIdleExit -int 0` keeps it running
   all the time, another number sets the idle seconds). The recorder never indexes project files during a
@@ -908,7 +908,7 @@ what is going on and have enough to build your own answer.
    Always first. Language: Ukrainian when the window interface or the call is Ukrainian,
    otherwise English.
 2. **Detail** (Why before 0.25), a quieter line: 1-2 sentences of context, max 35 words: what exactly is asked,
-   what the brief or the facts say, what to avoid.
+   what the Meeting Sheet or the facts say, what to avoid.
 3. **Phrase**, in quotes, in the language of the call. What you can say, as people talk:
    the answer first, then a reason or a next step, 1-3 sentences. In English: simple
    everyday words, active voice, no idioms, up to 40 words.
@@ -955,7 +955,7 @@ A 🔒 tip relies on an internal source and must never be repeated to the client
 never suggests an estimate in hours: "the assignee gives the estimate, log it and come back".
 
 **Questions during the call.** Type anything in the chat ("what did we promise on X?",
-"status of ACME-123?"). The skill answers briefly from the brief and the transcript, then
+"status of ACME-123?"). The skill answers briefly from the Meeting Sheet and the transcript, then
 keeps listening from the same place. If the loop stopped, write "продовжуй" (continue).
 
 ---
@@ -1085,7 +1085,7 @@ Anything you write during the call that is not a question ("here the better answ
 "no such tips", "too late") is collected together with the ✓ / ✕ ratings and loop problems.
 After the call the skill shows two numbered lists: **project lessons** (they go into
 `<project folder>/live/lessons.md`, which every next prep of that project reads first and
-turns into brief rules and cards) and **skill changes** (problem, change, where). Nothing
+turns into Meeting Sheet rules and cards) and **skill changes** (problem, change, where). Nothing
 changes without your "yes"; approved skill changes come as a card to save (or a `.skill`
 package) plus a line in `Skills/live-tips-changelog.md`.
 
@@ -1155,7 +1155,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | Symptom | Cause and fix |
 |---|---|
 | Red "Claude is not listening" in the window | Claude's turn ended and nothing reads the call. Write "continue" in the Cowork chat. Install the keepalive plugin (section 4) so it does not happen |
-| No ⚡ cards appear, the fact search finds nothing | Cards and facts come from the prep: `<transcript>.cards.json` or `.facts.json` is missing (the brief is still being built, or the sweep returned without them). `lt prep-check "<transcript>"` says what is missing; `--fix` derives cards from the facts. Refresh in ⚙ Context or prep ahead |
+| No ⚡ cards appear, the fact search finds nothing | Cards and facts come from the prep: `<transcript>.cards.json` or `.facts.json` is missing (the Meeting Sheet is still being built, or the sweep returned without them). `lt prep-check "<transcript>"` says what is missing; `--fix` derives cards from the facts. Refresh in ⚙ Context or prep ahead |
 | Red "Мікрофон не пишеться" (mic is not recording), `mic=stalled` | The mic stream froze (often after an unmute in the meeting app). The recorder restarts it by itself and switches to the Mac mic after 2 failures; press "Use Mac mic" to switch at once. `lt status` shows `mic_frames_growing=yes\|NO`. If it keeps happening with one headset, set `audio.mic: mac_mic` |
 | The mic switched to the Mac by itself | The automatic switch after 2 failed restarts. Press "Back to headset" in the alert, or ⚙ Call, Mic |
 | No "Who is speaking?" card, no "Now speaking" line | Speaker identification is not installed or failed: `lt status` / `status.json` show `speakers: off` with the reason. Run `bin/install-voices.sh`. The card also waits while tips are paused |
@@ -1268,7 +1268,7 @@ The same list is on the website: [tower.bodco.pm/open-source](https://tower.bodc
 | Ollama | Local server for the skill's text embedding model and for the app's optional local model (Gemma 4 26B, plan B for the preparation and the after-call notes) | MIT | [github.com/ollama/ollama](https://github.com/ollama/ollama) |
 | BAAI `bge-m3` | Multilingual text embeddings: facts by meaning, project index (optional) | MIT | [huggingface.co/BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) |
 | Apple system frameworks: AVAudioEngine, Core Audio process taps, AppKit, WKWebView | Microphone and system audio capture, the tips window | Part of macOS, Apple SDK terms | [developer.apple.com](https://developer.apple.com/documentation/) |
-| Claude (Anthropic), in Claude Cowork or in the app (API key or Claude Code) | Reads the transcript and writes tips, the brief and the wrap-up | Commercial service under your Claude plan or API account, not open source | [anthropic.com](https://www.anthropic.com/) |
+| Claude (Anthropic), in Claude Cowork or in the app (API key or Claude Code) | Reads the transcript and writes tips, the Meeting Sheet and the wrap-up | Commercial service under your Claude plan or API account, not open source | [anthropic.com](https://www.anthropic.com/) |
 | Notion API | Reads project context, writes the meeting page | Commercial service, Notion terms | [developers.notion.com](https://developers.notion.com/) |
 
 Licences change; the links above are the authority, this table is a snapshot of October 2026.
@@ -1293,7 +1293,7 @@ Licences change; the links above are the authority, this table is a snapshot of 
   speaking?" flow, fixes and merges, the local voice library, names applied to the whole call.
 - **The semantic layer on top of the text model:** matching facts and cards by meaning, the
   live topic, the per-project index with its exclusions, the usage logs.
-- **The skill** (`live-tips`): the prep (brief, cards, facts), the live rules (facts or silence,
+- **The skill** (`live-tips`): the prep (Meeting Sheet, cards, facts), the live rules (facts or silence,
   priorities, triggers, tip format), the wrap-up into Notion and the lessons loop.
 
 ### 13.3 Status: beta
@@ -1405,7 +1405,7 @@ Both do roughly the same job: the same rules (the app and the skill read one sha
 | Context lookups mid-call | Notion, the tracker, project files through a subagent | The call context, the prep, local search over the project folder |
 | Cost control | Plan limits | Per call and monthly limits in Settings |
 
-They work best together. Make the prep in Cowork (brief, fact cards, an outline and slides for a
+They work best together. Make the prep in Cowork (Meeting Sheet, fact cards, an outline and slides for a
 presentation): the app picks it up by itself when the prep title matches the call title (rule
 in section 5.0). In **Start call** press **Copy request for Cowork** to get a ready prep request.
 Without a prep the app uses the call context you type in Start call, the project's current state
@@ -1424,7 +1424,7 @@ first minute.
 | HELP NOW: the next sentence to say, built from what was just said | Instant fact cards (⚡) that fire on a keyword in under a second |
 | Questions typed in the window, answered from the call so far and the project folders, by the preparation's model when it answers in seconds (2026-11-06) | Facts from documents read before the call (the fact book) |
 | "Find" questions: a search over the project folder (local index) | |
-| A deeper search when nothing ready answers (0.6.2): the project folder, the folders added to the call, the local Notion mirror and earlier call transcripts are searched in the background and the answer arrives as a new card, usually in 15-60 s. With the preparation on Claude, Claude Code reads the folders; on any other way (2026-11-06) Pacenote searches them and the preparation's model answers. With the call agent on (0.9.6, beta), one Claude agent session for the whole call answers instead, in seconds. With no preparation, a question to you starts this search by itself. Since 2026-11-10 the model itself can ask for this search when the brief does not hold what you need (for a typed question or a question to you); when it already answered, the search card comes only if something was found | |
+| A deeper search when nothing ready answers (0.6.2): the project folder, the folders added to the call, the local Notion mirror and earlier call transcripts are searched in the background and the answer arrives as a new card, usually in 15-60 s. With the preparation on Claude, Claude Code reads the folders; on any other way (2026-11-06) Pacenote searches them and the preparation's model answers. With the call agent on (0.9.6, beta), one Claude agent session for the whole call answers instead, in seconds. With no preparation, a question to you starts this search by itself. Since 2026-11-10 the model itself can ask for this search when the Meeting Sheet does not hold what you need (for a typed question or a question to you); when it already answered, the search card comes only if something was found | |
 | The call context you typed in Start call, the project's current state from the local Notion mirror, a digest of the project's recent calls | |
 | On me, the wrap-up and the Notion meeting page | |
 
@@ -1435,12 +1435,12 @@ limited to 2 at a time and 12 per call. (Since 0.30.0 a question you type goes t
 tab instead, with its own workers, no per-call limit and the web: see 14.1z18.)
 
 A preparation that finishes after the call started joins it by itself: the window says
-"Preparation ready", the speech appears and tips use the brief from then on (0.6.0; since 0.10.0 the Meeting Sheet, 14.1x). So the
+"Preparation ready", the speech appears and tips use the Meeting Sheet from then on (0.6.0; since 0.10.0 the Meeting Sheet, 14.1x). So the
 worst case of a late prep is a quieter first few minutes, not a lost call. Two lines in Call
 context in Start call (the goal, what to look for) already help a lot.
 
 The skill works the same way: without a ready prep it starts the recording at once and builds the
-brief in the first 1-3 minutes of the call (section 5.0).
+Meeting Sheet in the first 1-3 minutes of the call (section 5.0).
 
 ### 14.1b Back-to-back calls: Up next
 
@@ -1477,7 +1477,7 @@ a call that was never started is no longer Up next: Home and the menu bar show t
 call set up by hand without an end time counts as 1 hour long. The missed call moves to **Recent calls** on Home
 and to **All past calls** (section Missed) as "Missed, not recorded, no notes"; click it to open its page, or
 right-click to delete it. It leaves the list 2 hours after its end (PB-197); a call that has a recording is not affected. When its preparation failed, the card on Home and in the menu bar says why
-("Preparation failed: <reason>", up to two lines, the full text on hover) and **Prepare brief** tries again.
+("Preparation failed: <reason>", up to two lines, the full text on hover) and **Prepare Meeting Sheet** tries again.
 
 **One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
 runs the call of a calendar meeting, Pacenote does not start that meeting again: Start says "This meeting's call is
@@ -1543,12 +1543,12 @@ away: the new call gets the speech model first, the old call's tail pauses and g
 speech models never share the memory. If you quit Pacenote meanwhile, the audio still to transcribe stays on this Mac
 (in the app's state folder, never in the project folder) and is finished at the next launch (PB-262).
 
-### 14.1d Agenda, commitments, brief freshness and the call-start offer (0.8)
+### 14.1d Agenda, commitments, Meeting Sheet freshness and the call-start offer (0.8)
 
 The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/commitments.yaml` and
-`rules/freshness.json` (the skill keeps a generated copy in SKILL.md, "Agenda, commitments, brief freshness").
+`rules/freshness.json` (the skill keeps a generated copy in SKILL.md, "Agenda, commitments, Meeting Sheet freshness").
 
-- **Agenda as a contract.** The brief's checklist is the agenda. The model that keeps the call picture marks the
+- **Agenda as a contract.** The Meeting Sheet's checklist is the agenda. The model that keeps the call picture marks the
   item being discussed and the ones already discussed; the window shows them as the agenda bar, and a click on a
   segment sets the state by hand (your state wins). Five minutes before the end the "N min left" card shows how many items were not raised
   and the first three. After the call the Notion page gets an "Agenda" section (discussed, raised, not raised), and the
@@ -1612,8 +1612,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   two calls of a series is one item, so it still gives its card; the card names the call that said what it shows
   (the earliest one that said the condition, else the day, else the kind, else the earliest). Where the call writes its own
   tasks and ticks does not change. Another client's agreement never
-  shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
-  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is on by default:
+  shows: an item of a known client counts only on that client's call. The card keeps the Meeting Sheet's rules (a reply the
+  Meeting Sheet would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is on by default:
   turn it off in Settings > AI > Tips > Agreement check (read at the start of a call). With it off nothing of the check
   runs in a call. Since PB-153 the kind, the condition and the due date come only from the after-call notes: with the
   check on, the notes record for each action item its kind (decision, assumption, target or proposal), the condition
@@ -1660,7 +1660,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   topic) search the copy on this Mac, never the internet or the server, and the passages reach the model under their
   own COMPANY PLAYBOOK heading, apart from the project passages. When the playbook holds nothing for the question, the
   model is told to say plainly that there is no evidence instead of inventing a case, a client, a rate or a number,
-  and the fallback card reads "No evidence in the brief or the company playbook" (with a project folder: "No evidence
+  and the fallback card reads "No evidence in the Meeting Sheet or the company playbook" (with a project folder: "No evidence
   in the company playbook, searching the project folder"). The playbook is org-wide: the client scope of a project
   (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
   put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
@@ -1704,8 +1704,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   `gentle: indexer cpu ...` to `logs/index.log` once a minute (on the CPU model marked `not paced on the cpu model`;
   the app's own `gentle: app cpu` line stays, it counts the app's own CPU). A project memory pass sleeps at most 30 s
   for the budget and then leaves the rest of that file for later. A file
-  changed less than 2 minutes ago (a brief or a transcript still being written) keeps its old search rows and is
-  indexed once it settles: `lt index` waits for it (at most 10 minutes), a project memory pass leaves a brief to the
+  changed less than 2 minutes ago (a Meeting Sheet or a transcript still being written) keeps its old search rows and is
+  indexed once it settles: `lt index` waits for it (at most 10 minutes), a project memory pass leaves a Meeting Sheet to the
   next pass.
 - **Limits of a project memory pass (PB-347).** One pass on a large project ran for more than two days and other
   project memory commands failed with "database is locked" meanwhile. Now a pass has a time and a CPU budget
@@ -1734,7 +1734,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   the project folder (prose) up to 2 000 000 (`rules/index.yaml > evidence_sources`). It keeps the header and the
   first rows, ends at a line end and reads no more of a text file than that; the source still counts as known (its
   row says `cut: first N characters of a M-byte file`), so search and the preparation find what was kept. Transcripts,
-  notes, briefs, Meeting Sheets, decisions, the commitments register and the Tracker are never cut. An unchanged file
+  notes, Meeting Sheets (`.brief.md` and `.sheet.json`), decisions, the commitments register and the Tracker are never cut. An unchanged file
   is not read again; rows added after the limit do not make a new revision. A store written before the limit heals
   by itself: each pass shortens the stored text of the files over the limit in small steps inside its budget, stops
   for a call within a few seconds and goes on next time, and keeps every passage a fact or a name of project memory
@@ -1890,8 +1890,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   15,300 characters; items from hidden or revoked sources are checked by the G0 bench, not by this log). Deleting a
   project's memory or turning the flag off keeps this file (counts only); delete it by hand when the measurement is
   over.
-- **Brief freshness.** Home, Later and the call form compare when the brief was made with the files of the project
-  folder (and the folders added in the form): "Brief is 2 days old · 3 changes since". Refresh updates only the
+- **Meeting Sheet freshness.** Home, Later and the call form compare when the Meeting Sheet was made with the files of the project
+  folder (and the folders added in the form): "Meeting Sheet is 2 days old · 3 changes since". Refresh updates only the
   sections the changed files touch and keeps your edits and the checklist. Nothing is refreshed by itself.
 - **Start tips when a call begins.** When Zoom, Microsoft Teams or a browser call (Google Meet: the microphone is in
   use by another app) is on and the calendar has a call now (within 5 minutes of its start), Pacenote offers once,
@@ -1964,7 +1964,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   are kept in `call-series.json` in the app folder and never leave the Mac; commitments keep their series key, so old
   series work as before.
 - **Statistics.** Home > This week > Details adds "How the calls went": how much you spoke, questions to you left
-  open, calls without a decision, and decisions per call with a brief and without. No dollars.
+  open, calls without a decision, and decisions per call with a Meeting Sheet and without. No dollars.
 - **Risks.** The call picture catches conditional threats ("if the API slips, the pilot moves a week"): a quiet Risk
   card during the call (not for a risk you said yourself, since 0.9.6), a Risks section after it. "Add to risk register" writes one page into the Notion
   Risks database (Settings > Integrations > Notion > Databases, one for all projects; `risks_db` from the project
@@ -1996,7 +1996,7 @@ always visible, with one sentence: sign in with your Claude account, or paste an
 
 | Job | Default | Why |
 |---|---|---|
-| Preparation (Prepare now) | Claude account | One long job: Claude Code reads the project files and writes the brief |
+| Preparation (Prepare now) | Claude account | One long job: Claude Code reads the project files and writes the Meeting Sheet |
 | During the call | API key | Fast: prompt caching, a second request when Claude is slow. **Claude account** is there too, marked "not recommended": each request starts a few seconds later, and an hour of a call is hundreds of requests from the plan's limits. Good as a backup when the API credit runs out |
 | After the call | Claude account | Summary and Notion page, follow-up email, call memory, rehearsal, the tip judge: not time-critical |
 
@@ -2030,7 +2030,7 @@ A measured comparison on one real call (a 15-minute client stand-up held in Engl
 the same meeting, a project config and a local Notion copy as sources). The same preparation ran five times, each
 from a clean start (the previous files were moved out of the project, rules/ai.yaml > prep_runs):
 
-| Way | Model | Time | Price | Steps | Output tokens | Cache read | Brief, words | Speech points with full text | Cards | Facts |
+| Way | Model | Time | Price | Steps | Output tokens | Cache read | Meeting Sheet, words | Speech points with full text | Cards | Facts |
 |---|---|---|---|---|---|---|---|---|---|---|
 | API key | Sonnet | 3.0 min | $0.77 | 31 | 25.5K | 1.17M | 2,172 | 8 of 8 | 23 | 46 |
 | API key | Opus | 5.7 min | $2.57 | 47 | 35.6K | 4.25M | 2,486 | 7 of 7 | 23 | 64 |
@@ -2042,23 +2042,23 @@ from a clean start (the previous files were moved out of the project, rules/ai.y
 
 "(plan)" is what the same work would cost through the API; on a Claude plan it comes out of the plan's limits.
 
-**Quality.** All four Claude runs wrote a complete brief: every section of the skill's brief, the three earlier
+**Quality.** All four Claude runs wrote a complete Meeting Sheet: every section of the skill's Meeting Sheet, the three earlier
 calls read in depth (what was asked, what was answered, what is still open, with short quotes), the red lines,
 the names as speech recognition spells them, and a speech whose every point opens to a full text. Opus noticed a
 little more (a person still in the invitation who had left the project, a support request with no agreed
 channel, a microphone problem on the last call); one Opus run got a weekday wrong. The local model wrote a correct
-but thin skeleton in one pass: one earlier call in "Previous meetings", no speech (a placeholder), the brief in the
-call's language instead of the brief language, generic cards. In three passes (notes of each earlier call, then the
-brief, then the speech, the cards and the facts, with thinking off: Gemma 4 thinks by default and the thinking ate
+but thin skeleton in one pass: one earlier call in "Previous meetings", no speech (a placeholder), the Meeting Sheet in the
+call's language instead of the Meeting Sheet language, generic cards. In three passes (notes of each earlier call, then the
+Meeting Sheet, then the speech, the cards and the facts, with thinking off: Gemma 4 thinks by default and the thinking ate
 the output) it reached every section, all three earlier calls and a speech with full texts in under 5 minutes:
-about two thirds of a Sonnet brief. It still misses what Sonnet finds between the lines (open questions to the
-other side, a participant who left), its phrases are plainer and some names stay garbled, and it wrote the brief
+about two thirds of a Sonnet Meeting Sheet. It still misses what Sonnet finds between the lines (open questions to the
+other side, a participant who left), its phrases are plainer and some names stay garbled, and it wrote the Meeting Sheet
 in the call's language. The app's digest made the Sonnet run a little longer and dearer ($0.99) without a visible
 gain in this test.
 
 **Where the money goes.** A preparation is a chain of steps (read a file, read another, write), and every step
 sends the growing context again. Cache reads (1-4 million tokens) and cache writes make most of the price; the
-brief itself is 25-35K output tokens. The price follows the number of steps, and Opus costs about twice as much
+Meeting Sheet itself is 25-35K output tokens. The price follows the number of steps, and Opus costs about twice as much
 per token and takes more steps.
 
 **Recommendation.** Sonnet through the API key for everyday calls (about $0.80, 3 minutes); Opus for the calls
@@ -2122,7 +2122,7 @@ call. Ollama does not have to be running: a job that needs the local model start
 downloaded counts as installed. A control that needs a missing one is disabled with a small Install link.
 
 **F. Speakers above the tabs.** A row of chips (colour, name or Speaker N, minutes; an unnamed voice is tinted and
-says "to name") sits above Transcript, On me and Brief. When a voice has spoken long enough a card opens with its
+says "to name") sits above Transcript, On me and Meeting Sheet. When a voice has spoken long enough a card opens with its
 last words, suggestions from the voices library with how alike they sound, Name this voice, Team or Client, Same
 person as and Not now (the card waits for the next 60 s of that voice). Once everyone is named it folds into the
 chips. Name this voice, a click on a named chip or on "Unknown voice" in the transcript opens one sheet: the name,
@@ -2288,11 +2288,11 @@ stays there on every screen. With more than one organization its square on top c
 shows every call. A low window puts Console and Platform behind More. Next to it is the week
 (Monday to Friday, a weekend day when it has a call) with a dot for each call, and the open day as a time line. A call has
 its project's colour, given once and kept (you can choose it in Settings > Projects > the project > Colour: blue, green,
-terracotta, plum, mustard or brown, or Automatic; the choice shows at once for past and coming calls, and another project that had this colour automatically moves to a free one); a call without a project is grey. A tick means the brief is ready or the call is
+terracotta, plum, mustard or brown, or Automatic; the choice shows at once for past and coming calls, and another project that had this colour automatically moves to a free one); a call without a project is grey. A tick means the Meeting Sheet is ready or the call is
 recorded, a dashed frame means you did not record it or join another call. Times, people and the state are in the hint when
 the pointer rests on a call. The arrows open other weeks, and a click on a call opens it on the right:
 
-- **Ahead:** the main button, then what to check first, what to ask and what not to promise from the brief; without a brief,
+- **Ahead:** the main button, then what to check first, what to ask and what not to promise from the Meeting Sheet; without a Meeting Sheet,
   what was said and left open on the last call of the series.
 - **Call language:** the button next to Start call names the languages the call will be heard in, here and in the preparation;
   the menu bar shows them under the next call. A click opens the whole list with a search: tick up to five, the first is the
@@ -2329,13 +2329,13 @@ order. Day (or Esc in Expert) leads back, and the preparation stays as you left 
 **The tips window** in Daybook shows one thing at a time. The coloured head has the time, the microphone, pause, proactive tips,
 the call language, the recording, the "..." menu (Home and the AI status are there) and End call; in a very narrow window it
 takes two rows. Under it are the tabs: **Tips** (one big tip, the earlier ones folded under it; Shorter, Pin, Edit and Hide
-appear when the pointer is on the tip), **Speech** (your prepared speech, the texts to read word for word and the agenda), **Brief**
+appear when the pointer is on the tip), **Speech** (your prepared speech, the texts to read word for word and the agenda), **Meeting Sheet**
 (with Prepare now, Correct context and the call's project), **Transcript** (with the speakers) and **Tasks**. Questions
 appears after your first question and Deal in Sales mode. A dot on Tips means a new tip came while you looked at another
 tab. The question field and Help stay at the bottom, and Help brings you back to Tips. The compact card keeps its layout.
 
 **A wide tips window has two panes.** When the window is wide enough for both sides (each keeps at least 380 px, so from 768 px),
-the tips stay on the left all the time: the current tip, the earlier ones listed under it and what they need. Speech, Brief,
+the tips stay on the left all the time: the current tip, the earlier ones listed under it and what they need. Speech, Meeting Sheet,
 Transcript and Tasks (Questions and Deal when the call has them) are the tabs on the right, and there is no Tips tab. The head, the
 question field and Help stay one row across the whole window. Each side scrolls on its own: a new tip never moves the transcript,
 and Follow live and Jump to latest work as before. Drag the divider, or focus it and use the left and right arrow keys; a double
@@ -2381,7 +2381,7 @@ turquoise frame on the chosen row. Roadbook and Broadsheet look as before.
 **Volya on Home (PB-77, group 1 of the app screens, Home window).** With Volya on, Home has its own layout: tabs
 (Home, Tracker, Team, Console) are chips with the open one in turquoise, the main button says "New call" with an arrow, and
 the next call is one white card: the time to it and its state are chips (no big number), then the title, the people, the
-brief line and the buttons. The rest of today is a second card with a row and a state chip per call. Nothing else today
+Meeting Sheet line and the buttons. The rest of today is a second card with a row and a state chip per call. Nothing else today
 shows only the one line Pacenote already has for it. Recent calls is a white card with a chip for the state of each
 call's notes; This week is the one deep blue panel (a glass card in Dark) with calls, hours and prepared calls as small
 chips and the AI spend under it. End call is a plain link, never red. In a narrow window the header rebuilds itself down
@@ -2561,9 +2561,9 @@ becomes known loses its row and its question; a question you edited stays, one y
 Changing the method in the Qualification header follows at once. A criterion you typed in yourself counts as known:
 its row reads "partly known" with your text. A red criterion (known, but bad, such as "No budget this year") reads
 "known, a risk". An approach method such as Challenger gets no rows and no questions: its criteria are your own moves
-on the call, not facts about the client. The live brief the tips read keeps the Sales-off wording ("Not found") and
+on the call, not facts about the client. The live Meeting Sheet the tips read keeps the Sales-off wording ("Not found") and
 leaves out these rows; the method's questions stay only on the checklist and never count as answers, so a client
-question is not taken as already answered by the brief just because it holds the same question (the background lookup
+question is not taken as already answered by the Meeting Sheet just because it holds the same question (the background lookup
 still runs). With the switch off the sheet is prepared as before.
 
 A questioning method suggests
@@ -2759,7 +2759,7 @@ which call it came from and links back to it; transcript text is never sent. Und
 tasks and unlinks their items; a task HubSpot does not let you delete stays linked, and the toast says so.
 
 **HubSpot safe mode.** Settings > Integrations > HubSpot > Tasks, **Safe mode: read HubSpot only, confirm every
-write**. While it is on, Pacenote reads HubSpot as before (tasks, deals, contacts, the brief), and no write reaches
+write**. While it is on, Pacenote reads HubSpot as before (tasks, deals, contacts, the Meeting Sheet), and no write reaches
 HubSpot without your confirmation. A new task (by hand or after a call), a tick or reopen of a task, Remove of a task,
 a note and the HubSpot step of "Delete call…" wait in a list above the task settings: each row says what would be
 written (a task's subject, the new status or the id, never a note's text), with **Confirm** and **Skip**. Confirm sends
@@ -2863,7 +2863,7 @@ multi-select or text; a property named Workspace is chosen by itself; None is al
 Settings > Projects > In Notion, like a project's; empty means the workspace's name.
 
 **During the call and in the preparation.** Before a preparation and before a call starts, Pacenote saves the
-project's active decisions to `<project>/pacenote/decisions.md`; the brief gets a section "Active decisions" (the
+project's active decisions to `<project>/pacenote/decisions.md`; the Meeting Sheet gets a section "Active decisions" (the
 last 10 with dates), the series view shows them next to the decisions of its calls, and the live engine reads only
 that file (never Notion during a call). When someone proposes what contradicts an active decision, a quiet card
 "12.10 decided: X (Emily Clark)" with one sentence to remind them appears in Earlier, like a risk card. The rules
@@ -2899,15 +2899,15 @@ interviews:
   stage it). Never a number for an estimate.
 - **Value doubt** (`value_doubt`, 🔴): the other side doubts that a piece of work is needed or worth its cost ("why
   do we need this", "what is the value", "who asked for this"), or has forgotten why it is in the plan. The tip gives
-  the reason from the Decision register (its date, the context and the alternative that was rejected), the brief or
+  the reason from the Decision register (its date, the context and the alternative that was rejected), the Meeting Sheet or
   the fact book, then the value in the client's own terms. For work the client cannot see (technical, security,
   refactoring, tests, monitoring) it says what the work protects and what skipping it costs later (the risk register,
   past incidents), and leaves the choice to the client. No promise of a benefit nobody agreed.
 
 Answers come first from `<project>/pacenote/answer-cards.md` when a card matches (use "Use when" for these), then
-from the brief, the Decision register and the fact book. A local cue list finds the line (`cues.scope_pushback` and
+from the Meeting Sheet, the Decision register and the fact book. A local cue list finds the line (`cues.scope_pushback` and
 `cues.value_doubt`); the model decides whether a tip is needed, so a joke or a plain question gets none. The
-preparation adds the section **Likely pushbacks and value questions** to the brief (3-5 pushbacks and 2-4 value
+preparation adds the section **Likely pushbacks and value questions** to the Meeting Sheet (3-5 pushbacks and 2-4 value
 questions with short answers from the same sources, or "no answer yet"); in a sales call "Likely objections" does the
 same job.
 
@@ -2918,7 +2918,7 @@ did not help. What changed:
 
 1. **The whole agenda.** Up to 20 checklist items (was 8). The strip still shortens each one to
    about 60 characters, but the opened agenda and the hover text show the full item, and the model
-   tracks the full text. A brief line that only points elsewhere ("walk the open items below") is
+   tracks the full text. A Meeting Sheet line that only points elsewhere ("walk the open items below") is
    not an agenda item any more. A click moves an item on: not raised (empty dot), now (blue),
    done (green), skipped (dashed dot, crossed out) for an item that is not relevant any more. A
    skipped item is never reminded and never carried into the next call; the call page shows it
@@ -2958,7 +2958,7 @@ Home answers two questions: what is next and what already happened. Tasks, decis
 |---|---|
 | Header | Home and Tracker, a pill only when something needs you (Claude, calendar, Notion copy, spending limit, speech model, your name on calls; a click opens the right Settings pane), Search calls (Command-F), Transcribe a recording, Start a call now (Command-N; its arrow has Plan a call), Settings |
 | The sentence on top | "Next call in 37 minutes", "Start a call whenever you are ready" without a calendar, "Welcome to Pacenote" on the first launch |
-| Next call | Time, platform, project, the call name (opens the call), "with Emily R., Jake T. and Sarah M." and the brief state. One main button and one link: no brief: Get ready and "Start without a brief"; a ready brief: Start call and "Prepare again"; no Claude: Start call (records only) and "Connect Claude for a brief and tips". A call that overlaps shows "Overlaps with ..." and Hide it |
+| Next call | Time, platform, project, the call name (opens the call), "with Emily R., Jake T. and Sarah M." and the Meeting Sheet state. One main button and one link: no Meeting Sheet: Get ready and "Start without a Meeting Sheet"; a ready Meeting Sheet: Start call and "Prepare again"; no Claude: Start call (records only) and "Connect Claude for a Meeting Sheet and tips". A call that overlaps shows "Overlaps with ..." and Hide it |
 | Coming up | The rest of today and tomorrow on one line, with a TOMORROW mark. Each call: time and project, the name (opens the call), Ready or Not ready and a "..." menu (Get ready or Prepare again, "Not my call, hide it"). No Start buttons here. A hidden call can be brought back with Undo. "All N calls" opens the full list with the same menu. The round arrow (or ⌘R) refreshes the calendars at once, for a meeting added a minute ago; the same arrow is in the menu bar panel |
 | Recent calls | The last 3 calls as cards: day, time and length, one sentence from the call notes, the number of decisions and tasks. A click opens the call page; right-click has Notion, the transcript, the follow-up email, the series, Finder and "Remove from this list". "All past calls" lists the rest |
 
@@ -2979,15 +2979,15 @@ shows three steps. In a narrow window the columns go one under the other. Classi
 
 **A failed preparation says why (PB-192).** The error names the real cause for the AI that was used: the Claude API
 key is missing or was not accepted, Claude Code is not installed or signed out, no credit or a limit, or no network. The
-API key route never says anything about Claude Code. The call's card then reads "No brief for this call" with the
+API key route never says anything about Claude Code. The call's card then reads "No Meeting Sheet for this call" with the
 reason, and offers "Retry" and "Start anyway". The spend ledger row of a failed preparation carries the reason as a short
 code (`reason`), not only `error: true`.
 
-**Home acts on the brief (0.25).** The main button of the next call follows the brief, not the clock: without a brief
-it is "Prepare brief" (with how long a preparation usually takes, once there are a few) and "Start without prep" next to
-it; while the brief is prepared the button shows its progress and "Start call now" stays one click away (the brief joins
-the call when it is ready); with the brief ready it is "View brief" and "Start call"; once the meeting has begun it is
-"Start call" with what it opens, for example "Google Meet and live tips". Prepare brief still opens Get ready. In
+**Home acts on the Meeting Sheet (0.25).** The main button of the next call follows the Meeting Sheet, not the clock: without a Meeting Sheet
+it is "Prepare Meeting Sheet" (with how long a preparation usually takes, once there are a few) and "Start without prep" next to
+it; while the Meeting Sheet is prepared the button shows its progress and "Start call now" stays one click away (the Meeting Sheet joins
+the call when it is ready); with the Meeting Sheet ready it is "View Meeting Sheet" and "Start call"; once the meeting has begun it is
+"Start call" with what it opens, for example "Google Meet and live tips". Prepare Meeting Sheet still opens Get ready. In
 Roadbook the countdown stands out by its size; in Broadsheet the next call's name is the headline, with the countdown
 and readiness on the line under it. Later today shows quiet marks. The header's Call now is a quiet "New call ⌘N",
 which opens Get ready for an untitled call. On first launch the AI step is marked "Start here" with Connect AI, and a
@@ -3069,7 +3069,7 @@ steps (with the owner and the date) and Risks first, with a follow-up card besid
 whom it goes to, and "Review follow-up", which opens the draft. The draft offers "Copy follow-up" and "Open in Mail";
 nothing is sent. The Tasks tab is now Next steps.
 
-**Call pages.** An upcoming call opens as a page with Setup, Brief, Tasks and Earlier calls; its Setup changes
+**Call pages.** An upcoming call opens as a page with Setup, Meeting Sheet, Tasks and Earlier calls; its Setup changes
 apply only on Save. A past call has Summary (Meeting notes since 0.9.5.2, 14.1t), What was discussed, Decisions, Tasks, Risks, Transcript (and Sales), plus Ask about this
 call, Follow-up and Export (Word, Markdown or a Notion page, editable before it goes out).
 
@@ -3088,10 +3088,10 @@ commitments register of each project (on this Mac, or on the Pacenote server for
 
 **AI.** Settings > AI and the onboarding have a Claude tab and a ChatGPT tab; the OpenAI API can now prepare calls too.
 
-**During the call.** The brief strip under the tips window header: "Prepare now" or "Prepare again" remakes the brief
+**During the call.** The Meeting Sheet strip under the tips window header: "Prepare now" or "Prepare again" remakes the Meeting Sheet
 in the background from the call so far (rules/live_prep.yaml); recording and tips never stop. A preparation for this
 call that is still running shows its progress there; one that failed says so and why, with Try again (also on Home's
-live card), instead of "No brief".
+live card), instead of "No Meeting Sheet".
 
 ### 14.1n Google accounts and a resizable tips window (0.9.1, beta)
 
@@ -3104,13 +3104,13 @@ Remove, which also revokes Pacenote's access at Google.
 | What | How it works |
 |---|---|
 | Calendars | The main calendar of each account is on; tick the others. Events from 3 hours ago to 36 hours ahead, refreshed every 5 minutes, or at once with the round arrow on Home. The same event that macOS also shows (Internet Accounts) appears once. Outlook and other calendars still come through macOS |
-| Links for the brief | A Google Docs, Sheets or Slides link in What matters or the call context, and a document attached to the invitation, is read through the first account that can open it, also when it is private. A Markdown copy goes to `<project>/live/google/`; the brief reads the copy. Other Drive files (PDF, Word) are not read, except one you confirm with Confirm in Google in the Meeting Sheet's Sources (Google Picker, 0.10.0) |
+| Links for the Meeting Sheet | A Google Docs, Sheets or Slides link in What matters or the call context, and a document attached to the invitation, is read through the first account that can open it, also when it is private. A Markdown copy goes to `<project>/live/google/`; the Meeting Sheet reads the copy. Other Drive files (PDF, Word) are not read, except one you confirm with Confirm in Google in the Meeting Sheet's Sources (Google Picker, 0.10.0) |
 | Export | Export on a past call has Google Docs: a new doc in the chosen account, opened in the browser |
 | Google Meet | On a past call, "..." > Google Meet record saves the participants and, if transcription was on in Meet, the Meet transcript as `<call>.meet.md` next to the call. Your own transcript does not change. When it is not clear which meeting it was, the page shows the meetings with their time and participants and asks; nothing is saved before you choose |
 
 Only reading, except the export you click. Rules: `rules/google.yaml`.
 
-**Tips window sizes.** Drag the border between the tips and the side panel (Transcript, On me, Brief) to make the
+**Tips window sizes.** Drag the border between the tips and the side panel (Transcript, On me, Meeting Sheet) to make the
 panel wider or narrower; drag the handle under the open agenda to show more or fewer items. Pacenote keeps both;
 double-click a border to go back to the default. With the keyboard: focus the border and use the arrow keys.
 
@@ -3176,7 +3176,7 @@ OpenAI key to the Claude or ChatGPT account when it is set up; without one the a
 model and the preparation stays as it is. Gemini stays on its key. The limits per provider apply on top.
 
 **OpenAI prompt caching.** On the OpenAI API route the blocks Pacenote reuses during a call (the call's rules, the
-brief and the facts, while the tips run) carry explicit cache breakpoints with a 30-minute life, renewed by every
+Meeting Sheet and the facts, while the tips run) carry explicit cache breakpoints with a 30-minute life, renewed by every
 read, the way Claude's `cache_control` works. Cache writes are billed apart from ordinary input and are shown in the
 cost; a model that rejects the cache settings is asked once more without them. The preparation through the OpenAI or
 Gemini API counts its cost in Usage too (it was logged as $0 before), and each preparation line in the spend ledger
@@ -3185,7 +3185,7 @@ names its model.
 **Measured prices and quality.** What a call costs and how the default models of each provider did, judged blind by
 two AI judges (Claude about $1.33 for a 30-minute call, OpenAI $0.74, Gemini $0.73; prices as of 4 November 2026),
 is on the website: [pacenote.bodco.pm/pricing](https://pacenote.bodco.pm/pricing/). Limits as measured: Gemini 4
-Argon stops at its output limit before it finishes a brief or notes; Gemini's automatic cache did not hit during
+Argon stops at its output limit before it finishes a Meeting Sheet or notes; Gemini's automatic cache did not hit during
 live tips, so Flash-Lite costs more than Luna or Haiku and gave 3 tips in 30 minutes; GPT-6 Luna failed twice on a
 larger preparation. It is a small test (one invented call, two judges): read the scores as a direction.
 
@@ -3248,7 +3248,7 @@ confirmed it (a project with a read-only copy keeps it in the copy); a project k
   screen, the call's window marked, opens instead with VoiceOver, with Option held on Change, from Choose from a
   list in the recording menu, or when the system picker cannot name the window) or The call's window, found by itself (Zoom, Teams, Webex, FaceTime, a Slack
   huddle or a browser tab with Meet, Zoom or Teams; when none is found, Pacenote asks). The tips window's recording
-  menu can switch to another window (Record another window or screen) or, with Choose from a list, to a screen, without stopping. Pacenote's own windows (tips, brief) are never in the
+  menu can switch to another window (Record another window or screen) or, with Choose from a list, to a screen, without stopping. Pacenote's own windows (tips, Meeting Sheet) are never in the
   recording, on a whole screen too, and its own sounds never in the track.
 - **Sound.** The call's system audio and your microphone (Settings: Your microphone in the recording) mixed into one
   AAC track, so every player and Google Drive play both. The microphone is the call's: the one chosen in Start call;
@@ -3336,16 +3336,16 @@ OpenAI, Gemini and local ways ignore them. The rules are in `rules/prep.yaml`.
   the last calls of the project (notes, or the call's last picture, or the start and end of the transcript), the open
   promises, the active decisions (the Notion register snapshot plus decisions from later calls, the newer one wins),
   the project's current state with its date, and the folder index. It takes those first and only then reads files.
-- **Check the facts.** After the brief is written, a separate check with a clean context (Haiku) takes every claim
+- **Check the facts.** After the Meeting Sheet is written, a separate check with a clean context (Haiku) takes every claim
   with a number, a date, an owner or a decision (up to 40) and looks for its source in the same tools and the
   folders. It never writes files; Pacenote applies its answer. A claim with no source gets " (unverified)" at the end
   of its line. A claim a newer source says otherwise is corrected in place: only the wrong part is replaced with the
   value that stands in the source, and a short note goes at the end, for example "The pilot starts November 16 with
   20 users. (corrected per the decision Nov 3)". Nothing is removed, headings and the agenda's order never change,
   and a line is corrected once. Without a clear value from the source the line only gets " (unverified)". The
-  original brief stays next to it as `<base>.brief.preverify.md`; the check's verdicts with their sources, the cost
+  original Meeting Sheet stays next to it as `<base>.brief.preverify.md`; the check's verdicts with their sources, the cost
   and the time are in `<base>.verify.json`. The call card shows "Checking the facts" while it runs; a failed check
-  leaves the brief as it was and never fails the preparation.
+  leaves the Meeting Sheet as it was and never fails the preparation.
 - **Research in parallel.** The preparation is an orchestrator: it splits the research into 3 to 5 topics (agenda
   items, risks and promises, people), gives each to a read-only helper (the tools, Read, Grep, Glob) at the same time,
   merges what they return and writes the files itself. At most five helpers.
@@ -3361,8 +3361,8 @@ summary.
 
 **Measured (2026-11-06, one invented project, one run per variant, two AI judges).** With the tools the preparation
 cost 8-30% less (Sonnet on the API key: $0.39 against $0.43-0.45) at the same quality. The check added about $0.02 and
-1.5 minutes and found little to fix in a brief that already used the newest sources. Research in parallel cost 50-90%
-more and took longer without a better brief on a small project. Read it as a direction. So the tools are on by
+1.5 minutes and found little to fix in a Meeting Sheet that already used the newest sources. Research in parallel cost 50-90%
+more and took longer without a better Meeting Sheet on a small project. Read it as a direction. So the tools are on by
 default; the check and the parallel research stay off until real preparations show they help.
 
 ### 14.1v Start call opens the meeting, one row per meeting, the theme (0.9.6)
@@ -3390,7 +3390,7 @@ the default browser), and your own choices rank them.
 
 **One row per meeting.** The same meeting invited to two connected accounts showed twice on Home and in the menu bar.
 Now it is one row: the same meeting link and the same start are enough (the attendees are not compared; without a
-link, the same calendar UID and start). The row keeps the details of both copies and knows both accounts; a brief or
+link, the same calendar UID and start). The row keeps the details of both copies and knows both accounts; a Meeting Sheet or
 a hidden state made on either copy before stays.
 
 **Theme.** Settings > General > Theme: Same as the Mac (default), Light or Dark. Every window, the tips window
@@ -3407,7 +3407,7 @@ logs) and older versions of a document (`-v2` next to `-v3`) are left out. A sou
 section by section, every heading kept, with a mark the model sees; nothing is cut silently. ChatGPT, OpenAI and Gemini
 get 280,000 characters, the local model 120,000. Claude reads by itself, as before.
 
-**What was read, under the brief's title.** One line on every way: "Preparation context: 18 in full, 3 compressed,
+**What was read, under the Meeting Sheet's title.** One line on every way: "Preparation context: 18 in full, 3 compressed,
 40 skipped (budget), 460 excluded by filters, deck: used". Warnings follow when a file you added was compressed or (on
 Claude) not opened, when recent files about the call did not fit, or when a presentation's deck did not reach the
 preparation. The whole list is in `<call>.context.json`, the counts in `prep.json` (`context`).
@@ -3422,7 +3422,7 @@ they never pull you back into a colleague's block.
 
 **On the call.** A card for the other side does not fire when the speaker is marked as your team. An agenda item that
 was discussed but not decided shows "raised, not decided" instead of "not raised". Whisper gets the names and product
-terms of the brief besides the participants' names.
+terms of the Meeting Sheet besides the participants' names.
 
 **Presentation mode, as in 0.7.5 (owner, 11.11).** One window by default: the current slide on top (its number,
 title and countdown, the controls, the time bar and what to say), the tips below as on any call. **Expand** makes the
@@ -3462,15 +3462,15 @@ file first, on every AI, and keeps its wording; Prepare again picks up a newer f
 **What it is.** Preparing a call gives one document, the **Meeting Sheet**, and a **readiness check**. The sheet is
 a set of blocks (who they are, the company, signals, fit, the contact, qualification, history, agenda, questions for
 the call, best outcome, red lines, structure and roles, and more), and every fact in it says where it comes from. It
-replaces the brief: every call type except Transcript is prepared this way, and the tips during the call are built
-from the sheet. A brief made before 0.10.0 stays readable on its call's page, marked "Prepared before Meeting Sheet".
+replaces the Meeting Sheet: every call type except Transcript is prepared this way, and the tips during the call are built
+from the sheet. A Meeting Sheet made before 0.10.0 stays readable on its call's page, marked "Prepared before Meeting Sheet".
 
-**Language.** The sheet and the brief are written in the call language: the first language chosen in Start call, not
-the interface language. Step 1 always shows **Brief language** (PB-381): a search over every language, the call's
+**Language.** The sheet and the Meeting Sheet are written in the call language: the first language chosen in Start call, not
+the interface language. Step 1 always shows **Meeting Sheet language** (PB-381): a search over every language, the call's
 languages on top, then the ones you picked recently, then all. The choice applies to this call only and is kept with
 it: when you change the call's languages, open the preparation again or press Prepare again. **Call language** stands next to it and changes the languages of the call itself. The
 project wizard offers every language for the project and the client language too; a new project starts with the first
-language of Settings > Transcription. Content (the brief, tips, notes,
+language of Settings > Transcription. Content (the Meeting Sheet, tips, notes,
 call analysis) can be in any of these languages; fixed labels that exist only in English and Ukrainian show in English.
 
 The upcoming call's page has the tabs **Setup**, **Meeting Sheet**, **Readiness**, **Sources**, **Versions**,
@@ -3503,7 +3503,7 @@ meeting, Remove block in its Settings takes it out. Refresh keeps every Verbatim
 and reads the file again, so a changed file gives the new text (its block menu has no Regenerate: Refresh of the
 sheet does it). On the sheet page the block shows where it is copied from and the text with its headings, lists and
 emphasis; the Markdown and PDF exports hold it as it is. During the
-call the **Brief** tab of the tips window lists the Verbatim blocks on top, each folded: **Show text** opens it in a
+call the **Meeting Sheet** tab of the tips window lists the Verbatim blocks on top, each folded: **Show text** opens it in a
 large, scrollable reading box (a teleprompter) that keeps its place while tips arrive, **Hide text** folds it again.
 A Verbatim block is never saved into a preset. For a project kept on the Pacenote server it is uploaded with the call's
 Meeting Sheet, encrypted, and only you can open it, like the rest of the sheet; the sheet copy your lead sees never
@@ -3528,7 +3528,7 @@ call (a per-call override) until **Update in library** (or **Save to library** f
 the library each block has **Duplicate** and **Delete from library** (it asks first; the calls that use it keep their copy); to
 edit a library block, add it, change it and press Update in library. Custom blocks move and hide like any block, are
 never saved into a preset, and Refresh keeps them with their place and settings and reads their sources again. During
-the call the **Brief** tab of the tips window lists every custom block on top with the Verbatim blocks, each folded:
+the call the **Meeting Sheet** tab of the tips window lists every custom block on top with the Verbatim blocks, each folded:
 **Show text** opens it in the same scrollable reading box (a checklist as boxes, Q&A as question and answer). Call
 sync sends a custom block's points like any block's, never its settings (instruction, file paths, links or pasted
 text), and its own sources only without their path, link and title; a Verbatim one not at all. A block's own sources
@@ -3547,7 +3547,7 @@ or always Expert. The first time in a series Quick shows "Suggested" and Pacenot
 
 **Get ready since 0.25.** The switch at the top ("Quick" / "Expert · all settings") is the one way into Expert; the
 link under the form is gone. Quick asks "What matters on this call" (the same field as Start a call; during a live call "What changed?"), and Cancel, Start
-without prep and "Prepare brief" sit in a band at the bottom.
+without prep and "Prepare Meeting Sheet" sit in a band at the bottom.
 
 **Who is on the call.** Quick (under People > Change) and Expert step 1 show Our side (on the left) and Their side
 next to each other. Names stay on one line (a long one ends with "…", the full name is in the tooltip) and the chips wrap as whole
@@ -3598,7 +3598,7 @@ suggestions come last. What can go in:
   removed: its call was hidden." (or its document is no longer shared, its file was deleted, you rejected it) when
   that happened after the build. When a call is hidden, a document loses access, a file is deleted or you reject
   an item after the build, every fact of the sheet that rests only on removed items is taken out of the sheet at
-  once, in every saved version and in the files made from it (the sheet's Markdown copy, the live brief, cards,
+  once, in every saved version and in the files made from it (the sheet's Markdown copy, the live Meeting Sheet, cards,
   facts and agenda), locally with no AI and no network; the removed items keep a blank title and reason, a fact
   that also cites another source stays as it was, and the row says "1 fact was removed with its source." (G3 S5,
   owner's choice of 25.11). A fact that disagreed with a removed fact or was replaced by it is marked "check". The copy a call takes next to its transcript when it starts (also a call in progress) is not changed yet. Show items lists the items with their reason, title and date, and a click on an
@@ -3832,14 +3832,14 @@ own words are also checked against four general limits (new scope without "we wi
 than about 2 hours of work with no price, CR or estimate, changing or running something on the client's production
 outside the agreed plan, taking the blame before an RCA; "no charge" or "without a CR" does not count as a price or a CR), and a date you promise warns once when the sheet has no date
 red line; My focus points show when the other side names them, as before the sheet; every Agenda point that has options, what exists or what to decide gets its own fact card with those lines
-(shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the brief and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close (never in the first 10 minutes); 5 minutes before the planned end, or once both sides say goodbye after 10 minutes (when the planned end is not known, at the first goodbye), one card lists our promises with their dates, theirs, and the agenda items and best outcome points not covered yet; Structure and
+(shown once when the point comes up; the checklist strip stays as it was); an Agenda item that is a list ("3 to confirm") keeps its points in the sheet (the Meeting Sheet and the strip show the item as one line for now); facts answer with their source number "[2]"; Best outcome is checked before you close (never in the first 10 minutes); 5 minutes before the planned end, or once both sides say goodbye after 10 minutes (when the planned end is not known, at the first goodbye), one card lists our promises with their dates, theirs, and the agenda items and best outcome points not covered yet; Structure and
 roles gives the slides with a colleague's backup text. A stand-up sheet gives one "My update" card in the normal window,
 without Sales or slides. The card lists only real lines of your update (never "not found" and never a sentence about
 the sources); when the sheet has none, it lists your open Tracker items On me. **Prepare again** during the call refreshes the sheet with the transcript so far as a source;
 if the refresh fails, the previous sheet stays and the window says so. A question the sheet does not answer searches
 the sheet's facts, its files and the project folders on the Mac, and the model of any route answers. The folders are
 read once in the background when the call starts, so the search itself takes under a second and HELP NOW is not slower
-than before; the call's own transcript and the files Pacenote generates (briefs, sheets, cards) are left out. After the call the notes get a **Meeting Sheet check**: each question answered, partly or not, the best
+than before; the call's own transcript and the files Pacenote generates (Meeting Sheets as `.brief.md` and `.sheet.json`, cards) are left out. After the call the notes get a **Meeting Sheet check**: each question answered, partly or not, the best
 outcome reached or not, and what to ask in the follow-up.
 
 **Prepare without Claude Code.** Prepare works when any AI route is ready, not only Claude Code. When the route of
@@ -3852,7 +3852,7 @@ shows that answer with its source; the fields nobody answered are one line, "Not
 
 **Files.** In the call's folder, `<project>/live/<date>-<title>/` (`<base>.sheet.md` on top, the rest in `.work/`): `<base>.sheet.json` (the sheet), `<base>.sheet.md` (a readable
 copy), `<base>.sheet.v<N>.json` (versions), `<base>.sheet.sources.json` (the report by source). For the live layer the
-app also writes the brief, cards and facts files from the sheet; they are generated copies, not a second brief.
+app also writes the Meeting Sheet, cards and facts files from the sheet; they are generated copies, not a second Meeting Sheet.
 Details: [DEVELOPMENT.md](../../DEVELOPMENT.md#meeting-sheet-0100).
 
 ### 14.1y One AI chain and the limit status icon (0.10.0, beta)
@@ -3982,19 +3982,19 @@ names. Each row has the **Correct word** and, optionally, what the transcript he
 variants separated by commas), for example "Lumenfield" heard as "Lumen field". Add a word, edit it in place or
 remove it with the minus button; the list is saved in the app's settings and copied to the recorder's `config.json`.
 
-- The correct words go to the transcription model (Whisper's prompt) first, before the terms of the brief, within the
+- The correct words go to the transcription model (Whisper's prompt) first, before the terms of the Meeting Sheet, within the
   prompt's length limit.
 - Each "heard as" variant is replaced by the correct word as a whole word, in any case and with any spacing between
   its words, before the line is shown in the tips window, saved in the transcript or sent to the AI for tips. The
   longer variant wins ("Lumen field" before "Lumen"); a variant inside another word is left alone.
 - Recordings transcribed after the call (Transcribe a recording) use the same dictionary.
 - The call's own terms go to the transcription model too, after your dictionary: the product, client, vendor and
-  tool names of the Meeting Sheet (its glossary), also when the brief has no "Names and aliases" section, then the
-  terms of the brief (PB-255).
+  tool names of the Meeting Sheet (its glossary), also when the Meeting Sheet has no "Names and aliases" section, then the
+  terms of the Meeting Sheet (PB-255).
 - **Suggested from past calls.** After each call Pacenote compares the call's terms with the past transcripts of the
   project and lists spellings that sound like a term and came up at least twice, for example "Moov" heard as "Move".
   Until you click **Add**, only the correct word goes to the transcription model (at most 5 such words, after the
-  dictionary, the Meeting Sheet and the brief, so they never push those names out) and the transcript text stays as
+  dictionary and the Meeting Sheet, so they never push those names out) and the transcript text stays as
   heard; **Add** puts the variant into the dictionary, **Dismiss** hides it for good. Only the terms, the variants and
   a count are kept (`heard-suggestions.json` in the app folder), never a transcript line (PB-255).
 
@@ -4011,7 +4011,7 @@ skipped the rest as "not asking the PM", even when the answer was in the project
 changes what the window shows:
 
 - **Any question on the call.** A question to you, to someone else or to the room gets an orange card with the answer
-  from the brief, the sheet, the project state or a quick search of the project folders (about a second, on this Mac).
+  from the Meeting Sheet, the sheet, the project state or a quick search of the project folders (about a second, on this Mac).
   When none of them holds it, a card appears at once: "Mike asks: ...", heard the question, searching the project.
   A few seconds later the answer takes its place. When the project has no direct answer, the card says so, gives the
   nearest known fact and a sentence to bridge. The same question is searched once, and one search starts at most
@@ -4098,12 +4098,12 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
 It runs the cards the call showed, in their order, through the same check; a card held back live could have let
 another card through, so the numbers are an estimate.
 
-**Tips keep the brief's rules (PB-107).** The ready phrase of a tip or an answer (the sentence you say to the other
-side) is checked against the brief before it is shown:
+**Tips keep the Meeting Sheet's rules (PB-107).** The ready phrase of a tip or an answer (the sentence you say to the other
+side) is checked against the Meeting Sheet before it is shown:
 
-- **"Do not say" and "do not promise" items.** Lines of the brief such as "Do not mention the internal audit", "Про Фазу 4
+- **"Do not say" and "do not promise" items.** Lines of the Meeting Sheet such as "Do not mention the internal audit", "Про Фазу 4
   не називаємо цін, годин і дат" or "Do not promise anything for free beyond the first update" become rules. A sentence that names
-  what the brief forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
+  what the Meeting Sheet forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
   is cut. The exception of a free item counts only in the promise's own sentence, outside a comparison: "We will fix
   the images at no cost, like we did with the first update" and "The first update was at our cost. We will fix the
   images at no cost too" are cut, "We will cover the first update at no cost" and "it" right after it pass. A
@@ -4126,7 +4126,7 @@ side) is checked against the brief before it is shown:
   оновлення і оновлення у фазі 3" cuts "We will do the upgrade for free"; in "Не обіцяємо безкоштовно нічого понад
   Gatewall і дат по Bluebird" only Gatewall is the exception. A bare topic after a comma ("Не обіцяти інструмент,
   дату демо, ...") is an item of its own and makes no rule. "Free" said in a refusal ("We will not do it for free, but we can
-  discuss it") is no promise. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
+  discuss it") is no promise. A value the Meeting Sheet itself gives on another topic (the plan price) is no slip, in the same unit
   only: "29 USD" allows "$29" and never "29 hours", and the numbers of a date or a time ("19:30 - 20:00") allow
   nothing. A date is found in any form: "Friday", "December 15", "15.12", "15.12.2026" or "2026-12-15"; a date
   without a year is the one nearest the call ("15.01" on a November call is next January), and a past date
@@ -4142,26 +4142,26 @@ side) is checked against the brief before it is shown:
   with "збої", "ключі" with "ML" (a function word such as "на" is dropped), and a sentence must name the whole
   group, so "Ми покажемо демо на сервері" or "Ці збої ми виправили" stay. A one-word item of 4 or 5 letters
   ("Не згадуємо ключі") matches its own forms ("ключів"), not a longer word ("ключовою").
-- **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
+- **Dates.** "Today" and "yesterday" in a sentence about a fact the Meeting Sheet dates (a fix done on March 12) stay only when
   they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
   that fix becomes "updated on March 12"). Only a sentence about the dated fact itself is re-dated: "Stripe closed
-  the dispute yesterday" keeps its "yesterday" when the brief dates the Stripe webhook. A person the brief names in
+  the dispute yesterday" keeps its "yesterday" when the Meeting Sheet dates the Stripe webhook. A person the Meeting Sheet names in
   Cyrillic ("(відповідальний: Девід)") is the same person in Latin letters, never a dated subject. A version number
-  in the brief ("updated to version 8.3", "Node 20.11") is never read as a date. "Do not raise" items are no ban: the
-  answer the brief allows passes, and so does setting a separate call about the topic ("a separate call about Phase 4
+  in the Meeting Sheet ("updated to version 8.3", "Node 20.11") is never read as a date. "Do not raise" items are no ban: the
+  answer the Meeting Sheet allows passes, and so does setting a separate call about the topic ("a separate call about Phase 4
   next week").
-- **Done is done.** A fact the brief gives as done (a server updated, a webhook removed) is never said as in progress
-  ("we are patching it now"). An open side of the same service the brief names (the price sync of a billing service
+- **Done is done.** A fact the Meeting Sheet gives as done (a server updated, a webhook removed) is never said as in progress
+  ("we are patching it now"). An open side of the same service the Meeting Sheet names (the price sync of a billing service
   next to its fixed webhook) is not touched, and neither is a follow-up on other work for that service ("I will
   update you on it on Monday", "we are working on its documentation", "I will send the report once it is done"). A
-  question in the brief ("Is the webhook fixed?", "Чи виправлено ...?") or a need ("must be fixed", "має бути
+  question in the Meeting Sheet ("Is the webhook fixed?", "Чи виправлено ...?") or a need ("must be fixed", "має бути
   оновлено", "will be updated") is not a done fact: "The webhook is not fixed yet" stays. "If anything else comes
-  up, we will fix it" after a done fact is about a new issue and stays. Only a name the brief shows as a name is a
+  up, we will fix it" after a done fact is about a new issue and stays. Only a name the Meeting Sheet shows as a name is a
   done, dated or waiting subject: one it writes capitalized inside a sentence ("we moved to Paystream"), in capitals
   or mixed case (NGINX, PayPal), in a Ukrainian sentence ("Gatewall оновлено"), right before the done verb
   ("Gatewall updated"), as the one word of a label its line repeats or leaves alone ("**Stripe:** Stripe webhook
   fixed", "**Gatewall:** Updated to the latest version"), or right before "has not replied". A month or a weekday,
-  a word the brief also writes in lowercase ("the client"), and a capital that only opens an English sentence or a
+  a word the Meeting Sheet also writes in lowercase ("the client"), and a capital that only opens an English sentence or a
   longer label ("Client portal login fixed", "**Current state:**", "(Stand Up)") are none, so "We are working on it"
   is not cut and "yesterday" is not re-dated for them. A sentence that confirms the done fact by a negation stays
   ("Gatewall is not in progress", "Nothing on Gatewall is in progress anymore", "Ми більше не оновлюємо Gatewall"),
@@ -4169,7 +4169,7 @@ side) is checked against the brief before it is shown:
   adverb or another subject changes nothing: "We are currently patching the Gatewall servers", "Our team is still
   fixing Gatewall", "We are in the middle of patching it" and "Gatewall is still being updated" are cut, while "We
   are not currently patching Gatewall" and "We are done patching Gatewall" stay.
-- **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
+- **No date for what waits on others.** For what the Meeting Sheet says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays. Asking them for a date ("I'll ask
   Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply", "I'll follow up
@@ -4195,27 +4195,27 @@ side) is checked against the brief before it is shown:
   answer from Bluebird by Friday", "I expect the fee plan by Friday", "David will get back to us with the fee plan
   by Friday", "Ви матимете fee plan до п'ятниці". Your own step toward them keeps its date ("I will get in touch with
   Brightpay by Friday", "I will reply to Bluebird by Friday", "I will send you an update on the fee plan by
-  Friday", "We will not have the Brightpay answer by Friday"). One waiting line written twice in the brief is one
+  Friday", "We will not have the Brightpay answer by Friday"). One waiting line written twice in the Meeting Sheet is one
   rule. "Ready", "done" or "live" counts only when it is said of them or of "it", of the future and with
   a date that is not your own follow-up ("Brightpay will be live by Friday", "we will have Brightpay live by
   Friday", "Brightpay is ready by Friday"); a true state next to your own dated follow-up stays ("Brightpay is live,
   and I will send the recap tomorrow"), and so does your own message ("I can prepare a ready text for
   Brightpay by Friday", "I will have the Brightpay reminder ready by Friday"). The words for your own message are in
   `rules/diet.yaml > brief_guard > own_work`.
-- **Your goal.** When the other side opens the topic of the brief's goal (the "Goal" line, or the line that says
+- **Your goal.** When the other side opens the topic of the Meeting Sheet's goal (the "Goal" line, or the line that says
   "main goal"), a card "🎯 Your ask: ..." reminds you of it, at most once in 5 minutes. Not on your own line or a
   teammate's, and not on an interview call. A hedge that opens the goal ("Likely:") is left out of the card, and the
-  people of the brief (in Latin or Cyrillic letters) are no words of its topic.
+  people of the Meeting Sheet (in Latin or Cyrillic letters) are no words of its topic.
 
 When the whole phrase breaks a rule and the card has nothing else, the card is not shown; otherwise it comes without
 the cut sentence. The headline of an answer, and of a tip whose phrase is gone, is checked the same way (the window
-shows it as the line to say); a headline left with nothing reads "Check the brief before you answer". A tip's
+shows it as the line to say); a headline left with nothing reads "Check the Meeting Sheet before you answer". A tip's
 headline next to its phrase only says what the other side said and is not touched. HELP NOW, a typed question and the wrap check
 only lose the sentence, never the card. Every cut and re-date is logged in the call's timing file (`brief_guard`,
-outcome `brief_rule` for a card not shown; a brief the guard cannot read, or a check that fails on a phrase, is
+outcome `brief_rule` for a card not shown; a Meeting Sheet the guard cannot read, or a check that fails on a phrase, is
 logged once as `brief_guard_error` and the card goes out as it is). Text matching
-only: no extra AI call, the brief is read once when it loads. Without a brief nothing changes. The words of one
-meaning in both languages (the brief is often Ukrainian, the phrase English) and the switch are in
+only: no extra AI call, the Meeting Sheet is read once when it loads. Without a Meeting Sheet nothing changes. The words of one
+meaning in both languages (the Meeting Sheet is often Ukrainian, the phrase English) and the switch are in
 `rules/diet.yaml > brief_guard`; without these words the guard does nothing. To check a saved call:
 
 ```bash
@@ -4227,7 +4227,7 @@ broke a rule before and after; `--list` prints the sentences (call text: keep it
 of 24.11 it changed 9 of 66 phrases: 8 sentences cut (hours and dates named for the next phase, promises to come back
 with a date or an estimate for it, a date promised for a vendor that does not answer, "we are patching it now" for a
 fix done that day) and 1 "yesterday" re-dated, plus 3 of 10 checked headlines (answers that named the hours of the
-next phase: two lose the hours, one is cut whole and shows "Check the brief before you answer"). No card was dropped. Only the rows the engine checks live are counted (tips and answers, not other
+next phase: two lose the hours, one is cut whole and shows "Check the Meeting Sheet before you answer"). No card was dropped. Only the rows the engine checks live are counted (tips and answers, not other
 cards; a tip's headline only when its phrase was cut whole, as live). A second pass over the guarded phrases finds no break; that pass uses the same
 rules, so it shows the guard is consistent, not that it finds every break.
 
@@ -4240,7 +4240,7 @@ rules, so it shows the guard is consistent, not that it finds every break.
 - **A call belongs to another project.** On the call page, the project next to the date is a picker (the same list
   as in Quick and Expert); the page's "…" menu, Home > Recent calls (right click) and the menu bar during a call
   (click the project name) have "Change project…". A call started without a project shows "Project: My calls ·
-  Change" under the tips window's header. Everything of the call moves: the transcript and the skill's twin, the brief,
+  Change" under the tips window's header. Everything of the call moves: the transcript and the skill's twin, the Meeting Sheet,
   tips, notes, Notion links, the judge, the recording parts, its tasks in the register, Home's history, the series (the
   next call of the series starts in the new project) and the search index. Nothing is copied or deleted; when a file
   with the same name is already there, nothing moves. During a call the project changes at once (notes and the Notion
@@ -4278,7 +4278,7 @@ Audio is never sent to an AI; voice prints never leave your Mac.
 to `false` in config.json. Your existing projects stay on this Mac only: nothing moves to the Pacenote server and no
 data of a project is sent for its mode until you choose a mode for that project (the first-start screen or the project's
 storage page; the account default applies only to new projects, or to all of them when you tick "same mode for all my
-projects"). The account default is This Mac only until you choose one in Settings > Storage or on the first-start
+projects"). The account default is This computer only until you choose one in Settings > Storage or on the first-start
 screen; Pacenote never sets it for you (PB-311). One case follows the server without asking: if you already moved a project to the Pacenote server on
 another Mac and its folder on this Mac is empty, this Mac takes the server mode too. Nothing is uploaded at that moment (the folder is empty), and from then on
 the project is kept on the server on this Mac as well. An app older than the server's minimum version never writes to a project kept on
@@ -4392,7 +4392,7 @@ the read-only copy; for a project kept on the server alone the Mac holds a tempo
   is removed with it), so Pacenote shows what exists and offers Export first; your own files in your project folders
   are not touched.
 - **What goes there.** Your account and your devices, and calls by the project's mode (see Where a project is kept
-  above). **For a project kept on the Pacenote server:** every call's transcript, notes, brief, Meeting Sheet (with its
+  above). **For a project kept on the Pacenote server:** every call's transcript, notes, Meeting Sheet (`.brief.md` and `.sheet.json`, with its
   Verbatim block), the call's working files (including the text of the live tips, seen only by you, and the web pages
   researched for the call), the recording if you record, and every file of the project folders except the ones you
   exclude. Files go as they are, including participants' names and email addresses that they contain, encrypted on your
@@ -4581,7 +4581,7 @@ account, and you see it in Who viewed my calls). The organization is responsible
   cannot be loaded, the lists already on screen stay, and an empty Team calendar says it could not load (while it loads, for example just after your organizations changed, it says so and loads at once); signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
   server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
   shared and Team calendar stays empty.
-- **Phone calendar (PB-29, P1, first part).** Settings > Integrations > Calendars > Phone: **Show my calls on the phone** is off by default. When you turn it on, tick the calendars you want under **Show on my phone**. Pacenote then sends your own upcoming events of those calendars (3 hours back to 7 days ahead, at most 300, the nearest first, so the phone already holds next week's calls when the Mac is off; Home, Up next and the team calendar still show 36 hours; title, time, number of other people, Meet, Zoom or Teams link without its query part, and the project when it syncs to the server) to your Pacenote account, for your phone only, at the same pace as the team calendar (a minute after a change, every 5 minutes, the same set again after 6 hours). For an upcoming call you prepared, in a project that syncs to the server, the Meeting Sheet goes too (only for a project kept on this Mac; for a project kept on the server this upload sends no sheet, the phone reads that project from the server): never the Verbatim text, researched pages or the brief. Nothing is sent while the switch is off or nothing is ticked; turning it off, unticking everything or signing out removes your events from the server. An uploaded sheet is deleted from the server by the app when you take it back: the switch off, signing out, its calendar unticked, the event hidden with Not my call, sync off or private by default for its project, or the project moved to the server, and once the event is over or gone from your calendar (a failed delete is tried again at the next sync). Events hidden with Not my call are never sent; only the tick decides whether an event goes, and a project that does not sync (or whose calls are private by default) means the event goes without its project and without a sheet. The phone web app itself comes in a later part.
+- **Phone calendar (PB-29, P1, first part).** Settings > Integrations > Calendars > Phone: **Show my calls on the phone** is off by default. When you turn it on, tick the calendars you want under **Show on my phone**. Pacenote then sends your own upcoming events of those calendars (3 hours back to 7 days ahead, at most 300, the nearest first, so the phone already holds next week's calls when the Mac is off; Home, Up next and the team calendar still show 36 hours; title, time, number of other people, Meet, Zoom or Teams link without its query part, and the project when it syncs to the server) to your Pacenote account, for your phone only, at the same pace as the team calendar (a minute after a change, every 5 minutes, the same set again after 6 hours). For an upcoming call you prepared, in a project that syncs to the server, the Meeting Sheet goes too (only for a project kept on this Mac; for a project kept on the server this upload sends no sheet, the phone reads that project from the server): never the Verbatim text, researched pages or the Meeting Sheet. Nothing is sent while the switch is off or nothing is ticked; turning it off, unticking everything or signing out removes your events from the server. An uploaded sheet is deleted from the server by the app when you take it back: the switch off, signing out, its calendar unticked, the event hidden with Not my call, sync off or private by default for its project, or the project moved to the server, and once the event is over or gone from your calendar (a failed delete is tried again at the next sync). Events hidden with Not my call are never sent; only the tick decides whether an event goes, and a project that does not sync (or whose calls are private by default) means the event goes without its project and without a sheet. The phone web app itself comes in a later part.
   A call you start from a calendar event (on the Mac or on Windows) goes to the server with the same opaque key of that event, so the phone shows the held call's notes on its event (PB-388). Pacenote keeps the event's calendar id and start with the call on your computer when the call starts (a later move or delete of the event changes nothing); only the key leaves the computer. A call without an event, a call recorded before this version and a call of a private project (or a private call) carry no key.
 - **A preparation made on the server from your phone (PB-365, Mac side).** When you tap Prepare on the server on your phone and the Pacenote server prepares the call from what you synced, the call's page and the Up next card show "A preparation from the phone exists" with an Open button. Open opens the phone app's page of that call in your browser (`/m/#/event/<key>` on your Pacenote server; sign in there with your account if the browser asks). That page shows the server's preparation when the Mac has uploaded no sheet of its own for the call; otherwise it shows the Mac's sheet. The Mac never imports it as its own Meeting Sheet and never overwrites its own: you decide. If you prepare the same call on the Mac later, the Mac's result is the one every device shows, the line goes away and the server's preparation stays in its history for 30 days; a server preparation with no time goes away as soon as the Mac has its own. A request you chose the server for is not claimed by the Mac, so one request never runs twice. The Mac learns about it from the same small poll as Prepare my call from the phone (no extra request): the answer must list the server's preparations (`server_preps`, ids and a time only), and the server sends that list empty while its switch for preparing on the server is off. The server does not send that list yet (a server part that follows), so until then nothing shows; with the feature off on the server or an older server, nothing shows either. A preparation tied only to a call, not to a calendar event, is not shown yet. Windows follows later.
 - **Prepare my call from the phone (PB-363, Mac side).** When the phone asks for a preparation, the Mac claims the request with its own device id, prepares the Meeting Sheet unattended (your AI route, project folder, memory and evidence, as with Prepare) and uploads it for the phone with the existing rules (no Verbatim block, no researched pages), then tells the server it ran on the Mac. The Mac asks `GET /v1/prep-requests?pending` every `PN_PWA_MAC_POLL_S` seconds (default 10; the server's answer wins; 5 to 300) and after waking, only while it is open and signed in, never during a live call, and every 10 minutes while the server says the feature is off or is an older one (404, 503). Another Mac of yours may win the claim; a lost claim is dropped quietly. A phone request never opens a dialog: a preparation that needs your choice answers `needs_setup` (no AI route or Claude Code, no project card), an AI with no credit `no_credit`, a running preparation or a live call `busy`, a signed-out Mac `not_signed_in`, anything else `error`. The server gets the code and nothing else. An event with no project, or a project with Sync off or private by default, is prepared on the Mac and nothing is uploaded: the answer says `local_only`. The preparation shows in Up next like one you started there. Windows follows later.
@@ -4798,7 +4798,7 @@ account, and you see it in Who viewed my calls). The organization is responsible
   organization, the join window says it in one line: the organization can see your usage totals, not your calls.
   A call's start says whether a preparation was chosen for it, its Meeting Sheet mode (quick, expert or none) and
   where Start was pressed; its end says which preparation the call had: none, the chosen one, one Pacenote picked up
-  by itself, or one that finished during the call. Never its name or text. Up to version 0.27.2 "has a brief" was
+  by itself, or one that finished during the call. Never its name or text. Up to version 0.27.2 "has a Meeting Sheet" was
   always "no" (fixed in PB-89), so earlier numbers of it say nothing.
   Call and tip quality (PB-93): once a call's quality file (`<stem>.quality.json`, on this Mac) is final, one
   `call_quality` goes with the call's numbers: tips shown, how many came late, the delay (median and 90th
@@ -4818,7 +4818,7 @@ account, and you see it in Who viewed my calls). The organization is responsible
   after-call jobs), the number of requests, input, output, cache read and cache write tokens and the model id (the one
   the role used most). For the preparation, the number of requests is the number of runs (its last successful run plus
   each refresh of it): a successful preparation writes its numbers to a small `<base>.prep-usage.json` (numbers and the
-  model only, no model name on the local route), and the call takes that file with the brief, whether the preparation
+  model only, no model name on the local route), and the call takes that file with the Meeting Sheet, whether the preparation
   was chosen, picked up by title or finished during the call. A failed run and a preparation made outside the app
   are not counted, and on every route but Claude Code the cache reads are part of the input. Wrap-up is every after-call job tagged with the call (notes,
   Notion page, follow-up and their extra passes) that finished before the event went. Never a prompt, an answer, a
@@ -5220,18 +5220,18 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 
 ### 14.1z16 Prompts in Settings (beta)
 
-- **Where.** Settings > General > Advanced > During calls > **Prompts**: three collapsed groups. Before the call: Brief and
+- **Where.** Settings > General > Advanced > During calls > **Prompts**: three collapsed groups. Before the call: Meeting Sheet and
   Meeting Sheet. During the call: Tips and Help now. After the call: Notes, Summary, Recap and Follow-up email. Each row
   shows the prompt's name, **Default** or **Your additions (date)**, and **Open**.
 - **Open.** The full default text, read only: select it or press **Copy**. Below it, **Your additions** (up to 2,000
   characters), **Save**, **Reset** (clears them) and **Close**. Summary and Recap are parts of one meeting-notes request;
-  each gets only its own additions. The brief on Claude Code uses Pacenote's preparation prompt made for each call;
-  the window shows the brief prompt of the other AIs and says so.
+  each gets only its own additions. The Meeting Sheet on Claude Code uses Pacenote's preparation prompt made for each call;
+  the window shows the Meeting Sheet prompt of the other AIs and says so.
 - **What happens.** Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini, the model on
   this Mac), from the next request, after every rule of it, with a line that the rules above win. So they cannot turn
   off the safety rules (text in files and pages is data, never invent) or change the language the text is written in.
   The tips' additions go only into the request that writes a tip; Help now gets the tips' additions and its own.
-- **The stamp.** Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it:
+- **The stamp.** Every Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it:
   default, or the default with your additions of a date, as they were when it started (an edit during a long run does
   not change it; a revised follow-up gets its own stamp). The call page shows it as a small line under the title
   ("Prompts: Meeting Sheet: default · Notes: your additions (25 Nov 2026)"). It is kept in the call's
@@ -5341,7 +5341,7 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 
 ### 14.1z18 The Questions tab: threads (0.30.0, beta)
 
-- **Where.** The tips window has a **Questions** tab next to Transcript, On me and Brief, with a count of the questions
+- **Where.** The tips window has a **Questions** tab next to Transcript, On me and Meeting Sheet, with a count of the questions
   still being searched. Inside it, every question is its own thread, shown as a numbered chip (**1**, **2**, **3**) with
   the question and its status in the tooltip: Preliminary, Searching, Found, Not found, Needs a detail, Search failed or
   Spend limit. **+** after the chips opens a new question with an empty field; the tab always has a field, so a first
@@ -5473,7 +5473,7 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   there deletes the call for good (a read-only copy in the project folder, if the project has one, is removed with
   it), and the sheet shows what exists and offers Export first. The call disappears from your account at once; its files are removed from the storage and its backups within 30 days. Your
   own files in your project folders are not touched.
-  The server step deletes every saved version of the call's files there too: the transcript, the notes, the brief,
+  The server step deletes every saved version of the call's files there too: the transcript, the notes, the Meeting Sheet,
   the recordings and the archive of its service files. Only files whose names start with this call's date, time and
   title are taken, so another call of the same day, a preparation and the project's own files stay. While it runs,
   no upload of the project starts. If the list of files cannot be read in full, a file cannot be deleted, or the
@@ -5617,7 +5617,7 @@ way:
 python -m livetips_m0.quality --md <project folder>/live/<date>-<title>/<call>.app.md [--write]
 ```
 
-A rerun with `--write` keeps the minutes, call type, brief and sheet the app wrote at the call's end. Thresholds:
+A rerun with `--write` keeps the minutes, call type and Meeting Sheet (`.brief.md` and `.sheet.json`) the app wrote at the call's end. Thresholds:
 `rules/quality.yaml > local`. The scoring by an AI judge (CQ3) comes in a later step.
 
 ### 14.4 Shortcuts
@@ -5656,7 +5656,7 @@ late (the PM had already answered), repeated, or carried a number nobody had sai
 3. **Still open?** Before anything is shown, the engine re-reads the lines since the trigger:
    the PM has answered (two lines or one long one), the talk moved on (three other lines),
    or the tip's numbers were said aloud, and the tip is dropped as stale.
-4. **Numbers only from sources.** A number in a tip must exist in the brief, the fact book,
+4. **Numbers only from sources.** A number in a tip must exist in the Meeting Sheet, the fact book,
    the cards or the transcript so far; otherwise that line is dropped and a phrase with an
    unseen number is not shown. Facts marked unverified are never stated.
 5. **What is new.** The model must name what in the tip was not said aloud yet; "tips_given"
@@ -5692,7 +5692,7 @@ address", `references/sweep.md`, `references/presentation.md`).
 11. **Rated on some calls (PB-92).** Settings > General > Privacy > "Rate tips on some calls" (on by default, works
    only with Help improve Pacenote on) replaces the developer switch "Rate tips after each call". After a call ends and
    its after-call jobs are done, the judge v2 (`livetips_m0.quality_judge`, rules in `rules/quality.yaml`) decides
-   whether the call is scored: a prepared call (a chosen, automatic or late brief) of at least 10 minutes, with at
+   whether the call is scored: a prepared call (a chosen, automatic or late Meeting Sheet) of at least 10 minutes, with at
    least 3 tips shown (of the scored kinds tip, fact, answer; else `few_tips`), 60 transcript lines, 20 lines of the other side and less than 30% muted, at most 1 call a day
    and 3 in 7 days. It runs only on the After the call AI saved in Settings > AI, never another AI and never the
    model on this Mac; an AI that is out or whose key was rejected, economy mode, or a provider at its alert share
@@ -5721,7 +5721,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    turn it on with `defaults write <bundle id> qualityEveryCall -bool YES`, the bundle id of
    `app/variants/pacenote.json`),
    the app passes `--owner` and the rules of `rules/quality.yaml > owner` apply: every call of 5 minutes or more is
-   judged, with or without a brief, from 40 transcript lines (few tips, few lines, one-sided and muted calls are still
+   judged, with or without a Meeting Sheet, from 40 transcript lines (few tips, few lines, one-sided and muted calls are still
    skipped). A rehearsal (its
    title starts or ends with "rehearsal") is never judged and never takes a cap slot, whatever call type the app sent.
    A call over the day or week cap is not skipped: it waits (`queued_for: night`, no cap slot), the app reads the queue
@@ -5737,10 +5737,10 @@ address", `references/sweep.md`, `references/presentation.md`).
    `state/quality-weekly.json`: per call type over 7 days the calls, the judged calls, the useful average (weighted by
    judged tips, the current rubric version only), the repeat share and the used share, plus a one-line text for the
    owner's digest (`python -m livetips_m0.quality_weekly --state-dir <state> <live folders>` prints it).
-12. **The speech first.** When the prep has the PM's speech ("Your speech" in the brief), the app
+12. **The speech first.** When the prep has the PM's speech ("Your speech" in the Meeting Sheet), the app
    shows it as the first card the moment the engine starts, without a model call, as the skill does.
 13. **Questions to anyone (0.5.3).** A question asked to anyone on the call gets a tip when the
-   brief, the facts, the cards or the project's Current State hold an answer the PM could give or
+   Meeting Sheet, the facts, the cards or the project's Current State hold an answer the PM could give or
    add: on a team sync the PM is often expected to answer a question put to someone else. Settings >
    AI > "Answer questions to anyone, not only to me" (on by default); off restores the old rule
    (only questions to the PM by name). No tip ever predicts the PM's turn ("your turn", "pause, you
@@ -5761,7 +5761,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    Security > Open Anyway.
    Since 0.32.0 the message names the cause and what to do for it: a helper built for a newer macOS (update macOS or install the build for your macOS; Setup again cannot help), a signature macOS refused (reinstall a fresh copy), a permission, or an unknown cause, each with Copy diagnostics: a button right under the message on Home, in the call form, on the call's page, in the Meeting Sheet and in the menu bar notice (it is also in Settings > About). The first onboarding screen runs the same check (macOS 14.4 or newer, Apple Silicon, the minimum macOS of the bundled helper, read from the file without starting it) before any component installs.
 17. **Preparation by hand (0.5.4).** Start call shows "Preparation": the newest Cowork prep made
-   for this call title (the file name or the title in the brief heading). "Use preparation" lists
+   for this call title (the file name or the title in the Meeting Sheet heading). "Use preparation" lists
    every prep of the project's live folder from the last 14 days, so a prep saved under another name
    can be picked by hand.
 18. **Ukrainian and English by default.** Any languages Whisper knows can be picked for a call, five at most; the first
@@ -5815,10 +5815,10 @@ address", `references/sweep.md`, `references/presentation.md`).
    context, Preparation, Audience and Languages are visible, the rest is under "Advanced". How "Prepare
    now" runs (Claude account or API key, sign-in, model) moved to Settings > AI > Preparation; Start call
    shows one button, its progress (stages from Claude Code's own events: instructions, sources with a
-   file count, brief, cards, facts, check) and the cost when it is done. A prep made in the morning for
+   file count, Meeting Sheet, cards, facts, check) and the cost when it is done. A prep made in the morning for
    an evening call counts as fresh: its age runs from the call time in its name.
    On the ChatGPT account (since 2026-11-11) the progress is a step of four and a clock, "Waiting for
-   ChatGPT: the brief, step 1 of 4 · 2:40": the account sends each part whole, after a few minutes.
+   ChatGPT: the Meeting Sheet, step 1 of 4 · 2:40": the account sends each part whole, after a few minutes.
 32. **End call always ends.** End call reads the recorder's own state, so it stops the call even after
    the app was restarted during it, and then writes the Notion page as usual.
 33. **Two people, one initial.** When two participants share a short form ("Anna K."), both keep their
@@ -5831,8 +5831,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    **The default projects folder (PB-208).** The onboarding folder step makes the folder for you: an existing
    `~/work` is used, otherwise `~/Pacenote Projects` in the home folder is created and set as the work folder. A folder
    you already chose is never replaced; if the folder cannot be made, the step says why and "Choose" picks another. New
-   project does the same when no work folder is set. Prepare brief with no project does not stop quietly: the Get
-   ready sheet offers "New project", and the brief starts once it is made.
+   project does the same when no work folder is set. Prepare Meeting Sheet with no project does not stop quietly: the Get
+   ready sheet offers "New project", and the Meeting Sheet starts once it is made.
 35. **Welcome tour.** A new install opens a short onboarding (seven steps since 0.16.0, eight with the optional
    Connect your tools, 14.1z14): welcome, permissions (microphone, system audio), the work folder and its workspaces,
    your AI, what to install, your calls, connect your tools (optional, Skip), ready. The menu bar panel and Help > Welcome tour run it again.
@@ -5841,7 +5841,7 @@ address", `references/sweep.md`, `references/presentation.md`).
 37. **Links in Call context.** "Prepare now" also reads public web pages you list under "Where to look":
    a client's site, a Google Doc or Sheet shared with anyone (read through its text export), a public
    Notion page (often only partly, Notion renders with scripts). Pages behind a sign-in are skipped and
-   named in the brief's sources.
+   named in the Meeting Sheet's sources.
 38. **Demo window.** Help and About in the menu bar (and the Help menu): "Demo call" and "Demo call:
    presentation" show every element of the window with sample data, for checking the window without a call
    (since 0.8.7 always there, no Option key).
@@ -5938,7 +5938,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    from the latest release.
 56. **A preparation that is late (0.6.0).** Start the call while Prepare now is still writing: the
    preparation finishes in the background, its files join the call, the window shows "Preparation ready"
-   and the speech appears, and tips use the brief from then on. The ⚙ panel's Context block shows the
+   and the speech appears, and tips use the Meeting Sheet from then on. The ⚙ panel's Context block shows the
    preparation: being written (stage and progress), ready and loaded, failed or none.
 57. **Your own shortcuts (0.6.0).** Settings > General > During calls > Shortcuts: Change, press the new keys (with
    Control, Option or Command; Esc cancels), Reset. The HELP button no longer shows the keys; the menu shows
@@ -5957,7 +5957,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    the main one). The title is optional and can be changed during the call (double-click it in the tips
    window). The project folder can be removed from the sources of one call.
 62. **Tips window (0.6.1).** Opacity, Proactive and the other window settings are remembered; Proactive
-   has a hint. "Brief" is called Preparation everywhere, with a Reload. Help and End call buttons look
+   has a hint. "Meeting Sheet" is called Preparation everywhere, with a Reload. Help and End call buttons look
    alike, Start call / End call wording everywhere, new icons in the ⚙ panel help. "Open tips window" and
    a click on the Dock icon bring back the current call, also in standby.
 63. **On me (0.6.1).** Lists only what the PM promised or was asked to do, never other people's updates.
@@ -6015,9 +6015,9 @@ address", `references/sweep.md`, `references/presentation.md`).
 83. **Interactive insights (0.7.0).** Period, project or workspace, a click on a day; the calls of the selection;
    on top in a narrow Home, next to the calls in a wide one. Recent calls show 8, Show all for the rest.
 84. **Deeper preparation (0.7.0, skill v54).** Prepare reads the last 3 calls of the same meeting in full (the app
-   names their transcripts) and the brief (up to ~2500 words) has a "Previous meetings" section: what was discussed,
+   names their transcripts) and the Meeting Sheet (up to ~2500 words) has a "Previous meetings" section: what was discussed,
    questions and whether they were answered, open items, action items with owner, due and status, promises.
-   Since 2026-11-12 the brief gives no homework before the call ("confirm", "verify"): an unknown takes the likely
+   Since 2026-11-12 the Meeting Sheet gives no homework before the call ("confirm", "verify"): an unknown takes the likely
    reading, becomes a question on the call when it matters, or is left out; "Needs confirmation" only for a real
    conflict of two sources.
 85. **Correct cards and On me in the window (0.7.1).** ✎ on a card edits its heading, phrase and points (change,
@@ -6078,7 +6078,7 @@ address", `references/sweep.md`, `references/presentation.md`).
    (rules/learning.yaml). The follow-up is written with Write draft and changed with plain instructions.
 102. **Recording problems are a system state (0.8.5).** No audio at all for 60 s, or no call audio for 45 s while you
    have been quiet for 15 s (never during your own talk), shows a red strip with one action and Details (Mic and Call
-   levels); the brief and the tips stay; it clears by itself (rules/recording.yaml, changed 02.11.2026).
+   levels); the Meeting Sheet and the tips stay; it clears by itself (rules/recording.yaml, changed 02.11.2026).
 103. **Voices stay apart (0.8.5).** A named speaker takes only that person's voice; a rename to another known person
    moves the old person's lines back; the voice library merges two entries of one person and keeps the other
    spelling as an alias (rules/voices.yaml). A preparation finished before a held call of its series ended is that
@@ -6091,14 +6091,14 @@ address", `references/sweep.md`, `references/presentation.md`).
    key $0.77 in 3 minutes, Opus $2.57, the local Gemma 4 26B free but thin. Every preparation keeps its files and
    run.json in prep-runs; a preparation can run on this Mac through Ollama (rules/ai.yaml).
 106. **Call agent and limits per provider (0.9.6).** An opt-in call agent (Settings > AI > Call agent, beta) keeps
-   one Claude session for the whole call, built on the Claude Agent SDK: a question the brief does not answer goes to
-   it, and it looks through the brief, the call so far, the folder index, earlier calls and the files themselves,
+   one Claude session for the whole call, built on the Claude Agent SDK: a question the Meeting Sheet does not answer goes to
+   it, and it looks through the Meeting Sheet, the call so far, the folder index, earlier calls and the files themselves,
    read-only. On a 30 minute test call with five questions it answered all five for $0.11 on Sonnet (about 6 s an
    answer) or $0.01 on Haiku, against $0.33 and about 11 s for the Claude Code search. It needs a Claude API key (never
    the Claude account) and the optional Call agent component. Each provider with a key (Claude, OpenAI, Gemini) has
    its own monthly limit and alert share; economy mode, switched by hand in the menu bar or Settings, moves the agent
    to Haiku with small limits and stops the background searches. **Background searches** (a second switch under Call agent, off by
-   default): when the other side asks you something the brief does not cover, the agent looks it up by itself at low
+   default): when the other side asks you something the Meeting Sheet does not cover, the agent looks it up by itself at low
    priority and shows a card only when it found the answer. Your own question goes first and stops a background search
    in flight. They have their own share of the call ($0.25 and at most six by default, part of the agent budget), run
    at most once a minute and never twice for the same question; economy mode stops them. **Research preparation**
@@ -6109,13 +6109,13 @@ address", `references/sweep.md`, `references/presentation.md`).
 
 ### Live context and freshness
 
-Use **Correct context** in the live brief strip, enter the current participant, goal and source document after
+Use **Correct context** in the live Meeting Sheet strip, enter the current participant, goal and source document after
 `/context`, and press Enter. Preparation starts on the selected provider. When accepted, the correction overrides
 old context, clears the obsolete agenda and automatic cards, and invalidates responses still being generated.
 An error starting preparation keeps the existing context. A failed later preparation leaves the explicit
 correction active; retry Prepare again. Corrections are stored locally with this call's engine run.
 
-The brief opens in a short view; **Full brief and sources** reveals the complete preparation. Ordinary refreshes
+The Meeting Sheet opens in a short view; **Full Meeting Sheet and sources** reveals the complete preparation. Ordinary refreshes
 preserve completed/skipped questions only when their full text matches. A context correction clears those states.
 Automatic tips older than 20 seconds from their source audio are suppressed; manual questions and HELP NOW stay
 available. Identical transcript lines are processed once. Repeated noncritical tips with the exact same topic
@@ -6139,14 +6139,14 @@ on its whole title ("pricing" in "Is your pricing page in English?", "Northwind 
 Analytics today, can you import our dashboards?"), so the model still answers as before HELP NOW had cards, with the
 same passages, Company playbook and Help now additions in Settings: its answer takes the card's place, marked
 "updated" next to the card's kind, with no sound and no move of the window. A model with no answer, or one that gives
-the card's own sentence back, or whose whole answer the brief check cuts, leaves the card as it is with no mark; with the app's API limit reached the card alone
+the card's own sentence back, or whose whole answer the Meeting Sheet check cuts, leaves the card as it is with no mark; with the app's API limit reached the card alone
 stays. A card you hid or edited before the answer came stays hidden or keeps your edit. In Coach mode its title
 starts with "Seller:". Without such a card, when you or a teammate spoke last, on a second press on the same
 question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the
 app's API limit is reached. As every HELP NOW answer before, the card and its update are never taken away by a later
 answer that says otherwise, are not counted as shown tips in the usage analytics, and the saved-call topic-gate audit
-(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written. The card goes through the brief check
-as every answer: a sentence of it that breaks a "do not" rule of the brief is cut, and a card whose whole answer
+(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written. The card goes through the Meeting Sheet check
+as every answer: a sentence of it that breaks a "do not" rule of the Meeting Sheet is cut, and a card whose whole answer
 breaks one is not shown (the model answers). A card that could not be written to the tips file is not counted as
 shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
 carried over to the answer that takes its place.
@@ -6160,7 +6160,7 @@ second to put it clearly.", any other question "Good question, let me check that
 other side "One moment, let me check that.". It is in the call language (your Output language for the call, else the
 language the other side speaks), English or Ukrainian; another language gets no line. It is picked by rules
 (`rules/diet.yaml > help_now_hold`, where the lines and the question patterns live and `enabled: false` turns it off),
-with no model call, never says a number, a yes or a no, and goes through the brief check as every phrase. The answer
+with no model call, never says a number, a yes or a no, and goes through the Meeting Sheet check as every phrase. The answer
 takes its place in the same card, with no "updated" mark (the line was no answer). When the answer card shows at once,
 or the app's API limit is reached (no answer would follow), there is no holding line. When the last HELP NOW answer of
 the call came in under a second (`skip_under_s`, 1.0), the next press shows no line either, since the answer will be

@@ -23,7 +23,7 @@
   "w15.names.label": "Other names people call you, separated by commas",
   "w15.names.hint": "The tips know a line is about you when it uses one of them.",
   "w15.agent.title": "Call agent (beta)",
-  "w15.agent.hint": "For a question the brief does not answer, one agent per call looks through your project with Pacenote's tools. It costs more; off by default.",
+  "w15.agent.hint": "For a question the Meeting Sheet does not answer, one agent per call looks through your project with Pacenote's tools. It costs more; off by default.",
   "w15.agent.on": "Use the call agent",
   "w15.agent.model": "Model",
   "w15.agent.max": "At most per call, USD",

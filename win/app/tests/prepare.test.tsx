@@ -53,7 +53,7 @@ describe("Prepare in Start call", () => {
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
     fireEvent.change(screen.getByLabelText("Sources"), { target: { value: "https://acme.com\nC:\\Users\\Mike\\Documents\\Acme\\notes.md" } });
-    fireEvent.click(screen.getByText("Prepare brief"));
+    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
     expect(calls.find((c) => c.cmd === "pn_prepare")?.args).toEqual({ args: { title: "Weekly sync with Mike", languages: ["uk", "en"], context: "Mike wants the date", mode: "quick",
       sources: [{ uri: "https://acme.com" }, { path: "C:\\Users\\Mike\\Documents\\Acme\\notes.md" }] } });
@@ -76,7 +76,7 @@ describe("Prepare in Start call", () => {
     setPrepared(PREPARED);
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Pricing review with Emily" } });
-    expect(screen.getByTestId("prep-joins").textContent).toContain("This brief is for Weekly sync with Mike");
+    expect(screen.getByTestId("prep-joins").textContent).toContain("This Meeting Sheet is for Weekly sync with Mike");
     expect(screen.getByText("Prepare again")).toBeTruthy();
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
@@ -88,21 +88,21 @@ describe("Prepare in Start call", () => {
     answers.pn_key_status = false;
     const first = render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
-    expect((screen.getByText("Prepare brief") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Preparing needs a Claude key (Settings) or Claude Code signed in on this computer.")).toBeTruthy();
     first.unmount();
     answers.pn_key_status = true;
     answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
-    expect((await screen.findByText("Prepare brief") as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Sync" } });
-    fireEvent.click(screen.getByText("Prepare brief"));
+    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("prep-problem")).textContent).toBe("Claude Code is not signed in. Run claude in a terminal and sign in.");
     cleanup();
     answers.pn_prepare = new Error("the core stopped");
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
-    fireEvent.click(screen.getByText("Prepare brief"));
+    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("prep-problem")).textContent).toContain("Could not prepare the call.");
   });
 });

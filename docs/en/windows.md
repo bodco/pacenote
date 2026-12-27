@@ -88,9 +88,9 @@ language (they follow the language of Windows).
    and changes these languages under Languages; Remove takes a project off the list and leaves its folder
    and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
    they stay in `Documents\Pacenote`.
-3. Brief before the call (the Meeting Sheet): under Start call, Quick takes what you know about the call and its
-   sources (one per line: a file or folder, a link, a note) and Prepare brief builds the Meeting Sheet from the
-   project's files, your earlier calls and the sources: the blocks of facts, the readiness, and the brief, cards and
+3. Meeting Sheet before the call: under Start call, Quick takes what you know about the call and its
+   sources (one per line: a file or folder, a link, a note) and Prepare Meeting Sheet builds the Meeting Sheet from the
+   project's files, your earlier calls and the sources: the blocks of facts, the readiness, and the Meeting Sheet, cards and
    facts the call uses. Expert also picks the meeting type and its blocks, checks which sources can be read and
    whether they fit one pass (too much offers several passes or shortening each source), and researches a site (it
    lists the site's pages, you tick them, they are read as sources). It uses your Claude key when there is one, else
@@ -104,11 +104,11 @@ language (they follow the language of Windows).
    they open one by one with a short pause. A page that is empty or asks to sign in is not added.
 4. The sheet shows under the button: Sheet (correct a fact by clicking it, add or remove facts, hide, show and order
    blocks, settle facts the sources disagree on), Readiness (what is missing: ask it on the call, mark it right, look
-   again, or drop it), Brief (tick its checklist, Correct the brief to edit the whole text; your text is what the call
+   again, or drop it), Meeting Sheet (tick its checklist, Correct the Meeting Sheet to edit the whole text; your text is what the call
    uses), Versions and Export (PDF, Google Doc, Word, Markdown or Copy as rich text; sources as footnotes or a link
-   next to each fact; all blocks, a choice, or For a colleague without My focus and Red lines). A line says how old the brief is and how many files changed since; Refresh rebuilds it, never
+   next to each fact; all blocks, a choice, or For a colleague without My focus and Red lines). A line says how old the Meeting Sheet is and how many files changed since; Refresh rebuilds it, never
    by itself. A sheet made today for the same title shows again instead of a new one. Start the call with the same
-   title and the brief, cards and facts join it. A brief made for another title never joins.
+   title and the Meeting Sheet, cards and facts join it. A Meeting Sheet made for another title never joins.
 5. During the call, Prepare now (or Prepare again) builds the sheet again with what was said so far and an optional
    correction; recording and tips keep going meanwhile, and if it fails the call keeps the previous sheet. A meeting
    that another Pacenote window already records is not recorded twice: Start call says so.
@@ -240,7 +240,7 @@ Every call in the recent list opens its call page:
   skipped), and its lines are edited, removed and added the same way.
 - Series: the other calls of this call's series (calls of the project with the same title), each opens its page.
   Series picks earlier calls of the project into it by hand (suggestions by a similar title, or search by title or
-  date), takes a call out or renames the series. Nothing is added without your click, and the next brief for that
+  date), takes a call out or renames the series. Nothing is added without your click, and the next Meeting Sheet for that
   title reads the series' calls and its open commitments.
 - Analysis: Analyse with... scores the call against a standard (Regular by default, or Project and Product, Customer
   success, Recruiting, Support) on your own AI: a score, what went well, what to say differently next time and each criterion
@@ -303,7 +303,7 @@ Insights under This week shows a period as on the Mac: today, this week, last we
 days you choose, compared with the same days one period back. Four numbers (calls, time on calls, prepared calls,
 the busiest day), the minutes of every day as bars (click a day to see its calls, click it again to go back), the
 calls of the period (a click opens the call page), how the calls went (your share of the talk, calls without a
-decision, open questions, decisions per call with and without a brief), the period in short and this month's Claude
+decision, open questions, decisions per call with and without a Meeting Sheet), the period in short and this month's Claude
 spend against your monthly limit. Sales calls only narrows it to calls with a sales picture.
 
 ## Pacenote account
@@ -405,7 +405,7 @@ Delete everywhere and opening a call from the server are not on Windows yet.
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
 way the AI goes. With neither a key nor Claude Code, Home says before the call that it will only be recorded and
-transcribed (no tips, brief or notes), with Connect AI to open Settings; the card goes as soon as an AI way is there.
+transcribed (no tips, Meeting Sheet or notes), with Connect AI to open Settings; the card goes as soon as an AI way is there.
 
 ## Speaker names
 
@@ -502,7 +502,7 @@ hours with Join.
 Phone: in Settings > Google Calendar > Phone you can show your calls in the Pacenote phone web app. It is off until you
 turn it on. Ticked calendars send each event's title, time, number of other people, call link and project to your
 Pacenote account, for your phone only; when a call you prepared in the current project is coming up, its Meeting Sheet
-goes too (never the Verbatim text, researched pages or the brief), only for a project that syncs to the server and is
+goes too (never the Verbatim text, researched pages or the Meeting Sheet), only for a project that syncs to the server and is
 not private by default. Turning it off, unticking or signing out removes your events and sheets from the server.
 
 ## AI
@@ -526,7 +526,7 @@ limit, and from the limit on Pacenote stops using that key until next month or u
 AIs take over if the switch is on.
 
 The call agent (Settings > Call agent, off by default) keeps one Claude agent for the whole call that looks through
-your project for a question the brief does not answer. It needs its component, the Claude Agent SDK (about 320 MB):
+your project for a question the Meeting Sheet does not answer. It needs its component, the Claude Agent SDK (about 320 MB):
 Install the call agent downloads exactly the pinned packages, each checked against its SHA-256, into the speech
 engine's Python; Remove the call agent takes it out again. It runs on your Claude API key only and never on your
 Claude account; without the component, the key or with Claude's monthly limit reached, the quick lookup answers.
@@ -689,7 +689,7 @@ shown, and one meeting in two of your accounts shows once. When Up next is empty
 calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
 read on Windows yet.
 
-Google links in a brief: under each account, Allow reading Google links asks Google once more, for read-only access
+Google links in a Meeting Sheet: under each account, Allow reading Google links asks Google once more, for read-only access
 to Docs, Sheets and Slides. Then Prepare reads the Google Docs, Sheets and Slides links of the call's context, its
 sources and the invitation through that account before it builds the Meeting Sheet, keeps their text in the project's
 `live\google` folder and uses those copies as sources. A link no account can open shows in Readiness as No access;
@@ -752,7 +752,7 @@ Local copy of Notion: Turn on the local copy (under Notion in Settings) finds th
 see and makes a read-only Markdown copy of them and of the pages shared with Pacenote in your work folder's `_notion`
 (the work folder is `work` or `Pacenote Projects` in your user folder). It updates every 2 hours from 7:00 to 22:00 at
 low priority, never during a call; Run now updates it at once, and the row says when it last did and what went wrong
-in plain words. Add the `_notion` folder as a source of a brief to use it. Edit in Notion, not in the copy. Turn off
+in plain words. Add the `_notion` folder as a source of a Meeting Sheet to use it. Edit in Notion, not in the copy. Turn off
 stops the updates; the copy stays.
 
 ## Google Drive
@@ -782,7 +782,7 @@ plain words. Disconnect removes the key; the calls keep their links.
 
 With HubSpot connected, Prepare finds the participants' emails in the call's context, looks up their contacts, the
 company by their domain (never a free-mail domain or one of your own Google accounts' domains) and its open deal
-updated last, and adds a short "From HubSpot" page to the brief: the company, the deal with its stage, amount, close
+updated last, and adds a short "From HubSpot" page to the Meeting Sheet: the company, the deal with its stage, amount, close
 date and next step, the contacts, the last ten activities and the open tasks, with the time it was taken.
 
 On the call page, the HubSpot part links the call (from the participants' emails the call keeps, or a contact you find
@@ -791,7 +791,7 @@ a note with the summary, decisions and next steps of the notes, the Call (logged
 deal's next step and a follow-up task. The transcript goes only into the note and only when you tick it. Nothing is
 written to another portal than the one the call was linked in. Undo the last update takes it back within 24 hours:
 the note and the task are deleted, the deal's next step and an updated Call get their old values back. Each write is
-a line in the call's `.crm-log.json`; the link is `.crm.json` and the brief's page `.crm.md`, next to the call.
+a line in the call's `.crm-log.json`; the link is `.crm.json` and the Meeting Sheet's page `.crm.md`, next to the call.
 
 Your HubSpot tasks in On you: under HubSpot in Settings, tick "Show my HubSpot tasks in On you". Whose tasks is Mine
 (the HubSpot user with the email of one of your Google accounts, found once and kept) or Anyone's. On you then shows
