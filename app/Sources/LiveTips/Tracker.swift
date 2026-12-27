@@ -74,14 +74,14 @@ final class TrackerModel: ObservableObject {
         var roots = Set(reg.projects.filter { $0.status != "archived" }.map(\.root) + reg.workspaces.map(\.root))
         if !cfg.workRoot.isEmpty { roots.insert(cfg.workRoot) }
         let rootsList = Array(roots).filter { !$0.isEmpty }
-        let local = Register.shared.open(mine: nil).map { c -> TrackerItem in
+        let local = Register.shared.open(mine: nil, includeDone: true).map { c -> TrackerItem in
             let pn = reg.projects.first { $0.slug == c.project }?.name ?? c.project
             let ws = reg.projects.first { $0.slug == c.project }?.workspace ?? ""
             return TrackerItem(id: "c:" + c.id, kind: .task, title: c.text, project: pn, workspace: ws, owner: c.mine ? "me" : c.owner,
                                due: c.due, status: c.status == "open" ? "Open" : c.status, callFile: Register.shared.transcript(c) ?? "",
                                callTitle: Self.callTitle(c),
                                local: c.notionPage.isEmpty, commitment: c)
-        }.filter { $0.local }
+        }.filter { $0.local && !($0.done && !($0.commitment?.crmTask.isEmpty ?? true)) }      // PB-431: a ticked HubSpot-linked item stays with the HubSpot rows
         mirrorAt = cfg.workRoot.isEmpty ? nil : MirrorStatus.load(workRoot: cfg.workRoot).lastRunUTC
         loading = true
         Task.detached(priority: .utility) {
@@ -453,7 +453,7 @@ struct TrackerScreen: View {
         Binding(get: { r.done }, set: { on in
             if let i = r.orgItem { Task { await org.change(i, orgProject: r.orgProject, .init(status: on ? "done" : "open")) } }
             else if let t = htasks.tasks.first(where: { !r.crmTask.isEmpty && $0.id == r.crmTask }) { htasks.tick(t, done: on) }
-            else if let c = r.commitment { if !htasks.mark(c, on ? "done" : "reopen") { register.mark(c) } } else if let u = URL(string: r.url) { NSWorkspace.shared.open(u) } })
+            else if let c = r.commitment { if !htasks.mark(c, on ? "done" : "reopen") { register.mark(c, on ? "done" : "reopen") } } else if let u = URL(string: r.url) { NSWorkspace.shared.open(u) } })
     }
 
     /// PB-77: a row's context menu, for both layouts.

@@ -5884,6 +5884,8 @@
  "day.tasks.anyState": "Open and done",
  "day.tasks.filter": "Whose tasks, open or done, project and call",
  "day.tasks.none": "No open tasks",
+ "day.tasks.noneDone": "No done tasks yet",
+ "day.tasks.noneAll": "No tasks",
  "day.tasks.noMatch": "Nothing found",
  "day.tasks.g.overdue": "Overdue",
  "day.tasks.g.today": "Today",

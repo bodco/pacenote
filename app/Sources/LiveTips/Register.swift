@@ -82,18 +82,19 @@ final class Register: ObservableObject {
     /// Open items, sorted by rules/commitments.yaml > order. `mine`: nil both, true the PM's, false on them.
     /// `project`: one project's items only. PB-183: views call this from their bodies, so no date is parsed here: the
     /// order compares the keys made with the load, and the answer is kept until the register or the day changes.
-    func open(mine: Bool? = true, folder: String? = nil, series: String? = nil, project: String? = nil) -> [Commitment] {
+    /// PB-431: `includeDone` adds the ticked items (the Tracker's Done and All); every other caller keeps the open ones only.
+    func open(mine: Bool? = true, folder: String? = nil, series: String? = nil, project: String? = nil, includeDone: Bool = false) -> [Commitment] {
         let fs = folder.map { [$0] } ?? folders
         let lists = fs.map { ($0, items(in: $0)) }          // also starts the reread of a folder not checked lately
         let day = Self.today()
         if openMemo.version != version || openMemo.day != day { openMemo = (version, day, [:]) }
         let who = mine.map { $0 ? "me" : "them" } ?? "all"
-        let key = ([who, project ?? "*", series ?? "*"] + fs).joined(separator: "\n")
+        let key = ([who, project ?? "*", series ?? "*", includeDone ? "+done" : "open"] + fs).joined(separator: "\n")
         if let hit = openMemo.rows[key] { return hit }
         var seen = Set<String>(), rows: [(Commitment, CommitmentRegister.SortKey)] = []
         for (f, list) in lists {
             let keys = cache[f]?.keys ?? [:]
-            for c in list where c.status == "open" && (mine == nil || c.mine == mine!) && (series == nil || c.series == series!)
+            for c in list where CommitmentRegister.listed(c, includeDone: includeDone) && (mine == nil || c.mine == mine!) && (series == nil || c.series == series!)
                 && (project == nil || c.project == project!) && seen.insert(c.id).inserted {
                 rows.append((c, keys[c.id] ?? CommitmentRegister.SortKey(rank: 2, value: 0)))
             }

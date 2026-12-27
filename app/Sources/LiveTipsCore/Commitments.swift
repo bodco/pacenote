@@ -114,6 +114,17 @@ public enum CommitmentRegister {
         return order.compactMap { items[$0] }
     }
 
+    /// PB-431: the register items a list shows. Open ones always; ticked ones only when the list wants them (the Tracker's
+    /// Done and All); dropped ones never. An item of a deleted call is gone from the fold (op move), so it is in no list.
+    public static func listed(_ c: Commitment, includeDone: Bool) -> Bool {
+        c.status == "open" || (includeDone && c.status == "done")
+    }
+
+    /// PB-431: the words of an empty Tracker list for its status filter ("open", "done", "all").
+    public static func emptyTasksKey(status: String) -> String {
+        status == "done" ? "day.tasks.noneDone" : status == "all" ? "day.tasks.noneAll" : "day.tasks.none"
+    }
+
     public static func readEvents(folder: String) -> [[String: Any]] {
         guard let text = try? String(contentsOfFile: path(folder: folder), encoding: .utf8) else { return [] }
         return text.split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
