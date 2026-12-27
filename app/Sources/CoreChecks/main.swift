@@ -4890,15 +4890,19 @@ func projectsWizard0170() {
 /// PB-429: the sample call shows its four lines, in the file as made now and in the one earlier versions wrote
 /// (no language tag), read by the same reader the call page and Transcript use.
 func sampleCallLinesPB429() {
-    func lines(_ text: String) -> [TranscriptLineParts] { text.split(separator: "\n").compactMap { TranscriptLineFormat.parse(String($0)) } }
+    func lines(_ text: String) -> [CallSpeakers.Line] { CallSpeakers.parse(md: text, snapshot: nil, voicesFile: nil, me: "Me").lines }
     let now = lines(SampleProject.transcript)
-    expect(now.count == 4 && now.first?.label == "Mike" && now.first?.time == "00:00:05" && now.last?.text.hasPrefix("Good.") == true, "pb429: the sample call has its four lines")
-    let legacy = "# Call: Sample kickoff\n- source: sample\n\n[00:00:05] Mike: Thanks for joining.\n[00:00:21] Emily: Most people ask for e-bikes.\n[00:01:02] Sarah: I can share the first design next Tuesday.\n[00:01:40] Mike: Good. Let's keep the deposit: 20 euros.\n"
+    expect(now.count == 4 && now.first?.label == "Mike" && now.first?.t == "00:00:05" && now.allSatisfy { $0.lang == "en" } && now.last?.text.hasPrefix("Good.") == true,
+           "pb429: the sample call has its four lines on the call page (\(now.count))")
+    let legacy = "# Call: Sample kickoff\n- source: sample\n\n[00:00:05] Mike: Thanks for joining.\n[00:00:21] Emily: Most people ask for e-bikes.\n[00:01:02] Emily: I can share the first design next Tuesday.\n[00:01:40] Mike: Good. Let's keep the deposit: 20 euros.\n"
     let old = lines(legacy)
-    expect(old.count == 4 && old[1].label == "Emily" && old[3].text == "Good. Let's keep the deposit: 20 euros.", "pb429: a sample call of an earlier version shows its lines too")
-    let real = TranscriptLineFormat.parse("[10:00:24] Other [S2] (en): Hello: there")
-    expect(real?.label == "Other" && real?.speaker == "S2" && real?.text == "Hello: there", "pb429: a line with a language still reads as before")
-    expect(lines("- source: sample\nnot a line\n").isEmpty, "pb429: a header is not a line")
+    expect(old.count == 4 && old[1].label == "Emily" && old.allSatisfy { $0.lang.isEmpty && $0.tag == nil } && old[3].text == "Good. Let's keep the deposit: 20 euros.",
+           "pb429: a sample call of an earlier version shows its lines too (\(old.count))")
+    let real = lines("[10:00:24] Other [S2] (en): Hello: there")
+    expect(real.count == 1 && real[0].label == "Other" && real[0].tag == "S2" && real[0].lang == "en" && real[0].text == "Hello: there", "pb429: a line with a language still reads as before")
+    let colon = lines("[10:00:24] Dr: Smith (en): hi")
+    expect(colon.first?.label == "Dr: Smith" && colon.first?.text == "hi", "pb429: a colon in a label with a language stays in the label")
+    expect(lines("# Call: Sample kickoff\n- source: sample\nnot a line\n--- end of recording 00:02:00 ---\n").isEmpty, "pb429: a header or a marker is not a line")
 }
 
 func itemIDs0170() {
@@ -8071,7 +8075,8 @@ func allLanguagesPB381() {
     has("Rehearsal.swift", "\"--answers\", tmp, \"--lang\", lang,", "a rehearsal is scored in the call's language")
     has("OrgCardViews.swift", "LanguageMenu(codes: languageCodes)", "the organization card has the whole list")
     has("Languages.swift", "LazyVStack(alignment: .leading, spacing: 1)", "the list draws only the rows in sight")
-    expect(TranscriptLineFormat.parse("[00:00:05] Mike (yue): hi")?.text == "hi" && TranscriptLineFormat.parse("[00:00:05] Mike (haw): hi")?.label == "Mike", "pb381: the call page reads Cantonese and Hawaiian lines")
+    let yueHaw = CallSpeakers.parse(md: "[00:00:05] Mike (yue): hi\n[00:00:06] Mike (haw): hi", snapshot: nil, voicesFile: nil, me: "Me").lines
+    expect(yueHaw.map(\.lang) == ["yue", "haw"] && yueHaw.allSatisfy { $0.label == "Mike" && $0.text == "hi" }, "pb381: the call page reads Cantonese and Hawaiian lines")
 }
 
 /// PB-32 S1 (FB2, D56, rules/output_language.yaml): the output language resolver gives the same answers as the Python one
