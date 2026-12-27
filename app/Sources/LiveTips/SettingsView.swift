@@ -1985,6 +1985,21 @@ final class SettingsWindow {
         }
     }
 
+    /// PB-439: the window as `show` opens it (the notice check opens the same one). The hosting controller does not size
+    /// it (see `HomeWindow.makeWindow`): a long notice grew the window from 692 to 2112 pt. The minimum is the view's own
+    /// `minWidth: 900, minHeight: 600`, which the controller used to hand to the window.
+    static func makeWindow() -> NSWindow {
+        let hc = NSHostingController(rootView: Localized { SettingsView(model: model).noticeBanner() })
+        hc.sizingOptions = []
+        let w = NSWindow(contentViewController: hc)
+        w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
+        w.title = title(for: model.tab)
+        w.setContentSize(NSSize(width: 960, height: 660))
+        w.contentMinSize = NSSize(width: 900, height: 600)
+        w.isReleasedWhenClosed = false
+        return w
+    }
+
     /// PB-437: `anchor` scrolls the pane to that part and marks it for a moment (as a search result does), also when
     /// the window is open on that tab already. Without it the pane opens at its top.
     static func show(tab: String = "general", anchor: String? = nil) {
@@ -1994,11 +2009,7 @@ final class SettingsWindow {
         model.tab = tab                                   // 0.8.7 (F1): notion, keys, calendars open under Integrations
         window?.title = title(for: model.tab)
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { SettingsView(model: model).noticeBanner() }))
-            w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
-            w.title = title(for: model.tab)
-            w.setContentSize(NSSize(width: 960, height: 660))
-            w.isReleasedWhenClosed = false
+            let w = makeWindow()
             window = w
             AskCenter.watch(w)
         }

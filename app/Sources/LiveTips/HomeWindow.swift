@@ -13,23 +13,62 @@ final class HomeWindow {
         guard SignInGate.pass("home", again: { show(delegate: delegate) }) else { return }      // PB-443
         if let w = window {
             w.title = L("home.window.title")
+            w.contentMinSize = minContent()      // PB-439: the style may have changed since it opened
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { HomeView(app: delegate).noticeBanner() }))
-        w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
-        w.title = L("home.window.title")
-        w.styleMask.insert(.resizable)
-        w.setContentSize(NSSize(width: 1280, height: 860))      // 0.24 (R1): the width of the boards
-        w.contentMinSize = NSSize(width: 640, height: 480)     // 0.8.7.1: narrower, the call page was cut on the right
-        w.isReleasedWhenClosed = false
-        _ = w.setFrameAutosaveName("LiveTipsHome")
+        let w = makeWindow(delegate: delegate, autosave: "LiveTipsHome")
         window = w
         AskCenter.watch(w)
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The smallest content: what HomeView asks for (`minWidth` 680, Daybook 552, `minHeight` 560), the window never
+    /// under 640 wide (0.8.7.1: narrower, the call page was cut on the right). The hosting controller used to hand the
+    /// view's part to the window (PB-439 turned that off), so it is set here.
+    static func minContent() -> NSSize {
+        NSSize(width: PNThemeModel.shared.style == .daybook ? 640 : 680, height: 560)
+    }
+
+    /// PB-439: Home's window as `show` opens it (the notice check opens the same one under a probe-only autosave name).
+    /// The hosting controller does not size the window: by default it makes the window's minimum size the content's
+    /// minimum, and a long notice at the narrowest width is a column of single letters, so the window grew taller than the
+    /// screen, stayed so and saved that frame. The size comes only from `setContentSize`, `contentMinSize` and the user.
+    static func makeWindow(delegate: AppDelegate, autosave: String) -> NSWindow {
+        let hc = NSHostingController(rootView: Localized { HomeView(app: delegate).noticeBanner() })
+        hc.sizingOptions = []
+        let w = NSWindow(contentViewController: hc)
+        w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
+        w.title = L("home.window.title")
+        w.styleMask.insert(.resizable)
+        w.setContentSize(NSSize(width: 1280, height: 860))      // 0.24 (R1): the width of the boards
+        w.contentMinSize = minContent()
+        w.isReleasedWhenClosed = false
+        _ = w.setFrameAutosaveName(autosave)
+        WindowFit.cutToScreen(w)      // PB-439: a frame saved taller than the screen comes back cut to it
+        return w
+    }
+}
+
+/// PB-439: a window never bigger than the screen it is on.
+enum WindowFit {
+    /// `frame` cut to `area` (a screen's visible frame) and moved inside it. Pure, so the check can call it.
+    static func cut(_ frame: NSRect, to area: NSRect) -> NSRect {
+        var r = frame
+        r.size.width = min(r.width, area.width)
+        r.size.height = min(r.height, area.height)
+        r.origin.x = min(max(r.minX, area.minX), area.maxX - r.width)
+        r.origin.y = min(max(r.minY, area.minY), area.maxY - r.height)
+        return r
+    }
+
+    @MainActor static func cutToScreen(_ w: NSWindow) {
+        guard let area = (w.screen ?? NSScreen.main)?.visibleFrame else { return }
+        let r = cut(w.frame, to: area)
+        if r != w.frame { w.setFrame(r, display: false) }
     }
 }
 
