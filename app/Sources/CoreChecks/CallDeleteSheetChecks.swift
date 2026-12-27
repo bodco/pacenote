@@ -317,6 +317,19 @@ func callDeleteSheetPB6() {
     expect(!sheetView.contains(".borderedProminent") && !sheetView.contains(".tint(PN.C.danger)"),
            "PB-398: the sheet uses no system prominent button")
 
+    // MARK: PB-428: the window takes the height of its rows (a ScrollView with only a maximum may shrink to nothing)
+    let scrollTails = sheetView.components(separatedBy: "\n").filter { $0.contains(".frame(maxHeight: 520)") }
+    expect(scrollTails.count == 2 && scrollTails.allSatisfy { $0.contains(".fixedSize(horizontal: false, vertical: true)") },
+           "PB-428: the sheet's list and the result's list take their content's height up to 520 pt (fixedSize after the frame)")
+    expect(flow.contains("flow.$phase") && flow.contains("static func fit(") && flow.contains("w.setContentSize(size)"),
+           "PB-428: the window follows the flow's phase and takes the fitting size (loading, list, result)")
+    let updateLines = src("UpdateService.swift").components(separatedBy: "\n").filter { $0.contains(".frame(maxHeight: 220)") }
+    expect(updateLines.count == 1 && updateLines[0].contains(".fixedSize(horizontal: false, vertical: true)"),
+           "PB-428: the update prompt's list of changes (a self-sizing window) takes its content's height up to 220 pt")
+    let measure = src("CallDeleteWindowCheck.swift"), mainSrc = src("main.swift")
+    expect(measure.contains("NSHostingView(") && measure.contains(".fittingSize") && mainSrc.contains("--check-delete-window"),
+           "PB-428: `LiveTips --check-delete-window` measures the fitting size of the real hosting view for loading, list and result")
+
     // MARK: main thread (4.6, test 12): opening, confirming, retrying and stopping reach no file and wait for nothing
     let srcRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let tree = MainThreadCallGraph.sources(root: srcRoot)

@@ -216,6 +216,11 @@ if let i = args.firstIndex(of: "--stealth-window") {
     app.setActivationPolicy(.regular)
     app.run()
 }
+// PB-428: `LiveTips --check-delete-window` measures the Delete call window's fitting size (see CallDeleteWindowCheck.swift).
+if args.contains("--check-delete-window") {
+    _ = NSApplication.shared
+    exit(MainActor.assumeIsolated { CallDeleteWindowCheck.run() })
+}
 if let i = args.firstIndex(of: "--capture-test") {
     let n = i + 1 < args.count ? Int(args[i + 1]) ?? 5 : 5
     captureTest(seconds: n)

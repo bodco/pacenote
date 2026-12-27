@@ -92,7 +92,9 @@ struct CallDeleteSheetView: View {
                 .padding(.horizontal, 22).padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 520)
+            // PB-428: a ScrollView with only a maximum may shrink to nothing in a self-sizing window; fixedSize makes it
+            // take its content's height, and the frame keeps the 520 pt cap (longer lists scroll)
+            .frame(maxHeight: 520).fixedSize(horizontal: false, vertical: true)
             Divider()
             footer.padding(.horizontal, 22).padding(.vertical, 14)
         }
@@ -262,7 +264,9 @@ struct CallDeleteResultView: View {
                 .padding(.horizontal, 22).padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 520)
+            // PB-428: a ScrollView with only a maximum may shrink to nothing in a self-sizing window; fixedSize makes it
+            // take its content's height, and the frame keeps the 520 pt cap (longer lists scroll)
+            .frame(maxHeight: 520).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack(spacing: 10) {
                 if running { ProgressView().controlSize(.small) }

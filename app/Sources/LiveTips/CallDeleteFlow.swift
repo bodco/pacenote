@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import LiveTipsCore
 import SwiftUI
 
@@ -308,6 +309,7 @@ final class LiveDeleteExecutor: DeleteStepExecutor, @unchecked Sendable {
 @MainActor
 enum DeleteCallPanel {
     static var window: NSWindow?
+    private static var phaseWatch: AnyCancellable?
 
     /// Flows whose run is still going: opening "Delete call…" again for that call shows the same run (no Retry on an
     /// entry that is still running).
@@ -319,7 +321,8 @@ enum DeleteCallPanel {
         let running = live[file]
         let flow = running ?? CallDeleteFlow(file: file)
         live[file] = flow
-        let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { CallDeleteView(flow: flow) }))
+        let host = NSHostingController(rootView: Localized { CallDeleteView(flow: flow) })
+        let w = NSWindow(contentViewController: host)
         w.styleMask = [.titled, .closable]
         w.title = L("call.delete.title")
         w.isReleasedWhenClosed = false
@@ -327,8 +330,22 @@ enum DeleteCallPanel {
         flow.onClose = { [weak w] in w?.close() }
         w.center()
         window = w
+        // PB-428: the window grows from the loading line to the list and to the result
+        phaseWatch = flow.$phase.dropFirst().receive(on: DispatchQueue.main).sink { [weak w, weak host] _ in
+            guard let w, let host else { return }
+            fit(w, host.view)
+        }
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         if running == nil { flow.loadSheet() }
+    }
+
+    /// PB-428: the window takes the fitting size of what it shows now, its top edge staying where it is.
+    static func fit(_ w: NSWindow, _ view: NSView) {
+        let size = view.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let top = w.frame.maxY
+        w.setContentSize(size)
+        w.setFrameOrigin(NSPoint(x: w.frame.minX, y: top - w.frame.height))
     }
 }
