@@ -11,6 +11,28 @@ func expect(_ ok: @autoclosure () -> Bool, _ what: String = "", line: Int = #lin
     if ok() { passed += 1 } else { failures += 1; print("FAIL line \(line) \(what)") }
 }
 
+/// PB-437: Help menu > What's New in Pacenote opens Settings > Help with the What's new part in view (not the top),
+/// also when Settings is open already; the other doors to Help (no anchor) still open the top.
+func whatsNewMenuTargetPB437() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    let anchor = SettingsSearch.whatsNewAnchor
+    let entry = SettingsSearch.entries.first { $0.id == anchor }
+    expect(entry?.pane == "help" && entry?.projectPage == false, "PB-437: the What's new anchor is a search entry on the Help pane")
+    let menu = src("MenuBar.swift"), news = src("WhatsNewWindow.swift"), win = src("SettingsView.swift")
+    let body = menu.components(separatedBy: "@objc func openWhatsNew()").dropFirst().first?.components(separatedBy: "\n").first ?? ""
+    expect(body.contains("SettingsWindow.show(tab: \"help\", anchor: SettingsSearch.whatsNewAnchor)"), "PB-437: the menu item opens Help at the What's new anchor")
+    // the anchor sits on the title line: the pane centers the anchor, and the whole history is far taller than the window
+    let titleLine = news.components(separatedBy: "\n").first { $0.contains("Text(L(\"wn.history\"))") } ?? ""
+    expect(titleLine.contains(".settingsAnchor(SettingsSearch.whatsNewAnchor)"), "PB-437: the What's new title carries the anchor")
+    expect(news.components(separatedBy: ".settingsAnchor(SettingsSearch.whatsNewAnchor)").count == 2, "PB-437: the anchor is set once")
+    expect(!news.contains("\"help.whatsnew\""), "PB-437: one anchor name, no second copy of it")
+    expect(win.contains("static func show(tab: String = \"general\", anchor: String? = nil)"), "PB-437: show takes an optional anchor")
+    expect(menu.components(separatedBy: "SettingsWindow.show(tab: \"help\")").count == 1, "PB-437: no door to Help still lacks the anchor by mistake")
+    // other doors to Help keep opening its top: tab "help" without an anchor stays valid
+    expect(SettingsSearch.entries.filter { $0.pane == "help" }.map(\.id).contains(anchor), "PB-437: Help pane entries include the anchor")
+}
+
 func frameRoundTripAcrossChunks() {
     let frames = [Frame(kind: .heartbeat, payload: Data("{\"t\":1}".utf8)),
                   Frame(kind: .micAudio, payload: Data(repeating: 7, count: 640))]
@@ -9774,5 +9796,6 @@ systemTapBufferPB358()
 slowSpeechNoticePB343()
 notesOwedPB377()
 readinessNoPlansPB396()
+whatsNewMenuTargetPB437()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

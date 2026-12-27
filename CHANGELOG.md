@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Help menu > What's New in Pacenote shows the news.** The menu item opened the top of Settings > Help, and the list of changes stood far below it. It now opens Settings > Help scrolled to What's new and marks it for a moment, also when Settings is already open on Help or on another tab. The other ways to open Help still open its top (PB-437).
+
 ## 0.36.2 (2026-12-27)
 
 - **Prepare my call from the phone (Mac side, second part of the phone app).** When your phone asks for a preparation, your Mac now takes the request, prepares the Meeting Sheet the way it does when you press Prepare (your AI route, project folder, memory and evidence), and tells the phone it is done. While the Mac is open and signed in it asks the Pacenote server every 10 seconds (the server can change the interval) and when it wakes from sleep, never during a live call. It never opens a dialog for a phone request: if the preparation needs a choice from you (no AI set up), the AI has no credit, another preparation or a call is running, or you are signed out, the phone is told which of these it was, with no text from your call or sheet. The sheet is uploaded for the phone by the same rules as before (no Verbatim, no researched pages); for a call with no project, or a project with Sync off, it is prepared on the Mac only and the phone says so. The preparation shows in Up next like one you started. Needs the server's phone preparation switch (off by default); with an older server the Mac asks once every 10 minutes and nothing else changes (PB-363).

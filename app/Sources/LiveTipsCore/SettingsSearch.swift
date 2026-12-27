@@ -38,6 +38,8 @@ public struct SettingsSearchEntry: Equatable, Sendable {
 public enum SettingsSearch {
     public static let hubspotGroupKey = "settingsHubSpotGroup"
     static let groupKeys = [hubspotGroupKey]
+    /// PB-437: the news part of Settings > Help; the Help menu item opens Help scrolled to it.
+    public static let whatsNewAnchor = "help.whatsnew"
 
     /// 0.25 (R5, owner 18.11): every pane shows what is needed on top and the rest under one collapsed Advanced.
     /// Whether a pane's Advanced is open is kept in UserDefaults under `advancedKey(scope)` ("1" open, "0" closed).
@@ -98,7 +100,7 @@ public enum SettingsSearch {
         .init("comp.speech", "components", title: "cmp.speech.title", words: "speech model whisper turbo small slow behind battery speed модель мовлення розпізнавання повільно відстає батарея швидкість"),
         .init("comp.load", "components", title: "cmp.load.title", words: "load mode light full automatic fan hot battery slow режим навантаження легкий повний вентилятор гарячий батарея"),   // PB-354
         .init("comp.required", "components", title: "cmp.repair", words: "repair reinstall whisper speech required відновити перевстановити мовлення обовʼязкові"),
-        .init("help.whatsnew", "help", title: "wn.history", words: "what's new changes release notes update що нового зміни оновлення"),
+        .init(whatsNewAnchor, "help", title: "wn.history", words: "what's new changes release notes update що нового зміни оновлення"),
         // after Components: "видалити" / "remove" open Components first
         .init("acc.devices", "account", adv("account"), title: "account.devices.head", words: "devices mac sign out everywhere пристрої вийти"),
         .init("acc.delete", "account", adv("account"), title: "account.delete.head", words: "delete export server data видалити експорт дані сервер"),

@@ -165,7 +165,7 @@ struct WhatsNewHistory: View {
     var body: some View {
         let lang = L10n.lang
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("wn.history")).pnTitle().foregroundStyle(PN.C.text)
+            Text(L("wn.history")).pnTitle().foregroundStyle(PN.C.text).settingsAnchor(SettingsSearch.whatsNewAnchor)   // PB-437: the title, so the scroll lands on the top of the news
             ForEach(WhatsNew.history(WhatsNewStore.items), id: \.version) { g in
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Pacenote " + g.version).pnSection().foregroundStyle(PN.C.text)
@@ -186,6 +186,5 @@ struct WhatsNewHistory: View {
                 .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
             }
         }
-        .settingsAnchor("help.whatsnew")
     }
 }
