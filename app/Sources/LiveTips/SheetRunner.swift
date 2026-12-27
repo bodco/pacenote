@@ -562,7 +562,7 @@ final class SheetRunner: ObservableObject {
                 self.finished(j, code: proc.terminationStatus)
             }
         }
-        do { try p.run() } catch { return L("prep.err.cantStart", ["err": error.localizedDescription]) }
+        do { try p.run() } catch { return EngineGate.launchFailed("sheet build", error, fallback: L("prep.err.cantStart")) }     // PB-430
         process = p
         return nil
     }

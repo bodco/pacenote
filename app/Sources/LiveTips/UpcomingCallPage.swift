@@ -211,6 +211,7 @@ struct UpcomingCallPage: View {
             HomeTagView(kind: kind, text: text, big: true, sub: "· " + sub)
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
             if SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+            if EngineGate.isSentence(note) { InstallComponentsButton() }      // PB-430
             ServerPrepNotice(event: ev, ownPreparedAt: doc?.sheet?.refreshedAt ?? doc?.sheet?.builtAt)     // PB-365: shown only, never imported
         }
     }

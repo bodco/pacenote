@@ -9832,6 +9832,7 @@ participantsLinePB319()
 teamCallPagePB329()
 leadItemsPB330()
 copyDiagnosticsPlacesPB243()
+componentsMissingPB430()
 await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 appsCryptoPB162()
 await appsTokensPB162()

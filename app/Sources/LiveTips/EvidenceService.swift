@@ -575,17 +575,18 @@ final class EvidenceService: ObservableObject {
     }
 
     /// `evidence related --preview --json` for the wizard (read-only, no project lock); nil with the flag off, in the
-    /// offscreen pictures, or when the CLI gives nothing usable.
-    func preview(_ req: [String: Any], root: String, done: @escaping @MainActor (EvidencePreview?) -> Void) {
+    /// offscreen pictures, or when the CLI gives nothing usable. PB-430: the second value is true when the engine (the
+    /// components) is missing, so the wizard row says so instead of looking for related items forever.
+    func preview(_ req: [String: Any], root: String, done: @escaping @MainActor (EvidencePreview?, Bool) -> Void) {
         guard on, !SheetShots.active, let uid = uid(root: root), let p = projects().first(where: { $0.evidenceUid == uid }),
-              let t = target(p) else { done(nil); return }
+              let t = target(p) else { done(nil, false); return }
         var r = req
         prepare(&r, choices: nil)
         let path = (SheetCLI.stateDir as NSString).appendingPathComponent("evidence-preview-\(UUID().uuidString.prefix(8)).request.json")
-        guard SheetCLI.writeRequest(r, to: path) else { done(nil); return }
+        guard SheetCLI.writeRequest(r, to: path) else { done(nil, false); return }
         run(EvidenceCommand.base("related", t) + ["--preview", "--json", "--request-json", "@" + path], env: [:], uid: uid, nice: false) { o in
             try? FileManager.default.removeItem(atPath: path)
-            done(EvidencePreview.parse(o))
+            done(EvidencePreview.parse(o), EvidenceEngine.isMissing(o))
         }
     }
 
