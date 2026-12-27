@@ -92,7 +92,7 @@ final class FollowUpModel: ObservableObject {
             } else if (r["error"] as? String) == FollowUpErrors.transcriptMissing, restored == nil {
                 self.restoreAndWrite(replacingDraft: replacingDraft, launcher: launcher, stoppedByCall: stoppedByCall)
                 return
-            } else { self.error = Self.errorText(r["error"] as? String ?? "") }
+            } else { self.error = Self.errorText(r) }
             if let s = restored { OwnCallRestore.close(s) }
             self.onChange?()
         }
@@ -115,8 +115,17 @@ final class FollowUpModel: ObservableObject {
 
     /// PB-122-int-H (BUG L): the follow-up tool's `transcript_missing` (the call's files are on the server only, the Mac copy
     /// was wiped) is a sentence, never a raw "[Errno 2] No such file or directory".
-    static func errorText(_ code: String) -> String {
-        code == FollowUpErrors.transcriptMissing ? L("followup.wiped") : L("followup.failed", ["err": code])
+    /// PB-430: without the components the shared sentence (the panel adds Install); any other failure a sentence, the
+    /// tool's raw text only as its error class in the log.
+    static func errorText(_ r: [String: Any]) -> String {
+        let code = r["error"] as? String ?? ""
+        switch ComponentsGate.failure(r) {
+        case .components: return EngineGate.sentence
+        case .sentence(let s): return s
+        case .generic:
+            if code != FollowUpErrors.transcriptMissing { AppLog.app("followup: failed (\(Analytics.errorCode(message: code)))") }
+            return code == FollowUpErrors.transcriptMissing ? L("followup.wiped") : L("followup.failed")
+        }
     }
 
     /// "Drop the pricing line": the instruction is applied to the current text and logged.
@@ -138,7 +147,7 @@ final class FollowUpModel: ObservableObject {
             self.busy = false
             if (r["ok"] as? Bool) == true {
                 self.subject = r["subject"] as? String ?? self.subject; self.body = r["body"] as? String ?? self.body; self.lastWritten = self.draftText
-            } else { self.error = Self.errorText(r["error"] as? String ?? "") }
+            } else { self.error = Self.errorText(r) }
             self.onChange?()
         }
     }

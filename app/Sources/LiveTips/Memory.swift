@@ -75,6 +75,7 @@ struct MemoryView: View {
             Text(L("memory.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             if busy { HStack(spacing: 8) { PNSpinner(size: 16); Text(L("memory.searching")).foregroundStyle(PN.C.text2) } }
             if !error.isEmpty { Text(error).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
+            if EngineGate.isSentence(error) { InstallComponentsButton() }      // PB-430
             if !answer.isEmpty { result }
             Spacer()
         }
@@ -126,7 +127,19 @@ struct MemoryView: View {
                 AnalyticsTracker.shared.perf("search", ms: ms, ok: ok)
                 if !ok { AnalyticsTracker.shared.error("ai", code) }
             }
-            model.s.finish(tok, ok: ok, result: r, error: ok ? "" : L("memory.failed", ["err": r["error"] as? String ?? ""]))
+            model.s.finish(tok, ok: ok, result: r, error: ok ? "" : Self.errorText(r, code: code))
+        }
+    }
+
+    /// PB-430: the components sentence (with Install next to it), an app sentence, or the search's own sentence; the
+    /// tool's raw text never shows here, the log gets its error class only (no question, no project).
+    static func errorText(_ r: [String: Any], code: String) -> String {
+        switch ComponentsGate.failure(r) {
+        case .components: return EngineGate.sentence
+        case .sentence(let s): return s
+        case .generic:
+            AppLog.app("search: failed (\(code))")
+            return L("memory.failed")
         }
     }
 }

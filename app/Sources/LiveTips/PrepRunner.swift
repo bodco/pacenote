@@ -465,6 +465,14 @@ final class PrepRunner: ObservableObject {
     /// Starts the prep. Returns an error line, or nil when it started.
     func start(_ r: Request, route forced: String? = nil) -> String? {
         if running { return L("prep.err.running") }
+        // PB-430: every preparation runs a Python tool; without the components the form says so (with Install) before
+        // any AI or route check, and no preparation is started or recorded as failed
+        // (the rule of EngineGate.installed, written out here: this function already reads files, PB-164)
+        let engine = AppConfig.load(from: AppPaths.config).engine, fm = FileManager.default
+        if !ComponentsGate.installed(python: engine.sidecarPython, dir: engine.sidecarDir,
+                                     isExecutable: { fm.isExecutableFile(atPath: $0) }, exists: { fm.fileExists(atPath: $0) }) {
+            return EngineGate.sentence
+        }
         // PB-132 fix round 5: every preparation checks the AIs' credit (Get ready, the queue, Freshness, Live prep,
         // the sheet); the 30-minute and no-overlap guards make a repeat free
         AIRoute.checkCredit("preparation")
@@ -1020,7 +1028,9 @@ final class PrepRunner: ObservableObject {
                 }
             }
         }
-        do { try p.run() } catch { return L("prep.err.cantStart", ["err": error.localizedDescription]) }
+        // PB-430: `p` may be Claude Code or the shell here (the components were checked at the start), so a failed launch
+        // is the plain sentence; the log gets its domain and number
+        do { try p.run() } catch { AppLog.app(ComponentsGate.logLine("prep", error)); return L("prep.err.cantStart") }
         process = p
         running = true
         runRoute = route
