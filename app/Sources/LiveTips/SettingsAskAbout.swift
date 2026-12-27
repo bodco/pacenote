@@ -58,7 +58,8 @@ final class AskAboutStore: ObservableObject {
     private static func run(question: String, lang: String, history: [(question: String, answer: String)],
                             done: @escaping (AskAbout.Answer) -> Void) {
         let c = AppConfigStore.shared.config
-        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(AskAbout.unavailable); return }
+        // PB-430: no saved engine path is the components state too (the built-in help comes with them)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(AskAbout.componentsMissing); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         var args = ["-m", "livetips_m0.docs_ask", "--question", question, "--lang", lang == "uk" ? "uk" : "en"]
@@ -77,7 +78,14 @@ final class AskAboutStore: ObservableObject {
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         // the workQueue is concurrent: a long request does not hold up other work
+        let python = c.engine.sidecarPython, dir = c.engine.sidecarDir
         BackgroundIO.workQueue.async {
+            // PB-430: the shared check before the tool starts (file access, off the main thread): a saved path whose
+            // program is gone says the components are not installed, never "not available right now"
+            guard ComponentsGate.installedOnDisk(python: python, dir: dir) else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { done(AskAbout.componentsMissing) } }
+                return
+            }
             var result = AskAbout.unavailable
             do {
                 if let hist { try hist.write(to: URL(fileURLWithPath: histPath)) }
@@ -165,11 +173,16 @@ struct AskAboutSection: View {
 
     @ViewBuilder private func noAnswerView(_ a: AskAbout.Answer, _ t: AskAboutStore.Turn) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if a.verdict == .unavailable {
+            if a.componentsMissing {
+                // PB-430: the shared sentence and Install, the same as the other screens; no support mail, no retry
+                Text(EngineGate.sentence).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                Text(L("ask.needsComponents")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                InstallComponentsButton()
+            } else if a.verdict == .unavailable {
                 Text(L("ask.unavailable")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
             } else if hasSupport { Text(L("ask.none")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
             else { Text(L("ask.noneNoMail")).font(PN.sys(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
-            supportButton(t)
+            if !a.componentsMissing { supportButton(t) }
         }
     }
 

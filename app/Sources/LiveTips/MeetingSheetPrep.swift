@@ -334,6 +334,7 @@ struct SheetQuickView: View {
             }
             if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
             if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+            if EngineGate.isSentence(draft.note) { InstallComponentsButton() }      // PB-430
             SheetNoProjectOffer(draft: draft)
             HStack(spacing: 12) {
                 HomeLink(L("common.cancel")) { SheetPrepWindow.close(m) }.keyboardShortcut(.cancelAction)
@@ -722,6 +723,7 @@ struct SheetExpertView: View {
                     }
                     if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
                     if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+                    if EngineGate.isSentence(draft.note) { InstallComponentsButton() }      // PB-430
                     SheetNoProjectOffer(draft: draft)
                 }
                 .padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
@@ -1684,6 +1686,7 @@ struct SheetSourcesStep: View {
         let ticked = draft.candidates.filter(\.checked).count
         VStack(alignment: .leading, spacing: 0) {
             PrepSectionHead(number: nil, title: L("sheet.ui.s3.fromFolder", ["name": draft.model.targetName]), note: draft.candidateNote, mono: true)
+            if EngineGate.isSentence(draft.candidateNote) { InstallComponentsButton().pageRow(8) }      // PB-430
             ForEach(list) { c in
                 let i = draft.candidates.firstIndex { $0.id == c.id }
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1733,7 +1736,8 @@ struct SheetEvidencePreviewRow: View {
     @State private var open = false
 
     var body: some View {
-        let lines = EvidenceSourcesText.wizard(draft.evidence, off: draft.evidenceOff, locale: L10n.lang)
+        let lines = EvidenceSourcesText.wizard(draft.evidence, off: draft.evidenceOff, failed: draft.evidenceFailed && !draft.evidenceLoading,
+                                               missing: draft.evidenceMissing, locale: L10n.lang)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Toggle("", isOn: Binding(get: { !draft.evidenceOff }, set: { draft.evidenceOff = !$0 }))
@@ -1743,6 +1747,7 @@ struct SheetEvidencePreviewRow: View {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                         Text(L(l.key, l.vars)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                     }
+                    if draft.evidenceMissing && !draft.evidenceOff { InstallComponentsButton().padding(.top, 4) }      // PB-430
                 }
                 Spacer(minLength: 8)
                 if draft.evidenceLoading { PNSpinner(size: 14) }

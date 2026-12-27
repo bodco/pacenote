@@ -151,6 +151,10 @@ final class SheetDraft: ObservableObject {
     @Published var evidenceOff = false
     @Published var evidenceUnticked: [String] = []
     @Published var evidenceLoading = false
+    /// PB-430: the last preview ended without a result (the row stops "Looking for related items"), or the components
+    /// are not installed (the row says so, with Install).
+    @Published var evidenceFailed = false
+    @Published var evidenceMissing = false
     private var evidencePaths: [String] = []         // files unticked in an earlier sheet of the series
     private var evidenceGen = 0
     var evidenceOn: Bool { EvidenceService.shared.on }
@@ -551,10 +555,13 @@ final class SheetDraft: ObservableObject {
         // the call's own files are excluded by its stem: the build's base (newBase would create the call folder)
         if let b = model.prepBase, !b.isEmpty { req["base"] = b }
         evidenceLoading = true
-        EvidenceService.shared.preview(req, root: root) { [weak self] p in
+        evidenceFailed = false; evidenceMissing = false
+        EvidenceService.shared.preview(req, root: root) { [weak self] p, missing in
             guard let self = self, gen == self.evidenceGen else { return }
             self.evidenceLoading = false
             self.evidence = p
+            self.evidenceFailed = p == nil
+            self.evidenceMissing = p == nil && missing
         }
     }
 
@@ -566,7 +573,7 @@ final class SheetDraft: ObservableObject {
         SheetCLI.run("sources", request: request(out: nil)) { r in
             self.checking = false
             guard let list = r.json?["sources"] as? [[String: Any]] else {
-                self.note = SheetCLI.error(r).map { L("sheet.ui.err.sources", ["e": $0]) } ?? ""
+                self.note = SheetCLI.formError(r, key: "sheet.ui.err.sources", what: "sources") ?? ""      // PB-430
                 self.localCheck()
                 return
             }
@@ -661,7 +668,7 @@ final class SheetDraft: ObservableObject {
         req["live"] = SheetFiles.liveFolder(model) ?? ""
         SheetCLI.run("candidates", request: req) { r in
             guard let list = r.json?["candidates"] as? [[String: Any]] else {
-                self.candidateNote = SheetCLI.error(r).map { L("sheet.ui.err.candidates", ["e": $0]) } ?? ""
+                self.candidateNote = SheetCLI.formError(r, key: "sheet.ui.err.candidates", what: "candidates") ?? ""      // PB-430
                 return
             }
             self.candidates = list.map { o in
@@ -705,7 +712,8 @@ final class SheetDraft: ObservableObject {
                 let st: SizeState = total > w - reserve ? .tooMuch : total > Int(Double(w - reserve) * 0.85) ? .near : .fits
                 self.size = try? JSONDecoder().decode(SizeReport.self, from: JSONSerialization.data(withJSONObject: [
                     "route": self.route, "window": w, "reserve": reserve, "total_tokens": total, "state": st.rawValue]))
-                self.note = SheetCLI.error(r).map { L("sheet.ui.size.local", ["e": $0]) } ?? ""
+                // PB-430: the components sentence alone (the form adds Install), never the raw engine output
+                self.note = SheetCLI.formError(r, key: "sheet.ui.size.local", what: "size") ?? ""
             }
             if self.size?.state == .tooMuch && self.plan == "one" { self.plan = "" }
         }
