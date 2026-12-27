@@ -1,0 +1,48 @@
+MACBUILD waiting for a build slot (max 2 at a time, pool of 3)
+MACBUILD app 83a8bf2755 in pool slot 3 (same name cache) on MacBook-Pro-2, 43 GB free
+=== MACBUILD step core RC 1 (215s)
+...
+3 | 
+
+/Users/knubisoft/PacenoteTeam/macbuild/wt/app-pool3/app/Sources/LiveTipsCore/SX3Engine.swift:637:14: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+635 |         p.standardInput = inp; p.standardOutput = out; p.standardError = err
+636 |         do { try p.run() } catch { throw StartError.launch(redacted(error.localizedDescription)) }
+637 |         lock.lock(); process = p; stdin = inp.fileHandleForWriting; status.phase = .starting; let paused = pausedFor; lock.unlock()
+    |              `- warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+638 |         say("sx3 worker: started")
+639 |         // the exit is applied after the last stdout line (as the evidence worker does), so a "done" is never followed
+
+Foundation.NSLock.lock:2:11: note: 'lock()' declared here
+1 | class NSLock {
+2 | open func lock()}
+  |           `- note: 'lock()' declared here
+3 | 
+
+/Users/knubisoft/PacenoteTeam/macbuild/wt/app-pool3/app/Sources/LiveTipsCore/SX3Engine.swift:637:124: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+635 |         p.standardInput = inp; p.standardOutput = out; p.standardError = err
+636 |         do { try p.run() } catch { throw StartError.launch(redacted(error.localizedDescription)) }
+637 |         lock.lock(); process = p; stdin = inp.fileHandleForWriting; status.phase = .starting; let paused = pausedFor; lock.unlock()
+    |                                                                                                                            `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+638 |         say("sx3 worker: started")
+639 |         // the exit is applied after the last stdout line (as the evidence worker does), so a "done" is never followed
+
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+1 | class NSLock {
+2 | open func unlock()}
+  |           `- note: 'unlock()' declared here
+3 | 
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+[3/5] Write Objects.LinkFileList
+[4/5] Linking CoreChecks
+Build of product 'CoreChecks' complete! (121.90s)
+FAIL line 3261 block: move up passes a hidden empty block
+pb164 micro-benchmark (temp files, not the app): AppConfig 200x uncached=17.67 ms vs cached=1.25 ms; 20-meeting switch sync=1.63 ms (avg 0.08 ms) vs cached=0.008 ms (avg 0.0004 ms)
+PB-183: 1000 commitments sorted in 75.9 ms (best of 3, budget 500 ms)
+PB-23: LiveTips binary scan skipped (no binary newer than the sources next to CoreChecks; run swift build)
+PB-274: ri_energy_nj of CoreChecks 211835567789 -> 212335975198 nJ (1)
+core checks: 40708 passed, 1 failed
+MACBUILD_RESULT {"core": 1}
+
+
+mac-build: RC 1, snapshot of uncommitted changes on top of ed95fbdae, steps {"core": 1}
