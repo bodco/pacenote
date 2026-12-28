@@ -681,6 +681,7 @@ class Migration:
         listed = []
         kept: set = set()
         kept_calls: set = set()
+        self._begin_kept_scan()
         for e in self.inventory(self.root):
             if _attr(e, "sidecar_class") == MAC_ONLY:
                 continue                                # voice prints never leave the Mac
@@ -786,8 +787,20 @@ class Migration:
                 self._event(EVENT_NEEDS_FETCH, rel=rel, drive_file_id=did, kind=kind)
         return changed
 
+    def _begin_kept_scan(self) -> None:
+        """Review r3: the predicate lists the project's calls once per scan (`move_calls.KeptHere.begin_scan`)."""
+        self._kept_off = False
+        begin = getattr(self.call_kept_here, "begin_scan", None)
+        if begin is not None:
+            try:
+                begin()
+            except Exception:
+                self._kept_off = True                   # fail closed: no answer of an older scan, files stay listed
+
     def _call_kept(self, rel: str) -> bool:
         """Fails closed to "send": a predicate that breaks keeps the file listed (pending, named), never dropped."""
+        if getattr(self, "_kept_off", False):
+            return False
         try:
             return self.call_kept_here(rel) is True
         except Exception:

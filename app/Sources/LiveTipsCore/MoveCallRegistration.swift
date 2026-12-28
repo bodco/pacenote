@@ -104,6 +104,21 @@ public enum MoveCallRegistration {
         return (try? JSONSerialization.data(withJSONObject: ["calls": calls], options: [.sortedKeys])) ?? Data()
     }
 
+    /// PB-438 review: the call that is being recorded or finished now is not sent by the move (as Windows holds its
+    /// `active` call and tails): it waits, named, and Continue sends it after the call. A call that runs while the file
+    /// it writes is not known holds every call (fail closed).
+    public static func isLive(_ transcript: String, callOn: Bool, lastFile: String?) -> Bool {
+        guard callOn else { return false }
+        guard let f = lastFile, !f.isEmpty else { return true }
+        let a = (f as NSString).standardizingPath, b = (transcript as NSString).standardizingPath
+        if a == b { return true }
+        // the recorder writes `<key>.md`, the move takes the app's `<key>.app.md` of the same call: one call
+        guard (a as NSString).deletingLastPathComponent == (b as NSString).deletingLastPathComponent,
+              let x = CallLayout.parse((a as NSString).lastPathComponent),
+              let y = CallLayout.parse((b as NSString).lastPathComponent) else { return false }
+        return x.key == y.key
+    }
+
     /// The name the window shows: the call folder (`2026-11-05-weekly-sync`), or the flat file's key.
     public static func callName(_ transcript: String) -> String {
         let n = (transcript as NSString).lastPathComponent
@@ -112,7 +127,7 @@ public enum MoveCallRegistration {
 
     /// One line per call that waits: "2026-11-05-weekly-sync: <what to do>" (up to five, then the count).
     public static func callsLeft(_ left: [Left]) -> [MigrationText] {
-        let known: Set<String> = ["offline", "not_registered", "stopped", "empty", "no_file", "not_allowed", "state_unreadable"]
+        let known: Set<String> = ["offline", "not_registered", "stopped", "empty", "no_file", "not_allowed", "state_unreadable", "active"]
         var out = left.prefix(5).map { l -> MigrationText in
             if !l.text.isEmpty { return MigrationText("storage.migrate.callLeft.error", ["call": l.call, "text": l.text]) }
             return MigrationText("storage.migrate.callLeft." + (known.contains(l.why) ? l.why : "not_registered"), ["call": l.call])

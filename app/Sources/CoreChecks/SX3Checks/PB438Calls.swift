@@ -14,6 +14,8 @@ func sx3CheckPB438Calls() async {
     pb438cWiring()
     pb438cDisk()
     pb438cPlan()
+    pb438cConfirm()
+    pb438cLive()
 }
 
 private func state(_ change: (inout CallSync.State) -> Void) -> CallSync.State.ReadResult {
@@ -148,6 +150,53 @@ func pb438cPlan() {
     let svc = (try? String(contentsOf: here.appendingPathComponent("LiveTips/CallSyncService.swift"), encoding: .utf8)) ?? ""
     expect(svc.contains("MoveCallRegistration.hiddenList(") && svc.contains("hidden-calls.json"),
            "PB-438 review: the Mac gives the worker its hidden calls before the move")
+}
+
+/// PB-438 review r3: the Mac's confirmation says that the calls go to the server first, for every move to the server and
+/// whatever the folder (the M2 text is hidden in a synced or unknown folder), and the screen shows it.
+func pb438cConfirm() {
+    let dry = MigrationDryRun(files: 120, bytes: 2_400_000_000, recordingBytes: 2_100_000_000, excluded: [], removeFiles: 0, removeBytes: 0)
+    for target in [StorageMode.server, .serverCopy] {
+        for folder in [CloudFolder.Verdict.notSynced, .unknown, .synced(.googleDrive)] {
+            let s = StorageMigrationScreen(project: "Orbit", target: target, folder: folder, dryRun: dry)
+            expect(s.callsFirst == MigrationText("storage.migrate.callsFirst"),
+                   "PB-438 review: the confirmation of a move to \(target) in \(folder) says the calls go first")
+        }
+        let running = StorageMigrationScreen(project: "Orbit", target: target, folder: .notSynced, dryRun: dry,
+                                             phase: .running(done: 1, total: 120, fraction: 0.01))
+        expect(running.callsFirst == nil, "PB-438 review: the line is part of the confirmation only")
+    }
+    expect(StorageMigrationScreen(project: "Orbit", target: .local, folder: .notSynced, dryRun: dry).callsFirst == nil,
+           "PB-438 review: a move back to this computer sends no call")
+    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let view = (try? String(contentsOf: here.appendingPathComponent("LiveTips/StorageMigrationView.swift"), encoding: .utf8)) ?? ""
+    expect(view.contains("screen.callsFirst"), "PB-438 review: the migration screen shows the calls line")
+    let batch = (try? String(contentsOf: here.appendingPathComponent("LiveTips/StorageMoveListWindow.swift"), encoding: .utf8)) ?? ""
+    expect(batch.contains("L(\"storage.moveList.callsFirst\")"), "PB-438 review: the window that moves all projects says the calls go first too")
+    for lang in ["en", "uk"] {
+        let s = pb438cStrings(lang)
+        expect(!(s["storage.moveList.callsFirst"] ?? "").isEmpty, "PB-438 review: \(lang) has the batch window's calls line")
+        expect(!(s["storage.failed.step.calls"] ?? "").contains(lang == "en" ? "open the page" : "відкрийте сторінку"),
+               "PB-438 review: Settings no longer sends the person to each call page (\(lang))")
+        expect((s["storage.migrate.callLeft.active"] ?? "").contains("{call}"), "PB-438 review: \(lang) names a call that is still written")
+    }
+}
+
+/// PB-438 review r3: the Mac holds the call that is recorded or finished now, as Windows holds its active call.
+func pb438cLive() {
+    let app = "/p/live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.app.md"
+    let plain = "/p/live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.md"
+    let other = "/p/live/2026-08-03-orbit-kickoff/2026-08-03-0930-orbit-kickoff.app.md"
+    expect(!MoveCallRegistration.isLive(app, callOn: false, lastFile: app), "PB-438 review: no call runs, nothing is held")
+    expect(MoveCallRegistration.isLive(app, callOn: true, lastFile: plain) && MoveCallRegistration.isLive(app, callOn: true, lastFile: app),
+           "PB-438 review: the call being written is held, also by its plain transcript")
+    expect(!MoveCallRegistration.isLive(other, callOn: true, lastFile: plain), "PB-438 review: another call still goes")
+    expect(MoveCallRegistration.isLive(other, callOn: true, lastFile: nil), "PB-438 review: a call runs, its file unknown: every call waits")
+    expect(MoveCallRegistration.callsLeft([.init(call: "2026-12-17-weekly-sync", why: "active")]).first?.key == "storage.migrate.callLeft.active",
+           "PB-438 review: a held call says to press Continue after it ends")
+    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let svc = (try? String(contentsOf: here.appendingPathComponent("LiveTips/CallSyncService.swift"), encoding: .utf8)) ?? ""
+    expect(svc.contains("MoveCallRegistration.isLive(t, callOn:"), "PB-438 review: the pass asks before each call")
 }
 
 private func pb438cStrings(_ lang: String) -> [String: String] {

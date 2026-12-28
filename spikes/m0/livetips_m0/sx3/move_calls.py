@@ -119,37 +119,79 @@ def _hidden(hidden: Optional[Callable[[Path], bool]], t: Path) -> bool:
         return False
 
 
-def kept_here(root, rel: str, hidden: Optional[Callable[[Path], bool]] = None) -> bool:
-    """For the migration (`Migration(call_kept_here=...)`): `rel` is a file of a call the person keeps on this
-    computer (Don't sync, removed from the server, deleted elsewhere, or removed from the list of calls: `hidden`, the
-    one rule of both platforms, as `register` never sends such a call). Such a call is never sent, so none of its files
-    is pending: its transcript, notes and recording, and its `.work/` files (they would go in the call's archive). A
-    call folder holds one call, so a file in it follows the folder's sync record."""
-    from .host import _sync_records                         # the same records the uploader reads the call id from
-    from .migrate import call_folder_of
-    root = Path(root)
-    folder = call_folder_of(rel)
-    if folder is not None:
-        calls = [t for t in project_calls(root) if t.parent == root / folder]
-        if calls and all(_kept_record(state_path(t)) is True or (_hidden(hidden, t) and call_state(t) == SEND)
-                         for t in calls):
+class KeptHere:
+    """For the migration (`Migration(call_kept_here=...)`): `kept(rel)` says `rel` is a file of a call the person
+    keeps on this computer (Don't sync, removed from the server, deleted elsewhere, or removed from the list of calls:
+    `hidden`, the one rule of both platforms, as `register` never sends such a call). Such a call is never sent, so
+    none of its files is pending: its transcript, notes and recording, and its `.work/` files (they would go in the
+    call's archive). A call folder holds one call, so a file in it follows the folder's sync record.
+
+    Review r3: the project's calls are listed once per scan (`begin_scan`, called by `Migration._scan`) and each call
+    folder's verdict is kept for that scan, not walked again for every file (that was quadratic: 80 s a scan for 300
+    calls). The next scan lists again, so a record changed during a pause is seen. Without `begin_scan` the first
+    call lists. Every fail-closed branch is the per-file rule's."""
+
+    def __init__(self, root, hidden: Optional[Callable[[Path], bool]] = None):
+        self.root, self.hidden = Path(root), hidden
+        self.begin_scan()
+
+    def begin_scan(self) -> None:
+        self._by_folder: Optional[Dict[Path, List[Path]]] = None
+        self._folders: Dict[str, bool] = {}
+        self._hid: Dict[Path, bool] = {}
+        self._flat: Optional[Dict[str, List[Path]]] = None
+
+    def _calls(self) -> Dict[Path, List[Path]]:
+        if self._by_folder is None:
+            by: Dict[Path, List[Path]] = {}
+            for t in project_calls(self.root):
+                by.setdefault(t.parent, []).append(t)
+            self._by_folder = by
+        return self._by_folder
+
+    def _hidden_send(self, t: Path) -> bool:
+        if t not in self._hid:
+            self._hid[t] = _hidden(self.hidden, t) and call_state(t) == SEND
+        return self._hid[t]
+
+    def _folder_kept(self, folder: str) -> bool:
+        calls = self._calls().get(self.root / folder, [])
+        if calls and all(_kept_record(state_path(t)) is True or self._hidden_send(t) for t in calls):
             return True
-        work = root / folder / CL.WORK_DIR
+        work = self.root / folder / CL.WORK_DIR
         try:
             recs = sorted(work.glob("*.sync.json"))
         except OSError:
             return False
         got = [_kept_record(p) for p in recs]
         return bool(got) and all(g is True for g in got if g is not None) and any(g is True for g in got)
-    for p in _sync_records(root, rel):
-        got = _kept_record(p)
-        if got is not None:
-            return got
-    m = CL.parse(Path(rel).name)
-    if hidden is not None and m and not m["prep"]:
-        flat = [t for t in project_calls(root) if t.parent == root / "live" and CL.parse(t.name)["key"] == m["key"]]
-        return bool(flat) and all(_hidden(hidden, t) and call_state(t) == SEND for t in flat)
-    return False
+
+    def __call__(self, rel: str) -> bool:
+        from .host import _sync_records                     # the same records the uploader reads the call id from
+        from .migrate import call_folder_of
+        folder = call_folder_of(rel)
+        if folder is not None:
+            if folder not in self._folders:
+                self._folders[folder] = self._folder_kept(folder)
+            return self._folders[folder]
+        for p in _sync_records(self.root, rel):
+            got = _kept_record(p)
+            if got is not None:
+                return got
+        m = CL.parse(Path(rel).name)
+        if self.hidden is not None and m and not m["prep"]:
+            if self._flat is None:
+                self._flat = {}
+                for t in self._calls().get(self.root / "live", []):
+                    self._flat.setdefault(CL.parse(t.name)["key"], []).append(t)
+            flat = self._flat.get(m["key"], [])
+            return bool(flat) and all(self._hidden_send(t) for t in flat)
+        return False
+
+
+def kept_here(root, rel: str, hidden: Optional[Callable[[Path], bool]] = None) -> bool:
+    """One file's answer (`KeptHere` for a whole scan)."""
+    return KeptHere(root, hidden)(rel)
 
 
 def _wait(t: Path, why: str) -> Dict[str, str]:

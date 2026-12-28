@@ -1776,7 +1776,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     call you removed from your list of calls (Remove from this list) is not sent either: it stays on this computer and
     is named the same way. The calls are taken from the project folder, also calls recorded by another computer. Each
     call that waits is named with what to do (for example, for a call the server refused or one too large: mark it
-    Don't sync to keep it here, then move again). The project's Sync switch is not changed by the move; in a server mode its calls always sync. A
+    Don't sync to keep it here, then move again). A call that is still being recorded or finished is not sent then:
+    it waits, named, and Continue sends it after the call. The project's Sync switch is not changed by the move; in a server mode its calls always sync. A
     move that stops says why, with counts and what to do: calls Pacenote could not send to the server yet (by name, for
     example no connection or the server refused one; Continue tries only those again), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
     or cannot be read now (then nothing is changed). The same words stand in the stopped window, after Continue and in

@@ -1214,6 +1214,10 @@ final class CallSyncService: ObservableObject {
         for t in todo {
             let name = MoveCallRegistration.callName(t)
             guard stillRunning() else { left.append(.init(call: name, why: "stopped")); continue }
+            let engine = CallEngine.shared
+            guard !MoveCallRegistration.isLive(t, callOn: engine.isRunning || engine.isFinalizing, lastFile: engine.lastFile) else {
+                left.append(.init(call: name, why: "active")); continue          // review: never a call that is still being written
+            }
             let (there, empty) = await Task.detached(priority: .utility) {
                 (FileManager.default.fileExists(atPath: t), DeadCall.leavesNoTrace(transcript: t))
             }.value

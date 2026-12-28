@@ -266,3 +266,52 @@ def test_project_calls_takes_this_project_only_oldest_first(tmp_path):
     names = [t.name for t in MC.project_calls(root)]
     assert names == ["2026-08-03-0930-orbit-kickoff.app.md", "2026-11-10-1100-orbit-private.app.md",
                      F.APPSTEM + ".md"]
+
+
+def _many_calls(root, n):
+    for i in range(n):
+        d = "2026-09-%02d" % (1 + i % 28)
+        slug = "call-%d" % i
+        stem = "%s-%04d-%s" % (d, 1000 + i, slug)
+        folder = "live/%s-%s/" % (d, slug)
+        F._write(root, folder + stem + ".app.md", b"[00:00:01] Mike (en): hi\n")
+        F._write(root, folder + stem + ".app.notes.md", b"# Notes\n")
+        F._write(root, folder + ".work/" + stem + ".app.tips.jsonl", b"{}\n")
+
+
+def test_one_scan_reads_the_project_calls_once_whatever_the_number_of_files(tmp_path, monkeypatch):
+    """Review r3 blocker 2: the kept-here check walked the whole live/ folder again for every file of the inventory
+    (quadratic: 80 s per scan for 300 calls). One scan lists the project's calls once; the next scan lists them again,
+    so a record changed during a pause is seen."""
+    objects, s, root, p, calls, api = _setup(tmp_path)
+    _many_calls(root, 40)
+    walks = []
+    real = MC.project_calls
+    monkeypatch.setattr(MC, "project_calls", lambda r: walks.append(1) or real(r))
+    m = s.project(F.PID, root).migration()
+    m._scan()
+    assert len(walks) == 1, len(walks)
+    assert m.kept_calls() == ["2026-11-10-orbit-private"]
+    F._write(root, "live/2026-09-01-call-0/.work/2026-09-01-1000-call-0.app.sync.json",
+             json.dumps({"schema": 1, "skip": True}).encode())                 # Don't sync, set during a pause
+    m._scan()
+    assert len(walks) == 2, len(walks)
+    assert m.kept_calls() == ["2026-09-01-call-0", "2026-11-10-orbit-private"]
+
+
+def test_the_kept_here_verdict_is_the_same_with_one_listing_per_scan(tmp_path):
+    """The index gives the same answers as the per-file rule: a kept call folder, a sent one, a hidden one with no row,
+    a broken record (fail closed: listed), and a file outside a call folder."""
+    root, p = _project(tmp_path)
+    old = root / OLD
+    broken = "live/2026-10-01-broken/2026-10-01-0900-broken.app.md"
+    F._write(root, broken, b"x\n")
+    F._write(root, "live/2026-10-01-broken/.work/2026-10-01-0900-broken.app.sync.json", b"{nope")
+    k = MC.KeptHere(root, hidden=lambda t: t == old)
+    assert k(KEPT) and k(KEPT_NOTES) and k(KEPT_WORK)
+    assert k(OLD) and k(OLD[:-3] + ".notes.md")                             # hidden, no row: kept here
+    assert not k(F.TRANSCRIPT)
+    assert not k(broken)                                                    # unreadable record: stays pending
+    assert not k("notes/plan.md")
+    for rel in (KEPT, KEPT_WORK, OLD, F.TRANSCRIPT, broken, "notes/plan.md"):
+        assert k(rel) == MC.kept_here(root, rel, hidden=lambda t: t == old), rel
