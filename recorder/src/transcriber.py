@@ -1648,6 +1648,76 @@ def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
     return True, "misheard" if new or share < 1 else "part" if part else "same", share
 
 
+def _echo_each(me: Line, words: list, ends: list, n: int, near: list, cfg: dict) -> bool:
+    """Is every sentence of the beginning words[:ends[-1]], on its own and at the moment it was said, an echo
+    (echo_check)? "Our budget is $12,000. Got it. We want to start in March.": "Got it." is the owner's, so no."""
+    pre = float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    speech, at, done = me.end - me.t - pre, 0, 0
+    for e in ends:
+        k = len(echo_words(" ".join(words[at:e])))
+        start, stop = me.t + pre + speech * done / n, me.t + pre + speech * (done + k) / n
+        if not echo_check(Line(me.channel, start - pre, me.lang, " ".join(words[at:e]), end=stop), near, cfg)[0]:
+            return False
+        at, done = e, done + k
+    return True
+
+
+def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | None:
+    """PB-442: with no echo cancelling the mic hears the other side, and a reply less than end_silence after that echo
+    ends is in the same segment: "Our budget for the pilot is $12,000. Okay, great." For a mic line that is not wholly
+    an echo: is a beginning of whole sentences an echo (echo_check), heard from the moment the other side started? ->
+    (the own words, when they start, words cut, why), the longest such beginning that ends with the last word of one of
+    their lines and whose every sentence alone is an echo too (_echo_each: own words between two echoes stay), with no more words than their lines it repeats (a few short own
+    words inside an echo sentence, "...$12,000, got it.", are not taken for mishearings); None
+    keeps the line whole. Only timed lines, never all of it, never a beginning that is a part of their
+    line said again ("part"). A beginning of less than 3 words is never cut: a short line said again as it ends ("On
+    Monday?" -> "On Monday. That works.") looks the same in time as its echo, so in doubt the line stays whole."""
+    lag, pre = float(cfg.get("echo_lag", DEFAULTS["echo_lag"])), float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    if me.end is None or me.end - me.t <= pre or not near or any(x.end is None for x in near):
+        return None
+    if not any(abs(x.t - me.t) <= lag for x in near):
+        return None                                 # an echo starts when the other side starts, a reply after it
+    words = me.text.split()
+    ends = [i + 1 for i, w in enumerate(words[:-1]) if w.rstrip("\"'»)")[-1:] in ".?!…"]
+    n = len(echo_words(me.text))
+    last = [ws[-1][0] for ws in (echo_words(x.text) for x in near) if ws]
+    for k in reversed(ends):
+        head, tail = " ".join(words[:k]), " ".join(words[k:])
+        hw = echo_words(head)
+        hn = len(hw)
+        if hn < 3 or hn >= n or not any(_echo_same(hw[-1][0], w) for w in last):
+            continue                                # it must end where they ended: "Got it." is not their words
+        speech = me.end - me.t - pre                # the segment starts pre_roll before its speech
+        split = me.t + pre + speech * hn / n
+        echo, why, _ = echo_check(Line(me.channel, me.t, me.lang, head, end=split), near, cfg)
+        if not echo or why == "part" or not _echo_each(me, words, [e for e in ends if e < k] + [k], n, near, cfg):
+            continue
+        said = [x for x in near if me.t + pre < x.end <= split + lag and x.t + pre < split]
+        if hn > sum(len(echo_words(x.text)) for x in said):
+            continue                                # a word misheard takes the place of theirs, an own word is added
+        t = max(x.end for x in said)                # the echo ends with their speech: the reply comes after
+        return tail, min(max(t, me.t), me.end), hn, why
+    return None
+
+
+def timing_record(line: Line, rec: dict) -> dict:
+    """The line's timing record (latency analysis; the live engine pairs a row with it by time and channel), under the
+    line's time as it is now, kept on the line. PB-442: a mic line cut in Writer.add has the time of its own words."""
+    line.timing = {"t": hhmmss(line.t), "ch": line.channel, **rec}
+    return line.timing
+
+
+def retimed_record(line: Line) -> dict | None:
+    """PB-442: a mic line cut while it was held, after its timing record was written: the same record under the row's
+    time, appended just before the row event, so the live engine finds it for the row and takes the lines in time order
+    (PB-440). None when there is no record yet or it has the row's time already."""
+    rec = getattr(line, "timing", None)
+    if rec is None or rec.get("t") == hhmmss(line.t):
+        return None
+    line.timing = {**rec, "t": hhmmss(line.t), "chars": len(line.text), "retimed_from": rec.get("t")}
+    return line.timing
+
+
 def count_echo_drop(why: str, share: float) -> None:
     """Count one mic line dropped as echo and log it: the reason and the score, never the text."""
     ECHO_DROPPED[why] = ECHO_DROPPED.get(why, 0) + 1
@@ -1693,7 +1763,25 @@ class Writer:
         echo, why, share = echo_check(me, near, self.cfg)
         if echo:
             count_echo_drop(why, share)
+        else:
+            self._cut(me, near)
         return echo
+
+    def _cut(self, me: Line, near: list, text: str | None = None) -> bool:
+        """PB-442: a mic line not yet written that begins with an echo keeps only its own words, at the time they start
+        (echo_cut); _release then writes it by that time. `text`: a new text of a line already cut (a translation)."""
+        was = getattr(me, "echo_from", None)        # (time, text) as decoded, before a cut
+        src = me if text is None else Line(me.channel, was[0], me.lang, text, end=me.end)
+        cut = echo_cut(src, near, self.cfg)
+        if cut is None:
+            return False
+        tail, t, hn, why = cut
+        n = len(echo_words(src.text))
+        if was is None:
+            me.echo_from = (me.t, me.text)
+        me.text, me.t = tail, t
+        log(f"echo: mic line cut ({why}, its first {hn} of {n} words were an echo)")
+        return True
 
     def add(self, line: Line) -> None:
         with self.lock:
@@ -1754,7 +1842,15 @@ class Writer:
             if self.closed:
                 return None
             old = line.row
-            line.text = " ".join(text.split())      # a row is one line; a break would leave an untagged tail
+            was = getattr(line, "echo_from", None)
+            if was is not None:                     # PB-442: the new text is of the whole segment, the echo included
+                probe = Line(line.channel, was[0], line.lang, "", end=line.end)
+                near = [t for t in self.recent_them if self._near(t, probe)]
+                if old or not self._cut(line, near, " ".join(text.split())):
+                    log("echo: a new text of a cut mic line is not applied, the own words stay as heard")
+                    return old
+            else:
+                line.text = " ".join(text.split())  # a row is one line; a break would leave an untagged tail
             if lang:                                # PB-267: decoded again in the language now allowed
                 line.lang, line.translated_from = lang, None
                 if credit is not None and not old:
@@ -8926,6 +9022,9 @@ def main() -> int:
         """The writer is about to append this row: publish its seq. Readers pair rows with seq by this event (time,
         channel, text), not by the timing entries, which also exist for mic lines the writer drops as echo."""
         with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
+            again = retimed_record(line)            # PB-442: a mic line cut after its timing record was written
+            if again is not None:
+                tf.write(json.dumps(again, ensure_ascii=False) + "\n")
             tf.write(json.dumps({"event": "row", "seq": line.seq, "t": hhmmss(line.t), "ch": line.channel,
                                  "text": line.text}, ensure_ascii=False) + "\n")
 
@@ -9097,16 +9196,15 @@ def main() -> int:
         # Timing sidecar (latency analysis): where time goes between speech and the line.
         try:
             with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
-                tf.write(json.dumps({
-                    "t": dt.datetime.fromtimestamp(seg.t_start).strftime("%H:%M:%S"),
-                    "ch": seg.channel, "lang": lang, "dur": round(seg.duration, 1),
+                tf.write(json.dumps(timing_record(line_obj, {   # PB-442: the time of the line, a cut one's own words
+                    "lang": lang, "dur": round(seg.duration, 1),
                     "seg_end": dt.datetime.fromtimestamp(seg.t_end).strftime("%H:%M:%S.%f")[:-3],
                     "queued_s": round(t_asr0 - seg.t_end, 2),
                     "asr_s": round(t_asr1 - t_asr0, 2),
                     "written": dt.datetime.fromtimestamp(t_asr1).strftime("%H:%M:%S.%f")[:-3],
-                    "chars": len(text), "seq": line_obj.seq,
+                    "chars": len(line_obj.text), "seq": line_obj.seq,
                     # PB-30: set only when the line was written in another language than spoken (UI: "translated from")
-                    **({"translated_from": translated_from} if translated_from else {})}, ensure_ascii=False) + "\n")
+                    **({"translated_from": translated_from} if translated_from else {})}), ensure_ascii=False) + "\n")
         except Exception:  # noqa: BLE001
             pass
 
