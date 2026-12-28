@@ -20,6 +20,8 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     "server_objects",
     // PB-331: the organization's mode of a project (read only)
     "org_mode",
+    // PB-455 (G8): a person with may_set_org_mode sets the mode for everyone
+    "set_org_mode",
     // a move the app's exit cut (Continue, Not now) and the files that wait for the server
     "status", "move_drop"];
 /// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere

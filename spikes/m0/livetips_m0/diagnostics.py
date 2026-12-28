@@ -188,7 +188,7 @@ def bundle(root: Path, out_dir: Path, facts: dict | None = None) -> Path:
             for f in src.rglob("*"):
                 if not f.is_file():
                     continue
-                textual = f.suffix.lower() in TEXT_EXT or re.search(r"\.log\.\d+$", f.name)
+                textual = f.suffix.lower() in TEXT_EXT or re.search(r"\.(log|jsonl)\.\d+$", f.name)
                 if not textual or f.stat().st_size > 20_000_000:
                     continue
                 dst = t / sub / f.relative_to(src)

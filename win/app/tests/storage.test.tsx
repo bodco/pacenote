@@ -183,6 +183,48 @@ describe("where a project is kept", () => {
     expect(calls("start")).toEqual([]);
   });
 
+  it("PB-455: a person who may set the organization's mode gets every mode, and choosing the current one sets it for everyone", async () => {
+    answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: "server", may_set: true, org_name: "Northwind" }
+      : a.op === "set_org_mode" ? { ok: true, org_mode: a.args.to, mode: a.args.to } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    expect((await screen.findByTestId("storage-org-line")).textContent).toBe("Your choice here applies to everyone in Northwind.");
+    expect((screen.getAllByRole("radio") as HTMLInputElement[]).map((r) => r.disabled)).toEqual([false, false, false]);
+    fireEvent.click(screen.getAllByRole("radio")[2]!);                 // the project's own mode: no move, the organization's mode
+    await waitFor(() => expect(calls("set_org_mode")).toHaveLength(1));
+    expect(calls("set_org_mode")[0]!.args).toEqual({ to: "server_copy" });
+    expect(calls("plan")).toEqual([]);
+    expect((await screen.findByTestId("storage-org-saved")).textContent).toBe(t("storageWin.orgModeSaved"));
+    fireEvent.click(screen.getAllByRole("radio")[2]!);                 // already the organization's: nothing to send again
+    expect(calls("set_org_mode")).toHaveLength(1);
+  });
+
+  it("PB-455: a refused write of the organization's mode says so and can be chosen again", async () => {
+    let ok = false;
+    answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: null, may_set: true, org_name: "Northwind" }
+      : a.op === "set_org_mode" ? (ok ? { ok: true, org_mode: "server_copy" } : { ok: false, error: "org_mode_not_saved" }) : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    await screen.findByTestId("storage-org-line");
+    fireEvent.click(screen.getAllByRole("radio")[2]!);
+    expect((await screen.findByRole("alert")).textContent).toBe(t("storageWin.orgModeNotSaved"));
+    ok = true;
+    fireEvent.click(screen.getAllByRole("radio")[2]!);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(calls("set_org_mode")).toHaveLength(2);
+  });
+
+  it("PB-455: a done switch by that person sets it for everyone; the move stays done when the server did not take it", async () => {
+    const plan = { ok: true, mode: "server_copy", kind: "m3_to_m2", plan: { plan_id: "p1", blockers: [], files: 0 } };
+    answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: "server_copy", may_set: true, org_name: "Northwind" }
+      : a.op === "plan" ? plan : a.op === "switch" ? { ok: true, org_set: false, answer: { state: "done" } } : { ok: true };
+    render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);
+    await screen.findByTestId("storage-org-line");
+    fireEvent.click(screen.getAllByRole("radio")[1]!);
+    fireEvent.click(await screen.findByRole("button", { name: t("storage.switch.confirm") }));
+    await waitFor(() => expect(calls("switch")).toHaveLength(1));
+    expect((await screen.findByTestId("storage-org-unsaved")).textContent).toBe(t("storageWin.orgModeNotSaved"));
+    expect(screen.queryByTestId("storage-org-saved")).toBeNull();
+  });
+
   it("PB-331: without an organization mode nothing is limited or said", async () => {
     answer = (a) => a.op === "org_mode" ? { ok: true, org_mode: null, may_set: false, org_name: "" } : { ok: true };
     render(<ProjectStorage t={t} slug="nw" mode="server_copy" />);

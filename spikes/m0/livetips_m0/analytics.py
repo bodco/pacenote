@@ -34,7 +34,10 @@ Sends (Analytics.outcome): signed in, POST <api>/v1/telemetry/events with the ac
 pn_account.Server: Accept, Content-Type application/json, Pacenote-Problems: 2, User-Agent Pacenote-Windows/<v>);
 anonymous, POST <api>/v1/telemetry/batch with Content-Type application/json and User-Agent Pacenote (the Mac's).
 200/202 done; 400/413 dropped; 403/404/405/410/422 skipped for good (PB-199: newer batches still go, the batch goes
-after 14 days); anything else (offline, 401, 429, 5xx) stops the send and waits 1, 2, 4 ... minutes up to an hour.
+after 14 days); anything else (offline, 401, 429, 5xx) stops the send and waits. PB-338: the server's Retry-After
+(seconds or an HTTP date, kept between 1 minute and 6 hours; a 429 without it waits an hour) holds every send, a forced
+one too, and is kept in state/analytics.json (`hold_until`) across a restart; any other failure waits 1, 2, 4 ...
+minutes up to an hour. A sign-out under a hold still seals and drops what waits for the account.
 
   python -m livetips_m0.analytics consent --get | --on | --off   [--policy JSON]
   python -m livetips_m0.analytics weekly --api <url> [--worker <url>]
@@ -55,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import email.utils
 import hashlib
 import json
 import math
@@ -723,6 +727,30 @@ def stale(name: str, now: float) -> bool:
 
 def backoff(failures: int) -> float:
     return min(3600.0, 60.0 * 2 ** max(0, failures - 1))
+
+
+RETRY_MIN_S = 60.0                # PB-338: the shortest and the longest wait the server's Retry-After may set
+RETRY_MAX_S = 6 * 3600.0
+
+
+def retry_wait(status: int, retry_after: Optional[str], failures: int, now: float) -> float:
+    """Analytics.retryWait (PB-338): how long to wait after a refused send. `Retry-After` (seconds, or an HTTP date)
+    wins, kept between 1 minute and 6 hours; a 429 without a usable one waits an hour (what the server asks); any other
+    failure keeps the 1, 2, 4 ... minutes."""
+    raw = (retry_after or "").strip()
+    secs: Optional[float] = None
+    if raw:
+        try:
+            n = float(raw)
+            secs = n if n >= 0 and math.isfinite(n) else None
+        except ValueError:
+            try:
+                secs = email.utils.parsedate_to_datetime(raw).timestamp() - now
+            except (TypeError, ValueError, IndexError):
+                secs = None
+    if secs is not None:
+        return min(max(secs, RETRY_MIN_S), RETRY_MAX_S)
+    return 3600.0 if status == 429 else backoff(failures)
 
 
 # MARK: the queue on disk (call these under the lock)
@@ -1448,17 +1476,22 @@ def _valid_api(api: str) -> Optional[str]:
     return None
 
 
-def post_anonymous(url: str, data: bytes, timeout: float = 20.0) -> int:
-    """TelemetrySender/AnalyticsTracker.post: Content-Type and User-Agent Pacenote, no account. 0 when offline."""
+def post_anonymous_h(url: str, data: bytes, timeout: float = 20.0) -> Tuple[int, Optional[str]]:
+    """TelemetrySender/AnalyticsTracker.post: Content-Type and User-Agent Pacenote, no account. (status, Retry-After):
+    0 when offline."""
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "Pacenote"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status
+            return r.status, r.headers.get("Retry-After")
     except urllib.error.HTTPError as e:
-        return e.code
+        return e.code, (e.headers.get("Retry-After") if e.headers else None)
     except (urllib.error.URLError, OSError, TimeoutError, ValueError):
-        return 0
+        return 0, None
+
+
+def post_anonymous(url: str, data: bytes, timeout: float = 20.0) -> int:
+    return post_anonymous_h(url, data, timeout)[0]
 
 
 class _Account:
@@ -1469,6 +1502,7 @@ class _Account:
         self.pn, self.now = pn_account, now
         self.srv = pn_account.Server(api, version)
         self.session, self.access, self.ended = session, None, False
+        self.retry_after: Optional[str] = None        # PB-338: the Retry-After of the last answer
 
     def signed_in(self) -> bool:
         return not self.ended and shell_access.signed(self.session)
@@ -1488,13 +1522,15 @@ class _Account:
     def post(self, b: dict) -> int:
         if not self.access and not self._refresh():
             return 0
+        self.retry_after = None
         try:
-            st, _, _ = self.srv.call("POST", "/v1/telemetry/events", b, token=self.access)
+            st, _, hd = self.srv.call("POST", "/v1/telemetry/events", b, token=self.access)
             if st == 401:
                 self.access = None
                 if not self._refresh(stale=True):
                     return 401
-                st, _, _ = self.srv.call("POST", "/v1/telemetry/events", b, token=self.access)
+                st, _, hd = self.srv.call("POST", "/v1/telemetry/events", b, token=self.access)
+            self.retry_after = (hd or {}).get("retry-after")
             return st
         except self.pn.Offline:
             return 0
@@ -1514,8 +1550,18 @@ def flush(data: Path, api: str, session: Optional[dict], h: dict, version: str =
             return {"ok": True, "busy": True, "sent": 0}
         with filelock.locked(lock_path(data)):
             st = load_state(data)
+            # PB-338: the server's "not before" (Retry-After) holds every send, `force` included; it is kept in the state
+            # file, so a restart reads it. A sign-out still seals and drops what waits for the account (below).
+            hold = _num(st.get("hold_until")) or 0
+            held = now < hold
+            if hold and not held:
+                st.pop("hold_until", None)
+                save_state(data, st)
+            if held and not sign_out:
+                return {"ok": True, "sent": 0, "held": "retry_after", "retry_in": int(math.ceil(hold - now)),
+                        "waiting": len(batches(data))}
             nt = _num(st.get("next_try")) or 0
-            if not force and now < nt:
+            if not force and now < nt and not held:
                 return {"ok": True, "sent": 0, "held": "backoff", "retry_in": int(nt - now),
                         "waiting": len(batches(data))}
             seal(data, h, now)
@@ -1525,7 +1571,7 @@ def flush(data: Path, api: str, session: Optional[dict], h: dict, version: str =
                 return {"ok": True, "sent": 0, "cleared": clear_queue(data), "waiting": 0}
             if not personal:
                 keep_only_org_shared(data, policy, default_org, h, now)
-            todo = batches(data)
+            todo = [] if held else batches(data)
         if base is None:
             return {"ok": False, "error": "no_server", "sent": 0, "waiting": len(todo)}
         acct = _Account(base, version, session, now)
@@ -1548,8 +1594,9 @@ def flush(data: Path, api: str, session: Optional[dict], h: dict, version: str =
                 if not acct.signed_in():            # the session ended or was signed out: the batch waits for a sign-in
                     res["signed_out"] += 1
                     continue
+                retry_after = acct.retry_after
             else:
-                status = post_anonymous(base + "/v1/telemetry/batch", jdump(bd).encode("utf-8"))
+                status, retry_after = post_anonymous_h(base + "/v1/telemetry/batch", jdump(bd).encode("utf-8"))
             oc = outcome(status)
             res["sends"].append({"route": route, "status": status, "events": count, "outcome": oc,
                                  "host": urllib.parse.urlsplit(base).hostname or "?"})
@@ -1558,6 +1605,7 @@ def flush(data: Path, api: str, session: Optional[dict], h: dict, version: str =
                 if oc in ("done", "drop"):
                     u.unlink(missing_ok=True)
                     st["failures"], st["next_try"] = 0, 0
+                    st.pop("hold_until", None)
                     res["sent" if oc == "done" else "dropped"] += 1
                     if oc == "done":
                         res["events_sent"] += count
@@ -1568,8 +1616,11 @@ def flush(data: Path, api: str, session: Optional[dict], h: dict, version: str =
                         u.unlink(missing_ok=True)
                 else:
                     st["failures"] = (_int(st.get("failures")) or 0) + 1
-                    st["next_try"] = now + backoff(st["failures"])
-                    res["retry_in"] = int(backoff(st["failures"]))
+                    wait = retry_wait(status, retry_after, st["failures"], now)
+                    st["next_try"] = now + wait
+                    if status == 429 or retry_after:          # PB-338: the server's word is kept on disk
+                        st["hold_until"] = now + wait
+                    res["retry_in"] = int(wait)
                     failed = True
                 save_state(data, st)
             if failed:

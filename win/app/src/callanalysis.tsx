@@ -11,14 +11,35 @@ import { optional } from "./optional";
 type Crit = { criterion: string; name: string; level: number | string; explanation: string; evidence: { quote: string; t: string }[]; better: string };
 export type AnalysisRun = { id: string; at: string; preset: string; preset_name: string; for_me_only: boolean; state: string; score: number | null;
   summary: string; went_well: string[]; next_time: string[]; criteria: Crit[] };
+/** PB-336: the limit a call missed (the core's `facts().limits`): `reason` is "duration" (stops every run), "own_lines"
+ * (stops the automatic run only) or null, with the measured values and the limits. */
+export type Limits = { reason: "duration" | "own_lines" | null; minutes: number; own_lines: number; min_minutes: number; min_own_lines: number };
 export type AnalysisView = { runs: AnalysisRun[]; presets: { key: string; name: string; needs_method: boolean }[]; default: string;
-  too_short: boolean; unreadable: boolean; code?: string; why?: string; auto?: boolean; auto_setting?: boolean | null };
+  too_short: boolean; unreadable: boolean; code?: string; why?: string; auto?: boolean; auto_setting?: boolean | null; limits?: Limits };
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+export function limitsOf(v: unknown): Limits | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const reason = o.reason === "duration" || o.reason === "own_lines" ? o.reason : null;
+  const [minutes, own, minMin, minOwn] = [num(o.minutes), num(o.own_lines), num(o.min_minutes), num(o.min_own_lines)];
+  if (minutes === null || own === null || minMin === null || minOwn === null) return undefined;
+  return { reason, minutes, own_lines: own, min_minutes: minMin, min_own_lines: minOwn };
+}
+
+/** The Mac's CallAnalysisSection.limitNote: which limit was missed, with the measured value ("" when none). */
+export function limitText(t: T, l: Limits | undefined): string {
+  if (!l || !l.reason) return "";
+  if (l.reason === "duration") return t("analysis.too_short.duration", { min: l.minutes.toFixed(1), limit: String(l.min_minutes) });
+  return t("analysis.too_short.own", { n: l.own_lines, limit: l.min_own_lines });
+}
 
 export function analysisOf(v: unknown): AnalysisView | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Partial<AnalysisView>;
   return { runs: Array.isArray(o.runs) ? o.runs : [], presets: Array.isArray(o.presets) ? o.presets : [], default: String(o.default ?? "regular"),
-    too_short: !!o.too_short, unreadable: !!o.unreadable, code: o.code, why: o.why,
+    too_short: !!o.too_short, unreadable: !!o.unreadable, code: o.code, why: o.why, limits: limitsOf(o.limits),
     auto: typeof o.auto === "boolean" ? o.auto : undefined, auto_setting: typeof o.auto_setting === "boolean" ? o.auto_setting : null };
 }
 
@@ -73,13 +94,17 @@ export function CallAnalysis({ t, id, report }: { t: T; id: string; report: (wha
   };
   const run = a.runs[shown];
   const choices = a.presets;
-  const msg = outcome(t, a);
+  // PB-336: the limit that stopped it, with its numbers: after a refused click, and for a call with no run yet
+  const limit = a.code === "too_short" || a.runs.length === 0 ? limitText(t, a.limits) : "";
+  const msg = a.code === "too_short" && limit ? "" : outcome(t, a);
+  const anyway = !run && a.limits?.reason === "own_lines";       // the click is offered for the own-lines limit only
   return (
     <section aria-labelledby="h-analysis" data-testid="analysis">
       <h3 id="h-analysis">{t("analysis.title")}</h3>
       {busy && <p className="muted" aria-live="polite">{t("analysis.running")}</p>}
       {msg && <p className="muted" role="status" data-testid="analysis-outcome">{msg}</p>}
-      {!run && !busy && (a.too_short ? <p className="muted">{t("analysis.too_short")}</p> : <p className="muted">{t("analysis.sees_none")}</p>)}
+      {limit && <p className="muted" role="status" data-testid="analysis-limit">{limit}</p>}
+      {!run && !busy && !limit && (a.too_short ? <p className="muted">{t("analysis.too_short")}</p> : <p className="muted">{t("analysis.sees_none")}</p>)}
       {run && (
         <div data-testid="analysis-run">
           {a.runs.length > 1 && (
@@ -110,7 +135,7 @@ export function CallAnalysis({ t, id, report }: { t: T; id: string; report: (wha
       )}
       {!a.unreadable && !a.too_short && (
         <p className="row">
-          <button type="button" disabled={busy} onClick={() => start(pick || undefined)}>{run ? t("analysis.again") : t("analysis.run_with")}</button>
+          <button type="button" disabled={busy} onClick={() => start(pick || undefined)}>{run ? t("analysis.again") : anyway ? t("analysis.run_anyway") : t("analysis.run_with")}</button>
           <select aria-label={t("analysis.title")} value={pick || a.default} onChange={(e) => setPick(e.target.value)}>
             {choices.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
           </select>
