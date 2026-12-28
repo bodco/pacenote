@@ -28,6 +28,7 @@
   "nav.label": "Main",
   "nav.home": "Home",
   "nav.settings": "Settings",
+  "day.new.helpWin": "New call: start it now, plan it or transcribe a recording",
   "firstrun.step": "Step {n} of {total}",
   "firstrun.welcome.title": "Welcome to Pacenote",
   "firstrun.welcome.body": "Pacenote is a quiet co-driver for your calls: a short Meeting Sheet before, tips while you talk, and notes after.",

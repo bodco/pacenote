@@ -6,7 +6,8 @@ import type { Progress, Status } from "./setup";
 import type { ModesCtx } from "./modesview";
 import type { UpEvent } from "./calendar";
 
-export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string };
+/** `defaultStyle` (PB-449): the style a fresh install of this line opens in (Daybook for Dev, Broadsheet for Prod). */
+export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string; defaultStyle?: string };
 export type Core = { python: string; root: string; source: string };
 export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
 /** `onServer` (G8, M2): the call's files left this PC after a verified upload; its page brings the text back first. */

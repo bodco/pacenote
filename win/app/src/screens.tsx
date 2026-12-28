@@ -278,7 +278,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <form className="card" onSubmit={(e) => { e.preventDefault(); if (canStart) c.startCall(); }}>
         <ProjectBar c={c} />
         <div className="row">
-          <input aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
+          <input id="call-title" aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
           <LanguagePicker t={t} ui={c.lang} label={t("home.call.lang")} codes={c.langs} on={c.setLangs} />
           <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
         </div>
@@ -309,27 +309,32 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <TeamCalendarLine t={t} goSettings={goSettings} />
       <h2>{t("home.recentCalls")}</h2>
       {team.lead && <WhoseCalls t={t} value={team.filter} set={team.setFilter} />}
-      {!team.showsMine ? null : c.recent.length === 0 ? (
-        <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>
-      ) : (
-        <ul className="calls">
-          {c.recent.map((r) => (
-            <li key={r.id}>
-              <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} onClick={() => openNotes(r.id)}>
-                <span className="ctitle">{r.title}</span>
-                <span className="muted">{r.date}{r.time ? ` ${r.time}` : ""}{r.minutes !== null ? `, ${lengthText(t, r.minutes)}` : ""}</span>
-                <span className="muted">{r.hasNotes ? t("home.tag.notesReady") : t("home.recent.noNotes")}</span>
-              </button>
-              <button type="button" className="link" data-testid={"hide-" + r.id} onClick={() => hideCall(c, r.id)}>{t("home.recent.hide")}</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {team.showsMine && <CallList c={c} openNotes={openNotes} />}
       <HomeTeam t={t} lang={c.lang} team={team} />
       <WeekStats c={c} openStats={goStats} />
       <CallSearch c={c} open={openNotes} />
       <TranscribeCard c={c} open={openNotes} />
     </main>
+  );
+}
+
+/** The PM's own past calls (Home and, PB-449, the Calls screen of the side menu): open one, or hide it. */
+export function CallList({ c, openNotes }: { c: Ctx; openNotes: (id: string) => void }) {
+  const { t } = c;
+  if (c.recent.length === 0) return <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>;
+  return (
+    <ul className="calls">
+      {c.recent.map((r) => (
+        <li key={r.id}>
+          <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} onClick={() => openNotes(r.id)}>
+            <span className="ctitle">{r.title}</span>
+            <span className="muted">{r.date}{r.time ? ` ${r.time}` : ""}{r.minutes !== null ? `, ${lengthText(t, r.minutes)}` : ""}</span>
+            <span className="muted">{r.hasNotes ? t("home.tag.notesReady") : t("home.recent.noNotes")}</span>
+          </button>
+          <button type="button" className="link" data-testid={"hide-" + r.id} onClick={() => hideCall(c, r.id)}>{t("home.recent.hide")}</button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

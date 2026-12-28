@@ -65,6 +65,15 @@ anyway. Nothing else should be turned off. This is the standard Windows prompt f
 screen on a Pacenote installer has not been checked yet, and neither have the button names on a Windows in another
 language (they follow the language of Windows).
 
+## The window
+
+The side menu on the left is the Mac's, in the same order: Call (a menu with New call, Plan a call and Transcribe a
+recording), Day (Home), Calls (your past calls, their search, the week and Insights), Tasks (the Tracker), Team (for
+a team lead), Search (when you have calls) and, under a line, Console (the web console in its own window) and
+Settings. The header has the search of the calls too. Every item is a button that Tab and Narrator reach; in the Call
+menu the arrow keys, Home and End move, Enter chooses and Escape closes it. The first run, a call and the screen after
+it keep the whole window, without the side menu.
+
 ## A call
 
 1. On Home, type the call's title, check the call language next to Start call and press Start call (the tray menu has Start call and End
@@ -702,8 +711,13 @@ one, Escape clears it.
 - Call agent: on or off, its model, a spending limit per call and whether it may act on its own.
 - Spending: a soft and a hard limit per call and a monthly limit for the AI.
 - General: start Pacenote when you sign in to Windows (it starts in the tray), the mode (light, dark or the Windows
-  setting) and the style (Broadsheet by default, Roadbook or Volya), as on the Mac. Both apply at once in the main
-  window and the tips window.
+  setting) and the style (Roadbook, Broadsheet, Volya or Daybook), as on the Mac. Pacenote opens in Broadsheet;
+  Pacenote Dev opens in Daybook, and an older Dev install moves to Daybook once after the update. A style you pick
+  after that is kept, and the mode never changes by itself. Both apply at once in the main window and the tips window.
+  A style changes only the colours, the type and the corners: the window is laid out the same way in every style.
+- Projects: each project has a colour (Automatic, Blue, Green, Terracotta, Plum, Mustard or Brown). Automatic is the
+  colour Pacenote gave the project and keeps; a colour you pick stays until you pick Automatic again, and a project
+  added later never changes it. The colours are kept in the same file and under the same keys as on the Mac.
 
 - Dictionary: company, product and people names the transcript gets wrong. The correct words go to the speech model
   first; each "heard as" variant (comma-separated) is replaced by the correct word in the transcript. Suggested from
@@ -981,12 +995,11 @@ local build without a key says so. The installer itself is on the download page,
 
 The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing for 0.36.3) compared the Mac of 0.36.3 with this client by reading the code. What Windows still lacks, with its card and size (S under a day, M a few days, L a feature):
 
-- **M01** The Daybook look: the style in Settings > General, its tokens and menus, the project colours (PB-373), the Dark blue, and a tips window that can show its Daybook layout and two panes. (card "Windows › Daybook, the base: the style, the side menu, the day rules and project colours", L)
 - **M02** Home as the day: the next call on top, the week and the day as a time line, two calls at one time ask which one you join, and a button that opens the ready Meeting Sheet from a running call. (PB-403, L)
 - **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
 - **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
-- **M06** The tips window that shows one thing at a time with fewer buttons in the head; its two panes cannot be reached until the Daybook style can be chosen. (PB-405, M)
+- **M06** The tips window that shows one thing at a time with fewer buttons in the head; Daybook can be chosen now (PB-449), but its one-view layout and two panes are not checked on Windows yet. (PB-405, M)
 - **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
 - **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)

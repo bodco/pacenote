@@ -29,6 +29,13 @@ pub struct Line {
     /// W12 (slice 5): kid -> raw Ed25519 public key of the variant's signed entitlements (app/variants > entitlementKeys).
     #[serde(default)]
     pub entitlement_keys: std::collections::BTreeMap<String, String>,
+    /// PB-449: the style a fresh install opens in (app/variants > defaultStyle: Daybook for Dev, Broadsheet for Prod).
+    #[serde(default = "broadsheet")]
+    pub default_style: String,
+}
+
+fn broadsheet() -> String {
+    "broadsheet".into()
 }
 
 const BAKED: &str = include_str!("../line.gen.json");
@@ -76,7 +83,17 @@ mod tests {
             badge: "Dev".into(),
             updater_pubkey: String::new(),
             entitlement_keys: Default::default(),
+            default_style: "daybook".into(),
         }
+    }
+
+    #[test]
+    fn an_older_baked_line_without_a_default_style_is_broadsheet() {
+        let mut v = serde_json::to_value(line("LiveTips-dev")).unwrap();
+        assert_eq!(v["defaultStyle"], "daybook");
+        v.as_object_mut().unwrap().remove("defaultStyle");
+        let l: Line = serde_json::from_value(v).unwrap();
+        assert_eq!(l.default_style, "broadsheet");
     }
 
     #[test]

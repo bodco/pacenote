@@ -28,6 +28,7 @@
   "nav.label": "Головне",
   "nav.home": "Головна",
   "nav.settings": "Налаштування",
+  "day.new.helpWin": "Новий дзвінок: почати зараз, запланувати або розшифрувати запис",
   "firstrun.step": "Крок {n} з {total}",
   "firstrun.welcome.title": "Ласкаво просимо до Pacenote",
   "firstrun.welcome.body": "Pacenote тихо їде з вами в дзвінку: коротка підготовка перед ним, підказки під час розмови і нотатки після.",

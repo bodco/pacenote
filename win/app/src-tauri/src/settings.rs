@@ -32,6 +32,8 @@ pub fn run(python: &Path, core: &Path, data: &Path, op: &str, patch: Option<&Val
     c.args(["-m", "livetips_m0.app_settings", op]).current_dir(core.join("spikes").join("m0"));
     crate::sidecar::core_env(&mut c, data);
     c.env("PYTHONDONTWRITEBYTECODE", "1").env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").stdin(Stdio::piped());
+    // PB-449: the line's default style (Daybook for Dev): a fresh file starts in it, an old Dev file moves to it once
+    c.env("PN_DEFAULT_STYLE", crate::line::current().default_style);
     let mut child = c.spawn().map_err(|e| format!("app_settings: {e}"))?;
     let _ = crate::job::adopt(&child);
     if let Some(mut i) = child.stdin.take() {
