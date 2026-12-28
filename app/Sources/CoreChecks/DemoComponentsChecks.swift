@@ -75,6 +75,16 @@ func demoWithoutComponentsPB444() {
            "PB-444: every demo open writes its probe numbers once, a working one too, so a harness run names the cause")
     expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && ShotDemo.frozen == nil"),
            "PB-444: a page that never answers is caught by a time limit (not in the shot modes)")
+    // fix round 3: a refused link (WebKitErrorDomain 102), a cancelled load (-999) or a navigation after the page loaded
+    // never replaces a working demo; a call's tips window reloads a page whose web process ended (WebKit stops doing it
+    // once the delegate has the method)
+    expect(prompter.contains("if pageReady { return false }") && prompter.contains("ns.code == NSURLErrorCancelled { return false }")
+           && prompter.contains("ns.domain == \"WebKitErrorDomain\" && ns.code == 102 { return false }")
+           && prompter.components(separatedBy: "if Self.navigationFailureCounts(error, pageReady: pageReady) { pageFailed(error) }").count == 3,
+           "PB-444: only a failed first load of the page fails the window, never a refused link or a cancelled load")
+    let term = prompter.components(separatedBy: "func webViewWebContentProcessDidTerminate").dropFirst().first?.components(separatedBy: "\n    }\n").first ?? ""
+    expect(term.contains("if args.demo { pageFailed(") && term.contains("if webReloads <= 2 { webView.reload() }"),
+           "PB-444: a call's tips window reloads a page whose web process ended, only the demo shows its explaining view")
     expect(prompter.contains("DemoUnavailableView()"), "PB-444: a demo page that failed is replaced by the explaining view")
     let view = gate.components(separatedBy: "struct DemoUnavailableView").dropFirst().first?.components(separatedBy: "\n}\n").first ?? ""
     expect(view.contains("L(\"demo.unavailable\")") && view.contains("CopyDiagnosticsButton()") && !view.contains("EngineGate") && !view.contains("InstallComponentsButton"),

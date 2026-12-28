@@ -549,6 +549,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     private var pageFailureLogged = false
     private var demoPartErrors = 0
     private var demoFirstPart = 0
+    private var webReloads = 0
     static let demoErrorsJS = """
       window.__pnErr = {n: 0, f: 0, l: 0};
       window.addEventListener('error', function (e) {
@@ -587,9 +588,32 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     /// Numbers only, never page text: a probe that is anything else is not written.
     static func probeNumbers(_ s: String) -> String { s.allSatisfy { $0.isNumber || $0 == " " || $0 == "-" } ? s : "" }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { pageFailed(error) }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { pageFailed(error) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { pageFailed(NSError(domain: "WKErrorDomain", code: 2)) }
+    /// Fix round 3: only the first load of the page can fail the window. A link the policy refused (an https link opens in
+    /// the browser: WebKitErrorDomain 102), a load that was cancelled (NSURLErrorDomain -999) or any navigation after the
+    /// page loaded leaves a working window as it is.
+    static func navigationFailureCounts(_ error: Error, pageReady: Bool) -> Bool {
+        let ns = error as NSError
+        if pageReady { return false }
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return false }
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return false }
+        return true
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if Self.navigationFailureCounts(error, pageReady: pageReady) { pageFailed(error) }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if Self.navigationFailureCounts(error, pageReady: pageReady) { pageFailed(error) }
+    }
+    /// Fix round 3: WebKit may no longer reload a page whose web process ended once the delegate has this method, so a
+    /// call's tips window reloads it here, at most twice per window (a page that ends its process on every load does not
+    /// loop), and only the demo shows its explaining view.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if args.demo { pageFailed(NSError(domain: "WKErrorDomain", code: 2)); return }
+        webReloads += 1
+        AppLog.app("tips window: web process ended (WKErrorDomain 2), reload \(webReloads)")
+        if webReloads <= 2 { webView.reload() }
+    }
 
     /// The page did not load or did not start: app.log gets the error's domain and number only (no path, no title), and
     /// for the demo the probe's numbers.
