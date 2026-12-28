@@ -494,8 +494,10 @@ describe("the frame (PB-449)", () => {
     expect(await screen.findByTestId("transcribe")).toBeTruthy();
     fireEvent.click(within(nav).getByRole("button", { name: "New call" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Plan a call" }));
-    expect(await screen.findByTestId("prepare")).toBeTruthy();
-    expect(screen.getByLabelText("Call title")).toBeTruthy();
+    // PB-400: the form holds the entry; the Meeting Sheet itself is on the call's own page. The title takes the focus
+    expect(await screen.findByTestId("prepare-entry")).toBeTruthy();
+    expect(screen.queryByTestId("prepare")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Call title")));
     // On you is on Tasks
     fireEvent.click(within(nav).getByRole("button", { name: "Tasks" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_register")).toBe(true));

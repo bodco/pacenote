@@ -32,7 +32,9 @@ export async function copyText(text: string): Promise<void> {
 
 type Note = { k: "copied" } | { k: "saved"; name: string } | { k: "problem"; what: string; detail: string };
 
-export function NotesBody({ c, id }: { c: Ctx; id: string | null }) {
+/** `shown`: the text the call page shows (PB-400: without the Decisions and Risks it lists itself); Copy and Save as
+ * Markdown always take the full notes. */
+export function NotesBody({ c, id, shown }: { c: Ctx; id: string | null; shown?: string | null }) {
   const { t } = c;
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function NotesBody({ c, id }: { c: Ctx; id: string | null }) {
   };
   return (
     <>
-      <article data-testid="notes-body"><Markdown text={text} /></article>
+      <article data-testid="notes-body"><Markdown text={shown ?? text} /></article>
       <div className="row actions" data-testid="notes-actions">
         <button onClick={copy}>{t("after.copy")}</button>
         <button disabled={busy} onClick={save}>{t("tr.saveMd")}</button>
