@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+import weakref
 
 import numpy as np
 
@@ -76,13 +77,16 @@ class Shim:
     PB-459: with two or more languages the detector and the decode of a phrase share one encoder pass. The detector
     encodes the frames the decode encodes first (the phrase's first 30 s window, as faster-whisper's generate_segments
     cuts it) and keeps that one result; the model's encode hands it back only for exactly those frames on the same
-    thread, and the slot is emptied at the decode's first encode and at its end. At most one phrase is kept. Where the
-    library lacks a piece of this (an older faster-whisper), everything runs as before: two passes."""
+    thread. There is one slot: the next detection replaces it, the next decode on that thread empties it at its first
+    encode and again at its end. A detection of the sound this thread has just decoded (the language offer after a
+    line, PB-267; the PB-345 check after a decode) runs the library's own detector as before and keeps nothing. Where
+    the library lacks a piece of this (an older faster-whisper), everything runs as before: two passes."""
 
     def __init__(self, model, beam: int = 1):
         self._model = model
         self.beam = int(beam)
         self._kept = None           # (thread id, encoder input frames, encoder output) of the last detected phrase
+        self._done = None           # (thread id, weak reference to the sound) of the last decode
         self._lock = threading.Lock()
         self._encode = None         # the model's own encode, when the pass can be shared
         fe, inner = getattr(model, "feature_extractor", None), getattr(model, "model", None)
@@ -90,7 +94,18 @@ class Shim:
                 and callable(fe) and getattr(fe, "nb_max_frames", None)
                 and callable(getattr(inner, "detect_language", None))):
             self._encode = model.encode
+            self._own = "encode" in vars(model)     # an encode set on the object itself (not the class's) is put back
             model.encode = self._shared_encode
+
+    def _unhook(self, model) -> None:
+        """Give the model its own encode back (only when the hand-over is still the one set there)."""
+        d = getattr(model, "__dict__", None)
+        if self._encode is None or d is None or d.get("encode") != self._shared_encode:
+            return
+        if self._own:
+            d["encode"] = self._encode
+        else:
+            del d["encode"]         # the class's encode again; no reference from the model to itself
 
     @property
     def model(self):
@@ -98,12 +113,13 @@ class Shim:
 
     @model.setter
     def model(self, value) -> None:
-        """transcriber.release_whisper sets None: the kept frames and the model's encode go with it, so nothing in the
-        Shim holds the model and its memory is freed at once."""
+        """transcriber.release_whisper sets None: the kept frames go, and the old model gets its own encode back, so
+        nothing in the Shim holds the model, the model does not hold the Shim, and its memory is freed at once."""
         with self._lock:
             if value is not self._model:
+                self._unhook(self._model)
                 self._encode = None     # another model (or none): two passes, as before
-            self._model, self._kept = value, None
+            self._model, self._kept, self._done = value, None, None
 
     def _shared_encode(self, features):
         """The model's encode with the hand-over: the kept output only for the same frames on the same thread."""
@@ -124,6 +140,20 @@ class Shim:
             if self._kept is not None and self._kept[0] == threading.get_ident():
                 self._kept = None
 
+    def _mark_done(self, audio) -> None:
+        """Remember which sound this thread decoded last: a weak reference only, the sound itself is never kept."""
+        try:
+            ref = weakref.ref(audio)
+        except TypeError:           # a list or another object without weak references: never matched
+            ref = None
+        with self._lock:
+            self._done = (threading.get_ident(), ref) if ref is not None else None
+
+    def _just_decoded(self, audio) -> bool:
+        with self._lock:
+            done = self._done
+        return done is not None and done[0] == threading.get_ident() and done[1]() is audio
+
     def transcribe(self, audio, path_or_hf_repo=None, language=None, initial_prompt=None,
                    condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4), no_speech_threshold=0.6,
                    logprob_threshold=-1.0, compression_ratio_threshold=2.4, verbose=None, **_):
@@ -139,11 +169,12 @@ class Shim:
                     "compression_ratio": s.compression_ratio} for s in segs]   # the generator decodes here
         finally:
             self._drop()            # PB-459: never kept past the decode, even when it failed
+            self._mark_done(audio)
         return {"language": info.language, "segments": out, "text": " ".join(s["text"] for s in out)}
 
     def language_probs(self, audio) -> dict:
         a = np.asarray(audio, dtype=np.float32)
-        if self._encode is not None:
+        if self._encode is not None and not self._just_decoded(audio):
             # PB-459: the decode's first window (content frames, the extractor's extra last frame left out)
             features = self.model.feature_extractor(a)
             n = int(self.model.feature_extractor.nb_max_frames)

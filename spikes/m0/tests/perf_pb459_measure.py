@@ -7,9 +7,10 @@ Not a pytest test (no test_ prefix): a one-command measurement with the line's v
     <data>/venv/Scripts/python.exe spikes/m0/tests/perf_pb459_measure.py --wav a.wav --wav b.wav --langs uk,en
 
 Every --wav is one phrase (16 kHz mono 16-bit); a single long --wav is cut into --seg-s pieces. For each phrase the
-restricted detector picks the most likely of --langs and the phrase is decoded in it, as the recorder does with two
-languages. Both ways run on every phrase (before first, then shared). One JSON line with numbers only goes to stdout:
-never the text of a phrase, only whether the two texts and languages are equal.
+recorder's own choice (transcriber.Whisper.choose over the restricted detector) picks the language of --langs and the
+phrase is decoded in it, as the recorder does with two languages. Both ways run on every phrase after one warm-up and
+take turns going first. One JSON line with numbers only goes to stdout: never the text of a phrase, only how many of
+the texts and of the chosen languages (with the foreign mark) are equal.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import sys
 import time
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -34,15 +36,24 @@ def read_wav(path: str) -> np.ndarray:
         return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def one_way(shim: FW.Shim, phrases, langs, count) -> dict:
-    count["n"] = 0
-    t0 = time.perf_counter()
-    rows = []
-    for a in phrases:
-        probs = shim.language_probs(a)
-        lang = max(langs, key=lambda x: probs.get(x, 0.0))
-        rows.append((lang, shim.transcribe(a, language=lang)["text"], probs))
-    return {"passes": count["n"], "seconds": round(time.perf_counter() - t0, 1), "rows": rows}
+def one_phrase(shim: FW.Shim, langs, a, count, leg: dict) -> None:
+    """The recorder's own choice (transcriber.Whisper.choose, the bias and the foreign threshold at their defaults),
+    then the decode in the chosen language, as with two languages in a call."""
+    import transcriber as T
+    probs = {}
+
+    def detector(x):
+        probs.update(shim.language_probs(x))
+        return probs
+
+    me = SimpleNamespace(langs=list(langs), detector=detector, bias=float(T.DEFAULTS["lang_bias"]),
+                         foreign_min=float(T.DEFAULTS["lang_foreign_min"]))
+    n0, t0 = count["n"], time.perf_counter()
+    lang, _heard, foreign = T.Whisper.choose(me, a, list(langs), langs[0])
+    text = shim.transcribe(a, language=lang)["text"]
+    leg["seconds"] += time.perf_counter() - t0
+    leg["passes"] += count["n"] - n0
+    leg["rows"].append((lang, foreign, text, dict(probs)))
 
 
 def main(argv=None) -> int:
@@ -72,20 +83,27 @@ def main(argv=None) -> int:
 
     model.encode = counted
     before = FW.Shim(model)
-    before._encode = None               # the code before PB-459: the library's own detector, its own encode
-    model.encode = counted
-    FW.warm(before, langs[0])
-    old = one_way(before, audio, langs, count)
+    before._unhook(model)               # the code before PB-459: the library's own detector on its own encode
+    before._encode = None
     shared = FW.Shim(model)             # this branch: the detector's pass is handed to the decode
-    new = one_way(shared, audio, langs, count)
-    diff = max((abs(o[2].get(x, 0.0) - n[2].get(x, 0.0)) for o, n in zip(old["rows"], new["rows"]) for x in langs),
-               default=0.0)
+    FW.warm(before, langs[0])           # the model in memory before any timing
+    w = audio[0].copy()                 # a copy: a just-decoded sound would be detected the old way (PB-267 path)
+    shared.language_probs(w)
+    shared.transcribe(w, language=langs[0])
+    old = {"passes": 0, "seconds": 0.0, "rows": []}
+    new = {"passes": 0, "seconds": 0.0, "rows": []}
+    for i, a in enumerate(audio):       # the two ways take turns going first, so neither gets a warmer start
+        legs = [(before, old), (shared, new)]
+        for shim, leg in (legs if i % 2 == 0 else legs[::-1]):
+            one_phrase(shim, langs, a, count, leg)
+    pairs = list(zip(old["rows"], new["rows"]))
+    diff = max((abs(o[3].get(x, 0.0) - n[3].get(x, 0.0)) for o, n in pairs for x in langs), default=0.0)
     print(json.dumps({
         "phrases": len(audio), "audio_s": round(sum(len(x) for x in audio) / FW.SR, 1), "langs": langs,
-        "before": {"passes": old["passes"], "seconds": old["seconds"]},
-        "shared": {"passes": new["passes"], "seconds": new["seconds"]},
-        "same_text": sum(o[1] == n[1] for o, n in zip(old["rows"], new["rows"])),
-        "same_language": sum(o[0] == n[0] for o, n in zip(old["rows"], new["rows"])),
+        "before": {"passes": old["passes"], "seconds": round(old["seconds"], 1)},
+        "shared": {"passes": new["passes"], "seconds": round(new["seconds"], 1)},
+        "same_text": sum(o[2] == n[2] for o, n in pairs),
+        "same_language": sum(o[:2] == n[:2] for o, n in pairs),     # the chosen language and the foreign mark
         "max_prob_diff": round(diff, 4),
     }))
     return 0

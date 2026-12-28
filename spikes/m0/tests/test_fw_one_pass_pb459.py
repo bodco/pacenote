@@ -50,8 +50,11 @@ class Enc:
 
 
 class InnerModel:
+    seen = None                     # the encoded frames of the last detection
+
     def detect_language(self, enc):
         assert isinstance(enc, Enc)
+        self.seen = enc.features
         return [[("<|uk|>", 0.7), ("<|en|>", 0.25), ("<|ru|>", 0.05)]]
 
 
@@ -280,6 +283,76 @@ def test_release_frees_the_model_at_once():
         gc.enable()
 
 
+def test_detection_after_the_decode_of_that_sound_runs_as_before():
+    """The language offer (PB-267, also with one language) and the PB-345 check detect a phrase after its decode: the
+    library's own detector on its own frames, as before PB-459, and nothing is kept for a later decode."""
+    m, shim = _fresh()
+    a = _speech(6)
+    shim.transcribe(a, language="uk")
+    m.encodes = 0
+    probs = shim.language_probs(a)
+    assert probs["uk"] == pytest.approx(0.7) and m.encodes == 1
+    feats = m.feature_extractor(a)
+    assert np.array_equal(m.model.seen, _pad(feats[..., :WIN]))       # today's frames, the extra last one included
+    assert shim._kept is None
+
+
+def test_a_new_phrase_after_a_decode_still_shares_the_pass():
+    m, shim = _fresh()
+    a, b = _speech(6, seed=1), _speech(6, seed=2)
+    shim.transcribe(a, language="uk")
+    m.encodes = 0
+    shim.language_probs(b)
+    shim.transcribe(b, language="en")
+    assert m.encodes == 1
+
+
+def test_reference_decode_on_a_copy_then_one_pass():
+    """The shape of the real-model test: a decode of a copy first, then detect and decode the phrase: one pass."""
+    m, shim = _fresh()
+    a = _speech(6)
+    ref = shim.transcribe(a.copy(), language="en")
+    m.encodes = 0
+    shim.language_probs(a)
+    out = shim.transcribe(a, language="en")
+    assert m.encodes == 1 and out["text"] == ref["text"]
+
+
+def test_another_thread_decode_does_not_mark_this_thread():
+    m, shim = _fresh()
+    a = _speech(6)
+    t = threading.Thread(target=lambda: shim.transcribe(a, language="uk"))
+    t.start()
+    t.join()
+    m.encodes = 0
+    shim.language_probs(a)                              # not this thread's decode: the shared way, one pass in all
+    shim.transcribe(a, language="uk")
+    assert m.encodes == 1
+
+
+def test_release_gives_the_model_its_own_encode_back():
+    m, shim = _fresh()
+    shim.language_probs(_speech(4))
+    shim.model = None
+    assert "encode" not in vars(m)                      # the class's encode again, no hand-over left on the model
+    m.encodes = 0
+    m.encode(np.zeros((4, WIN), np.float32))
+    assert m.encodes == 1
+
+
+def test_release_puts_back_an_encode_set_on_the_object():
+    m = FakeWM()
+    own = m.encode
+
+    def counted(f):
+        return own(f)
+
+    m.encode = counted
+    shim = FW.Shim(m)
+    shim.model = None
+    assert vars(m)["encode"] is counted
+
+
 def test_older_faster_whisper_without_detect_language_as_before():
     m = Older()
     shim = FW.Shim(m)
@@ -298,6 +371,25 @@ def test_model_without_encoder_call_is_left_alone():
     shim.language_probs(_speech(3))
     shim.transcribe(_speech(3), language="uk")
     assert m.encodes == 2                               # today's two passes, untouched
+
+
+def test_measure_script_counts_on_a_fake_model(tmp_path, monkeypatch, capsys):
+    """The measurement (perf_pb459_measure.py) runs end to end: the before leg is really two passes a phrase."""
+    import json
+    import wave
+    sys.path.insert(0, str(Path(__file__).parent))
+    import perf_pb459_measure as M
+    path = tmp_path / "phrases.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((np.clip(_speech(18) / 4, -1, 1) * 32767).astype(np.int16).tobytes())
+    monkeypatch.setattr(M.FW, "load_model", lambda *a, **k: FakeWM())
+    assert M.main(["--wav", str(path), "--hub", str(tmp_path), "--langs", "uk,en", "--seg-s", "6"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["phrases"] == 3 and out["before"]["passes"] == 6 and out["shared"]["passes"] == 3
+    assert out["same_text"] == 3 and out["same_language"] == 3
 
 
 def _real_model():
@@ -326,7 +418,7 @@ def test_real_model_one_pass_same_text():
 
     model.encode = counted                              # counts true passes, under the Shim's own hand-over
     shim = FW.Shim(model)
-    ref = shim.transcribe(a, language="en")             # one language: no detector
+    ref = shim.transcribe(a.copy(), language="en")      # one language: no detector (a copy: not "just decoded")
     count["n"] = 0
     probs = shim.language_probs(a)
     out = shim.transcribe(a, language="en")
