@@ -25,7 +25,7 @@ function step<R>(op: string, args: Record<string, unknown> = {}): Promise<R & An
 }
 
 const calendarsOf = (accounts: CalAccount[]) =>
-  accounts.flatMap((a) => a.calendars.map((k) => ({ account: a.email, id: k.id, name: k.name })));
+  accounts.flatMap((a) => a.calendars.map((k) => ({ account: a.email, id: k.id, name: k.name, ...(a.provider ? { provider: a.provider } : {}) })));
 
 /** Settings > Google Calendar > Team: the switch and one box per calendar (off until ticked). Hidden when signed out. */
 export function TeamCalendarSettings({ t, accounts }: { t: T; accounts: CalAccount[] }) {

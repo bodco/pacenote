@@ -1,0 +1,51 @@
+# Microsoft (Outlook calendar on Windows, PB-456, parity D7). Several Microsoft accounts (personal Outlook.com and
+# work or school Microsoft 365), read only, next to the Google accounts of rules/google.yaml. The Mac reads Outlook
+# through EventKit and needs none of this. Code: spikes/m0/livetips_m0/mscal.py (core), win/app/src-tauri/src/mscal.rs
+# (shell), win/app/src/Outlook.tsx (Settings).
+schema_version: 1
+# PB-456: written without a live Microsoft account. The first real sign-in checks: the 127.0.0.1 redirect as
+# registered below, the address from /me/calendar's owner without openid, no revoke for a public client's token, and
+# the iCalUId of a recurring meeting's occurrences.
+auth:
+  flow: >-
+    OAuth 2.0 authorization code with PKCE S256 for a public client: the system browser, a one-shot listener on
+    127.0.0.1 (random port), prompt=select_account, the common endpoint
+    (login.microsoftonline.com/common/oauth2/v2.0), so a personal and a work account both sign in.
+  client: >-
+    The Pacenote app registration in Microsoft Entra (owner's step). A public client: no secret. Its application
+    (client) id comes from the build machine's environment as PACENOTE_MS_CLIENT_ID (secrets file, read by
+    win/app/scripts/build-line.mjs, baked in by mscal.rs). Without it the build shows nothing about Outlook and
+    never calls Microsoft.
+  registration: >-
+    Supported account types: any Microsoft Entra directory and personal Microsoft accounts. Platform: Mobile and
+    desktop applications, redirect URI http://127.0.0.1 (the port is not matched for a loopback address). Allow
+    public client flows: yes. API permissions: Microsoft Graph, delegated, Calendars.Read only.
+  account: >-
+    Calendars.Read gives no ID token and no /me, so the account's address is the owner of its default calendar
+    (GET /me/calendar?$select=owner).
+  tokens: >-
+    The refresh token of each account lives in Windows Credential Manager (<credentialTarget>/microsoft/<email>);
+    access tokens only in the core's process. Microsoft hands out a new refresh token on a refresh; the shell keeps it
+    and takes it out of the answer before the page sees it.
+  remove: >-
+    Disconnect forgets the account here and deletes its token from Credential Manager. Microsoft has no revoke for
+    one token of a public client: the person removes Pacenote from the apps of their Microsoft account to end it there.
+  expired: invalid_grant, interaction_required, consent_required or login_required on refresh = "Sign in again".
+scopes:
+  calendar: [Calendars.Read, offline_access]
+  never: [Calendars.ReadWrite, Mail.*, User.Read, openid]
+calendar:
+  read: >-
+    GET /me/calendars, then /me/calendars/{id}/calendarView for the window (recurring meetings come as occurrences)
+    with Prefer outlook.timezone="UTC"; a zone name that is not UTC or IANA is refused, never guessed.
+  window: the same as Google, from 3 h ago to 36 h ahead; refreshed every 5 minutes and on sign-in
+  calendars: the default calendar of each account is on; the others are off until ticked (Settings > Outlook calendar)
+  skip: the same as Google, all-day (isAllDay), cancelled (isCancelled), declined by me (responseStatus)
+  private: shown as Google shows a private event of the person's own calendar (no rule of its own)
+  link: onlineMeeting.joinUrl (Teams), else onlineMeetingUrl, else an https location link
+  row: >-
+    The same row as Google's (key, id, uid, account, calendar, title, start, end, link, meet, recurring, people) with
+    provider "microsoft"; Google and Outlook rows merge into one list (rules/google.yaml > calendar.merge).
+  share: >-
+    The team and phone calendars take Outlook calendars as Google's; an Outlook calendar's key is
+    m:<account>|<calendar id> (Google's g:<account>|<calendar id>).

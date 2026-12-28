@@ -173,7 +173,7 @@ language (they follow the language of Windows).
 12. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
    "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
    meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
-   takes the microphone (on). With a Google Calendar connected, a calendar call that begins now (from 5 minutes
+   takes the microphone (on). With a Google or Outlook calendar connected, a calendar call that begins now (from 5 minutes
    before its start to 5 minutes after) is offered by its title while another app, a browser with Google Meet too, uses
    the microphone: "Start tips for Weekly sync?". Start tips starts the call for that event; the meeting is not opened
    again.
@@ -582,15 +582,15 @@ carries them; a private call never shows its analysis. The overview adds Average
 standard and people in name order; you can order by one standard's score, and nothing marks a top or bottom person. A
 call made on Windows does not send its own analysis to your lead yet.
 
-Team calendar: in Settings > Google Calendar > Team you choose, calendar by calendar, what your team lead sees. A
-ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only
+Team calendar: in Settings > Google Calendar > Team (Settings > Outlook calendar when only Outlook is connected) you
+choose, calendar by calendar, Outlook calendars too, what your team lead sees. A ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only
 the title, time, number of people and call link of each event (the link without its password or account part).
 Pacenote sends the set when it changes, at most every 5 minutes, and removes it when you switch sharing off, untick
-everything or sign out; a Google calendar that could not be read sends nothing. Home tells you about this once. A lead's
+everything or sign out; a calendar that could not be read sends nothing. Home tells you about this once. A lead's
 Home has Whose calls (My calls, Team, All): the team's recent calls with a Team tag and the Team calendar of the next 36
 hours with Join.
 
-Phone: in Settings > Google Calendar > Phone you can show your calls in the Pacenote phone web app. It is off until you
+Phone: in Settings > Google Calendar > Phone (or the same part of Settings > Outlook calendar) you can show your calls in the Pacenote phone web app. It is off until you
 turn it on. Ticked calendars send each event's title, time, number of other people, call link and project to your
 Pacenote account, for your phone only; when a call you prepared in the current project is coming up, its Meeting Sheet
 goes too (never the Verbatim text, researched pages or the Meeting Sheet), only for a project that syncs to the server and is
@@ -777,8 +777,26 @@ your pick for the series. The call keeps the event: a meeting another Pacenote w
 and the tips window's time advice counts down to the event's end. A call you started from Up next leaves the list 30 minutes after
 its start, and its recording is in Recent calls. All-day events, cancelled ones and the ones you declined are not
 shown, and one meeting in two of your accounts shows once. When Up next is empty, it says why (no account, the
-calendar boxes not allowed, Sign in again, every calendar off) and opens Settings. Outlook and other calendars are not
-read on Windows yet.
+calendar boxes not allowed, Sign in again, every calendar off) and opens Settings.
+
+## Outlook calendar
+
+Settings > Outlook calendar > Connect Outlook calendar opens Microsoft's sign-in page in your default browser. Choose a
+personal (Outlook.com) or work or school (Microsoft 365) account, allow Pacenote to read your calendars and go back to
+Pacenote. Pacenote asks only to read your calendars and to keep that access: it never changes your calendar, does not
+read your mail, and nothing goes to the Pacenote server. The access stays in Windows Credential Manager on this PC;
+Pacenote never sees your Microsoft password. You can add more accounts the same way.
+
+Under each account, tick the calendars Up next reads: the default calendar is on, the others are off until you tick
+them. Up next, the offer to start tips when a call begins, the team calendar and the phone calendar take Outlook events
+the same way as Google's: the same window, the same rules for all-day, cancelled and declined events, recurring
+meetings as their single occurrences, the Teams link opened in its place, and one meeting in a Google and an Outlook
+calendar shows once. Disconnect forgets the account and its access on this PC. Microsoft keeps Pacenote in the list
+of apps of your Microsoft account until you remove it there. When Microsoft ends the access, the account says Sign in
+again.
+
+The Outlook calendar appears only in a Pacenote build that has the Pacenote Microsoft app registration; without it
+Settings has no Outlook card and Pacenote never contacts Microsoft.
 
 Google links in a Meeting Sheet: under each account, Allow reading Google links asks Google once more, for read-only access
 to Docs, Sheets and Slides. Then Prepare reads the Google Docs, Sheets and Slides links of the call's context, its
@@ -923,7 +941,7 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
+Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the meeting title in the offer to start
 tips (it skips browser meetings), `lt digest` and `lt prep-check`, confirming Google for the console's Platform zone, the company playbook and moving a project to another organization,
 the menu's other items and the other team views. See docs/parity.md for the plan.
 

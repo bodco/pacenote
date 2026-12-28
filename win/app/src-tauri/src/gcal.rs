@@ -37,11 +37,20 @@ pub fn accounts_path(data: &Path) -> PathBuf {
 }
 
 pub fn load(data: &Path) -> Vec<Account> {
-    std::fs::read(accounts_path(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    load_from(&accounts_path(data))
 }
 
 pub fn save(data: &Path, list: &[Account]) -> Result<(), String> {
-    let p = accounts_path(data);
+    save_to(&accounts_path(data), list)
+}
+
+/// An account list file (Google's here, Outlook's in `mscal.rs`).
+pub fn load_from(p: &Path) -> Vec<Account> {
+    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_to(p: &Path, list: &[Account]) -> Result<(), String> {
+    let p = p.to_path_buf();
     std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = p.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -363,49 +372,74 @@ pub fn pn_calendar_set(email: String, id: String, on: bool) -> Result<(), String
     save(&data, &set_calendar(load(&data), &clean_email(&email)?, &id, on)?)
 }
 
-/// Up next: the calendars and the events in the window with their places, from the core. Without an account the
+/// PB-456: is there any calendar to read, Google (with its client) or Outlook (with its client id)? Without one the
 /// core is not started.
+pub fn any_calendar(data: &Path) -> bool {
+    (client().is_some() && !load(data).is_empty()) || (crate::mscal::client().is_some() && !crate::mscal::load(data).is_empty())
+}
+
+/// What Up next answers besides the read: whether any calendar sign-in is in this build, and whether Outlook is.
+pub fn upnext_flags(google: bool, outlook: bool) -> serde_json::Value {
+    serde_json::json!({ "enabled": google || outlook, "outlook": outlook })
+}
+
+/// Up next: the calendars and the events in the window with their places, from the core, Google and Outlook in one
+/// list (PB-456). Without an account the core is not started.
 #[tauri::command]
 pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>) -> Result<serde_json::Value, String> {
     let bundled = bundled.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let data = data_dir()?;
-        let accounts = load(&data);
-        let enabled = client().is_some();
-        let (Some(client), false) = (client(), accounts.is_empty()) else {
-            return Ok(serde_json::json!({ "enabled": enabled, "accounts": [], "events": [], "empty": "no_account" }));
+        let flags = upnext_flags(client().is_some(), crate::mscal::client().is_some());
+        let mut out = if any_calendar(&data) {
+            let core = crate::sidecar::probe_here(bundled)?;
+            read_events(&core.python, &core.root, &data)?
+        } else {
+            serde_json::json!({ "accounts": [], "events": [], "empty": "no_account" })
         };
-        let core = crate::sidecar::probe_here(bundled)?;
-        let mut out = read_events(&core.python, &core.root, &data, &client, accounts)?;
-        out["enabled"] = serde_json::Value::Bool(true);
+        out["enabled"] = flags["enabled"].clone();
+        out["outlook"] = flags["outlook"].clone();
         Ok(out)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// The core's `gcal events` for these accounts, their refresh tokens from Credential Manager (Up next, and G5's
-/// team calendar sync).
-pub fn read_events(python: &Path, root: &Path, data: &Path, client: &(String, String), accounts: Vec<Account>) -> Result<serde_json::Value, String> {
-    #[cfg(windows)]
-    let with_tokens: Vec<(Account, Option<String>)> =
-        accounts.into_iter().map(|a| { let t = crate::secret::get(&token_target(&cred(), &a.email)).ok().flatten(); (a, t) }).collect();
-    #[cfg(not(windows))]
-    let with_tokens: Vec<(Account, Option<String>)> = accounts.into_iter().map(|a| (a, None)).collect();
-    let req = events_request(client, &with_tokens, &load_started(data, now_s()));
-    run_core(core_cmd(python, root, data, "events"), &req, |_| {})
+/// The core's `gcal events` for every connected calendar, the refresh tokens from Credential Manager (Up next, the
+/// meeting offer, and G5's team and phone calendar sync). Google's accounts go only with the Google client, as
+/// before; Outlook's only with its client id. Outlook's rotated refresh tokens are kept and taken out of the answer
+/// here, so no caller ever holds one.
+pub fn read_events(python: &Path, root: &Path, data: &Path) -> Result<serde_json::Value, String> {
+    let (client, accounts) = match client() {
+        Some(c) => (c, load(data)),
+        None => ((String::new(), String::new()), vec![]),
+    };
+    let mut req = events_request(&client, &with_tokens(accounts), &load_started(data, now_s()));
+    if let Some(ms) = crate::mscal::part_here(data) {
+        req["microsoft"] = ms;
+    }
+    let mut out = run_core(core_cmd(python, root, data, "events"), &req, |_| {})?;
+    crate::mscal::keep_renewed(&mut out, data);
+    Ok(out)
 }
 
-/// G5: the events the team calendar sync may send, or None when a Google account could not be read (an empty set
-/// must never go because of a network error). No Google account: no events, so a shared set is emptied.
+/// G5: the events the team calendar sync may send, or None when a calendar could not be read (an empty set must
+/// never go because of a network error). No calendar: no events, so a shared set is emptied.
 pub fn events_for_share(python: &Path, root: &Path, data: &Path) -> Option<serde_json::Value> {
-    let accounts = load(data);
-    if accounts.is_empty() {
+    if !share_known(!load(data).is_empty(), client().is_some(), !crate::mscal::load(data).is_empty(), crate::mscal::client().is_some()) {
+        return None;
+    }
+    if !any_calendar(data) {
         return Some(serde_json::json!([]));
     }
-    let client = client()?;
-    let out = read_events(python, root, data, &client, accounts).ok()?;
+    let out = read_events(python, root, data).ok()?;
     share_events(&out)
+}
+
+/// Can the shared set be known? Not while saved accounts of a provider cannot be read because this build has no
+/// client for it (Google before PB-456, and Outlook's the same way): their events would silently leave the set.
+pub fn share_known(google_saved: bool, google_client: bool, outlook_saved: bool, outlook_client: bool) -> bool {
+    !(google_saved && !google_client) && !(outlook_saved && !outlook_client)
 }
 
 pub fn share_events(out: &serde_json::Value) -> Option<serde_json::Value> {
@@ -427,6 +461,23 @@ pub fn pn_upnext_started(key: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn up_next_shows_with_either_calendar_and_names_outlook_only_with_its_id() {
+        assert_eq!(upnext_flags(false, false), serde_json::json!({"enabled": false, "outlook": false}));
+        assert_eq!(upnext_flags(true, false), serde_json::json!({"enabled": true, "outlook": false}));
+        assert_eq!(upnext_flags(false, true), serde_json::json!({"enabled": true, "outlook": true}));
+    }
+
+    #[test]
+    fn a_provider_without_its_client_keeps_the_shared_set_as_it_is() {
+        assert!(share_known(false, false, false, false));
+        assert!(share_known(true, true, true, true));
+        assert!(share_known(false, false, true, true));
+        assert!(!share_known(true, false, false, false)); // as before PB-456
+        assert!(!share_known(false, false, true, false));
+        assert!(!share_known(true, true, true, false));
+    }
 
     #[test]
     fn a_calendar_that_could_not_be_read_sends_nothing() {
