@@ -100,8 +100,7 @@ func pb438cDisk() {
     func put(_ rel: String) {
         let p = (root as NSString).appendingPathComponent(rel)
         try? fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        fm.createFile(atPath: p, contents: Data("[00:00:01] Mike (en): hello Emily
-".utf8))
+        fm.createFile(atPath: p, contents: Data("[00:00:01] Mike (en): hello Emily\n".utf8))
     }
     put("live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.app.md")
     put("live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.md")

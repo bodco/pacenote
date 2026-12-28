@@ -1197,13 +1197,13 @@ final class CallSyncService: ObservableObject {
                          stillRunning: @escaping @MainActor () -> Bool = { true }) async -> [MoveCallRegistration.Left] {
         guard PacenoteAccount.shared.signedIn, !SampleProject.blocksSync(p) else { return [] }
         let hidden = Set(CallHistory.shared.records.filter(\.hidden).map { ($0.file as NSString).standardizingPath })
-        // the worker (support = AppPaths.support) counts these as kept here, as the pass never sends them
-        let list = AppPaths.support.appendingPathComponent("state", isDirectory: true)
-        try? FileManager.default.createDirectory(at: list, withIntermediateDirectories: true)
-        try? MoveCallRegistration.hiddenList(Array(hidden)).write(to: list.appendingPathComponent("hidden-calls.json"), options: .atomic)
-        let root = p.root
-        let ordered = await Task.detached(priority: .utility) { MoveCallRegistration.projectCalls(root: root) }.value
-            .map { ($0 as NSString).standardizingPath }
+        let root = p.root, list = AppPaths.support.appendingPathComponent("state", isDirectory: true)
+        let ordered = await Task.detached(priority: .utility) { () -> [String] in
+            // the worker (support = AppPaths.support) counts these as kept here, as the pass never sends them
+            try? FileManager.default.createDirectory(at: list, withIntermediateDirectories: true)
+            try? MoveCallRegistration.hiddenList(Array(hidden)).write(to: list.appendingPathComponent("hidden-calls.json"), options: .atomic)
+            return MoveCallRegistration.projectCalls(root: root)
+        }.value.map { ($0 as NSString).standardizingPath }
         let plan = await onStateQueue {
             MoveCallRegistration.plan(ordered, hidden: hidden) { CallSync.State.read(CallSync.statePath(transcript: $0)) }
         }
