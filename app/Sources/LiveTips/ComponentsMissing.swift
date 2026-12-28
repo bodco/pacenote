@@ -43,7 +43,7 @@ enum ComponentsInstalled {
 }
 
 /// PB-444: what the demo window shows when its page did not load or its script did not start, instead of an empty
-/// window. The demo needs nothing from the components, so it never offers to install them; the shared Copy diagnostics
+/// window. By the code the demo reads nothing from the components, so it does not offer to install them; the shared Copy diagnostics
 /// button carries the app.log line with the reason to support.
 struct DemoUnavailableView: View {
     var body: some View {

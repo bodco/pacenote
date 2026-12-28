@@ -532,9 +532,11 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     }
 
     // PB-444: the demo window was an empty window when its page did not load: no line in app.log, nothing on screen.
-    // The demo needs nothing from the components (the page is in the app bundle, its sample data in the temp folder),
-    // so the window never asks to install them; it says the demo could not open, and app.log gets the reason once.
-    // Codes of domain PacenoteTipsWindow in app.log: 1 the page gave no answer in time, 2 its script did not start, 3 it drew nothing.
+    // By the code, the demo reads nothing from the components (the page is in the app bundle, its sample data in the temp
+    // folder; not proved by a run yet), so the window does not ask to install them; it says the demo could not open, and
+    // app.log gets the reason once.
+    // Codes of domain PacenoteTipsWindow in app.log: 1 the page gave no answer in time, 2 its script did not start, 3 no
+    // visible text on two looks.
     // The page's probe, numbers only, in this order: script started, sample text in the feed, visible text length, shell
     // height in px, style sheets, style (1 classic, 2 roadbook, 3 broadsheet, 4 volya, 5 daybook, 0 none), theme (1 light,
     // 2 dark, 0 none), sheet open, window errors since the page began, the first error's file (1 feed.js, 2 speakers.js,
@@ -572,16 +574,32 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
       """
 
     /// The demo page's probe (demoProbeJS) with the failed render parts added: nil when it is fine at this stage, else the
-    /// failure's code (2 or 3), and the numbers. No sample line in the feed, no visible text or a shell of no height counts
-    /// only after the first ticks (`late`).
+    /// failure's code (2 or 3), and the numbers. Fix round 4: after the first ticks (`late`) only a page with no visible
+    /// text at all is code 3; no sample line in the feed or a shell of no height is written to the probe line only, so a
+    /// working demo is never replaced by the explaining view.
     func demoProbe(late: Bool, done: @escaping (Int?, String) -> Void) {
         web.evaluateJavaScript(Self.demoProbeJS) { [weak self] r, _ in
             guard let self else { return }
             let s = ((r as? String) ?? "-1") + " \(self.demoPartErrors) \(self.demoFirstPart)"
             let n = s.split(separator: " ").map { Int($0) ?? -1 }
             if n.count < 13 || n[0] != 1 { done(2, s); return }
-            if late && (n[1] != 1 || n[2] <= 0 || n[3] <= 0) { done(3, s); return }
+            if late && n[2] <= 0 { done(3, s); return }
             done(nil, s)
+        }
+    }
+
+    /// Fix round 4: the late probe. An empty page gets one more look one demoDrawLimit later (a slow first tick on a busy
+    /// Mac), and only an empty page on both looks fails the window. One probe line per window either way.
+    func demoLateProbe(retry: Bool) {
+        guard !demoShowedFailure, !windowClosed else { return }
+        demoProbe(late: true) { [weak self] code, s in
+            guard let self, !self.windowClosed else { return }
+            if code != nil && retry {
+                DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in self?.demoLateProbe(retry: false) }
+                return
+            }
+            AppLog.app("tips window: demo page probe \(Self.probeNumbers(s))")     // every demo open, a working one too
+            if let code { self.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
         }
     }
 
@@ -606,13 +624,18 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         if Self.navigationFailureCounts(error, pageReady: pageReady) { pageFailed(error) }
     }
     /// Fix round 3: WebKit may no longer reload a page whose web process ended once the delegate has this method, so a
-    /// call's tips window reloads it here, at most twice per window (a page that ends its process on every load does not
-    /// loop), and only the demo shows its explaining view.
+    /// call's tips window loads it again here, at most twice per window (a page that ends its process on every load does
+    /// not loop), and only the demo shows its explaining view. Fix round 4: the page is loaded with its file access again
+    /// (loadFileURL), not reload(), and the log says when there is no further reload.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if args.demo { pageFailed(NSError(domain: "WKErrorDomain", code: 2)); return }
         webReloads += 1
+        guard webReloads <= 2, let url = pageURL else {
+            AppLog.app("tips window: web process ended (WKErrorDomain 2), no reload")
+            return
+        }
         AppLog.app("tips window: web process ended (WKErrorDomain 2), reload \(webReloads)")
-        if webReloads <= 2 { webView.reload() }
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent().deletingLastPathComponent())
     }
 
     /// The page did not load or did not start: app.log gets the error's domain and number only (no path, no title), and
@@ -646,16 +669,10 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             demoProbe(late: false) { [weak self] code, s in
                 if let code { self?.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
             }
-            // the page started but drew nothing (the symptom seen by QA: a plain white window): once the first tick has pushed
-            // the sample lines, the feed, the presentation or the after-call screen holds their text (textContent: a tab
-            // the PM picked that hides the feed is not a failure) and the shell has a height
+            // the page started but nothing can be seen (the symptom seen by QA: a plain white window): after the first ticks
+            // the page has visible text; whether the feed holds the sample lines and the shell has a height goes to the probe line
             if ShotDemo.frozen == nil { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
-                guard let self, !self.demoShowedFailure, !self.windowClosed else { return }
-                self.demoProbe(late: true) { [weak self] code, s in
-                    guard let self, !self.windowClosed else { return }
-                    AppLog.app("tips window: demo page probe \(Self.probeNumbers(s))")     // every demo open, a working one too
-                    if let code { self.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
-                }
+                self?.demoLateProbe(retry: true)
             } }
             let f = ISO8601DateFormatter()
             let st: [String: Any] = ["state": "recording", "title": args.title, "started_at": f.string(from: ShotDemo.now.addingTimeInterval(-32 * 60 - 14)),

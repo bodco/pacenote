@@ -5,7 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Mac: Help > Demo call and Demo presentation say when they could not open, instead of an empty white window.** The demo needs nothing from the components: its page comes with the app and its sample lines are written to a temporary folder. If the demo page does not load, its script does not start or it draws nothing within a few seconds, the window now says "The demo window could not open. Copy diagnostics and paste it into your bug report." with the Copy diagnostics button instead of staying white, and the reason is written once to `logs/app.log` as an error domain and numbers only (the page's error count, file and line number, no text) (PB-444).
+- **Mac: Help > Demo call and Demo presentation say when they could not open, instead of an empty white window.** If the demo page does not load, its script does not start or it still shows no text after two looks a few seconds apart, the window now says "The demo window could not open. Copy diagnostics and paste it into your bug report." with the Copy diagnostics button instead of staying white. The reason is written once to `logs/app.log` as an error domain and numbers only (the page's error count, file and line number, no text), and every demo open writes one line of such numbers, so the cause of the white window can be found; the cause itself is not fixed yet (PB-444).
 
 ## 0.36.3 (2026-12-28)
 
