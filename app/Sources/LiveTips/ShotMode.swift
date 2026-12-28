@@ -137,6 +137,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         if env["LT_SHOTS_ONLY"] == "pb428" { steps.append { exit(0) }; next(); return }
         steps.append { [unowned self] in self.noticeWindowProbe() }      // PB-439: the longest notice in the real Home and Settings
         if env["LT_SHOTS_ONLY"] == "pb439" { steps.append { exit(0) }; next(); return }
+        steps.append { [unowned self] in self.sheetMenuProbe() }      // PB-447: the block menu near the bottom edge
+        if env["LT_SHOTS_ONLY"] == "pb447" { steps.append { exit(0) }; next(); return }
         let all = env["LT_SHOTS_ALL"] == "1", tipsOnly = env["LT_SHOTS_ONLY"] == "tips"
         for lang in ["en", "uk"] {
         steps.append { [unowned self] in SettingsWindow.model.config.uiLanguage = lang; self.next(after: 0.3) }
@@ -218,6 +220,22 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             // the gate keeps only the end of stderr: the failed checks alone, the sizes are in shots.log
             let m = "FAILED pb428 delete window check (sizes in shots.log): " + fails.joined(separator: "; ")
             self.log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
+            exit(2)
+        })
+    }
+
+    /// PB-447: SheetMenuWindowCheck, reported like the PB-439 check (shots.log, stderr on a failure, exit code 2).
+    func sheetMenuProbe() {
+        var fails: [String] = []
+        func err(_ m: String) { FileHandle.standardError.write((m + "\n").data(using: .utf8)!) }
+        SheetMenuWindowCheck.run(report: { [unowned self] line in
+            self.log("pb447 " + line)
+            err("pb447 " + line)
+            if line.hasPrefix("FAIL") { fails.append(String(line.dropFirst(5))) }
+        }, finished: { [unowned self] ok in
+            if ok { let m = "pb447 sheet menu check: OK, 0 failed"; self.log(m); err(m); self.next(); return }
+            let m = "FAILED pb447 sheet menu check, \(fails.count) failed: " + fails.prefix(6).joined(separator: "; ")
+            self.log(m); err(m)
             exit(2)
         })
     }

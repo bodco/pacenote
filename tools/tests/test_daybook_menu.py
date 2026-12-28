@@ -87,3 +87,11 @@ def test_call_page_menu_has_no_connect_row_and_the_groups_come_from_core():
     assert "crm.update.connect" in old
     core = (ROOT / "app" / "Sources" / "LiveTipsCore" / "DayMenuPlan.swift").read_text(encoding="utf-8")
     assert "\u2014" not in core
+
+
+def test_a_list_opened_from_a_button_below_the_screen_stays_inside_it():
+    """PB-447: the plan clamps the list to the screen's bottom edge too (the sheet menu check is SheetMenuWindowCheck)."""
+    plan = code((ROOT / "app" / "Sources" / "LiveTipsCore" / "DayMenuPlan.swift").read_text(encoding="utf-8"))
+    assert plan.index("top = max(top, screen.minY + 4 + size.height)") < plan.index("top = min(top, screen.maxY - 4)")
+    shot = (SRC / "ShotMode.swift").read_text(encoding="utf-8")
+    assert 'LT_SHOTS_ONLY"] == "pb447"' in shot and "SheetMenuWindowCheck.run" in shot

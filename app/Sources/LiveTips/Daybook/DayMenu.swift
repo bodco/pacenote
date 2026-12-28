@@ -15,6 +15,8 @@ import LiveTipsCore
 extension Notification.Name {
     /// ShotMode: draw the open menu of this name inside its window (a panel is not part of a window's picture).
     static let pnShotMenu = Notification.Name("pnShotDayMenu")
+    /// PB-447: the sheet menu check presses the button whose anchor view is the object (no window is driven by hand).
+    static let pnShotPress = Notification.Name("pnShotDayMenuPress")
     /// The menu closed because the keyboard went to another window; the object is the window it was opened from.
     static let pnDayMenuLeft = Notification.Name("pnDayMenuLeft")
 }
@@ -26,6 +28,7 @@ extension Notification.Name {
     @Published var current: UUID?
     var entries: [UUID: Entry] = [:]
     var ys: [UUID: CGFloat] = [:]
+    var frames: [UUID: CGRect] = [:]        // PB-447: each row's frame in the list's own space (y down), for the sheet menu check
     var keyboard = false                    // the last move came from a key: the list scrolls to it
     var close: () -> Void = {}              // closes the whole tree of menus
     weak var controller: DayMenuController?
@@ -82,6 +85,11 @@ private struct DayMenuYKey: PreferenceKey {
     static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) { value.merge(nextValue()) { $1 } }
 }
 
+private struct DayMenuFrameKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
 private struct DayMenuParentKey: EnvironmentKey { static let defaultValue: DayMenuModel? = nil }
 extension EnvironmentValues {
     /// Set inside an open menu: a DayMenu there is a submenu row.
@@ -129,7 +137,10 @@ struct DayMenuRowFrame<Label: View>: View {
         .contentShape(Rectangle())
         .padding(.horizontal, -10)          // the hover reaches past the text; the text lines up with a plain line of text
         .id(id)
-        .background(GeometryReader { g in Color.clear.preference(key: DayMenuYKey.self, value: [id: g.frame(in: .named("daymenu")).minY]) })
+        .background(GeometryReader { g in
+            let f = g.frame(in: .named("daymenu"))
+            Color.clear.preference(key: DayMenuYKey.self, value: [id: f.minY]).preference(key: DayMenuFrameKey.self, value: [id: f])
+        })
         .onHover { menu.hover(id, $0) }
         .onTapGesture { menu.run(id) }
         .onAppear { register() }
@@ -191,6 +202,7 @@ struct DayMenuSurface<Content: View>: View {
             .fixedSize(horizontal: w == nil, vertical: true)
             .coordinateSpace(name: "daymenu")
             .onPreferenceChange(DayMenuYKey.self) { y in MainActor.assumeIsolated { menu.ys = y } }
+            .onPreferenceChange(DayMenuFrameKey.self) { f in MainActor.assumeIsolated { menu.frames = f } }
     }
 
     var body: some View {
@@ -240,7 +252,7 @@ private final class DayMenuPanel: NSPanel {
 /// outside, the app going to the back, the window moving. Every panel watches the keyboard: when it goes to a window
 /// that is not of this menu (Command-`, a notification), the menu closes.
 @MainActor final class DayMenuController {
-    private static weak var opened: DayMenuController?
+    private(set) static weak var opened: DayMenuController?
     /// True while a menu opened from this window has the keyboard: a panel that closes when it loses it must wait.
     static func holds(_ w: NSWindow) -> Bool { opened.map { $0.isOpen && $0.host === w } ?? false }
     /// Popovers are known from here on; called when a button of a menu appears.
@@ -257,6 +269,9 @@ private final class DayMenuPanel: NSPanel {
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
     var isOpen: Bool { panel != nil }
+    /// PB-447: what the sheet menu check reads: the panel's screen frame and the rows' frames (list space, top down).
+    var panelFrame: CGRect? { panel?.frame }
+    var rowFrames: [CGRect] { model.map { m in m.ordered.compactMap { m.frames[$0] } } ?? [] }
     nonisolated init() {}
 
     private var root: DayMenuController { parentController?.root ?? self }
@@ -445,6 +460,10 @@ struct DayMenu<Content: View, Label: View>: View {
                 if !shotName.isEmpty, n.object as? String == shotName { inlineOpen = true }
             }
             .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { _ in inlineOpen = false }
+            .onReceive(NotificationCenter.default.publisher(for: .pnShotPress)) { n in
+                // SwiftUI wraps the anchor in a host view: the check names either
+                if let v = n.object as? NSView, let mine = anchor.view, v === mine || mine.isDescendant(of: v) { open() }
+            }
             .onAppear { DayMenuController.start() }
             .onDisappear { controller.close() }
     }

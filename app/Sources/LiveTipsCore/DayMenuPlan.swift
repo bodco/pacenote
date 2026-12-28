@@ -34,6 +34,9 @@ public enum DayMenuPlan {
             let above = anchor.maxY + gap + size.height <= screen.maxY - 4
             top = above && !rightOf ? anchor.maxY + gap + size.height : max(screen.minY + 4 + size.height, min(top, screen.maxY - 4))
         }
+        // PB-447: a button below the screen (its window stands partly under the bottom edge) puts "above the button" under
+        // the screen too: the list's bottom never goes below the screen's, and its top never above it
+        top = max(top, screen.minY + 4 + size.height)
         top = min(top, screen.maxY - 4)
         return CGPoint(x: x, y: top)
     }
