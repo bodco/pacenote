@@ -95,7 +95,8 @@ function KeyForm({ c, onSaved }: { c: Ctx; onSaved?: () => void }) {
   );
 }
 
-function EngineInstall({ c }: { c: Ctx }) {
+/** The speech engine's install: the first-run step, Settings and (PB-445) the sign-in screen of a first run. */
+export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "installEngine"> }) {
   const { t, ov, install } = c;
   return (
     <div>

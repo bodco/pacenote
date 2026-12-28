@@ -103,7 +103,8 @@ export function ReadyBanner({ t, goSettings }: { t: T; goSettings: () => void })
   );
 }
 
-export function AccountCard({ t, lang }: { t: T; lang: string }) {
+/** `gated`: the card on the sign-in screen (PB-445), without the line on how the AI is reached (a setting). */
+export function AccountCard({ t, lang, gated = false }: { t: T; lang: string; gated?: boolean }) {
   const [state, setState] = useState<Answer | null | undefined>(undefined); // undefined: loading, null: not in this build
   const [mode, setMode] = useState<Mode>("signIn");
   const [email, setEmail] = useState("");
@@ -332,7 +333,7 @@ export function AccountCard({ t, lang }: { t: T; lang: string }) {
       <ErrorLine t={t} e={err} />
       {mode === "signIn" && googleRow}
       {form}
-      <AiWayLine t={t} />
+      {!gated && <AiWayLine t={t} />}
     </section>
   );
 }

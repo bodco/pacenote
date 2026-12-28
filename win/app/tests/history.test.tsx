@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Slice 3 (W10): the call page, the search across calls, the follow-up draft and This week on Home.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const calls: { cmd: string; args: unknown }[] = [];
 let answers: Record<string, unknown> = {};
@@ -414,10 +414,14 @@ describe("the call page", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
     expect((await screen.findAllByTestId("speaker")).map((x) => x.getAttribute("data-sid"))).toEqual(["S1", "S2"]);
     expect(screen.getByTestId("transcript").textContent).toContain("Speaker 1");
+    // The rows' mount effects (SpeakerRow takes the saved name) may still be pending when findAll returns: let them
+    // land first, or they reset the typed name, Rename stays disabled and the click is lost (a flake on a loaded gate)
+    await act(async () => {});
     fireEvent.change(screen.getByLabelText("Name: Speaker 1"), { target: { value: "Mike " } });
+    expect((screen.getAllByRole("button", { name: "Rename" })[0] as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getAllByRole("button", { name: "Rename" })[0]!);
-    await waitFor(() => expect(screen.getByTestId("transcript").textContent).toContain("Mike"));
-    expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { rename: "S1=Mike" } });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { rename: "S1=Mike" } }));
+    await waitFor(() => expect(screen.getByTestId("transcript").textContent).toContain("Mike"), { timeout: 5_000 });
     fireEvent.change(screen.getByLabelText("Side: Mike"), { target: { value: "team" } });
     expect(invoke).toHaveBeenCalledWith("pn_call_speakers", { id: expect.any(String), op: "edit", step: { side: "S1=team" } });
     await waitFor(() => expect(screen.getByLabelText("Same person as… Emily")).toBeTruthy());

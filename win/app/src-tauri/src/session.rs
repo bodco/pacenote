@@ -105,6 +105,7 @@ impl State {
     }
 
     fn moved(&mut self, token: Option<String>) {
+        crate::signin::session_moved(); // PB-445: the sign-in gate reads again (sign-in, sign-out, a session the server ended)
         self.epoch += 1;
         self.known = token;
         self.access = None;
@@ -138,6 +139,14 @@ pub fn begin(line: &crate::line::Line) -> Result<(Step, Option<Value>), String> 
     let mut st = lock(&k.state);
     let saved = st.read(&target, &line.product_name)?;
     Ok((Step { epoch: st.epoch, target: target.clone(), given: None, ended: false }, saved.as_ref().map(for_step)))
+}
+
+/// PB-445: whether a session is saved (the sign-in gate's question; no request, no token leaves this file).
+pub fn saved(line: &crate::line::Line) -> Result<bool, String> {
+    let target = crate::account::session_target(&line.credential_target);
+    let k = keeper(&target);
+    let mut st = lock(&k.state);
+    Ok(st.read(&target, &line.product_name)?.is_some())
 }
 
 /// Signed in or out by anything else since the step began.

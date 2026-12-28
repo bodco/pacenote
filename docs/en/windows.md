@@ -327,6 +327,19 @@ spend against your monthly limit. Sales calls only narrows it to calls with a sa
 
 ## Pacenote account
 
+Pacenote needs you to sign in, as on the Mac. Signed out, the window shows only Sign in to Pacenote: you sign in
+there with your email and password or with Google, create an account, reset a forgotten password or type the
+two-step code, and the first-run guide comes after it. On a first run this screen installs the speech engine first
+(no admin rights), because the sign-in runs on it; the sign-in form comes right after the install. Nothing with your calls, tasks, search, projects or settings
+opens before that, whichever button, `pacenote://` link, tray item, notification or second start asks for it: the
+tray's Open last call folder only shows the window, a meeting app or a calendar call is not offered, and a link waits
+up to 3 minutes for the sign-in and then opens once. Signing out, or a session the server ended, covers the window with
+the sign-in screen and closes every other window: the console, the Pacenote browser, the tips window with its
+after-call screen and the call strip; the next sign-in starts at Home. A call that is running is never cut: it goes on,
+with its tips window, strip and shortcuts, and the sign-in screen comes after it ends, when the tips window closes. Offline with a saved sign-in Pacenote opens as before, so a network failure never locks you out, and a build
+with no account server opens without a sign-in. Your calls and files stay on this PC when you sign out;
+the organization's Company playbook copy is removed, as before.
+
 Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
 the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit
 code of your authenticator app (or a recovery code) when two-step sign-in is on. Continue with Google signs you in
@@ -334,7 +347,7 @@ with Google, as on the Mac: the browser opens Google, Pacenote gets only your em
 calendar or files, which stay with Settings > Google Calendar), and the Pacenote server gets Google's answer once.
 When the email already has an account with a password, the card asks for that password once to connect Google to the
 same account; after that both ways work. Google sign-in needs a build with the line's Google client. The card then shows your plan, a trial's days left
-and what the plan keeps closed; Home says so in one line when you are signed out or the plan has no live tips. The
+and what the plan keeps closed; Home says so in one line when the plan has no live tips. The
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
 
@@ -345,7 +358,7 @@ that does not fit names what to make room for. From the personal space a plan wi
 A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, Ask, a call series,
 ticking a Notion task, the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
 plan, compare plans, or use your own API key when tip time ran out), and nothing starts. Recording or Sales that the
-plan closes leave the call to start without them. Without a checked plan (signed out, or this build has no account)
+plan closes leave the call to start without them. Without a checked plan (this build has no account)
 nothing is closed.
 
 Two-factor sign-in is set up there too, as on the Mac: Turn on two-factor sign-in shows the key to type into an
@@ -952,7 +965,6 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
 - **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)
-- **M10** Sign-in is required: signed out, no window shows calls, tasks, search, projects or settings (PB-443 on the Mac). (PB-445, M)
 - **M11** Help > Demo call and Demo presentation: Windows has no demo windows. (no card yet, M)
 - **M12** Plain 'No AI is connected' and 'components are not installed' sentences, with Open Settings > AI and Install components, in Call memory, the notes notice, Ask about Pacenote, Search, Prepare and the preparation form (PB-430). (no card yet, M)
 - **M13** Ask about this call on the call page, searching the project of that call (PB-436). (no card yet, S)

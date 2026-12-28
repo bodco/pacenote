@@ -12,14 +12,15 @@ const invoke = vi.fn(async (cmd: string, args?: unknown) => {
   return a;
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
-const handlers: Record<string, (e: { payload: unknown }) => void> = {};
+// every listener of an event hears it, as in Tauri (the sign-in gate and the app both listen to pn://call-done, PB-445)
+const handlers: Record<string, Set<(e: { payload: unknown }) => void>> = {};
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, h: (e: { payload: unknown }) => void) => {
-    handlers[name] = h;
-    return () => {};
+    (handlers[name] ??= new Set()).add(h);
+    return () => { handlers[name]?.delete(h); };
   },
 }));
-const emit = (name: string, payload: unknown) => act(() => handlers[name]?.({ payload }));
+const emit = (name: string, payload: unknown) => act(() => { handlers[name]?.forEach((h) => h({ payload })); });
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
@@ -410,7 +411,7 @@ describe("problems speak the window's language, raw text only under Details", ()
     localStorage.setItem("pn.firstrun.done", "1");
     render(<App />);
     await screen.findByRole("heading", { name: "Start a call" });
-    await waitFor(() => expect(handlers["pn://m2-calls"]).toBeTruthy());
+    await waitFor(() => expect(handlers["pn://m2-calls"]?.size).toBeTruthy());
     const before = calls.filter((c) => c.cmd === "pn_calls_list").length;
     emit("pn://m2-calls", null);
     await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_calls_list").length).toBe(before + 1));
