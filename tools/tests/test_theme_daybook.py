@@ -162,3 +162,29 @@ def test_expert_ends_with_prepare_and_keeps_every_part():
                  "SheetCustomBlockSettings(", "extras: true", "setQualificationMethod", "outputLanguage", "draft.remind", "withEvent", "SheetNoProjectOffer(",
                  "CallReadyBanner()", "NoCreditWarnings()", "chooseFiles()", "loadCandidates()", "UpNext.shared.save(model)"):
         assert part in day, part
+
+
+def _pb457_parts(day):
+    quick = day.split("struct DayQuick: View", 1)[1].split("private func isOpen(", 1)[0]
+    run = day.split("struct DayRunButton: View", 1)[1].split("/// What stands in the way", 1)[0]
+    head = day.split("private func buttons(_ job", 1)[1].split("/// The call stays", 1)[0]
+    return quick, run, head
+
+
+def test_pb457_prepare_also_at_the_bottom_of_quick():
+    day = (SRC / "Daybook" / "DayPrep.swift").read_text()
+    assert "struct DayRunButton: View" in day, "one shared Prepare button"
+    quick, run, head = _pb457_parts(day)
+    # one piece of code: text, action, disabled rule and hint each once
+    for part in ('L("day.prep.run")', "draft.dayRun()", ".disabled(draft.dayBlocked)", "sheet.ui.quick.prepareBrief"):
+        assert run.count(part) == 1, part
+    assert "DayRunButton(draft: draft, style: .hero)" in head and 'L("day.prep.run")' not in head
+    # after the form and the earlier-call blocks, only when no preparation runs
+    assert "form; last; DayRunButton(draft: draft, style: .bottom)" in quick
+    # only the head's one is the default button
+    assert run.count(".defaultAction") == 1 and "if style == .hero" in run
+    # a message is scrolled into view; the running progress keeps its spacing (no extra child)
+    assert "ScrollViewReader" in quick and "proxy.scrollTo(" in quick and ".onChange(of: draft.note)" in quick
+    assert ".dropFirst()" in quick
+    # Expert still ends with its own Prepare
+    assert 'Button(L("day.prep.run")) { draft.dayRun() }.buttonStyle(PNSolidButtonStyle(height: 44))' in day

@@ -46,6 +46,8 @@ const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
  * screen and Home starts at Home after the next sign-in. A live call keeps the gate open (it is never cut). */
 export function App() {
   const gate = useSignInGate();
+  // before the first answer: an empty window, no sign-in flash and no second start of the page's own reads
+  if (gate === undefined) return <div className="shell" data-testid="gate-pending" />;
   if (gate !== "open") return <SignInScreen decision={gate} />;
   return <MainApp />;
 }

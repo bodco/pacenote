@@ -45,6 +45,8 @@ const CLOSED = ["pn_calls_list", "pn_settings_get", "pn_take_link", "pn_meeting_
 let gate: { decision: string; google?: boolean };
 
 beforeEach(() => {
+  // the gate's own tests start as the app does: no decision until the shell answers (tests/rtl-setup.ts)
+  (globalThis as { __pnGateStartsOpen?: boolean }).__pnGateStartsOpen = false;
   calls.length = 0;
   localStorage.clear();
   localStorage.setItem("pn.firstrun.done", "1");
@@ -121,6 +123,34 @@ describe("PB-445: the sign-in gate of the Windows window", () => {
     gate = { decision: "signIn" };
     emit("pn://call-done", { ok: true, file: "", error: null });
     expect(await screen.findByTestId("signin-screen")).toBeTruthy();
+  });
+
+  it("before the shell's first answer the window shows nothing and asks nothing else (no sign-in flash when signed in)", async () => {
+    let answer: (g: unknown) => void = () => {};
+    answers.pn_signin_gate = () => new Promise((r) => { answer = r; });
+    render(<App />);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_signin_gate")).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("signin-screen")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(calls.map((c) => c.cmd).filter((c) => c !== "pn_signin_gate")).toEqual([]);
+    await act(async () => { answer({ decision: "open" }); });
+    expect(await screen.findByRole("heading", { name: "Start a call" })).toBeTruthy();
+    expect(screen.queryByTestId("signin-screen")).toBeNull();
+  });
+
+  it("a shell that does not answer at all still shows the waiting screen, never the app", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      answers.pn_signin_gate = () => new Promise(() => {});
+      render(<App />);
+      expect(screen.queryByTestId("signin-screen")).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(3_100); });
+      expect(screen.getByTestId("signin-wait")).toBeTruthy();
+      expect(screen.queryByRole("navigation")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("while the session is read nothing opens", async () => {
