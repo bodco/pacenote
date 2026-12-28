@@ -192,6 +192,32 @@ export function Card({ id, title, children, testId }: { id: string; title: strin
   );
 }
 
+/** PB-452: the steps of a guide (the first start, the new project window) as a card in the side column: the open step
+ * is marked for Narrator, the ones behind it are quieter. */
+export function StepList({ title, names, at }: { title: string; names: string[]; at: number }) {
+  return (
+    <section className="card step-list" aria-label={title} data-testid="step-list">
+      <h2>{title}</h2>
+      <ol>
+        {names.map((n, i) => (
+          <li key={i} aria-current={i === at ? "step" : undefined} data-state={i < at ? "done" : i === at ? "now" : "next"}>{n}</li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** The same steps in a row of chips, for a window with no room for a side column (the New project window). */
+export function StepChips({ title, names, at }: { title: string; names: string[]; at: number }) {
+  return (
+    <ol className="step-chips" aria-label={title} data-testid="step-chips">
+      {names.map((n, i) => (
+        <li key={i} aria-current={i === at ? "step" : undefined}><Chip on={i === at}>{n}</Chip></li>
+      ))}
+    </ol>
+  );
+}
+
 /** A small label, with the project's colour as a dot when it has one; a button when it does something. */
 export function Chip({ children, slot, on, run, help }: { children: ReactNode; slot?: number | null; on?: boolean; run?: () => void; help?: string }) {
   const style = colourVars(slot);

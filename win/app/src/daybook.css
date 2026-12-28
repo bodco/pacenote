@@ -117,3 +117,26 @@
 .setting-mark { outline: 2px solid var(--accent-fill, var(--brand)); outline-offset: 2px; border-radius: var(--pn-radius-field, var(--radius-m));
   background: color-mix(in srgb, var(--accent-fill, var(--brand)) 10%, transparent); transition: background 0.4s; }
 @media (max-width: 720px) { .settings-frame { grid-template-columns: 1fr; } .settings-side { position: static; } }
+
+/* The first start and the new project window (PB-452): the same frame, a card for the step and the steps beside it.
+   Tokens only (a look changes colours, type and corners, never where things stand). */
+.shell.framed.solo { grid-template-columns: minmax(0, 1fr); }
+.shell.framed.solo .frame-main { padding-left: var(--space-3); }
+.frame-page > .screen.firstrun { max-width: 960px; }
+.firstrun-card { margin-bottom: 0; }
+.firstrun-card .subhead { margin: var(--space-3) 0 var(--space-1); font-size: 15px; }
+.step-list ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.step-list li { padding: 6px 10px; border-radius: var(--pn-radius-field, var(--radius-m)); color: var(--text-3); }
+.step-list li[data-state="done"] { color: var(--text-2); }
+.step-list li[data-state="now"] { color: var(--text); background: var(--surface-2); font-weight: 600; }
+.step-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.step-chips li[aria-current="step"] .chip { background: var(--surface-2); font-weight: 600; }
+.wizard.card { max-width: 100%; }
+
+/* a bar with no known end (the speed test): a bit slides along the track */
+.bar.indeterminate span { display: block; width: 35%; animation: pn-slide 1.4s ease-in-out infinite alternate; }
+@keyframes pn-slide { from { margin-left: 0; } to { margin-left: 65%; } }
+@media (prefers-reduced-motion: reduce) { .bar.indeterminate span { animation: none; width: 100%; } }
+
+/* a recording played in a card never goes wider than the card (QA 27.12, 6) */
+.player { display: block; max-width: 100%; height: auto; }

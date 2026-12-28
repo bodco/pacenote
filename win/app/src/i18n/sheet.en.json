@@ -128,6 +128,7 @@
   "projects.removeAsk": "Remove {name} from the list? Its folder and files stay on disk.",
   "projects.removeYes": "Remove from the list",
   "projects.wiz.title": "New project",
+  "projects.wiz.steps": "Steps",
   "projects.wiz.step": "Step {n} of {total}",
   "projects.wiz.name": "Name",
   "projects.wiz.folder": "Folder",

@@ -20,7 +20,11 @@ per platform is in [docs/parity.md](../parity.md).
    with a paid certificate yet, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 2. The first start is a guide of six steps, and it resumes where you stopped if you close the window: a welcome (what
    Pacenote does, and that audio stays on this computer), the speech engine, the speed test, the microphone check, your
-   Claude API key (you can skip it) and "You are ready". Later starts open Home. The welcome also checks this PC
+   AI for tips and notes (Claude Code, a ChatGPT account or a Claude API key; you can skip it) and "You are ready". It
+   stands in the same frame as the app, a card for the step and the list of steps beside it; the install says what it
+   does in plain words and keeps pip's own lines under Details, the speed test shows how long it has been measuring
+   (the first run also downloads the speech model and can take a few minutes), and a microphone that does not answer
+   gets its advice in sight. The New project window has the same frame. Later starts open Home. The welcome also checks this PC
    before anything installs (Windows, WebView2, disk space, the audio helper and the rest of Help and diagnostics),
    one quiet line each; a check that is not right says why, with Copy diagnostics, and never stops you.
 3. The speech engine step installs Python 3.13 from python-build-standalone and the packages, each checked against a

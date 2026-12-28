@@ -9,6 +9,7 @@ import { ProjectLangFields, ProjectLanguages } from "./calllangview";
 import { projectsCall, useProjects, type Projects } from "./sheet";
 import { reconcileNow } from "./storageprefs";
 import { ProjectColourRow, useProjectColours } from "./projectcolour";
+import { StepChips } from "./daybook";
 
 const STEPS = ["name", "folder", "card", "sources"] as const;
 
@@ -47,10 +48,12 @@ export function ProjectWizard({ c, onDone, onCancel }: { c: Ctx; onDone: (slug: 
     }, (e) => { setBusy(false); setErr(String(e)); });
   };
   const id = STEPS[step];
-  return (
+  // PB-452: the new project window stands in the Daybook's parts: the step as a card, the steps beside it
+  const card = (
     <section className="card wizard" role="dialog" aria-labelledby="h-wiz" data-testid="project-wizard">
       <h2 id="h-wiz">{t("projects.wiz.title")}</h2>
       <p className="muted">{t("projects.wiz.step", { n: step + 1, total: STEPS.length })}: {t(`projects.wiz.${id}`)}</p>
+      <StepChips title={t("projects.wiz.steps")} names={STEPS.map((s) => t(`projects.wiz.${s}`))} at={step} />
       {id === "name" && (
         <label>{t("projects.wiz.nameLabel")}
           <input autoFocus value={d.name} placeholder={t("projects.wiz.namePlaceholder")} onChange={(e) => set("name", e.target.value)} />
@@ -90,6 +93,7 @@ export function ProjectWizard({ c, onDone, onCancel }: { c: Ctx; onDone: (slug: 
       </div>
     </section>
   );
+  return card;
 }
 
 /** Start call's project: the current one, a picker, and New project. */

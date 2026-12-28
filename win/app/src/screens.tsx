@@ -12,6 +12,7 @@ import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
 import { AgentCard, GeneralCard, LoadModeCard, NamesCard, PrivacyCard, SettingsNotice, SpendCard, TipsCard, useSettings } from "./w15settings";
 import { SettingsShell } from "./settingsshell";
+import { Columns, StepList } from "./daybook";
 import { DEFAULT_PANE, type PaneId } from "./settingspanes";
 import { DictionaryCard } from "./dictionary";
 import { LocalAiCard } from "./localai";
@@ -25,6 +26,7 @@ import { FirstCheck, HelpCard } from "./w15help";
 import { WhatsNewCard } from "./whatsnew";
 import { DataFolderCard } from "./datafolder";
 import { noAi } from "./account";
+import { stepLine, todoItem } from "./setup";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
@@ -97,12 +99,35 @@ function KeyForm({ c, onSaved }: { c: Ctx; onSaved?: () => void }) {
   );
 }
 
+/** A todo item of the install in the window's language; an item this page does not know is shown as it came. */
+function plainItem(t: T, item: string): string {
+  const p = todoItem(item);
+  return p ? t(p.key, p.args) : item;
+}
+
+/** The step the install is on in plain words; "Working..." until a known step line arrives. */
+function plainStep(t: T, line: string | null): string {
+  const p = line ? stepLine(line) : null;
+  return t(p ? p.key : "setup.step.working", p?.args);
+}
+
+/** PB-452 (QA 27.12, 2): pip's own lines, with their long paths, are for Details only. */
+function SetupDetails({ t, lines }: { t: T; lines?: string[] }) {
+  if (!lines?.length) return null;
+  return (
+    <details data-testid="setup-details">
+      <summary>{t("app.details")}</summary>
+      {lines.map((l, i) => <pre key={i}>{l}</pre>)}
+    </details>
+  );
+}
+
 /** The speech engine's install: the first-run step, Settings and (PB-445) the sign-in screen of a first run. */
 export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "installEngine"> }) {
   const { t, ov, install } = c;
   return (
     <div>
-      {ov?.setup && <p>{ov.setup.ready ? t("firstrun.engine.ready") : t("firstrun.engine.todo", { items: ov.setup.todo.join(", ") })}</p>}
+      {ov?.setup && <p>{ov.setup.ready ? t("firstrun.engine.ready") : t("firstrun.engine.todo", { items: ov.setup.todo.map((i) => plainItem(t, i)).join(", ") })}</p>}
       {ov && !ov.core && ov.setup?.ready !== false && ov.coreError && <ProblemText t={t} what="problem.core" detail={ov.coreError} testId="problem-core" />}
       {!ov?.setup && <p>{t("firstrun.engine.none")}</p>}
       {ov?.setup && !ov.setup.ready && (
@@ -116,10 +141,13 @@ export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "in
           <button disabled={install.running} onClick={c.installEngine}>{t("voices.install")}</button>
         </p>
       )}
-      {install.running && install.step && <p aria-live="polite" data-testid="setup-step">{install.step}</p>}
+      {install.running && (
+        <p aria-live="polite" data-testid="setup-step">{plainStep(t, install.step)}</p>
+      )}
       {install.running && install.progress && (
         <Progress label={t("firstrun.engine.title")} percent={progressPercent(install.progress)} text={progressText(t, install.progress)} />
       )}
+      <SetupDetails t={t} lines={install.lines} />
     </div>
   );
 }
@@ -127,11 +155,26 @@ export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "in
 function SpeedTest({ c }: { c: Ctx }) {
   const { t, bench, choice } = c;
   const canRun = !!c.ov?.core && !bench.busy && !c.install.running && c.ov?.setup?.ready !== false;
+  // PB-452 (QA 27.12, 3): the measuring takes minutes (the model is downloaded first); the page says it is alive
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!bench.busy) return;
+    setSecs(0);
+    const id = window.setInterval(() => setSecs((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [bench.busy]);
   return (
     <div>
       <button className="primary" disabled={!canRun} onClick={c.measure}>
         {bench.busy ? t("firstrun.speed.running") : t("firstrun.speed.run")}
       </button>
+      {bench.busy && (
+        <div data-testid="speed-progress">
+          <div role="progressbar" aria-label={t("firstrun.speed.title")} aria-valuetext={t("firstrun.speed.elapsed", { s: secs })} className="bar indeterminate"><span /></div>
+          <p className="muted" aria-live="off">{t("firstrun.speed.elapsed", { s: secs })}</p>
+          {bench.lines.length > 0 && <p className="muted" data-testid="speed-tested">{t("firstrun.speed.tested", { n: bench.lines.filter((l) => l.startsWith("Speech model ")).length })}</p>}
+        </div>
+      )}
       <div aria-live="polite">
         {choice && <p data-testid="choice">{choiceText(t, choice)}</p>}
         {!bench.busy && bench.lines.length > 0 && (
@@ -173,12 +216,20 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
     const id = window.setInterval(() => { if (!document.hidden) read(); }, 3000);
     return () => { on = false; window.clearInterval(id); };
   }, [name]);
+  // PB-452 (QA 27.12, 5): the ChatGPT account (Codex) signs in from here, through the same command as Settings > AI
+  const [chatNote, setChatNote] = useState<string | null>(null);
+  const signinChatgpt = () => {
+    optional("pn_ai_signin", { kind: "codex" }).then(
+      (r) => setChatNote(r.available ? t("winai.account.signinHelp") : t("app.unavailable")),
+      () => setChatNote(t("app.unavailable")),
+    );
+  };
   const openPrivacy = () => {
     optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report("problem.privacy", e));
   };
 
-  return (
-    <main className="screen" aria-labelledby="h">
+  const card = (
+    <section className="card firstrun-card" aria-labelledby="h">
       <p className="muted" aria-live="polite">{t("firstrun.step", { n: step + 1, total: STEPS.length })}</p>
       {name === "welcome" && (
         <section key="welcome">
@@ -199,6 +250,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="speed">
           <Title id="h">{t("firstrun.speed.title")}</Title>
           <p>{t("firstrun.speed.body")}</p>
+          <p className="muted">{t("firstrun.speed.download")}</p>
           <SpeedTest c={c} />
         </section>
       )}
@@ -216,7 +268,13 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           <div aria-live="polite">
             {mic && !mic.available && <p className="muted" data-testid="mic-unavailable">{t("app.unavailable")}</p>}
             {mic?.available && mic.mic.ok && <p data-testid="mic-result">{t("firstrun.mic.ok")}</p>}
-            {mic?.available && !mic.mic.ok && <ProblemText t={t} what="firstrun.mic.fail" detail={mic.mic.detail ?? null} testId="mic-result" />}
+            {mic?.available && !mic.mic.ok && (
+              <>
+                <ProblemText t={t} what="firstrun.mic.fail" detail={mic.mic.detail ?? null} testId="mic-result" />
+                {/* PB-452 (QA 27.12, 4): the advice is in the window's language and in sight, not only under Details */}
+                <p data-testid="mic-tip">{t("firstrun.mic.tip")}</p>
+              </>
+            )}
             {priv === false && <p className="muted">{t("app.unavailable")}</p>}
           </div>
         </section>
@@ -225,6 +283,14 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="key">
           <Title id="h">{t("firstrun.key.title")}</Title>
           <p>{t("firstrun.key.body")}</p>
+          {/* PB-452 (QA 27.12, 5; as Home says): Claude Code, a ChatGPT account (Codex) and a key are the three ways */}
+          {c.aiReady === true && c.hasKey !== true && <p data-testid="key-claude-code">{t("firstrun.key.claudeCode")}</p>}
+          <p className="row" data-testid="key-chatgpt">
+            <span className="muted">{t("firstrun.key.chatgpt")}</span>
+            <button type="button" onClick={signinChatgpt}>{t("firstrun.key.chatgptSignin")}</button>
+          </p>
+          {chatNote && <p className="note" aria-live="polite" data-testid="key-chatgpt-note">{chatNote}</p>}
+          <h2 className="subhead">{t("firstrun.key.keyHead")}</h2>
           {/* PB-209: the key field is always there, a saved key can be replaced */}
           {c.hasKey && <p>{t("settings.key.saved")}</p>}
           <KeyForm c={c} onSaved={() => go(step + 1)} />
@@ -245,6 +311,12 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           <button className="primary" disabled={engineBlocks} onClick={() => go(step + 1)}>{t("app.next")}</button>
         )}
       </div>
+    </section>
+  );
+  // PB-452: the first start stands in the Daybook frame: the page on its ground, the steps in the side column
+  return (
+    <main className="screen firstrun">
+      <Columns main={card} side={<StepList title={t("firstrun.side.title")} names={STEPS.map((n) => t(`firstrun.${n}.title`))} at={step} />} />
     </main>
   );
 }
@@ -439,10 +511,11 @@ function EngineCard({ c }: { c: Ctx }) {
       {c.ov?.setup && (
         <p><button disabled={c.install.running} onClick={c.installEngine}>{c.install.running ? t("firstrun.engine.installing") : t("settings.engine.install")}</button></p>
       )}
-      {c.install.running && c.install.step && <p aria-live="polite">{c.install.step}</p>}
+      {c.install.running && <p aria-live="polite">{plainStep(c.t, c.install.step)}</p>}
       {c.install.running && c.install.progress && (
         <Progress label={t("settings.engine.title")} percent={progressPercent(c.install.progress)} text={progressText(t, c.install.progress)} />
       )}
+      <SetupDetails t={t} lines={c.install.lines} />
       {info && !info.available ? (
         <p className="muted" data-testid="engine-unavailable">{t("app.unavailable")}</p>
       ) : confirm ? (

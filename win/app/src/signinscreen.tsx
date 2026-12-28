@@ -12,7 +12,7 @@ import { optional } from "./optional";
 import { AccountCard } from "./accountview";
 import { EngineInstall, ProblemText } from "./screens";
 import { followSystemMode } from "./w15settings";
-import { parseProgress, type Progress } from "./setup";
+import { addRawLine, parseProgress, stepLine, type Progress } from "./setup";
 import type { Overview } from "./ctx";
 import type { Decision } from "./signingate";
 
@@ -27,6 +27,7 @@ export function SignInScreen({ decision }: { decision: Decision | undefined }) {
   const [installing, setInstalling] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [lines, setLines] = useState<string[]>([]);
   const [installErr, setInstallErr] = useState<string | null>(null);
   const [waitLong, setWaitLong] = useState(false);
   const load = () => { invoke<Overview>("pn_overview").then((o) => setOv(o), () => setOv("failed")); };
@@ -42,8 +43,11 @@ export function SignInScreen({ decision }: { decision: Decision | undefined }) {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
         else {
-          setStep(e.payload.text);
-          setProgress(null);
+          setLines((l) => addRawLine(l, e.payload.text));
+          if (stepLine(e.payload.text)) {
+            setStep(e.payload.text);
+            setProgress(null);
+          }
         }
       }),
       listen<{ ok: boolean; error: string | null }>("pn://setup-done", (e) => {
@@ -68,6 +72,7 @@ export function SignInScreen({ decision }: { decision: Decision | undefined }) {
   const installEngine = () => {
     setInstallErr(null);
     setStep(null);
+    setLines([]);
     setInstalling(true);
     invoke("pn_setup").catch((e) => {
       setInstalling(false);
@@ -94,7 +99,7 @@ export function SignInScreen({ decision }: { decision: Decision | undefined }) {
           <h2 id="h-signin-engine">{t("firstrun.engine.title")}</h2>
           <p className="muted">{t("signin.engine")}</p>
           {installErr !== null && <ProblemText t={t} what="problem.install" detail={installErr} testId="signin-install-error" />}
-          <EngineInstall c={{ t, ov: view, install: { running: installing, step, progress }, installEngine }} />
+          <EngineInstall c={{ t, ov: view, install: { running: installing, step, progress, lines }, installEngine }} />
         </section>
       ) : (
         <AccountCard t={t} lang={lang} gated />
