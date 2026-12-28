@@ -179,7 +179,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         pageURL = url
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent().deletingLastPathComponent())   // Resources: tips/ and Fonts/ (@font-face)
 
-        if args.demo && ShotDemo.frozen == nil {      // PB-444: a page that never answers (not in the shot modes)
+        if args.demo && (ShotDemo.frozen == nil || Self.probeInShots) {      // PB-444: a page that never answers (not in the shot modes, PB-446: DemoWindowCheck allows it)
             DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoLoadLimit) { [weak self] in
                 if let s = self, !s.pageReady, !s.windowClosed { s.pageFailed(NSError(domain: "PacenoteTipsWindow", code: 1)) }
             }
@@ -536,7 +536,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     // folder; not proved by a run yet), so the window does not ask to install them; it says the demo could not open, and
     // app.log gets the reason once.
     // Codes of domain PacenoteTipsWindow in app.log: 1 the page gave no answer in time, 2 its script did not start, 3 no
-    // visible text on two looks.
+    // visible text on two looks, 4 (PB-446) the page loaded but gave the probe no answer within demoReplyLimit.
     // The page's probe, numbers only, in this order: script started, sample text in the feed, visible text length, shell
     // height in px, style sheets, style (1 classic, 2 roadbook, 3 broadsheet, 4 volya, 5 daybook, 0 none), theme (1 light,
     // 2 dark, 0 none), sheet open, window errors since the page began, the first error's file (1 feed.js, 2 speakers.js,
@@ -544,7 +544,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     // and the first one's index in demoParts. Every demo open outside the shot modes writes one "demo page probe" line
     // a few seconds in, a working one too: the cause of the white window QA saw is not proved yet, and this line names it.
     static let demoLoadLimit: TimeInterval = 8
+    /// PB-446: DemoWindowCheck (shot mode only) turns the load limit and the late probe on, which the shot modes keep off,
+    /// and reads the probe's numbers through `probeSink`.
+    nonisolated(unsafe) static var probeInShots = false
+    nonisolated(unsafe) static var probeSink: ((String) -> Void)?
     static let demoDrawLimit: TimeInterval = 4
+    static let demoReplyLimit: TimeInterval = 8
     static let demoParts = ["window", "ai", "card", "cards", "critmap", "day", "dayTabs", "deckTick", "earlier", "empty", "hero",
                             "langQueued", "pane", "pickHero", "presentation", "rec", "reportPresenting", "sheet"]
     private var demoShowedFailure = false
@@ -577,9 +582,21 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     /// failure's code (2 or 3), and the numbers. Fix round 4: after the first ticks (`late`) only a page with no visible
     /// text at all is code 3; no sample line in the feed or a shell of no height is written to the probe line only, so a
     /// working demo is never replaced by the explaining view.
+    /// PB-446: the probe has a reply limit (code 4): a page that loaded and then never answers again (a script that runs
+    /// forever, a web process that hangs) left the window white with no line, because the load limit ends at didFinish.
     func demoProbe(late: Bool, done: @escaping (Int?, String) -> Void) {
+        var answered = false
+        if ShotDemo.frozen == nil || Self.probeInShots {
+            let tail = " \(demoPartErrors) \(demoFirstPart)"
+            DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoReplyLimit) { [weak self] in
+                guard self != nil, !answered else { return }
+                answered = true
+                done(4, "-1" + tail)
+            }
+        }
         web.evaluateJavaScript(Self.demoProbeJS) { [weak self] r, _ in
-            guard let self else { return }
+            guard let self, !answered else { return }
+            answered = true
             let s = ((r as? String) ?? "-1") + " \(self.demoPartErrors) \(self.demoFirstPart)"
             let n = s.split(separator: " ").map { Int($0) ?? -1 }
             if n.count < 13 || n[0] != 1 { done(2, s); return }
@@ -594,11 +611,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         guard !demoShowedFailure, !windowClosed else { return }
         demoProbe(late: true) { [weak self] code, s in
             guard let self, !self.windowClosed else { return }
-            if code != nil && retry {
+            if code != nil && code != 4 && retry {       // PB-446: a page that gave no answer is not asked again
                 DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in self?.demoLateProbe(retry: false) }
                 return
             }
             AppLog.app("tips window: demo page probe \(Self.probeNumbers(s))")     // every demo open, a working one too
+            Self.probeSink?(Self.probeNumbers(s))      // PB-446: the shot check reads the numbers here, not from app.log
             if let code { self.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
         }
     }
@@ -671,7 +689,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             }
             // the page started but nothing can be seen (the symptom seen by QA: a plain white window): after the first ticks
             // the page has visible text; whether the feed holds the sample lines and the shell has a height goes to the probe line
-            if ShotDemo.frozen == nil { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
+            if ShotDemo.frozen == nil || Self.probeInShots { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
                 self?.demoLateProbe(retry: true)
             } }
             let f = ISO8601DateFormatter()
