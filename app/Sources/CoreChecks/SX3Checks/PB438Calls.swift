@@ -32,11 +32,11 @@ func pb438cChoice() {
 }
 
 func pb438cOrder() {
-    let root = "/Users/mike/Pacenote/Orbit"
+    let root = "/Users/example/Pacenote/Orbit"
     let files = [root + "/live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.app.md",
                  root + "/live/2026-08-03-orbit-kickoff/2026-08-03-0930-orbit-kickoff.app.md",
                  root + "/live/2026-01-02-1000-flat.app.md",
-                 "/Users/mike/Pacenote/Other/live/2026-01-01-x/2026-01-01-0900-x.app.md",
+                 "/Users/example/Pacenote/Other/live/2026-01-01-x/2026-01-01-0900-x.app.md",
                  root + "/live/2026-08-03-orbit-kickoff/2026-08-03-0930-orbit-kickoff.app.md"]
     let got = MoveCallRegistration.ordered(files, root: root).map { ($0 as NSString).lastPathComponent }
     expect(got == ["2026-01-02-1000-flat.app.md", "2026-08-03-0930-orbit-kickoff.app.md", "2026-12-17-1354-weekly-sync.app.md"],
