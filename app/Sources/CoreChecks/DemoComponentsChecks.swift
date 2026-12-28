@@ -81,7 +81,7 @@ func demoWithoutComponentsPB444() {
            "PB-444: render parts that failed (guard in tips.js, window.log) are counted in the demo's probe")
     expect(prompter.contains("AppLog.app(\"tips window: demo page probe \\(Self.probeNumbers(s))\")"),
            "PB-444: every demo open writes its probe numbers once, a working one too, so a harness run names the cause")
-    expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && ShotDemo.frozen == nil"),
+    expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && (ShotDemo.frozen == nil || Self.probeInShots)"),
            "PB-444: a page that never answers is caught by a time limit (not in the shot modes)")
     // fix round 3: a refused link (WebKitErrorDomain 102), a cancelled load (-999) or a navigation after the page loaded
     // never replaces a working demo; a call's tips window reloads a page whose web process ended (WebKit stops doing it
@@ -102,6 +102,15 @@ func demoWithoutComponentsPB444() {
            "PB-444: the demo window says it could not open, offers Copy diagnostics and never asks to install the components, which its files do not read")
     expect(menu.contains("PrompterController(args: prompterArgs([\"LiveTips\", flag]))") && menu.contains("openDemo(\"--prompter-demo\")")
            && menu.contains("openDemo(\"--prompter-demo-presentation\")"), "PB-444: both demos (call, presentation) open through the one entry")
+    // PB-446: the named shot check opens both demos through the menu's entry, components absent and present, with the probe
+    // allowed; it runs alone with LT_SHOTS_ONLY=pb446 (harness step shots-pb446) and ends --shots with exit code 2 on a failure
+    let check = src("Sources/LiveTips/DemoWindowCheck.swift"), shots = src("Sources/LiveTips/ShotMode.swift")
+    expect(check.contains("delegate.openDemo(c.flag)") && check.contains("\"--prompter-demo\"") && check.contains("\"--prompter-demo-presentation\"")
+           && check.contains("PrompterController.probeInShots = true") && check.contains("EngineGate.installed(model.config.engine)")
+           && check.contains("[false, true]") && check.contains("view \\(view)"),
+           "PB-446: DemoWindowCheck opens both demos through openDemo, components absent then present, with the probe allowed")
+    expect(shots.contains("env[\"LT_SHOTS_ONLY\"] == \"pb446\"") && check.contains("DemoWindowCheck.run(") && check.contains("exit(2)"),
+           "PB-446: ShotMode runs the demo window check alone with pb446 and exits 2 on a failure")
     for l in ["en", "uk"] {
         let o = (try? Data(contentsOf: res.appendingPathComponent("i18n/\(l).json"))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: String] } ?? [:]
         expect(!(o["demo.unavailable"] ?? "").isEmpty, "PB-444: \(l) has the demo sentence")

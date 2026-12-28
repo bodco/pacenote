@@ -179,7 +179,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         pageURL = url
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent().deletingLastPathComponent())   // Resources: tips/ and Fonts/ (@font-face)
 
-        if args.demo && ShotDemo.frozen == nil {      // PB-444: a page that never answers (not in the shot modes)
+        if args.demo && (ShotDemo.frozen == nil || Self.probeInShots) {      // PB-444: a page that never answers (not in the shot modes, PB-446: DemoWindowCheck allows it)
             DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoLoadLimit) { [weak self] in
                 if let s = self, !s.pageReady, !s.windowClosed { s.pageFailed(NSError(domain: "PacenoteTipsWindow", code: 1)) }
             }
@@ -544,6 +544,10 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     // and the first one's index in demoParts. Every demo open outside the shot modes writes one "demo page probe" line
     // a few seconds in, a working one too: the cause of the white window QA saw is not proved yet, and this line names it.
     static let demoLoadLimit: TimeInterval = 8
+    /// PB-446: DemoWindowCheck (shot mode only) turns the load limit and the late probe on, which the shot modes keep off,
+    /// and reads the probe's numbers through `probeSink`.
+    nonisolated(unsafe) static var probeInShots = false
+    nonisolated(unsafe) static var probeSink: ((String) -> Void)?
     static let demoDrawLimit: TimeInterval = 4
     static let demoParts = ["window", "ai", "card", "cards", "critmap", "day", "dayTabs", "deckTick", "earlier", "empty", "hero",
                             "langQueued", "pane", "pickHero", "presentation", "rec", "reportPresenting", "sheet"]
@@ -599,6 +603,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 return
             }
             AppLog.app("tips window: demo page probe \(Self.probeNumbers(s))")     // every demo open, a working one too
+            Self.probeSink?(Self.probeNumbers(s))      // PB-446: the shot check reads the numbers here, not from app.log
             if let code { self.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
         }
     }
@@ -671,7 +676,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             }
             // the page started but nothing can be seen (the symptom seen by QA: a plain white window): after the first ticks
             // the page has visible text; whether the feed holds the sample lines and the shell has a height goes to the probe line
-            if ShotDemo.frozen == nil { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
+            if ShotDemo.frozen == nil || Self.probeInShots { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
                 self?.demoLateProbe(retry: true)
             } }
             let f = ISO8601DateFormatter()
