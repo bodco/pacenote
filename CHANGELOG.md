@@ -5,7 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Mac: Help > Demo call and Demo presentation explain themselves instead of staying an empty white window.** On a Mac with nothing installed the demo window could be a plain white window with no line in the log. If the demo page does not load, its script does not start or it draws nothing within a few seconds, the window now says so: "Pacenote's components are not installed on this Mac yet." with the Install components button when they are missing, or a short sentence to quit and reopen Pacenote when they are there. The failure is written to `logs/app.log` as an error domain and number only (PB-444).
+- **Mac: Help > Demo call and Demo presentation say when they could not open, instead of an empty white window.** The demo needs nothing from the components: its page comes with the app and its sample lines are written to a temporary folder. If the demo page still does not load, its script does not start or it draws nothing within a few seconds, the window now says "The demo window could not open. Quit Pacenote and open it again." instead of staying white, and the reason is written once to `logs/app.log` as an error domain and number only (PB-444).
 
 ## 0.36.3 (2026-12-28)
 

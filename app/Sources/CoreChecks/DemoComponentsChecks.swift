@@ -1,34 +1,76 @@
 import Foundation
 import LiveTipsCore
 
-/// PB-444: Help > Demo call without the components was an empty white window. The demo window now says what happened:
-/// a page that did not load (or whose script did not start) is logged by domain and number and replaced by the shared
-/// PB-430 sentence with the Install button (components absent) or the demo's own sentence (components there).
-/// The window code is in the app target, which a check cannot call, so this reads its source like PB-439 does.
+/// PB-444: Help > Demo call without the components was an empty white window.
+/// Part 1 (runs): with the components absent (an empty sidecar folder, `ComponentsGate.installedOnDisk` false) every file
+/// the demo page loads (index.html's scripts and styles, the styles' fonts) is in the app's own Resources and copied into
+/// the bundle by bundle.sh, never in the components' folder: the demo needs nothing that the components bring.
+/// Part 2 (source, like PB-439: the window code is in the app target, which a check cannot call): a demo page that does
+/// not load, start or draw is logged once by domain and number and replaced by a sentence, never left empty, and the
+/// demo window never offers to install the components.
 func demoWithoutComponentsPB444() {
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+
+    // Part 1: the components are absent
+    let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pb444-\(UUID().uuidString)")
+    let sidecar = root.appendingPathComponent("sidecar")
+    try? FileManager.default.createDirectory(at: sidecar, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    expect(!ComponentsGate.installedOnDisk(python: sidecar.appendingPathComponent(".venv/bin/python").path, dir: sidecar.path),
+           "PB-444: an empty sidecar folder counts as components not installed")
+
+    let res = app.appendingPathComponent("Resources")
+    let tips = res.appendingPathComponent("tips")
+    let html = src("Resources/tips/index.html"), bundle = src("buildtools/bundle.sh")
+    func refs(_ text: String, _ pattern: String) -> [String] {
+        let re = try! NSRegularExpression(pattern: pattern)
+        return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+    }
+    let pageFiles = refs(html, #"(?:src|href)="([^"]+)""#)
+    expect(pageFiles.contains("tips.js") && pageFiles.contains("feed.js") && pageFiles.contains("tips.css"), "PB-444: the demo page's own files are read")
+    var loaded = pageFiles.map { tips.appendingPathComponent($0).standardizedFileURL }
+    for css in pageFiles where css.hasSuffix(".css") {
+        loaded += refs(src("Resources/tips/" + css), #"url\('([^']+)'\)"#).map { tips.appendingPathComponent($0).standardizedFileURL }
+    }
+    expect(loaded.count > pageFiles.count, "PB-444: the page's fonts are read too")
+    for u in loaded {
+        let inRes = u.path.hasPrefix(res.standardizedFileURL.path + "/")
+        expect(inRes && !u.path.hasPrefix(sidecar.path), "PB-444: the demo page loads \(u.lastPathComponent) from the app's Resources")
+        // a font face without its file falls back to a system font (PB-74's Volya faces are still to add); the page's
+        // own scripts and styles must be there
+        if u.pathExtension == "ttf" {
+            expect(bundle.contains("Resources/Fonts/\"*.ttf"), "PB-444: bundle.sh copies the fonts into the app")
+        } else {
+            expect(FileManager.default.fileExists(atPath: u.path) && bundle.contains(u.lastPathComponent),
+                   "PB-444: \(u.lastPathComponent) is in Resources and bundle.sh copies it into the app")
+        }
+    }
+    let main = src("Sources/LiveTips/main.swift")
+    expect(main.contains("a.tips = tmp + \"livetips-app-demo.tips.jsonl\"") && main.contains("a.inbox = tmp + \"livetips-app-demo.inbox.jsonl\""),
+           "PB-444: the demo's sample lines are written to the temp folder, not to the components")
+
+    // Part 2: the window never stays empty and never blames the components
     let prompter = src("Sources/LiveTips/Prompter.swift"), menu = src("Sources/LiveTips/MenuBar.swift"), gate = src("Sources/LiveTips/ComponentsMissing.swift")
     expect(prompter.contains("didFailProvisionalNavigation") && prompter.contains("didFail navigation") && prompter.contains("webViewWebContentProcessDidTerminate"),
            "PB-444: a page that fails to load, or whose web process ends, is seen by the tips window")
-    expect(prompter.contains("tips window: page did not load (") && prompter.contains("ns.domain") && prompter.contains("ns.code"),
-           "PB-444: the failure goes to app.log by domain and number only")
+    expect(prompter.contains("tips window: page did not load (") && prompter.contains("ns.domain") && prompter.contains("ns.code")
+           && prompter.contains("guard !windowClosed, !pageFailureLogged"), "PB-444: the failure goes to app.log once, by domain and number only")
     expect(prompter.contains("typeof window.addItems === 'function'") && prompter.contains("typeof window.setStatus === 'function'"),
            "PB-444: the demo checks that the page's script started")
-    expect(prompter.contains("document.getElementById(id)") && prompter.contains("innerText.trim().length > 0") && prompter.contains("code: 3)")
-           && prompter.contains("PrompterController.demoDrawLimit"), "PB-444: a page that started but drew nothing is caught, with its own number")
-    expect(prompter.contains("showDemoUnavailable") && prompter.contains("DemoUnavailableView(missing:"),
-           "PB-444: a demo page that failed is replaced by the explaining view, never left empty")
-    expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)"), "PB-444: a page that never answers is caught by a time limit")
-    expect(gate.contains("struct DemoUnavailableView") && gate.contains("EngineGate.sentence") && gate.contains("InstallComponentsButton()")
-           && gate.contains("L(\"demo.unavailable\")"), "PB-444: the view is the shared PB-430 sentence and button, or the demo's own sentence")
+    expect(prompter.contains("innerText.trim().length > 0") && prompter.contains("code: 3)") && prompter.contains("!self.demoShowedFailure, !self.windowClosed"),
+           "PB-444: a page that started but drew nothing is caught while the window is open")
+    expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && ShotDemo.frozen == nil"),
+           "PB-444: a page that never answers is caught by a time limit (not in the shot modes)")
+    expect(prompter.contains("DemoUnavailableView()"), "PB-444: a demo page that failed is replaced by the explaining view")
+    let view = gate.components(separatedBy: "struct DemoUnavailableView").dropFirst().first?.components(separatedBy: "\n}\n").first ?? ""
+    expect(view.contains("L(\"demo.unavailable\")") && !view.contains("EngineGate") && !view.contains("InstallComponentsButton"),
+           "PB-444: the demo window says it could not open and never asks to install the components it does not need")
     expect(menu.contains("PrompterController(args: prompterArgs([\"LiveTips\", flag]))") && menu.contains("openDemo(\"--prompter-demo\")")
            && menu.contains("openDemo(\"--prompter-demo-presentation\")"), "PB-444: both demos (call, presentation) open through the one entry")
-    let res = app.appendingPathComponent("Resources/i18n")
     for l in ["en", "uk"] {
-        let o = (try? Data(contentsOf: res.appendingPathComponent("\(l).json"))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: String] } ?? [:]
-        expect(!(o["demo.unavailable"] ?? "").isEmpty && !(o["components.missing"] ?? "").isEmpty && !(o["components.install"] ?? "").isEmpty,
-               "PB-444: \(l) has the demo sentence and the shared components sentence and button")
+        let o = (try? Data(contentsOf: res.appendingPathComponent("i18n/\(l).json"))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: String] } ?? [:]
+        expect(!(o["demo.unavailable"] ?? "").isEmpty, "PB-444: \(l) has the demo sentence")
         expect(!(o["demo.unavailable"] ?? "").contains("\u{2014}"), "PB-444: \(l) text has no long dash")
     }
 }

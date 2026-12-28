@@ -43,13 +43,11 @@ enum ComponentsInstalled {
 }
 
 /// PB-444: what the demo window shows when its page did not load or its script did not start, instead of an empty
-/// window. Components missing: the shared sentence with the install button. Components there: the demo's own sentence.
+/// window. The demo needs nothing from the components, so it never offers to install them.
 struct DemoUnavailableView: View {
-    let missing: Bool
     var body: some View {
         VStack(spacing: 14) {
-            Text(missing ? EngineGate.sentence : L("demo.unavailable")).multilineTextAlignment(.center)
-            if missing { InstallComponentsButton() }
+            Text(L("demo.unavailable")).multilineTextAlignment(.center)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

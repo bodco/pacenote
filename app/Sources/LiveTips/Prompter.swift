@@ -177,9 +177,9 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         pageURL = url
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent().deletingLastPathComponent())   // Resources: tips/ and Fonts/ (@font-face)
 
-        if args.demo {      // PB-444: a page that never answers
+        if args.demo && ShotDemo.frozen == nil {      // PB-444: a page that never answers (not in the shot modes)
             DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoLoadLimit) { [weak self] in
-                if let s = self, !s.pageReady { s.pageFailed(NSError(domain: "PacenoteTipsWindow", code: 1)) }
+                if let s = self, !s.pageReady, !s.windowClosed { s.pageFailed(NSError(domain: "PacenoteTipsWindow", code: 1)) }
             }
         }
 
@@ -530,10 +530,13 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     }
 
     // PB-444: the demo window was an empty window when its page did not load: no line in app.log, nothing on screen.
+    // The demo needs nothing from the components (the page is in the app bundle, its sample data in the temp folder),
+    // so the window never asks to install them; it says the demo could not open, and app.log gets the reason once.
     // Codes of domain PacenoteTipsWindow in app.log: 1 the page gave no answer in time, 2 its script did not start, 3 it drew nothing.
     static let demoLoadLimit: TimeInterval = 8
     static let demoDrawLimit: TimeInterval = 4
     private var demoShowedFailure = false
+    private var pageFailureLogged = false
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { pageFailed(error) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { pageFailed(error) }
@@ -541,23 +544,19 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
     /// The page did not load or did not start: app.log gets the error's domain and number only (no path, no title).
     func pageFailed(_ error: Error) {
+        guard !windowClosed, !pageFailureLogged else { return }      // one line per window, none after it closed
+        pageFailureLogged = true
         let ns = error as NSError
         AppLog.app("tips window: page did not load (\(ns.domain) \(ns.code))")
         if args.demo { showDemoUnavailable() }
     }
 
-    /// The demo window says why it is empty: the shared components sentence with Install when they are missing.
+    /// The demo window says it could not open instead of staying empty.
     func showDemoUnavailable() {
-        guard args.demo, !demoShowedFailure, window != nil else { return }
+        guard args.demo, !demoShowedFailure, !windowClosed, window != nil else { return }
         demoShowedFailure = true
         ticker?.invalidate(); ticker = nil
-        let engine = MainActor.assumeIsolated { AppConfigStore.shared.config.engine }
-        BackgroundIO.workQueue.async { [weak self] in
-            let missing = !EngineGate.installed(engine)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.window?.contentView = NSHostingView(rootView: Localized { DemoUnavailableView(missing: missing) }) }
-            }
-        }
+        MainActor.assumeIsolated { window.contentView = NSHostingView(rootView: Localized { DemoUnavailableView() }) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -574,12 +573,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             }
             // the page started but drew nothing (the symptom seen by QA: a plain white window): once the first tick has pushed
             // the sample lines, the feed, the presentation or the after-call screen must show some text
-            DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
-                guard let self, !self.demoShowedFailure else { return }
+            if ShotDemo.frozen == nil { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
+                guard let self, !self.demoShowedFailure, !self.windowClosed else { return }
                 self.web.evaluateJavaScript("['stream','present','after'].some(function (id) { var e = document.getElementById(id); return !!e && e.innerText.trim().length > 0; })") { [weak self] ok, err in
                     if (ok as? Bool) != true { self?.pageFailed(err ?? NSError(domain: "PacenoteTipsWindow", code: 3)) }
                 }
-            }
+            } }
             let f = ISO8601DateFormatter()
             let st: [String: Any] = ["state": "recording", "title": args.title, "started_at": f.string(from: ShotDemo.now.addingTimeInterval(-32 * 60 - 14)),
                                      "call_type": args.demoPresentation ? "presentation" : "auto", "system_audio": "ok", "mic": "on", "minutes_left": 13]
