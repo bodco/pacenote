@@ -12,6 +12,8 @@ func sx3CheckPB438Calls() async {
     pb438cWords()
     pb438cReport()
     pb438cWiring()
+    pb438cDisk()
+    pb438cPlan()
 }
 
 private func state(_ change: (inout CallSync.State) -> Void) -> CallSync.State.ReadResult {
@@ -81,9 +83,72 @@ func pb438cWiring() {
     let reg = win.range(of: "CallSyncService.shared.registerForMove("), run = win.range(of: "let res = await Self.result(op)")
     expect(reg != nil && run != nil && reg!.lowerBound < run!.lowerBound, "PB-438: the calls are registered before the move's op is sent")
     expect(svc.contains("func registerForMove(") && svc.contains("_ = await run(t, project: p)") && svc.contains("CallWriteGate.auto(file: t, place: .server")
-           && svc.contains("MoveCallRegistration.choice("), "PB-438: the pass uses the usual push, the deletion gate and the pure choice")
+           && svc.contains("MoveCallRegistration.plan(") && svc.contains("MoveCallRegistration.projectCalls(root:"),
+           "PB-438: the pass takes the calls from disk and uses the usual push, the deletion gate and the pure plan")
     let body = svc.components(separatedBy: "func registerForMove(").dropFirst().first?.components(separatedBy: "/// After a move").first ?? ""
     expect(!body.contains("serverSync") && !body.contains("syncs = "), "PB-438: the pass never changes the project's Sync switch")
+    expect(!body.contains("CallHistory.shared.records.filter { !$0.hidden }"), "PB-438 review: the calls are not taken from the history")
+    expect(win.contains("MoveCallRegistration.callsLeft(left)"), "PB-438 review: the window names each call that waits")
+}
+
+/// PB-438 review: the calls come from the project's folder on disk, both layouts, also a call this Mac's history does
+/// not know; a prep, a renamed folder and another project are left out; an app transcript wins over a plain one.
+func pb438cDisk() {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("pb438-\(UUID().uuidString)/Orbit").path
+    defer { try? fm.removeItem(atPath: (root as NSString).deletingLastPathComponent) }
+    func put(_ rel: String) {
+        let p = (root as NSString).appendingPathComponent(rel)
+        try? fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        fm.createFile(atPath: p, contents: Data("[00:00:01] Mike (en): hello Emily
+".utf8))
+    }
+    put("live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.app.md")
+    put("live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.md")
+    put("live/2026-08-03-orbit-kickoff/2026-08-03-0930-orbit-kickoff.app.md")     // recorded by another computer
+    put("live/2026-01-02-1000-flat.app.md")
+    put("live/2026-12-17-weekly-sync/prep-2026-12-17-1354-weekly-sync.sheet.md")
+    put("live/renamed-folder/2026-02-01-0900-y.app.md")
+    let got = MoveCallRegistration.projectCalls(root: root).map { ($0 as NSString).lastPathComponent }
+    expect(got == ["2026-01-02-1000-flat.app.md", "2026-08-03-0930-orbit-kickoff.app.md", "2026-12-17-1354-weekly-sync.app.md"],
+           "PB-438 review: the project's calls on disk, both layouts, oldest first, each once: \(got)")
+}
+
+/// PB-438 review: one rule with Windows: a hidden call with no row is kept here and named, never sent; an unreadable
+/// record waits with its reason; each call that waits gets a line with what to do.
+func pb438cPlan() {
+    let a = "/p/live/2026-08-03-orbit-kickoff/2026-08-03-0930-orbit-kickoff.app.md"
+    let b = "/p/live/2026-11-10-orbit-private/2026-11-10-1100-orbit-private.app.md"
+    let c = "/p/live/2026-12-17-weekly-sync/2026-12-17-1354-weekly-sync.app.md"
+    let d = "/p/live/2026-12-18-retro/2026-12-18-1000-retro.app.md"
+    let plan = MoveCallRegistration.plan([a, b, c, d], hidden: [a]) { t in
+        let r: CallSync.State.ReadResult = t == b ? state({ $0.skip = true }) : t == d ? .failed : .missing
+        return r
+    }
+    expect(plan.send == [c], "PB-438 review: only the call to send is sent: \(plan.send)")
+    expect(plan.kept == ["2026-08-03-orbit-kickoff", "2026-11-10-orbit-private"], "PB-438 review: hidden and Don't sync are kept and named")
+    expect(plan.waiting == [.init(call: "2026-12-18-retro", why: "state_unreadable")], "PB-438 review: an unreadable record waits, named")
+    let lines = MoveCallRegistration.callsLeft((1...7).map { .init(call: "2026-11-0\($0)-call", why: $0 == 1 ? "offline" : "brand_new") })
+    expect(lines.count == 6 && lines[0].key == "storage.migrate.callLeft.offline" && lines[1].key == "storage.migrate.callLeft.not_registered"
+           && lines[5].key == "storage.migrate.callLeftMore" && lines[5].args["n"] == "2", "PB-438 review: up to five lines, then the count")
+    for lang in ["en", "uk"] {
+        let s = pb438cStrings(lang)
+        for w in ["offline", "not_registered", "stopped", "empty", "no_file", "not_allowed", "state_unreadable"] {
+            expect((s["storage.migrate.callLeft." + w] ?? "").contains("{call}"), "PB-438 review: \(lang) names the call for \(w)")
+        }
+        expect((s["storage.migrate.callLeftMore"] ?? "").contains("{n}"), "PB-438 review: \(lang) has the count of the rest")
+        expect((s["storage.migrate.callLeft.error"] ?? "").contains("{text}"), "PB-438 review: \(lang) shows the sync's own words")
+    }
+    let own = MoveCallRegistration.callsLeft([.init(call: "2026-11-01-call", why: "not_registered", text: "Private calls are off")])
+    expect(own.first?.key == "storage.migrate.callLeft.error" && own.first?.args["text"] == "Private calls are off",
+           "PB-438 review: a call the server refused says the sync's own reason, not the connection")
+    let list = (try? JSONSerialization.jsonObject(with: MoveCallRegistration.hiddenList(["/p/b.app.md", "/p/a.app.md", "/p/a.app.md"]))) as? [String: Any]
+    expect(((list?["calls"] as? [[String: String]]) ?? []).map { $0["file"] ?? "" } == ["/p/a.app.md", "/p/b.app.md"],
+           "PB-438 review: the hidden list the worker reads is the core's shape, each call once")
+    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let svc = (try? String(contentsOf: here.appendingPathComponent("LiveTips/CallSyncService.swift"), encoding: .utf8)) ?? ""
+    expect(svc.contains("MoveCallRegistration.hiddenList(") && svc.contains("hidden-calls.json"),
+           "PB-438 review: the Mac gives the worker its hidden calls before the move")
 }
 
 private func pb438cStrings(_ lang: String) -> [String: String] {

@@ -29,7 +29,7 @@ from .. import call_layout as CL
 
 TRANSCRIPTS = (".md", ".app.md")
 # Answers that hold for every call of the pass: the next call would get the same one (call_sync outcome and error codes)
-STOP_CODES = frozenset(("offline", "not_signed_in", "no_server", "update_required", "other_account"))
+STOP_CODES = frozenset(("offline", "not_signed_in", "no_server", "update_required"))   # other_account: per call
 KEPT, WAITS, SEND = "kept_here", "waits", "send"
 
 
@@ -112,9 +112,17 @@ def _kept_record(p: Path) -> Optional[bool]:
     return isinstance(st, dict) and any(st.get(k) is True for k in ("skip", "removed", "deletedElsewhere"))
 
 
-def kept_here(root, rel: str) -> bool:
+def _hidden(hidden: Optional[Callable[[Path], bool]], t: Path) -> bool:
+    try:
+        return hidden is not None and hidden(t) is True
+    except Exception:                                       # fail closed: the call's files stay pending and named
+        return False
+
+
+def kept_here(root, rel: str, hidden: Optional[Callable[[Path], bool]] = None) -> bool:
     """For the migration (`Migration(call_kept_here=...)`): `rel` is a file of a call the person keeps on this
-    computer (Don't sync, removed from the server, deleted elsewhere). Such a call is never sent, so none of its files
+    computer (Don't sync, removed from the server, deleted elsewhere, or removed from the list of calls: `hidden`, the
+    one rule of both platforms, as `register` never sends such a call). Such a call is never sent, so none of its files
     is pending: its transcript, notes and recording, and its `.work/` files (they would go in the call's archive). A
     call folder holds one call, so a file in it follows the folder's sync record."""
     from .host import _sync_records                         # the same records the uploader reads the call id from
@@ -122,6 +130,10 @@ def kept_here(root, rel: str) -> bool:
     root = Path(root)
     folder = call_folder_of(rel)
     if folder is not None:
+        calls = [t for t in project_calls(root) if t.parent == root / folder]
+        if calls and all(_kept_record(state_path(t)) is True or (_hidden(hidden, t) and call_state(t) == SEND)
+                         for t in calls):
+            return True
         work = root / folder / CL.WORK_DIR
         try:
             recs = sorted(work.glob("*.sync.json"))
@@ -133,24 +145,46 @@ def kept_here(root, rel: str) -> bool:
         got = _kept_record(p)
         if got is not None:
             return got
+    m = CL.parse(Path(rel).name)
+    if hidden is not None and m and not m["prep"]:
+        flat = [t for t in project_calls(root) if t.parent == root / "live" and CL.parse(t.name)["key"] == m["key"]]
+        return bool(flat) and all(_hidden(hidden, t) and call_state(t) == SEND for t in flat)
     return False
+
+
+def _wait(t: Path, why: str) -> Dict[str, str]:
+    """A call that waits: its folder name, the code, and its transcript's name (`file`, Windows' `calls_left`)."""
+    return {"call": call_name(t), "why": why, "file": Path(t).name}
 
 
 def register(calls: Iterable[Path], send_one: Callable[[Path], Dict[str, Any]],
              progress: Callable[[int, int], None] = lambda done, total: None,
-             should_stop: Callable[[], bool] = lambda: False) -> Dict[str, Any]:
+             should_stop: Callable[[], bool] = lambda: False,
+             hold: Callable[[Path], Optional[str]] = lambda t: None) -> Dict[str, Any]:
     """Registers `calls` that need a row, in order. `send_one(t)` is the call sync of one call; it answers a dict with
-    `outcome`, `error`, `code` and the saved `state` (call_sync.sync_call's answer). Returns `registered` (a count),
-    `waiting` ([{"call", "why"}] in order), `kept` (call names never sent), `stopped` (a STOP_CODES code or None)."""
+    `outcome`, `error`, `code` and the saved `state` (call_sync.sync_call's answer). `hold(t)`: why a call with no row
+    is not sent now: `hidden` (removed from the list of calls: kept here, as `kept_here` counts it) or another code
+    (`active`: it may still be continued; it waits). Returns `registered` (a count), `waiting` ([{"call", "why"}] in
+    order), `kept` (call names never sent), `stopped` (a STOP_CODES code or None)."""
     todo, kept, waiting = [], [], []
     for t in calls:
         s = call_state(t)
+        h = None
         if s == SEND:
+            try:
+                h = hold(t)
+            except Exception:                               # unsure: it waits, named
+                h = "not_registered"
+        if s == SEND and h == "hidden":
+            kept.append(call_name(t))
+        elif s == SEND and h:
+            waiting.append(_wait(t, h))
+        elif s == SEND:
             todo.append(t)
         elif s == KEPT:
             kept.append(call_name(t))
         elif s == WAITS:
-            waiting.append({"call": call_name(t), "why": "state_unreadable"})
+            waiting.append(_wait(t, "state_unreadable"))
     total, done, stopped = len(todo), 0, None
     progress(0, total)
     for i, t in enumerate(todo):
@@ -168,34 +202,50 @@ def register(calls: Iterable[Path], send_one: Callable[[Path], Dict[str, Any]],
             why = _code(r)
             if why in STOP_CODES:
                 stopped = why
-            waiting.append({"call": call_name(t), "why": why})
+            waiting.append(_wait(t, why))
         else:
-            waiting.append({"call": call_name(t), "why": stopped})
+            waiting.append(_wait(t, stopped))
     return {"registered": done, "total": total, "waiting": waiting, "kept": kept, "stopped": stopped}
 
 
 def register_project(api, data, project: dict, emit: Callable[[dict], None] = lambda e: None,
-                     conditions: Optional[Callable[[], dict]] = None) -> Dict[str, Any]:
+                     conditions: Optional[Callable[[], dict]] = None, active: Iterable = (),
+                     tails: Optional[Iterable[str]] = (), app_version: str = "dev") -> Dict[str, Any]:
     """Windows (sx3_drive `start`): `register` over the core's call sync with the step's own Api, so the organization
     rule, the private-calls policy and the person's rights are the usual sync's. Progress goes to the window as
-    `{"event": "register_progress", "done", "total"}`. A call that starts meanwhile ends the pass (`call`): the move
-    pauses for it anyway, and the calls it finds then go in the next pass."""
+    `{"event": "register_progress", "done", "total"}`. A call that runs (`conditions()["call"]`, the shape of
+    `sx3_drive.windows_conditions`) ends the pass before the next send (`call`): the move pauses for it anyway, and the
+    calls it finds then go in the next pass. `active` (the call that may still be continued) and `tails` (transcript
+    names still being finished; None: not known, so every call waits) are never sent now, as `sx3_drive.presync`
+    holds them; a call removed from the list of calls (task_flow.hidden_call) is never sent and is kept here."""
     from .. import call_sync as CS
+    from .. import task_flow
     root = project.get("root") or project.get("path") or ""
     if not root:
         return {"registered": 0, "total": 0, "waiting": [], "kept": [], "stopped": None}
+    act = {os.path.normcase(os.path.abspath(str(a))) for a in active or ()}
+    tail = None if tails is None else set(tails)
 
     def stop() -> bool:
         try:
-            return bool((conditions() or {}).get("call_active")) if conditions else False
+            c = conditions() or {} if conditions else {}
+            return bool(c.get("call") or c.get("call_active"))
         except Exception:
-            return False
+            return True                                     # unsure: nothing more is sent, as during a call
+
+    def hold(t: Path) -> Optional[str]:
+        if task_flow.hidden_call(data, t):
+            return "hidden"
+        if os.path.normcase(os.path.abspath(str(t))) in act or tail is None or t.name in tail:
+            return "active"
+        return None
 
     def one(t: Path) -> Dict[str, Any]:
-        return CS.sync_call(str(t), project, None, "", data=Path(data), api=api, register=True)
+        return CS.sync_call(str(t), project, None, "", data=Path(data), api=api, register=True, app_version=app_version)
 
     res = register(project_calls(root), one,
-                   progress=lambda d, n: emit({"event": "register_progress", "done": d, "total": n}), should_stop=stop)
+                   progress=lambda d, n: emit({"event": "register_progress", "done": d, "total": n}), should_stop=stop,
+                   hold=hold)
     if res["stopped"] == "stopped":
         res["stopped"] = "call"
         res["waiting"] = [dict(w, why="call") if w["why"] == "stopped" else w for w in res["waiting"]]
@@ -205,6 +255,8 @@ def register_project(api, data, project: dict, emit: Callable[[dict], None] = la
 def _code(r: Dict[str, Any]) -> str:
     """A short code for the window (never a server body): the call sync's outcome, else its HTTP answer."""
     out = str(r.get("outcome") or "")
+    if out in STOP_CODES or out in ("refused", "too_large", "quota"):
+        return out
     if out in ("not_signed_in", "no_server", "other_account", "unreadable", "not_saved", "skipped", "removed",
                "deleted_elsewhere", "no_file", "not_syncing"):
         return out

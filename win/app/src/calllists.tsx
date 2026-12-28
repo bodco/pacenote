@@ -77,7 +77,34 @@ function AgendaList({ t, items, save }: { t: T; items: AgendaItem[]; save: (item
   );
 }
 
-export function CallListsPanel({ t, id, lists, report }: { t: T; id: string; lists: CallLists; report: (what: string, e: unknown) => void }) {
+/** G8 (M2): the lists of a call opened from the Pacenote server, shown without edits (that copy is read only). */
+function ReadLists({ t, lists }: { t: T; lists: CallLists }) {
+  const block = (name: Name, items: ListItem[]) => (
+    <section key={name}>
+      <h3>{t(`page.tab.${name}`)}</h3>
+      {items.length ? <ul>{items.map((x, i) => <li key={i}>{x.text}</li>)}</ul> : <p className="muted">{t(`page.empty.${name}`)}.</p>}
+    </section>
+  );
+  return (
+    <div className="calllists" data-testid="lists-readonly">
+      {block("decisions", lists.decisions)}
+      {block("risks", lists.risks)}
+      {lists.agenda.length > 0 && (
+        <section>
+          <h3>{t("call.page.agenda")}</h3>
+          <ul>{lists.agenda.map((a, i) => <li key={i}>{a.text}</li>)}</ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function CallListsPanel({ t, id, lists, report, readOnly }: { t: T; id: string; lists: CallLists; report: (what: string, e: unknown) => void; readOnly?: boolean }) {
+  if (readOnly) return <ReadLists t={t} lists={lists} />;
+  return <EditLists t={t} id={id} lists={lists} report={report} />;
+}
+
+function EditLists({ t, id, lists, report }: { t: T; id: string; lists: CallLists; report: (what: string, e: unknown) => void }) {
   const [cur, setCur] = useState(lists);
   const [failed, setFailed] = useState(false);
   const save = (name: Name | "agenda") => (items: ListItem[] | AgendaItem[]) =>

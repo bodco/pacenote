@@ -6,6 +6,7 @@ people: Mike and Emily.
 import base64
 import io
 import json
+import os
 import sys
 import time
 
@@ -461,6 +462,29 @@ def test_the_project_switch_and_the_slug(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["outcome"] == "not_signed_in", "no session: nothing is sent"
     assert CS.main(["project", "--slug", "nope", "--on"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": False, "error": "unknown_project"}
+
+
+def test_a_read_only_state_is_replaced_and_leaves_no_temporary_file(tmp_path):
+    """G8 (M3): the copy of a project kept on the server is read-only, the sync state too. Windows refuses to replace
+    a read-only file, so Delete everywhere removed the call from the server and then said it had not (state_not_saved).
+    The flag is cleared only for a service file of a call folder (call_layout.replace_service)."""
+    p = S.state_path(str(tmp_path / "live" / "2026-12-21-orbit-kickoff" / "2026-12-21-1015-orbit-kickoff.app.md"))
+    tmp_path = p.parent
+    st = S.new_state()
+    assert S.save_state(st, p)
+    os.chmod(p, 0o444)
+    st["removed"] = True
+    assert S.save_state(st, p)
+    assert S.load_state(p)["removed"] is True
+    assert [x.name for x in tmp_path.iterdir()] == [p.name]
+
+
+def test_a_state_that_cannot_be_saved_leaves_no_temporary_file(tmp_path, monkeypatch):
+    def refuse(src, dst):
+        raise PermissionError(13, "in use")
+    monkeypatch.setattr(S.os, "replace", refuse)
+    assert S.save_state(S.new_state(), tmp_path / "x.app.sync.json") is False
+    assert list(tmp_path.iterdir()) == []
 
 
 # PB-388: a call started from a calendar event carries the key the phone calendar upload makes for that event

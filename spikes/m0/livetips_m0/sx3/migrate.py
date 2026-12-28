@@ -325,8 +325,16 @@ def is_work_path(rel: str) -> bool:
 
 def is_work_lock(rel: str) -> bool:
     """PB-122-int-F: a writer's lock file in a call's `.work/` (`<name>.lock`): a service file with no data, never sent
-    and never pending. A `.lock` file elsewhere (a person's `yarn.lock`) is the person's own file and goes as one."""
-    return rel.rsplit("/", 1)[-1].lower().endswith(".lock") and work_unit(rel) is not None
+    and never pending. So is the lock of a call's recording record, `video/<call>.recording.json.lock`
+    (call_layout.update_recording_meta, the app's RecordingMeta.update; the Mac's WorkspaceService.callFiles leaves it
+    out too; QA on Dev: it was uploaded and stayed on the server after Delete everywhere). A `.lock` file elsewhere (a
+    person's `yarn.lock`) is the person's own file and goes as one."""
+    parts = rel.split("/")
+    name = parts[-1].lower()
+    if not name.endswith(".lock"):
+        return False
+    return work_unit(rel) is not None or (len(parts) >= 2 and parts[-2].lower() == "video"
+                                         and name.endswith(".recording.json.lock"))
 
 
 def is_server_twin(rel: str) -> bool:

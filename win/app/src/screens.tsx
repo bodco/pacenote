@@ -1,5 +1,6 @@
 // The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the end of it (notes: notes.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { StorageDefaults, StorageFirstRun } from "./storageprefs";
 import { invoke } from "@tauri-apps/api/core";
 import { LANGS, type Lang, type T } from "./i18n";
 import { LanguagePicker } from "./calllangview";
@@ -299,6 +300,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <WhatsNewCard t={t} lang={c.lang} />
       <LaunchPanel t={t} />
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
+      {c.ov?.core && <StorageFirstRun t={c.t} />}
       <PrepareCard c={c} />
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
       <TeamCalendarLine t={t} goSettings={goSettings} />
@@ -396,6 +398,7 @@ export function Settings({ c }: { c: Ctx }) {
       <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
       <AiCard t={t} lang={c.lang} />
+      <StorageDefaults t={t} />
       <PlaybookCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>
@@ -498,7 +501,8 @@ export function CallScreen({ c }: { c: Ctx }) {
       )}
       <LaunchPanel t={t} />
       <div aria-live="polite">
-        {lag && <p>{lag}</p>}
+        {/* QA live (0.36.1): the line keeps its place while recording, so End call never moves under the pointer */}
+        {(lag || call?.state === "recording") && <p data-testid="call-lag">{lag ?? "\u00a0"}</p>}
         {warn && <p className="warn">{warn}</p>}
         {call && call.errors.length > 0 && <ProblemText t={t} what="problem.call" detail={call.errors} testId="problem-call" />}
       </div>

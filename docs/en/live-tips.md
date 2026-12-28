@@ -1543,7 +1543,9 @@ background", and the last minutes are transcribed afterwards. The call page show
 land; the notes, the Notion page and the call analysis come after that. You can prepare and start the next call right
 away: the new call gets the speech model first, the old call's tail pauses and goes on when the new call ends, so two
 speech models never share the memory. If you quit Pacenote meanwhile, the audio still to transcribe stays on this Mac
-(in the app's state folder, never in the project folder) and is finished at the next launch (PB-262).
+(in the app's state folder, never in the project folder) and is finished at the next launch (PB-262). A call moved
+to another project is finished where it is now; while its project folder is not reachable (an offline drive) or the
+transcript cannot be written, the audio waits for a later launch; the audio of a call you deleted is removed.
 
 ### 14.1d Agenda, commitments, Meeting Sheet freshness and the call-start offer (0.8)
 
@@ -1770,7 +1772,11 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
     sends the project's calls that are not on the Pacenote server yet (their details and notes, as Sync to Pacenote
     server sends them), all of them whatever their age, oldest first, with "Sending calls to the server: N of M" in the
     window; the confirmation says so. Only the calls of this project go; a call you keep off the server (Don't sync),
-    removed from the server or deleted on another device is not sent by the move, and the end of the move names it. The project's Sync switch is not changed by the move; in a server mode its calls always sync. A
+    removed from the server or deleted on another device is not sent by the move, and the end of the move names it. A
+    call you removed from your list of calls (Remove from this list) is not sent either: it stays on this computer and
+    is named the same way. The calls are taken from the project folder, also calls recorded by another computer. Each
+    call that waits is named with what to do (for example, for a call the server refused or one too large: mark it
+    Don't sync to keep it here, then move again). The project's Sync switch is not changed by the move; in a server mode its calls always sync. A
     move that stops says why, with counts and what to do: calls Pacenote could not send to the server yet (by name, for
     example no connection or the server refused one; Continue tries only those again), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
     or cannot be read now (then nothing is changed). The same words stand in the stopped window, after Continue and in

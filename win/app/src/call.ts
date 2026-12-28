@@ -24,6 +24,7 @@ const STATES: Record<string, string> = {
   done: "Done",
   error: "Stopped with an error",
   idle: "Stopped",
+  stopped: "Call ended",
 };
 
 export function stateLabel(v: CallView): string {

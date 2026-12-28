@@ -41,6 +41,86 @@ public enum MoveCallRegistration {
         }
     }
 
+    /// PB-438 review: the transcripts of one project's calls on disk, oldest first, in both layouts (`live/<key>.md` and
+    /// `live/<date>-<slug>/<key>.md` or `.app.md`), as the core's `move_calls.project_calls`: a call this Mac's history
+    /// does not know (recorded by another computer into a shared folder, older than the history) is taken too. An app
+    /// transcript and a plain one of the same call are one call (the app's). Preps and renamed folders are left out.
+    public static func projectCalls(root: String, fm: FileManager = .default) -> [String] {
+        let live = (root as NSString).appendingPathComponent("live")
+        var found: [String: String] = [:]
+        for f in CallLayout.files(live: live, fm: fm) {
+            guard let p = CallLayout.parse((f as NSString).lastPathComponent), !p.prep, p.rest == ".md" || p.rest == ".app.md" else { continue }
+            let dir = (f as NSString).deletingLastPathComponent
+            let folder = dir == live ? "" : (dir as NSString).lastPathComponent
+            if !folder.isEmpty && folder != p.folder { continue }                      // not a call folder of the layout
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: f, isDirectory: &isDir), !isDir.boolValue,
+                  (try? fm.destinationOfSymbolicLink(atPath: f)) == nil else { continue }
+            let key = folder + "/" + p.key
+            if found[key] == nil || p.rest == ".app.md" { found[key] = f }
+        }
+        return found.keys.sorted {
+            let a = String($0.split(separator: "/").last ?? ""), b = String($1.split(separator: "/").last ?? "")
+            return a == b ? $0 < $1 : a < b
+        }.compactMap { found[$0] }
+    }
+
+    /// A call the move does not send now, by its folder name, and why (the core's `move_calls` codes).
+    public struct Left: Equatable {
+        public var call: String
+        public var why: String
+        /// The sync's own words for this call (the Mac's `State.error`, as the call page shows it), when it has them.
+        public var text: String
+        public init(call: String, why: String, text: String = "") { self.call = call; self.why = why; self.text = text }
+    }
+
+    /// What the move does with each call: `send` in order; `kept` never sent (Don't sync, removed, deleted elsewhere,
+    /// or removed from the list of calls: `hidden`, one rule with Windows, and the migration counts its files as kept);
+    /// `waiting` named with its reason (a record that cannot be read).
+    public struct Plan: Equatable {
+        public var send: [String] = []
+        public var kept: [String] = []
+        public var waiting: [Left] = []
+    }
+
+    public static func plan(_ transcripts: [String], hidden: Set<String>, read: (String) -> CallSync.State.ReadResult) -> Plan {
+        var out = Plan()
+        for t in transcripts {
+            switch choice(read(t)) {
+            case .send: if hidden.contains(t) { out.kept.append(callName(t)) } else { out.send.append(t) }
+            case .keptHere: out.kept.append(callName(t))
+            case .waits: out.waiting.append(Left(call: callName(t), why: "state_unreadable"))
+            case .synced: break
+            }
+        }
+        return out
+    }
+
+    /// The core's list of calls removed from the list (`<support>/state/hidden-calls.json`, read by
+    /// `task_flow.hidden_call` and so by the migration's `kept_here`): this Mac's hidden calls, so a hidden call the
+    /// move does not send is counted as kept here by the worker too, and the move is not stuck on it.
+    public static func hiddenList(_ files: [String]) -> Data {
+        let calls = Array(Set(files)).sorted().map { ["file": $0] }
+        return (try? JSONSerialization.data(withJSONObject: ["calls": calls], options: [.sortedKeys])) ?? Data()
+    }
+
+    /// The name the window shows: the call folder (`2026-11-05-weekly-sync`), or the flat file's key.
+    public static func callName(_ transcript: String) -> String {
+        let n = (transcript as NSString).lastPathComponent
+        return CallLayout.parse(n)?.folder ?? n
+    }
+
+    /// One line per call that waits: "2026-11-05-weekly-sync: <what to do>" (up to five, then the count).
+    public static func callsLeft(_ left: [Left]) -> [MigrationText] {
+        let known: Set<String> = ["offline", "not_registered", "stopped", "empty", "no_file", "not_allowed", "state_unreadable"]
+        var out = left.prefix(5).map { l -> MigrationText in
+            if !l.text.isEmpty { return MigrationText("storage.migrate.callLeft.error", ["call": l.call, "text": l.text]) }
+            return MigrationText("storage.migrate.callLeft." + (known.contains(l.why) ? l.why : "not_registered"), ["call": l.call])
+        }
+        if left.count > 5 { out.append(MigrationText("storage.migrate.callLeftMore", ["n": "\(left.count - 5)"])) }
+        return out
+    }
+
     /// The window's line while the calls go: "Sending calls to the server: done of n".
     public static func progress(done: Int, total: Int) -> MigrationText {
         MigrationText("storage.migrate.registering", ["done": "\(done)", "n": "\(total)"])

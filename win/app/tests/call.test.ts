@@ -10,6 +10,7 @@ describe("call view", () => {
   it("names the recorder's states", () => {
     expect(stateLabel(v({ state: "loading_model" }))).toBe("Starting: loading the speech model");
     expect(stateLabel(v({ state: "recording" }))).toBe("Recording");
+    expect(stateLabel(v({ state: "stopped" }))).toBe("Call ended");
     expect(stateLabel(v({ state: "some_new_state" }))).toBe("some new state");
     expect(stateLabel(v({ state: "" }))).toBe("Starting");
   });

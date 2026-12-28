@@ -50,7 +50,7 @@ from .workspace import CONFIRMED, ManifestError
 PROTOCOL = 1
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 WORK_OPS = ("start", "delete_plan", "delete_apply", "switch_plan", "switch", "upload_pending", "fetch", "mirror_check",
-            "mirror_sweep", "graph_upload", "graph_backfill")
+            "mirror_sweep", "graph_upload", "graph_backfill", "copy_catch_up", "copy_upload")
 _PAUSE = {"call": {"call_active": True}, "metered": {"metered": True},
           "battery": {"battery_percent": 0, "on_battery": True}}
 
@@ -461,7 +461,7 @@ class Worker:
             self._fail(op, "mode_not_set")
             return
         if target == M3:
-            ph.switcher(M3).adopt_copy(mig)
+            ph.switcher(M3).adopt_copy(mig, hold=self._adopt_hold(ph))
         self.emit("state", id=oid, project=ph.project_id, state="done", reason=None, mode=wire_mode(target),
                   kept_here=len(mig.kept_here()), kept_calls=mig.kept_calls())
         self._queue_backfill(ph, "{}.graph".format(oid) if oid else None)
@@ -668,6 +668,7 @@ class Worker:
         if not op.get("workspace"):
             raise ValueError("workspace is required")
         ph.pending_conditions = self._conditions                 # PB-279: the pass reads the pauses before each file
+        ph.workspace_hold = getattr(self, "workspace_hold", None)  # G8 (Windows): calls kept although confirmed
         r = ph.upload_pending(op["workspace"])
         if self._stopping.is_set():
             raise _Stopping()                                    # a stop ends the pass; a pause is not an answer then
@@ -810,10 +811,73 @@ class Worker:
         if mode == M3 and not ph.manifest("switch.json").entries():
             mig = ph.migration()
             if mig.flip_mark() is not None:                      # a kill between the M3 ack and adopt_copy
-                ph.switcher(M3).adopt_copy(mig)
-        res = ph.mirror(mode, events=self._mirror_events(op)).check()
+                ph.switcher(M3).adopt_copy(mig, hold=self._adopt_hold(ph))
+        m = ph.mirror(mode, events=self._mirror_events(op))
+        if mode == M3 and getattr(self, "copy_hold", None) is not None:
+            self._give_back(ph)
+            m.hold = self.copy_hold.now().keep
+        res = m.check()
         self._problem_check(op, res.status != "done" or bool(res.failed) or bool(res.own_failed))
         self._mirror_answer(op, res)
+
+    def op_copy_catch_up(self, op: dict) -> None:
+        """M3: the project's own server files the copy does not hold yet land in the folder (`Switcher.catch_up`)."""
+        ph = self._project_of(op)
+        if self._mode_of(ph, op) != M3:
+            self.emit("catch_up", id=op.get("id"), project=ph.project_id, status="refused", reason="not_m3", written=0, failed=0)
+            return
+        c = getattr(self, "copy_hold", None)
+        res = ph.switcher(M3).catch_up(hold=c.now().keep if c is not None else None)
+        self._problem_check(op, res.status != "done")
+        self.emit("catch_up", id=op.get("id"), project=ph.project_id, status=res.status, reason=res.reason,
+                  written=len(res.written), failed=len(res.failed), conflicts=len(res.conflicts))
+
+    def _adopt_hold(self, ph) -> Optional[Callable[[str], bool]]:
+        """Windows: which files stay out of the read-only copy, asked file by file at the moment they join it
+        (`copy_hold` of the host, `sx3_drive.CopyHold`). None: the host holds nothing (the Mac)."""
+        c = getattr(self, "copy_hold", None)
+        return c.now().hold if c is not None else None
+
+    def _give_back(self, ph) -> None:
+        """Windows: files the copy has of a call that is not done (an older version marked them while the call started, or
+        the call was continued) are ordinary writable files again and join when the call is done. Before a mirror check,
+        so it never puts the server's older file over them."""
+        ph.switcher(M3).give_back(self.copy_hold.now().is_open)
+
+    def op_copy_upload(self, op: dict) -> None:
+        """M3 (Windows): the calls recorded into the project folder go to the server, then join the copy (read-only).
+        `hold` names the calls (transcript stems) not done on this PC yet: they are sent, but join the copy later.
+        Under the copy's run lock, so a mirror pass, a switch and Delete everywhere never run beside it."""
+        ph = self._project_of(op)
+
+        def tell(status: str, reason: Optional[str] = None, **f: Any) -> None:
+            self.emit("copy_upload", id=op.get("id"), project=ph.project_id, status=status, reason=reason,
+                      **{"files": 0, "not_synced": 0, "confirmed": 0, "adopted": 0, **f})
+
+        if self._mode_of(ph, op) != M3:
+            tell("refused", "not_m3")
+            return
+        sw = ph.switcher(M3)
+        with sw._run_lock() as got:
+            if not got:
+                tell("busy")
+                return
+            mig = ph.copy_calls(conditions=self._conditions)
+            r = mig.run()
+            if self._stopping.is_set():
+                raise _Stopping()
+            if r.reason == "unauthorized":
+                raise NeedToken()
+            if r.reason == "not_enabled":
+                raise A.NotEnabled(503, "not_enabled", "sx3_not_enabled", "")
+            held = [h for h in op.get("hold") or [] if isinstance(h, str) and h]
+            now = self._adopt_hold(ph)                           # read after the upload: a call may have started since
+            adopted = sw.adopt_copy(mig, hold=lambda rel: any(rel.rsplit("/", 1)[-1].startswith(h) for h in held)
+                                    or now is not None and now(rel))
+            here = {k for k in r.pending if (ph.root / k).is_file()}          # a deleted call's leftovers wait for nothing
+            no_record = here & set(r.call_not_synced)
+        tell(r.status, r.reason, files=len(here - no_record), not_synced=len(no_record), confirmed=len(r.confirmed),
+             adopted=len(adopted), **({"paused": r.reason} if r.status == "paused" else {}))
 
     def op_mirror_sweep(self, op: dict) -> None:
         ph = self._project_of(op)

@@ -10,10 +10,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// `python -m livetips_m0.prepcall adopt --base <base> --transcript <md>`: the core copies the files, never over the call's own.
-pub fn adopt_command(python: &Path, core: &Path, data: &Path, base: &str, md: &Path) -> Command {
+/// G8 (M2): `root` is the project's own folder of a call recorded in the temporary workspace (its preparation is there).
+pub fn adopt_command(python: &Path, core: &Path, data: &Path, base: &str, md: &Path, root: Option<&str>) -> Command {
     let mut c = Command::new(python);
     c.args(["-m", "livetips_m0.prepcall", "adopt", "--base", base, "--transcript"]).arg(md)
         .current_dir(core.join("spikes").join("m0"));
+    if let Some(r) = root.filter(|r| !r.is_empty()) {
+        c.args(["--root", r]);
+    }
     crate::sidecar::core_env(&mut c, data);
     c.env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY").env("PYTHONDONTWRITEBYTECODE", "1");
     c.stdout(Stdio::null()).stderr(Stdio::null());

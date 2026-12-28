@@ -322,12 +322,15 @@ class Slots:
 
 # --- quality.json ------------------------------------------------------------------------------------------------------
 
-def _atomic(path: Path, text: str) -> None:
+def _atomic(path: Path, text: str, service: bool = False) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".q-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.replace(tmp, path)
+        if service:                                     # G8: the read-only copy's file on Windows
+            call_layout.replace_service(tmp, path)
+        else:
+            os.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -350,7 +353,7 @@ def write_quality(path: Path, sections: dict) -> None:
     d.setdefault("format_version", FORMAT_VERSION)
     d.update(sections)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic(path, json.dumps(d, indent=1, ensure_ascii=False))
+    _atomic(path, json.dumps(d, indent=1, ensure_ascii=False), service=True)
 
 
 # --- rubric v2 ---------------------------------------------------------------------------------------------------------

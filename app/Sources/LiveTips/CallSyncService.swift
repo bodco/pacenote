@@ -1189,23 +1189,39 @@ final class CallSyncService: ObservableObject {
     /// row, oldest first and whatever their age, one after the other through the usual push (`run`): the organization,
     /// the private-calls policy, the owner and the deletion gate hold as in every sync. Only the project's Sync switch is
     /// not asked (it is not changed either). A call the person keeps here (Don't sync, removed, deleted elsewhere), a
-    /// hidden one, an empty one or one whose state cannot be read is never sent. `progress(done, total)` follows the
-    /// pass; `stillRunning` false ends it (Stop). Returns how many calls did not get their id (the move names them).
+    /// hidden one (kept here, the core's rule), an empty one or one whose state cannot be read is never sent. The calls
+    /// come from the project's folder on disk (`MoveCallRegistration.projectCalls`, as the migration's inventory), not
+    /// from this Mac's history. `progress(done, total)` follows the pass; `stillRunning` false ends it (Stop). Returns
+    /// each call that did not get its id with its reason, in order (the move names them; Continue tries them again).
     func registerForMove(_ p: Project, progress: @escaping @MainActor (Int, Int) -> Void,
-                         stillRunning: @escaping @MainActor () -> Bool = { true }) async -> Int {
-        guard PacenoteAccount.shared.signedIn, !SampleProject.blocksSync(p) else { return 0 }
-        let files = CallHistory.shared.records.filter { !$0.hidden }.map(\.file)
-        let ordered = MoveCallRegistration.ordered(files, root: p.root)
-        let choices = await onStateQueue { ordered.map { MoveCallRegistration.choice(CallSync.State.read(CallSync.statePath(transcript: $0))) } }
-        let todo = zip(ordered, choices).filter { $0.1 == .send }.map(\.0)
+                         stillRunning: @escaping @MainActor () -> Bool = { true }) async -> [MoveCallRegistration.Left] {
+        guard PacenoteAccount.shared.signedIn, !SampleProject.blocksSync(p) else { return [] }
+        let hidden = Set(CallHistory.shared.records.filter(\.hidden).map { ($0.file as NSString).standardizingPath })
+        // the worker (support = AppPaths.support) counts these as kept here, as the pass never sends them
+        let list = AppPaths.support.appendingPathComponent("state", isDirectory: true)
+        try? FileManager.default.createDirectory(at: list, withIntermediateDirectories: true)
+        try? MoveCallRegistration.hiddenList(Array(hidden)).write(to: list.appendingPathComponent("hidden-calls.json"), options: .atomic)
+        let root = p.root
+        let ordered = await Task.detached(priority: .utility) { MoveCallRegistration.projectCalls(root: root) }.value
+            .map { ($0 as NSString).standardizingPath }
+        let plan = await onStateQueue {
+            MoveCallRegistration.plan(ordered, hidden: hidden) { CallSync.State.read(CallSync.statePath(transcript: $0)) }
+        }
+        let todo = plan.send
+        var left = plan.waiting
         progress(0, todo.count)
-        var done = 0, waiting = 0
+        var done = 0
         for t in todo {
-            guard stillRunning() else { waiting += 1; continue }
-            let fine = await Task.detached(priority: .utility) {
-                FileManager.default.fileExists(atPath: t) && !DeadCall.leavesNoTrace(transcript: t)
+            let name = MoveCallRegistration.callName(t)
+            guard stillRunning() else { left.append(.init(call: name, why: "stopped")); continue }
+            let (there, empty) = await Task.detached(priority: .utility) {
+                (FileManager.default.fileExists(atPath: t), DeadCall.leavesNoTrace(transcript: t))
             }.value
-            guard fine, !filesWiped(t), await CallWriteGate.auto(file: t, place: .server, what: "sync") else { continue }
+            guard there, !filesWiped(t) else { left.append(.init(call: name, why: "no_file")); continue }
+            guard !empty else { left.append(.init(call: name, why: "empty")); continue }
+            guard await CallWriteGate.auto(file: t, place: .server, what: "sync") else {
+                left.append(.init(call: name, why: "not_allowed")); continue
+            }
             var waited = 0
             while running.contains(t), waited < 600 { try? await Task.sleep(nanoseconds: 100_000_000); waited += 1 }
             if !running.contains(t) {
@@ -1216,10 +1232,11 @@ final class CallSyncService: ObservableObject {
             let path = CallSync.statePath(transcript: t)
             let after = await onStateQueue { CallSync.State.load(path) }
             if let a = after { cacheState(a, for: t) }
-            if let a = after, !a.callID.isEmpty { done += 1; progress(done, todo.count) } else { waiting += 1 }
+            if let a = after, !a.callID.isEmpty { done += 1; progress(done, todo.count) }
+            else { left.append(.init(call: name, why: "not_registered", text: after?.error ?? "")) }   // the sync's own words
         }
-        AppLog.app("sync: move registered \(done) of \(todo.count) calls, \(waiting) wait")     // counts only, no names
-        return waiting
+        AppLog.app("sync: move registered \(done) of \(todo.count) calls, \(left.count) wait")    // counts only, no names
+        return left
     }
 
     /// After a move: send the project's calls again (each only when its body changed, as always).

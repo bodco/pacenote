@@ -38,9 +38,10 @@ Left out (Windows does not have the data or the service yet; Swift refs are Call
     policy, epoch, evidence notice and presets. The state's analysis* keys are kept as they are.
   - series_key: TeamCalls.seriesKey needs the per-user salt in the Mac Keychain (service 388-400); never sent.
   - talk share comes from call_stats.metrics (the Mac's CallMetrics) with the transcript's "me" label.
-  - the pull of colleagues' changes (/v1/sync, CallPullCore; service 150-292), the project move (783-821), the
-    deletion ledger gate (CallWriteGate, PB-6), the wiped-files rule of M2/M3 (448-452) and the 30-day sweep and
-    timers (102-148): the shell decides when to call `sync`.
+  - the project move (783-821), the deletion ledger gate (CallWriteGate, PB-6), the wiped-files rule of M2/M3
+    (448-452): the shell decides when to call `sync`.
+The pull of changes made on the phone or by a colleague (/v1/sync, CallPullCore) and the launch sweep of the last 30
+days (102-148) are `livetips_m0.call_pull`.
   - Notion and HubSpot: nothing in the sync itself uses them (a task's notion_url goes only when the register has it).
 
   python -m livetips_m0.call_sync status --file <transcript>
@@ -60,6 +61,7 @@ and only its `event_key` (calendar_share.event_key, the key the phone calendar u
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime as dt
 import hashlib
@@ -76,7 +78,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import call_layout, call_lists, call_stats, commitments
+from . import call_layout, call_lists, call_stats, commitments, filelock
 from . import pn_account, shell_access
 
 PROBLEMS_HEADER = ("Pacenote-Problems", "2")
@@ -200,14 +202,16 @@ def save_state(st: dict, path) -> bool:
     """State.save: pretty, keys sorted, written atomically. nil values are left out, as the Swift encoder does."""
     out = {k: v for k, v in st.items() if v is not None}
     p = Path(path)
+    tmp = p.with_name(p.name + ".{}.tmp".format(os.getpid()))
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".{}.tmp".format(os.getpid()))
         with open(tmp, "w", encoding="utf-8", newline="") as f:
             f.write(json.dumps(_norm(out), indent=2, sort_keys=True, ensure_ascii=False))
-        os.replace(tmp, p)
+        call_layout.replace_service(tmp, p)             # M3's copy is read-only, and Windows never replaces such a file
         return True
     except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
         return False
 
 
@@ -1144,6 +1148,19 @@ class Ctx:
         self.path = state_path(self.t)
         self.sent: List[str] = []
         self.code: Optional[int] = None
+        self.ahead: Optional[str] = None        # the organization to read the call in again: the server holds newer items
+
+
+@contextlib.contextmanager
+def call_lock(data: Optional[Path], transcript, timeout: Optional[float]):
+    """One step at a time on a call's server record: a send, a delete or the pull (the Mac's `running`). Gives False when
+    another one still holds it after `timeout` seconds."""
+    if data is None:
+        yield True
+        return
+    name = hash_of(os.path.normcase(os.path.abspath(state_path(transcript))).encode("utf-8", "replace"))[:32]
+    with filelock.locked(Path(data) / "state" / "sync-locks" / (name + ".lock"), timeout) as f:
+        yield f is not None
 
 
 def device_key(data: Optional[Path]) -> str:
@@ -1207,8 +1224,9 @@ def forget_project(c: Ctx, org_id: str) -> None:
     _write_project_ids(c.data, ids)
 
 
-def project_id(c: Ctx, org_id: str, personal: bool) -> str:
-    """POST /v1/projects once per account, organization and link (a repeat changes nothing on the server)."""
+def project_id(c: Ctx, org_id: str, personal: bool, register: bool = True) -> str:
+    """POST /v1/projects once per account, organization and link (a repeat changes nothing on the server). With
+    `register` False (a read, G8's server_objects) a project this PC never registered is "" and nothing is sent."""
     p = c.p
     slug = local_slug(p.get("slug") or "")
     linked = bool(p.get("orgProjectID")) and bool(p.get("orgProjectOrg"))
@@ -1217,6 +1235,8 @@ def project_id(c: Ctx, org_id: str, personal: bool) -> str:
     ids = _read_project_ids(c.data)
     if key in ids:
         return ids[key]
+    if not register:
+        return ""
     body = json_bytes(project_body(p.get("name") or "", slug, org_id, link))
     code, d = c.api.call("POST", "/v1/projects", body)
     pid = _json_obj(d).get("id")
@@ -1225,6 +1245,9 @@ def project_id(c: Ctx, org_id: str, personal: bool) -> str:
     ids[key] = pid
     _write_project_ids(c.data, ids)
     return pid
+
+
+_LINE = re.compile(r"^\[\d\d:\d\d:\d\d\]", re.M)
 
 
 def call_start(t: str) -> Optional[float]:
@@ -1362,6 +1385,7 @@ def _push(c: Ctx, st: dict, me: Optional[dict], title: Optional[str], start: Opt
                 got, now = c.api.call("GET", "/v1/calls/{}{}".format(st["callID"], q), None, allowed)
                 if got == 200:
                     adopt_confirmed(json.loads(send), name, _json_obj(now), st)
+                    c.ahead = body_org
                 else:
                     st["hashes"].pop(name, None)     # not known whose values won: sent and asked again next time
             continue
@@ -1458,6 +1482,16 @@ def _run(c: Ctx, me: Optional[dict], title, start, minutes, recorded) -> Tuple[s
     return (error or "done"), saved, again and not saved["skip"]
 
 
+LOCK_WAIT_S = 120.0
+
+
+def leaves_no_trace(transcript) -> bool:
+    """PB-335 (DeadCall.leavesNoTrace): the call ended before anything was recorded: no line, no recording. The Windows
+    recorder writes no reason file, so the call's own files say it. Such a call never gets a record on the server."""
+    s = _read(transcript)
+    return s is not None and not _LINE.search(s) and not call_layout.recording_meta(transcript).exists()
+
+
 def keep_event(transcript, event: Any) -> dict:
     """PB-388: the calendar event a call was started from ({"uid", "start_ms"}), kept in the call's state as soon as its
     transcript is named (op `event`, no session, nothing sent). The first one kept wins; an unreadable state is kept as
@@ -1471,12 +1505,22 @@ def keep_event(transcript, event: Any) -> dict:
 
 
 def sync_call(transcript, project: dict, session: Optional[dict], server_url: str, http: Optional[Http] = None,
+              data: Optional[Path] = None, **kw) -> dict:
+    """_sync_call with the call's lock; a pull of the same call ends first."""
+    with call_lock(data, transcript, LOCK_WAIT_S) as held:
+        if not held:
+            st = load_state(state_path(str(transcript)))
+            return {"ok": True, "sent": [], "state": st, "outcome": "busy", "status": status(st)}
+        return _sync_call(transcript, project, session, server_url, http, data, **kw)
+
+
+def _sync_call(transcript, project: dict, session: Optional[dict], server_url: str, http: Optional[Http] = None,
               data: Optional[Path] = None, device: str = "", app_version: str = "dev", me_label: str = "Me",
               my_name: str = "", meta: Optional[dict] = None, sx3: bool = False, title: Optional[str] = None,
               start: Optional[float] = None, minutes: Optional[float] = None, recorded_seconds: Optional[float] = None,
-              now: Optional[float] = None, event: Optional[dict] = None, api: Optional["Api"] = None,
-              register: bool = False) -> dict:
-    """Sends the call's changed parts. Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
+              now: Optional[float] = None, me: Optional[dict] = None, event: Optional[dict] = None,
+              api: Optional["Api"] = None, register: bool = False) -> dict:
+    """Sends the call's changed parts (`me`: a parsed /v1/me the caller has just read). Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
     `session` is the session to save whenever the token was refreshed (the refresh token turns over).
     `event` (PB-388): the calendar event the call was started from, {"uid", "start_ms"}, given by the shell after the
     call; kept in the state's meta first (also when the project does not sync yet), the first one kept wins.
@@ -1521,10 +1565,12 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
                                                    and not st0["removed"] and not st0["deletedElsewhere"]):
         res = dict(out, state=st0, outcome="skipped" if st0["skip"] else "removed" if st0["removed"] else "deleted_elsewhere")
         return finish(res, api)
-    me = None
+    if (st0 is None or not st0["callID"]) and leaves_no_trace(t):
+        return finish(dict(out, outcome="empty", state=st0), api)
     try:
-        code, d = api.call("GET", "/v1/me")
-        me = parse_me(_json_obj(d)) if code == 200 else None
+        if me is None:
+            code, d = api.call("GET", "/v1/me")
+            me = parse_me(_json_obj(d)) if code == 200 else None
     except NotSignedIn:
         return finish(dict(out, outcome="not_signed_in", error="not_signed_in", state=st0), api)
     except (Offline, ServerError):
@@ -1537,6 +1583,12 @@ def sync_call(transcript, project: dict, session: Optional[dict], server_url: st
         result, saved, again = _run(ctx, me, title, start, minutes, recorded_seconds)
         if not again:
             break
+    if ctx.ahead is not None and me is not None and result == "done":
+        # the server kept a newer change (the phone, a colleague): it comes over now (rereadAfterPush), else with the pull
+        from . import call_pull, gmeet
+        with contextlib.suppress(NotSignedIn, Offline, ServerError):
+            if call_pull.merge(api, t, ctx.ahead, me, str(project.get("slug") or ""), gmeet.my_names(data)):
+                out["pulled"], saved = True, load_state(path) or saved
     res = dict(out, outcome=result, state=saved, sent=ctx.sent)
     if result == "not_signed_in":
         res["error"] = "not_signed_in"
@@ -1562,7 +1614,17 @@ def set_skip(transcript, skip: bool, project: Optional[dict] = None, sx3: bool =
 
 
 def remove_call(transcript, session: Optional[dict], server_url: str, http: Optional[Http] = None,
-                app_version: str = "dev", now: Optional[float] = None) -> dict:
+                app_version: str = "dev", now: Optional[float] = None, data: Optional[Path] = None) -> dict:
+    """_remove_call with the call's lock."""
+    with call_lock(data, transcript, LOCK_WAIT_S) as held:
+        if not held:
+            st = load_state(state_path(str(transcript)))
+            return {"ok": False, "error": "busy", "state": st, "status": status(st)}
+        return _remove_call(transcript, session, server_url, http, app_version, now)
+
+
+def _remove_call(transcript, session: Optional[dict], server_url: str, http: Optional[Http] = None,
+                 app_version: str = "dev", now: Optional[float] = None) -> dict:
     """"Delete from server" (deleteFromServer, CallDeleteServer): DELETE /v1/calls/{id}[?org_id=]; 200, 204, 404 and
     410 leave the call off the server for good (removed, never sent again by itself); the files stay."""
     path = state_path(str(transcript))
@@ -1573,6 +1635,9 @@ def remove_call(transcript, session: Optional[dict], server_url: str, http: Opti
         return {"ok": True, "state": st, "status": status(st)}
     if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", st["callID"]):
         return {"ok": False, "error": "no_call_id", "state": st}
+    if os.name == "nt" and not call_layout.is_service(path) and not os.access(path, os.W_OK):
+        # G8 (M3): a flat call's record in the read-only copy can never note the server's delete: ask the server nothing
+        return {"ok": False, "error": "state_read_only", "state": st, "status": status(st)}
     try:
         api = Api(server_url, session, http or urllib_http(), app_version, now)
     except ValueError:
@@ -1689,7 +1754,7 @@ def main(argv=None) -> int:
     elif a.op == "event":
         out = keep_event(a.file, req.get("event"))
     elif a.op == "remove":
-        out = remove_call(a.file, req.get("session"), a.api, app_version=a.app_version)
+        out = remove_call(a.file, req.get("session"), a.api, app_version=a.app_version, data=data)
     else:
         out = sync_call(a.file, req.get("project") if isinstance(req.get("project"), dict) else {}, req.get("session"),
                         a.api, data=data, device=str(req.get("device") or ""), app_version=a.app_version,

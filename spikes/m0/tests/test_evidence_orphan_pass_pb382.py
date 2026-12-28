@@ -184,7 +184,8 @@ def fake_world(rows, alive_pids):
 
     def send(pid, sig):
         sent.append((pid, sig))
-        if sig == KILL:
+        # Windows has no SIGKILL (KILL is TERM there): the second signal to a pid is the kill
+        if sig == KILL and (KILL != TERM or sent.count((pid, sig)) > 1):
             alive.discard(pid)
     return {"rows_fn": lambda: rows, "alive": lambda p: p in alive, "send": send,
             "sleep": lambda s: t.__setitem__(0, t[0] + s), "clock": lambda: t[0]}, sent, alive

@@ -303,7 +303,7 @@ class LiveRun:
     """One live call: the tails it reads, the lines waiting for their timing, what it has seen."""
 
     def __init__(self, cfg, eng, md: Path, inbox: Path = None, from_start: bool = False, context_marker: int = 0,
-                 context_prior: bool = False):
+                 context_prior: bool = False, context_so_far: bool = False):
         self.cfg, self.eng = cfg, eng
         self.md = md
         self.foreign = False         # PB-262: status.json belongs to the next call (this call's tail runs on)
@@ -311,6 +311,7 @@ class LiveRun:
         self.t_in = Tail(inbox) if inbox else None
         skip_existing(self.t_in)                     # only requests made after the engine attached
         self.rows_seen = 0                           # PB-30: transcript rows consumed from the file, in write order
+        self.joined = 0                              # lines given as context when joining a running call
         self.skip_rows = 0                           # PB-30: rows of a rewritten file that were consumed before it
         # PB-130 (Continue call): the boundary is the n-th resume marker, not the file size; nothing is live until it is there
         self.anchor_wait, self.context_prior = int(context_marker or 0), bool(context_prior)
@@ -319,14 +320,17 @@ class LiveRun:
             if md.exists():                          # the end-of-call rewrite shows these rows again: count them
                 with md.open("rb") as f:                # pos is in bytes: never count a row appended after it
                     head = f.read(self.t_md.pos).decode("utf-8", errors="replace")
-                self.rows_seen = sum(1 for raw in head.split("\n")[:-1] if parse_line(raw, 0, cfg["me_label"]))
+                raws = [raw for raw in head.split("\n")[:-1] if parse_line(raw, 0, cfg["me_label"])]
+                self.rows_seen = len(raws)
+                if context_so_far:
+                    self.join_context(raws)
         self.read_seqs = set()                       # PB-30: seqs of the rows already read as lines
         if self.rows_seen:
             # the skipped rows are consumed: their seqs too (review round 7: S1's skipped "Bonjour" translated to "Hello"
             # took the seq of S2's unread "Hello"). The writer publishes a row event just before it appends the row,
             # so the first row events in the sidecar are the rows already in the file, in the same order.
             self.read_seqs.update(self.skipped_seqs(self.t_tm.path, self.t_tm.pos, self.rows_seen))
-        self.timing, self.pending, self.n = {}, [], 0
+        self.timing, self.pending, self.n = {}, [], self.joined
         self.rows = {}                               # PB-30: "row" events (written by the recorder's writer): {(t, ch): [event]}
         self.unseq = []                              # PB-30: fed lines whose "row" event had not arrived yet
         self.translations = []                       # PB-30: "translated" events not applied yet: [(event, first seen)]
@@ -341,6 +345,15 @@ class LiveRun:
         self.first_written = self.last_written = None
         if self.anchor_wait:
             self.try_anchor()
+
+    def join_context(self, raws) -> None:
+        """context_so_far: an engine started again in a running call knows what was said and what the window already shows, as the first
+        engine of a continued part does (PB-130): no card comes twice, and an answer can use the earlier lines."""
+        if hasattr(self.eng, "seed_from_tips") and self.cfg.get("tips_out"):
+            self.eng.seed_from_tips(self.cfg["tips_out"])
+        if hasattr(self.eng, "add_context") and raws:
+            self.eng.add_context([parse_line(raw, i, self.cfg["me_label"]) for i, raw in enumerate(raws)])
+            self.joined = len(raws)
 
     def try_anchor(self) -> bool:
         """PB-130: rows before the n-th resume marker (and the timing events before the n-th "resumed" event) are the
@@ -651,7 +664,8 @@ def tail_done(tails: Path, md: Path) -> bool:
 
 def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, poll_s: float = 0.15,
         from_start: bool = False, provider=None, max_s: float = None, inbox: Path = None, state_dir: Path = None,
-        context_marker: int = 0, context_prior: bool = False, prior_seconds: float = 0.0):
+        context_marker: int = 0, context_prior: bool = False, prior_seconds: float = 0.0,
+        context_so_far: bool = False):
     out.mkdir(parents=True, exist_ok=True)
     # PB-174: the call context (two lt runs, up to 35 s) needs no transcript; it was built after the first line was
     # written, so the first line waited for it. Now it is built while the recorder loads its model and the PM starts
@@ -679,7 +693,7 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
         eng.provider, cfg, md=md.name, mode="live", variant=cfg.get("variant"),
         cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1), encoding="utf-8")
     eng.prior_seconds = float(prior_seconds or 0)       # PB-130: the earlier parts' recorded time (the Sales 40 % rule)
-    lr = LiveRun(cfg, eng, md, inbox, from_start, context_marker, context_prior)
+    lr = LiveRun(cfg, eng, md, inbox, from_start, context_marker, context_prior, context_so_far)
     if not from_start:
         seed_tips_switch(eng, status)          # PB-121: a restart keeps the call's Tips switch
     while True:
@@ -711,6 +725,8 @@ def main(argv=None):
     ap.add_argument("--state-dir", type=Path)
     # PB-130 (Continue call, the first engine of a continued part only): the earlier parts are context, never tipped
     ap.add_argument("--context-until-marker", type=int, default=0, help="the n-th resume marker is where this part starts")
+    ap.add_argument("--context-so-far", action="store_true", help="started again in a running call: the rows and tips "
+                    "so far are known to it, never tipped or shown again")
     ap.add_argument("--context-prior", action="store_true", help="the rows before it go into the history as context")
     ap.add_argument("--prior-seconds", type=float, default=0.0, help="recorded seconds of the earlier parts")
     a = ap.parse_args(argv)
@@ -718,7 +734,8 @@ def main(argv=None):
     if a.tips_out:
         cfg["tips_out"] = str(a.tips_out)
     run(cfg, a.md, a.out, a.status, a.idle_min, from_start=a.from_start, inbox=a.inbox, state_dir=a.state_dir,
-        context_marker=a.context_until_marker, context_prior=a.context_prior, prior_seconds=a.prior_seconds)
+        context_marker=a.context_until_marker, context_prior=a.context_prior, prior_seconds=a.prior_seconds,
+        context_so_far=a.context_so_far)
 
 
 if __name__ == "__main__":

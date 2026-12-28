@@ -53,6 +53,8 @@ final class StorageSwitchHost: ObservableObject {
     @Published private(set) var keptHere: MigrationText?
     /// PB-438: the calls the person keeps off the server (Don't sync), never sent by the move, named when it ends.
     @Published private(set) var keptCalls: MigrationText?
+    /// PB-438 review: each call the move's pass could not register, with what to do (shown when the move stops).
+    @Published private(set) var callsLeft: [MigrationText] = []
     var onClose: () -> Void = {}
 
     private let shot: Bool
@@ -282,6 +284,7 @@ final class StorageSwitchHost: ObservableObject {
         running = true
         keptHere = nil
         keptCalls = nil
+        callsLeft = []
         let id = SX3Service.shared.newID()
         runID = id
         follow(kind)
@@ -305,10 +308,11 @@ final class StorageSwitchHost: ObservableObject {
             // PB-438: the project's calls with no server row get one first (any age, oldest first), so their files can go;
             // a call that does not get its id stays pending and the stop names it, Continue tries it again
             if kind.usesMigration {
-                _ = await CallSyncService.shared.registerForMove(p, progress: { [weak self] done, n in
+                let left = await CallSyncService.shared.registerForMove(p, progress: { [weak self] done, n in
                     guard let self, self.running, case .migration(let s, _) = self.stage else { return }
                     self.stage = .migration(s, note: MoveCallRegistration.progress(done: done, total: n))
                 }, stillRunning: { [weak self] in self?.running ?? false })
+                self.callsLeft = MoveCallRegistration.callsLeft(left)
             }
             let res = await Self.result(op)
             await self.ended(kind, Self.outcome(res), report: Self.report(res))
@@ -618,7 +622,10 @@ struct StorageSwitchView: View {
                     if !ok && t.key == "storage.migrate.failed" {
                         // PB-438: the files kept here, and the button that is really there
                         if let k = host.keptHere { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
-                    if let k = host.keptCalls { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                        if let k = host.keptCalls { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                        ForEach(Array(host.callsLeft.enumerated()), id: \.offset) { _, c in
+                            Text(T(c)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                        }
                         if host.flow?.canContinue == true && !host.running {
                             Text(L("storage.migrate.then")).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                         }

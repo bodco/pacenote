@@ -91,6 +91,10 @@ def _setup(tmp_path, **extra):
     return objects, s, root, p, calls, api
 
 
+def _cw(reg):
+    return [{k: w[k] for k in ("call", "why")} for w in reg["waiting"]]
+
+
 def _snapshot(root: Path):
     return {str(f.relative_to(root)): f.read_bytes() for f in sorted(root.rglob("*")) if f.is_file()
             and not f.name.endswith(".sync.json")}
@@ -101,7 +105,7 @@ def test_the_move_registers_every_call_of_the_project_in_order_then_every_file_g
     before = _snapshot(root)
     seen = []
     reg = MC.register_project(api, tmp_path / "data", p, emit=seen.append)
-    assert reg["registered"] == 2 and reg["waiting"] == [] and reg["stopped"] is None, reg
+    assert reg["registered"] == 2 and _cw(reg) == [] and reg["stopped"] is None, reg
     assert reg["kept"] == ["2026-11-10-orbit-private"]                  # Don't sync: never sent, named
     puts = calls.call_puts()
     assert len(puts) == 2 and "2026-08-03-0930" in puts[0] and F.STEM in puts[1]   # oldest first, any age
@@ -126,7 +130,7 @@ def test_a_refused_call_waits_named_and_continue_sends_only_that_call(tmp_path):
     calls.refuse.add("2026-08-03-0930")
     reg = MC.register_project(api, tmp_path / "data", p)
     assert reg["registered"] == 1 and reg["stopped"] is None            # the next call went on
-    assert reg["waiting"] == [{"call": "2026-08-03-orbit-kickoff", "why": "refused"}]
+    assert _cw(reg) == [{"call": "2026-08-03-orbit-kickoff", "why": "refused"}]
     m = s.project(F.PID, root).migration()
     r = m.run()
     assert r.status == "incomplete" and m.report(r)["reason"] == "calls_not_synced"
@@ -134,7 +138,7 @@ def test_a_refused_call_waits_named_and_continue_sends_only_that_call(tmp_path):
     calls.refuse.clear()
     calls.requests.clear()
     reg = MC.register_project(api, tmp_path / "data", p)                 # Continue
-    assert reg["registered"] == 1 and reg["waiting"] == []
+    assert reg["registered"] == 1 and _cw(reg) == []
     assert len(calls.call_puts()) == 1 and "2026-08-03-0930" in calls.call_puts()[0]   # only the one that waited
     assert m.run().status == "done"
 
@@ -144,8 +148,8 @@ def test_offline_stops_the_pass_and_names_every_call_that_waits(tmp_path):
     calls.offline = True
     reg = MC.register_project(api, tmp_path / "data", p)
     assert reg["registered"] == 0 and reg["stopped"] == "offline"
-    assert [w["call"] for w in reg["waiting"]] == ["2026-08-03-orbit-kickoff", "2026-12-17-weekly-sync"]
-    assert {w["why"] for w in reg["waiting"]} == {"offline"}
+    assert [w["call"] for w in _cw(reg)] == ["2026-08-03-orbit-kickoff", "2026-12-17-weekly-sync"]
+    assert {w["why"] for w in _cw(reg)} == {"offline"}
 
 
 def test_a_live_call_ends_the_pass_and_nothing_is_sent_twice(tmp_path):
@@ -154,16 +158,69 @@ def test_a_live_call_ends_the_pass_and_nothing_is_sent_twice(tmp_path):
 
     def conditions():
         state["n"] += 1
-        return {"call_active": state["n"] > 1}                           # a call starts after the first call went
+        return {"call": state["n"] > 1, "on_battery": False}              # windows_conditions' shape: a call starts
+                                                                         # after the first call went
 
     reg = MC.register_project(api, tmp_path / "data", p, conditions=conditions)
     assert reg["registered"] == 1 and reg["stopped"] == "call"
-    assert reg["waiting"] == [{"call": "2026-12-17-weekly-sync", "why": "call"}]
+    assert _cw(reg) == [{"call": "2026-12-17-weekly-sync", "why": "call"}]
     first = calls.call_puts()
     reg = MC.register_project(api, tmp_path / "data", p)                 # after the call
     assert reg["registered"] == 1
     puts = calls.call_puts()
     assert len(puts) == 2 and len(set(puts)) == 2 and puts[0] == first[0]   # each call row once
+
+
+def test_the_start_step_sends_no_call_while_this_pc_records_one(tmp_path, monkeypatch):
+    """Review r1: the step reads this PC through `windows_conditions` (key `call`); during a call nothing is sent, also
+    not the transcript being recorded, and the window names each call that waits with `call`."""
+    from livetips_m0 import sx3_drive as D
+    root, p = _project(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    asked = []
+    monkeypatch.setattr(D, "context", lambda api, d, slug, register=True: (p, {}, "", "proj-1"))
+    monkeypatch.setattr(D, "drive", lambda *a, **k: [{"state": "incomplete", "reason": "calls_not_synced"}])
+    monkeypatch.setattr(CS, "sync_call", lambda t, *a, **k: asked.append(t) or {"outcome": "done"})
+    monkeypatch.setattr(D, "_call_running", lambda d: True)                 # the recorder records a call now
+    out = D.step(None, {"op": "start", "slug": "orbit", "args": {"to": "server_copy"}}, API, data,
+                 conditions=D.windows_conditions(data))
+    assert asked == [] and not out["ok"]
+    assert out["calls_left"] == [{"call": Path(OLD).name, "why": "call"}, {"call": F.APPSTEM + ".md", "why": "call"}]
+
+
+def test_a_call_removed_from_the_list_is_kept_here_named_and_the_move_ends_done(tmp_path):
+    """Review r1: one rule on both platforms: a hidden call (Remove from this list) with no server row is never sent;
+    the migration counts its files as kept here and names it, so the move is not stuck on it."""
+    objects, s, root, p, calls, api = _setup(tmp_path)
+    old = root / OLD
+    for sup in (tmp_path / "data", tmp_path / "support"):                   # the shell's data folder is the worker's
+        F._write(sup, "state/hidden-calls.json", json.dumps({"calls": [{"file": str(old)}]}).encode())
+    before = _snapshot(root)
+    reg = MC.register_project(api, tmp_path / "data", p)
+    assert reg["registered"] == 1 and _cw(reg) == []
+    assert reg["kept"] == ["2026-08-03-orbit-kickoff", "2026-11-10-orbit-private"]
+    assert not any("2026-08-03-0930" in c for c in calls.call_puts())
+    m = s.project(F.PID, root).migration()
+    r = m.run()
+    assert r.status == "done", (r.status, r.reason, r.pending, r.call_not_synced)
+    assert "2026-08-03-orbit-kickoff" in m.report(r)["kept_calls"]
+    sent = {o["rel_path"] for o in objects.objects.values()}
+    assert not any("orbit-kickoff" in (rel or "") for rel in sent) and F.TRANSCRIPT in sent
+    assert _snapshot(root) == before
+
+
+def test_a_call_of_another_account_waits_named_and_the_next_call_still_goes(tmp_path):
+    root, p = _project(tmp_path)
+    asked = []
+
+    def one(t):
+        asked.append(t.name)
+        return {"outcome": "other_account"} if "orbit-kickoff" in t.name else {"outcome": "done"}
+    reg = MC.register(MC.project_calls(root), one)
+    assert _cw(reg) == [{"call": "2026-08-03-orbit-kickoff", "why": "other_account"},
+                        {"call": "2026-12-17-weekly-sync", "why": "not_registered"}]   # the fake makes no record
+    assert len(asked) == 2 and reg["stopped"] is None
 
 
 def test_a_lost_record_after_the_answer_lands_on_the_same_row(tmp_path):
@@ -181,7 +238,7 @@ def test_an_unreadable_sync_record_is_never_sent_and_the_move_never_ends_done(tm
     objects, s, root, p, calls, api = _setup(tmp_path)
     F._write(root, F.SYNC, b"{not json")
     reg = MC.register_project(api, tmp_path / "data", p)
-    assert {"call": "2026-12-17-weekly-sync", "why": "state_unreadable"} in reg["waiting"]
+    assert {"call": "2026-12-17-weekly-sync", "why": "state_unreadable"} in _cw(reg)
     assert not any(F.STEM in c for c in calls.call_puts())
     m = s.project(F.PID, root).migration()
     r = m.run()

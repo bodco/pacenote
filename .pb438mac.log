@@ -1,0 +1,2 @@
+
+mac-build: RC 76, the Mac is held for a QA session. NOT VERIFIED on the Mac. Do not wait and do not retry: finish the code and the tests, say in the result that swift and core were not run; the team builds the branch before the merge., steps {}

@@ -9,7 +9,8 @@ import type { UpEvent } from "./calendar";
 export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string };
 export type Core = { python: string; root: string; source: string };
 export type Overview = { line: Line; dataDir: string; core: Core | null; coreError: string | null; setup: Status | null };
-export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean };
+/** `onServer` (G8, M2): the call's files left this PC after a verified upload; its page brings the text back first. */
+export type CallRow = { id: string; title: string; date: string; time: string | null; minutes: number | null; tips?: number | null; hasNotes: boolean; onServer?: boolean };
 export type NotesState = { ok: boolean; path: string | null; error: string | null };
 export type Update = { enabled: boolean; current: string; available: string | null };
 /** D9, D10 (meeting.rs): stop the call when the meeting ends; suggest starting tips when a meeting app takes the mic. */
