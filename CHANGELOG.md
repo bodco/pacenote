@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Fixed: your quick reply no longer carries the other side's sentence under your name.** With the other side on speakers, the microphone hears them again, and when you answered less than a second after they finished, your line in the transcript began with their sentence and took the time they started ("Our budget for the pilot is $12,000. Okay, great." for your "Okay, great."). Now such a line keeps only your own words, at the time you said them, and is placed after their line. In doubt the line stays whole, so none of your words is lost; a line that is wholly an echo is still left out, and a reply that repeats their words after they finished stays as you said it. How the microphone is recorded does not change (PB-442).
+
 ## 0.36.3 (2026-12-28)
 
 - **Fixed: a quick answer stays below your question in the transcript.** A quick answer of the other side was written above your question, because your line waits up to 3 s for a possible echo while theirs is written at once; the notes, Ask about this call, the call page and the live tips read that order. Now a line of the other side that comes in while an earlier line of yours still waits is written right after it, so the transcript, the transcript with speaker names and the tips get those lines in time order (lines spoken over each other can still come out of order). Such a line can reach the tips about 3 s later; any other line is written at once as before. Rows already written never move, markers such as paused, muted and call started keep their place, and an earlier part of a continued call stays as it was (PB-440).

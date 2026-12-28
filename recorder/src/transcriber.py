@@ -1648,6 +1648,38 @@ def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
     return True, "misheard" if new or share < 1 else "part" if part else "same", share
 
 
+def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | None:
+    """PB-442: with no echo cancelling the mic hears the other side, and a reply less than end_silence after that echo
+    ends is in the same segment: "Our budget for the pilot is $12,000. Okay, great." For a mic line that is not wholly
+    an echo: is a beginning of whole sentences an echo (echo_check), heard from the moment the other side started? ->
+    (the own words, when they start, words cut, why), the longest such beginning that ends with the last word of one of
+    their lines; None keeps the line whole. Only timed lines, never all of it, never a beginning that is a part of their
+    line said again ("part")."""
+    if me.end is None or me.end <= me.t or not near or any(x.end is None for x in near):
+        return None
+    lag = float(cfg.get("echo_lag", DEFAULTS["echo_lag"]))
+    if not any(abs(x.t - me.t) <= lag for x in near):
+        return None                                 # an echo starts when the other side starts, a reply after it
+    words = me.text.split()
+    ends = [i + 1 for i, w in enumerate(words[:-1]) if w.rstrip("\"'»)")[-1:] in ".?!…"]
+    n = len(echo_words(me.text))
+    last = [ws[-1][0] for ws in (echo_words(x.text) for x in near) if ws]
+    for k in reversed(ends):
+        head, tail = " ".join(words[:k]), " ".join(words[k:])
+        hw = echo_words(head)
+        hn = len(hw)
+        if not hn or hn >= n or not any(_echo_same(hw[-1][0], w) for w in last):
+            continue                                # it must end where they ended: "Got it." is not their words
+        split = me.t + (me.end - me.t) * hn / n
+        echo, why, _ = echo_check(Line(me.channel, me.t, me.lang, head, end=split), near, cfg)
+        if not echo or why == "part":
+            continue
+        said = [x.end for x in near if x.end <= split + lag]   # the echo ends with their speech: the reply comes after
+        t = max(said) if said else split
+        return tail, min(max(t, me.t), me.end), hn, why
+    return None
+
+
 def count_echo_drop(why: str, share: float) -> None:
     """Count one mic line dropped as echo and log it: the reason and the score, never the text."""
     ECHO_DROPPED[why] = ECHO_DROPPED.get(why, 0) + 1
@@ -1693,7 +1725,25 @@ class Writer:
         echo, why, share = echo_check(me, near, self.cfg)
         if echo:
             count_echo_drop(why, share)
+        else:
+            self._cut(me, near)
         return echo
+
+    def _cut(self, me: Line, near: list, text: str | None = None) -> bool:
+        """PB-442: a mic line not yet written that begins with an echo keeps only its own words, at the time they start
+        (echo_cut); _release then writes it by that time. `text`: a new text of a line already cut (a translation)."""
+        was = getattr(me, "echo_from", None)        # (time, text) as decoded, before a cut
+        src = me if text is None else Line(me.channel, was[0], me.lang, text, end=me.end)
+        cut = echo_cut(src, near, self.cfg)
+        if cut is None:
+            return False
+        tail, t, hn, why = cut
+        n = len(echo_words(src.text))
+        if was is None:
+            me.echo_from = (me.t, me.text)
+        me.text, me.t = tail, t
+        log(f"echo: mic line cut ({why}, its first {hn} of {n} words were an echo)")
+        return True
 
     def add(self, line: Line) -> None:
         with self.lock:
@@ -1754,7 +1804,15 @@ class Writer:
             if self.closed:
                 return None
             old = line.row
-            line.text = " ".join(text.split())      # a row is one line; a break would leave an untagged tail
+            was = getattr(line, "echo_from", None)
+            if was is not None:                     # PB-442: the new text is of the whole segment, the echo included
+                probe = Line(line.channel, was[0], line.lang, "", end=line.end)
+                near = [t for t in self.recent_them if self._near(t, probe)]
+                if old or not self._cut(line, near, " ".join(text.split())):
+                    log("echo: a new text of a cut mic line is not applied, the own words stay as heard")
+                    return old
+            else:
+                line.text = " ".join(text.split())  # a row is one line; a break would leave an untagged tail
             if lang:                                # PB-267: decoded again in the language now allowed
                 line.lang, line.translated_from = lang, None
                 if credit is not None and not old:

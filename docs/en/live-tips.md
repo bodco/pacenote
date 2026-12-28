@@ -6122,6 +6122,11 @@ address", `references/sweep.md`, `references/presentation.md`).
    the other side stopped, even in the same words, and a short one said over a longer one ("Yes.", "Yes, I will."). In
    doubt it stays, so an echo can now and then appear twice. Every removed line is logged with the reason and score,
    never its words, and `status.json` has the counts (`echo_dropped`).
+108. **An echo glued to your reply (after 0.36.3).** When you answer less than 0.7 s after the echo of the other side
+   ended, the microphone makes one segment of both. Such a mic line keeps only your own words, at the time they start:
+   the beginning is cut only when it is whole sentences of the other side, heard from the moment they started and
+   ending with the last word of their line (`echo_cut`, PB-442). Otherwise the line stays whole. Each cut is logged
+   with the reason and the word counts, never the words.
 
 
 ### Live context and freshness
