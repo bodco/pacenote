@@ -18,7 +18,11 @@ BRIEF_UK = re.compile("бриф", re.I)
 # What a Windows user must never read (criterion 3): the Mac by name, in either language.
 MAC_WORDS = re.compile(r"\bMacs?\b|macOS|\bМак(?:а|у|ом|и|ів)?\b|\bМаці\b|\bМаку\b|\bМаком\b")
 # A Windows-visible text may name the Mac only here, with the reason.
-MAC_ALLOWED: dict[str, str] = {}
+_PLAN_ON_MAC = "PB-454: says where plan accounts run for apps (rules/apps.yaml section 9: only on a Mac)"
+MAC_ALLOWED: dict[str, str] = {
+    "apps.en.json:apps.win.plan.text": _PLAN_ON_MAC,
+    "apps.uk.json:apps.win.plan.text": _PLAN_ON_MAC,
+}
 
 
 def load(path: Path) -> dict:

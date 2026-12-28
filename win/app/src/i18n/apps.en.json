@@ -1,11 +1,11 @@
 {
   "apps.win.sub": "Apps you make or use can ask your AI routes through Pacenote. The question runs on this computer.",
-  "apps.win.explain.body": "An app you give a token to can send a question to this computer. The question and the answer go through the Pacenote server encrypted, so the server cannot read them, and this computer passes the question to the provider of the route that answers: the model on this computer or an API key. Your Claude and ChatGPT accounts are offered to apps only on a Mac. An app can spend your API money only if you allow it. Everything stays off until you turn it on.",
+  "apps.win.explain.body": "An app you give a token to can send a question to this computer. The question and the answer go through the Pacenote server encrypted, so the server cannot read them, and this computer passes the question to the provider of the route that answers: the model on this computer or an API key. Your Claude and ChatGPT accounts are not offered to apps on this computer. An app can spend your API money only if you allow it. Everything stays off until you turn it on.",
   "apps.win.switch.note": "Off by default. While it is on, this computer keeps a connection to the Pacenote server and answers the asks of your apps. Turning it off closes the connection within 5 seconds.",
   "apps.win.link.connected": "Link to the Pacenote server: connected. Your apps can ask this computer.",
   "apps.win.link.stopped.replaced": "Link to the Pacenote server: stopped, another copy of Pacenote on this computer took over. Turn the switch off and on to connect here.",
   "apps.win.plan.text": "Plan accounts run for apps only on your Mac, through the official tool you signed in to. On this computer apps use the local model or your API keys.",
-  "apps.win.plan.unavailable": "Not on this computer: plan accounts are offered to apps only on a Mac.",
+  "apps.win.plan.unavailable": "Not available on this computer.",
   "apps.win.route.local": "Model on this computer",
   "apps.win.token.revoke.failed": "This token no longer works on this computer, but the server was not told ({why}). Try again.",
   "apps.win.token.err.vault": "The keys of this computer could not be used. Nothing was made.",
