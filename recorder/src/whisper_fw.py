@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 
 import numpy as np
@@ -70,34 +71,102 @@ def load_model(repo: str, hub, compute: str = "int8", threads: int = 0, local_on
 
 
 class Shim:
-    """Looks like the mlx_whisper module to transcriber.Whisper (transcribe and the restricted language detector)."""
+    """Looks like the mlx_whisper module to transcriber.Whisper (transcribe and the restricted language detector).
+
+    PB-459: with two or more languages the detector and the decode of a phrase share one encoder pass. The detector
+    encodes the frames the decode encodes first (the phrase's first 30 s window, as faster-whisper's generate_segments
+    cuts it) and keeps that one result; the model's encode hands it back only for exactly those frames on the same
+    thread, and the slot is emptied at the decode's first encode and at its end. At most one phrase is kept. Where the
+    library lacks a piece of this (an older faster-whisper), everything runs as before: two passes."""
 
     def __init__(self, model, beam: int = 1):
-        self.model = model
+        self._model = model
         self.beam = int(beam)
+        self._kept = None           # (thread id, encoder input frames, encoder output) of the last detected phrase
+        self._lock = threading.Lock()
+        self._encode = None         # the model's own encode, when the pass can be shared
+        fe, ct2 = getattr(model, "feature_extractor", None), getattr(model, "model", None)
+        if (callable(getattr(model, "detect_language", None)) and callable(getattr(model, "encode", None))
+                and callable(fe) and getattr(fe, "nb_max_frames", None)
+                and callable(getattr(ct2, "detect_language", None))):
+            self._encode = model.encode
+            model.encode = self._shared_encode
+
+    @property
+    def model(self):
+        return self._model
+
+    @model.setter
+    def model(self, value) -> None:
+        """transcriber.release_whisper sets None: the kept frames and the model's encode go with it, so nothing in the
+        Shim holds the model and its memory is freed at once."""
+        with self._lock:
+            if value is not self._model:
+                self._encode = None     # another model (or none): two passes, as before
+            self._model, self._kept = value, None
+
+    def _shared_encode(self, features):
+        """The model's encode with the hand-over: the kept output only for the same frames on the same thread."""
+        me = threading.get_ident()
+        with self._lock:
+            kept = self._kept
+            if kept is not None and kept[0] == me:
+                self._kept = None   # a decode takes the slot at its first encode, used or not
+            else:
+                kept = None
+        f = np.asarray(features)
+        if kept is not None and kept[1].shape == f.shape and np.array_equal(kept[1], f):
+            return kept[2]
+        return self._encode(features)
+
+    def _drop(self) -> None:
+        with self._lock:
+            if self._kept is not None and self._kept[0] == threading.get_ident():
+                self._kept = None
 
     def transcribe(self, audio, path_or_hf_repo=None, language=None, initial_prompt=None,
                    condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4), no_speech_threshold=0.6,
                    logprob_threshold=-1.0, compression_ratio_threshold=2.4, verbose=None, **_):
         temps = list(temperature) if isinstance(temperature, (list, tuple)) else [float(temperature)]
-        segs, info = self.model.transcribe(
-            np.asarray(audio, dtype=np.float32), language=language, initial_prompt=initial_prompt or None,
-            condition_on_previous_text=condition_on_previous_text, temperature=temps,
-            no_speech_threshold=no_speech_threshold, log_prob_threshold=logprob_threshold,
-            compression_ratio_threshold=compression_ratio_threshold, beam_size=self.beam, vad_filter=False,
-            without_timestamps=True)
-        out = [{"text": s.text, "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,
-                "compression_ratio": s.compression_ratio} for s in segs]   # the generator decodes here
+        try:
+            segs, info = self.model.transcribe(
+                np.asarray(audio, dtype=np.float32), language=language, initial_prompt=initial_prompt or None,
+                condition_on_previous_text=condition_on_previous_text, temperature=temps,
+                no_speech_threshold=no_speech_threshold, log_prob_threshold=logprob_threshold,
+                compression_ratio_threshold=compression_ratio_threshold, beam_size=self.beam, vad_filter=False,
+                without_timestamps=True)
+            out = [{"text": s.text, "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,
+                    "compression_ratio": s.compression_ratio} for s in segs]   # the generator decodes here
+        finally:
+            self._drop()            # PB-459: never kept past the decode, even when it failed
         return {"language": info.language, "segments": out, "text": " ".join(s["text"] for s in out)}
 
     def language_probs(self, audio) -> dict:
         a = np.asarray(audio, dtype=np.float32)
-        if hasattr(self.model, "detect_language"):
+        if self._encode is not None:
+            # PB-459: the decode's first window (content frames, the extractor's extra last frame left out)
+            features = self.model.feature_extractor(a)
+            n = int(self.model.feature_extractor.nb_max_frames)
+            first = np.array(_pad_or_trim(features[:, :min(n, features.shape[-1] - 1)], n))   # own copy: one window
+            enc = self._encode(first)
+            probs = [(token[2:-2], p) for token, p in self.model.model.detect_language(enc)[0]]
+            with self._lock:
+                self._kept = (threading.get_ident(), first, enc)
+        elif hasattr(self.model, "detect_language"):
             _, _, probs = self.model.detect_language(a)
         else:   # older faster-whisper: the probabilities come with a transcribe call
             _, info = self.model.transcribe(a, beam_size=1, without_timestamps=True)
             probs = info.all_language_probs or []
         return dict(probs)
+
+
+def _pad_or_trim(frames: np.ndarray, n: int) -> np.ndarray:
+    """faster_whisper.audio.pad_or_trim on the last axis (kept here so the shared pass needs no private import)."""
+    if frames.shape[-1] > n:
+        frames = frames[..., :n]
+    if frames.shape[-1] < n:
+        frames = np.pad(frames, [(0, 0)] * (frames.ndim - 1) + [(0, n - frames.shape[-1])])
+    return frames
 
 
 def warm(shim: Shim, lang: str) -> float:

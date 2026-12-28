@@ -75,7 +75,8 @@ language (they follow the language of Windows).
    data folder and the server.
    The call language is the button next to Start call. It opens the whole list of languages the speech model knows, with
    a search; tick up to five, the first is the main one (Make main changes it). One language: everyone is written in it,
-   other languages come out translated. Several: each speaker is written in the language spoken. The last choice, here or
+   other languages come out translated. Several: each speaker is written in the language spoken; the speech model hears
+   each phrase once for both its language and its text. The last choice, here or
    in the tips window, is kept for the project; until you choose, a call starts with the project's own languages, else
    Ukrainian and English together, whatever the language of the window.
    Under the title, Meeting sets the call's type (Regular, Presentation, Interview with your role in it, or Transcript:
