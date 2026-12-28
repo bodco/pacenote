@@ -254,7 +254,7 @@ Every call in the recent list opens its call page:
   tasks: who, what and by when.
 - Before a call, Home has Open the Meeting Sheet (once the call's title is typed): the call's own page has Back at the
   top left and the tabs Preparation (the whole Meeting Sheet: what you know, the sources, Prepare, the blocks, the
-  readiness, the brief, the versions, the export), Tasks (On you) and Earlier calls (the calls with the same title,
+  readiness, the versions, the export), Tasks (On you) and Earlier calls (the calls with the same title,
   newest first; each opens its page, and Back returns to the preparation).
 
 - A call without notes has Make meeting notes, as on the Mac. When Pacenote was closed after Stop and before the
