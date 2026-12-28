@@ -195,7 +195,7 @@ def _list(url: str, token: str, get, headers: dict | None = None) -> list:
     return out
 
 
-def read_account(client: dict, acc: dict, now: datetime, get=_get, post=G._post) -> tuple[dict, list[dict], str | None]:
+def read_account(client: dict, acc: dict, now: datetime, get=_get, post=G._post, ahead=None) -> tuple[dict, list[dict], str | None]:
     """One account's calendars, the events of the ticked ones in the window, and a rotated refresh token for the
     shell to keep (None when there is none). Never raises."""
     email = acc.get("email", "")
@@ -217,7 +217,7 @@ def read_account(client: dict, acc: dict, now: datetime, get=_get, post=G._post)
     events: list[dict] = []
     try:
         cals = _list(API + "/me/calendars?$select=id,name,isDefaultCalendar&$top=100", token, get)
-        q = urllib.parse.urlencode({"startDateTime": _z(now - G.BEFORE), "endDateTime": _z(now + G.AHEAD),
+        q = urllib.parse.urlencode({"startDateTime": _z(now - G.BEFORE), "endDateTime": _z(now + (ahead or G.AHEAD)),
                                     "$top": "100", "$orderby": "start/dateTime", "$select": SELECT})
         for c in cals:
             cal = {"id": c.get("id", ""), "name": c.get("name") or c.get("id", ""), "primary": bool(c.get("isDefaultCalendar"))}
@@ -240,14 +240,14 @@ def read_account(client: dict, acc: dict, now: datetime, get=_get, post=G._post)
     return view, events, renewed
 
 
-def read_part(part: dict, now: datetime, get=None, post=None) -> tuple[list[dict], list[dict], list[dict]]:
+def read_part(part: dict, now: datetime, get=None, post=None, ahead=None) -> tuple[list[dict], list[dict], list[dict]]:
     """The `microsoft` part of a `gcal events` request: views, rows and the rotated tokens."""
     client = part.get("client") or {}
     views, events, renew = [], [], []
     if not client.get("client_id"):
         return views, events, renew
     for acc in part.get("accounts") or []:
-        v, ev, rt = read_account(client, acc, now, get=get or _get, post=post or G._post)
+        v, ev, rt = read_account(client, acc, now, get=get or _get, post=post or G._post, ahead=ahead)
         views.append(v)
         events += ev
         if rt:

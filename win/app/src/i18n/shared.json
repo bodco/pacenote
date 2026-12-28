@@ -980,5 +980,8 @@
   "storage.failed.step.other",
   "storage.failed.step.calls",
   "storage.failed.step.folder",
-  "gate.title"
+  "gate.title",
+  "phoneprep.serverExists",
+  "phoneprep.open",
+  "phoneprep.open.help"
 ]

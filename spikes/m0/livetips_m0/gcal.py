@@ -65,6 +65,18 @@ EXTRA = {
 # rules/google.yaml > calendar.window, the same as EventKit on the Mac
 BEFORE = timedelta(hours=3)
 AHEAD = timedelta(hours=36)
+# PB-453: the phone calendar's read (calendar_share READ_AHEAD_H, 7 days) asks `ahead_h`; Up next keeps 36 hours. A read
+# that does not end inside PAGES pages of a calendar is not complete: the account says "error" (nothing is revoked then).
+MAX_AHEAD_H = 7 * 24
+PAGES = 8
+
+
+def ahead_of(req: dict) -> timedelta:
+    """The window ahead of a request: `ahead_h` (1 to 168 hours) or Up next's 36 hours."""
+    h = req.get("ahead_h")
+    if isinstance(h, int) and not isinstance(h, bool) and h > 0:
+        return timedelta(hours=min(h, MAX_AHEAD_H))
+    return AHEAD
 
 # LiveTipsCore/UpNextWindow.swift (PB-163, PB-197)
 FALLBACK_MIN = 60
@@ -399,7 +411,7 @@ def empty_cause(accounts: list[dict]) -> str | None:
     return None
 
 
-def read_account(client: dict, acc: dict, now: datetime, get=_get, post=_post) -> tuple[dict, list[dict]]:
+def read_account(client: dict, acc: dict, now: datetime, get=_get, post=_post, ahead: timedelta = AHEAD) -> tuple[dict, list[dict]]:
     """One account's calendars and the events of the ticked ones in the window. Never raises."""
     email = acc.get("email", "")
     view = {"email": email, "status": "ok", "calendars": []}
@@ -427,16 +439,24 @@ def read_account(client: dict, acc: dict, now: datetime, get=_get, post=_post) -
             view["calendars"].append(cal)
             if not cal["on"]:
                 continue
-            q = urllib.parse.urlencode({
+            q = {
                 "timeMin": (now - BEFORE).isoformat().replace("+00:00", "Z"),
-                "timeMax": (now + AHEAD).isoformat().replace("+00:00", "Z"),
-                "singleEvents": "true", "orderBy": "startTime", "maxResults": "100",
-            })
-            url = f"{API}/calendars/{urllib.parse.quote(cal['id'], safe='')}/events?{q}"
-            for o in get(url, token).get("items") or []:
-                ev = parse_event(o, email, cal["id"])
-                if ev:
-                    events.append(ev)
+                "timeMax": (now + ahead).isoformat().replace("+00:00", "Z"),
+                "singleEvents": "true", "orderBy": "startTime", "maxResults": "100" if ahead <= AHEAD else "250",
+            }
+            base = f"{API}/calendars/{urllib.parse.quote(cal['id'], safe='')}/events?"
+            page = None
+            for _ in range(PAGES):
+                o = get(base + urllib.parse.urlencode(dict(q, **({"pageToken": page} if page else {}))), token)
+                for it in o.get("items") or []:
+                    ev = parse_event(it, email, cal["id"])
+                    if ev:
+                        events.append(ev)
+                page = o.get("nextPageToken") if ahead > AHEAD else None
+                if not isinstance(page, str) or not page:
+                    break
+            else:
+                view["status"] = "error"          # PB-453: more than PAGES pages: not a complete read
     except GoogleError as e:
         view["status"] = "no_scope" if e.status == 403 else "error"
     except (OSError, ValueError):
@@ -452,13 +472,14 @@ def read_all(req: dict, get=_get, post=_post, ms_get=None, ms_post=None) -> dict
     now = _parse_utc(req["now"]) if req.get("now") else datetime.now(timezone.utc)
     client = req.get("client") or {}
     views, events, renew = [], [], []
+    ahead = ahead_of(req)
     for acc in req.get("accounts") or []:
-        v, ev = read_account(client, acc, now, get=get, post=post)
+        v, ev = read_account(client, acc, now, get=get, post=post, ahead=ahead)
         views.append(v)
         events += ev
     if isinstance(req.get("microsoft"), dict):
         from . import mscal
-        v, ev, renew = mscal.read_part(req["microsoft"], now, get=ms_get, post=ms_post)
+        v, ev, renew = mscal.read_part(req["microsoft"], now, get=ms_get, post=ms_post, ahead=ahead)
         views += v
         events += ev
     rows = place_all(merge(events), list(req.get("started") or []), now)
