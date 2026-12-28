@@ -923,9 +923,45 @@ local build without a key says so. The installer itself is on the download page,
 
 ## Not on Windows yet
 
-Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the Outlook calendar, the meeting title in the offer to start
-tips (it skips browser meetings), `lt digest` and `lt prep-check`, confirming Google for the console's Platform zone, the company playbook and moving a project to another organization,
-the menu's other items and the other team views. See docs/parity.md for the plan.
+The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing for 0.36.3) compared the Mac of 0.36.3 with this client by reading the code. What Windows still lacks, with its card and size (S under a day, M a few days, L a feature):
+
+- **M01** The Daybook look: the style in Settings > General, its tokens and menus, the project colours (PB-373), the Dark blue, and a tips window that can show its Daybook layout and two panes. (card "Windows › Daybook, the base: the style, the side menu, the day rules and project colours", L)
+- **M02** Home as the day: the next call on top, the week and the day as a time line, two calls at one time ask which one you join, and a button that opens the ready Meeting Sheet from a running call. (PB-403, L)
+- **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
+- **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
+- **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
+- **M06** The tips window that shows one thing at a time with fewer buttons in the head; its two panes cannot be reached until the Daybook style can be chosen. (PB-405, M)
+- **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
+- **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
+- **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)
+- **M10** Sign-in is required: signed out, no window shows calls, tasks, search, projects or settings (PB-443 on the Mac). (PB-445, M)
+- **M11** Help > Demo call and Demo presentation: Windows has no demo windows. (no card yet, M)
+- **M12** Plain 'No AI is connected' and 'components are not installed' sentences, with Open Settings > AI and Install components, in Call memory, the notes notice, Ask about Pacenote, Search, Prepare and the preparation form (PB-430). (no card yet, M)
+- **M13** Ask about this call on the call page, searching the project of that call (PB-436). (no card yet, S)
+- **M14** A ticked task kept on this computer shows under Done and All in the Tracker (PB-431). (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", S)
+- **M15** Move up and Move down in a Meeting Sheet block menu skip a hidden block, and the Undo line scrolls into view (PB-432; the rule is in the core's `sheetcall`). (no card yet, S)
+- **M16** Prepare my call from the phone: this PC takes the phone's request, prepares unattended and tells the phone, and shows 'A preparation from the phone exists' with Open (H21, H22). (card "Windows › Prepare my call from the phone: this computer takes the request and prepares", L)
+- **M17** The phone calendar upload reads 3 hours back to 7 days ahead, at most 300 events (PB-384); Windows still sends 36 hours ahead. (card "Windows › Prepare my call from the phone: this computer takes the request and prepares", S)
+- **M18** Ask your computer: Settings > Account > Apps, the connection to the server, app tokens, the daily number of asks (PB-385, PB-371, PB-412). (card "Windows › Ask your computer: apps with a token use my AI routes", L)
+- **M19** The small rest: usage statistics read Retry-After (PB-338), setting the organization's mode for everyone and a stopped move's step code with Try again (PB-331), and the call analysis limits with Analyze anyway (PB-336). (card "Windows › The small rest of parity: statistics retry, organization storage mode, analysis limits, Settings > Team", M)
+- **M20** A lead's tasks and comments on a member's call, with 'Added by' for the member and the owner's switch (PB-330); the card of the small rest names only the Settings > Team part. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", L)
+- **M21** A colleague's call in blocks: next steps, open questions, topics, participants by side and one Analysis tab (PB-329). (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", M)
+- **M22** The Participants line of What matters names one person once, in the fullest spelling. (no card yet, S)
+- **M23** The performance log of the whole life of the app: the 5 minutes after End call, the idle line, `perf-calls.jsonl`, whole-PC, GPU, disk, wakeups and energy, and the stack of a stall (PB-344). (no card yet, M)
+- **M24** The tray menu says 'Transcript is N s behind' (PB-354). (no card yet, S)
+- **M25** 'Use this for all my projects' in one window with totals and notes per project, a background move with Continue, and Not now ending the asking (PB-372). (no card yet, M)
+- **M26** Home shows a file that cannot go to the server as not synced, with the reason (PB-332). (no card yet, S)
+- **M27** A call stopped before anything was recorded says 'Nothing was recorded' (PB-335). (no card yet, S)
+- **M28** The Google sign-in note says Pacenote is in beta and not yet verified by Google, with the Advanced, Go to Pacenote steps (PB-411). (no card yet, S)
+- **M29** Content languages: the Meeting Sheet language picker in the preparation, the organization card's list, the wizard's first language from Settings > Transcription, the languages in the tray menu and the hint where the choice came from (PB-381). (no card yet, M)
+- **M30** Accepting an invitation link: today the link brings Pacenote forward with a notice to answer it on the Mac, and invitations stay in Console. (no card yet, M)
+- **M31** A PDF deck for the presentation mode (Keynote needs the Mac and stays there). (no card yet, M)
+- **M32** Controls the tips window still hides: the project bar, switching the call, opening the sheet and editing the Meeting Sheet text (see also PB-405). (no card yet, M)
+- **M33** Removing from this PC the files that stay after a move to the Pacenote server (not verified). (no card yet, S)
+- **M34** The Outlook calendar of a Microsoft account in Up next. (card "Windows › Outlook calendar: calls of a Microsoft account in Up next", M)
+- **M35** The core reader of a transcript line skips a line with no language (PB-429; the Mac's call page now reads it). (no card yet, S)
+
+Older gaps stay in the rows of docs/parity.md: Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the meeting title in the offer to start tips (it skips browser meetings), `lt digest` and `lt prep-check`, and confirming Google for the console's Platform zone.
 
 ## Files and logs
 
