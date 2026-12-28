@@ -536,7 +536,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     // folder; not proved by a run yet), so the window does not ask to install them; it says the demo could not open, and
     // app.log gets the reason once.
     // Codes of domain PacenoteTipsWindow in app.log: 1 the page gave no answer in time, 2 its script did not start, 3 no
-    // visible text on two looks.
+    // visible text on two looks, 4 (PB-446) the page loaded but gave the probe no answer within demoReplyLimit.
     // The page's probe, numbers only, in this order: script started, sample text in the feed, visible text length, shell
     // height in px, style sheets, style (1 classic, 2 roadbook, 3 broadsheet, 4 volya, 5 daybook, 0 none), theme (1 light,
     // 2 dark, 0 none), sheet open, window errors since the page began, the first error's file (1 feed.js, 2 speakers.js,
@@ -549,6 +549,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     nonisolated(unsafe) static var probeInShots = false
     nonisolated(unsafe) static var probeSink: ((String) -> Void)?
     static let demoDrawLimit: TimeInterval = 4
+    static let demoReplyLimit: TimeInterval = 8
     static let demoParts = ["window", "ai", "card", "cards", "critmap", "day", "dayTabs", "deckTick", "earlier", "empty", "hero",
                             "langQueued", "pane", "pickHero", "presentation", "rec", "reportPresenting", "sheet"]
     private var demoShowedFailure = false
@@ -581,9 +582,21 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     /// failure's code (2 or 3), and the numbers. Fix round 4: after the first ticks (`late`) only a page with no visible
     /// text at all is code 3; no sample line in the feed or a shell of no height is written to the probe line only, so a
     /// working demo is never replaced by the explaining view.
+    /// PB-446: the probe has a reply limit (code 4): a page that loaded and then never answers again (a script that runs
+    /// forever, a web process that hangs) left the window white with no line, because the load limit ends at didFinish.
     func demoProbe(late: Bool, done: @escaping (Int?, String) -> Void) {
+        var answered = false
+        if ShotDemo.frozen == nil || Self.probeInShots {
+            let tail = " \(demoPartErrors) \(demoFirstPart)"
+            DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoReplyLimit) { [weak self] in
+                guard self != nil, !answered else { return }
+                answered = true
+                done(4, "-1" + tail)
+            }
+        }
         web.evaluateJavaScript(Self.demoProbeJS) { [weak self] r, _ in
-            guard let self else { return }
+            guard let self, !answered else { return }
+            answered = true
             let s = ((r as? String) ?? "-1") + " \(self.demoPartErrors) \(self.demoFirstPart)"
             let n = s.split(separator: " ").map { Int($0) ?? -1 }
             if n.count < 13 || n[0] != 1 { done(2, s); return }
@@ -598,7 +611,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         guard !demoShowedFailure, !windowClosed else { return }
         demoProbe(late: true) { [weak self] code, s in
             guard let self, !self.windowClosed else { return }
-            if code != nil && retry {
+            if code != nil && code != 4 && retry {       // PB-446: a page that gave no answer is not asked again
                 DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in self?.demoLateProbe(retry: false) }
                 return
             }
