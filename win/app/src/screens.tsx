@@ -33,6 +33,7 @@ import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
 import { UpNext, eventOf } from "./UpNext";
 import { GoogleCalendar } from "./GoogleCalendar";
+import { OutlookCalendar } from "./Outlook";
 import { NotionAfterCall, NotionCard } from "./Notion";
 import { DriveCard } from "./Drive";
 import { HubSpotCard } from "./HubSpot";
@@ -413,6 +414,7 @@ export function Settings({ c }: { c: Ctx }) {
       <ProjectsSettings c={c} />
       <ViewsCard t={t} lang={c.lang} />
       <GoogleCalendar c={c} />
+      <OutlookCalendar c={c} />
       <NotionCard c={c} />
       <HubSpotCard c={c} />
       <W15SettingsCards t={t} lang={c.lang} />

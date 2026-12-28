@@ -14,7 +14,8 @@ token except the one `signin` hands back to the shell.
 
     python -m livetips_m0.gcal signin    stdin {"client": {...}, "hint": email?, "extra": ["drive", "links", "meet"]?}
                                          stdout {"open": url} then the result
-    python -m livetips_m0.gcal events    stdin {"client", "accounts": [...], "started": [...], "now"?}
+    python -m livetips_m0.gcal events    stdin {"client", "accounts": [...], "started": [...], "now"?,
+                                                "microsoft"?: {"client", "accounts"}}  (PB-456, mscal)
     python -m livetips_m0.gcal revoke    stdin {"token"}
     python -m livetips_m0.gcal idtoken   stdin {"client": {...}, "hint": email?}
                                          stdout {"open": url} then {"ok", "id_token", "email"}
@@ -216,7 +217,8 @@ def id_token_signin(client: dict, hint: str | None, say, open_wait: float = SIGN
                           "You are not signed in to Pacenote. You can close this tab."), done)
 
 
-def _browser_code(client: dict, hint: str | None, say, open_wait: float, extra, scopes, pages, finish) -> dict:
+def _browser_code(client: dict, hint: str | None, say, open_wait: float, extra, scopes, pages, finish, make_url=None) -> dict:
+    """The loopback sign-in of Google, and of Microsoft (mscal) with its own `make_url(redirect, state, challenge)`."""
     state = b64url(secrets.token_bytes(16))
     verifier, challenge = pkce()
     got: dict = {}
@@ -242,7 +244,8 @@ def _browser_code(client: dict, hint: str | None, say, open_wait: float, extra, 
     srv = HTTPServer(("127.0.0.1", 0), H)
     srv.timeout = open_wait
     redirect = f"http://127.0.0.1:{srv.server_address[1]}"
-    say({"open": auth_url(client["client_id"], redirect, state, challenge, hint, extra, scopes)})
+    url = make_url(redirect, state, challenge) if make_url else auth_url(client["client_id"], redirect, state, challenge, hint, extra, scopes)
+    say({"open": url})
     try:
         while "r" not in got:
             srv.handle_request()
@@ -442,17 +445,28 @@ def read_account(client: dict, acc: dict, now: datetime, get=_get, post=_post) -
     return view, events
 
 
-def read_all(req: dict, get=_get, post=_post) -> dict:
+def read_all(req: dict, get=_get, post=_post, ms_get=None, ms_post=None) -> dict:
+    """Every calendar of the request: the Google accounts, then the Microsoft ones of its `microsoft` part (PB-456,
+    livetips_m0.mscal), in one merge, one list of places and one empty cause. "renew" (only when there is one) holds
+    the refresh tokens Microsoft rotated, for the shell to keep and to take out before the page sees the answer."""
     now = _parse_utc(req["now"]) if req.get("now") else datetime.now(timezone.utc)
     client = req.get("client") or {}
-    views, events = [], []
+    views, events, renew = [], [], []
     for acc in req.get("accounts") or []:
         v, ev = read_account(client, acc, now, get=get, post=post)
         views.append(v)
         events += ev
+    if isinstance(req.get("microsoft"), dict):
+        from . import mscal
+        v, ev, renew = mscal.read_part(req["microsoft"], now, get=ms_get, post=ms_post)
+        views += v
+        events += ev
     rows = place_all(merge(events), list(req.get("started") or []), now)
-    return {"accounts": views, "events": rows, "empty": None if rows else empty_cause(views),
-            "read_at": now.isoformat().replace("+00:00", "Z")}
+    out = {"accounts": views, "events": rows, "empty": None if rows else empty_cause(views),
+           "read_at": now.isoformat().replace("+00:00", "Z")}
+    if renew:
+        out["renew"] = renew
+    return out
 
 
 def main(argv: list[str]) -> int:
