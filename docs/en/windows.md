@@ -329,14 +329,16 @@ spend against your monthly limit. Sales calls only narrows it to calls with a sa
 
 Pacenote needs you to sign in, as on the Mac. Signed out, the window shows only Sign in to Pacenote: you sign in
 there with your email and password or with Google, create an account, reset a forgotten password or type the
-two-step code, and the first-run guide comes after it. Nothing with your calls, tasks, search, projects or settings
+two-step code, and the first-run guide comes after it. On a first run this screen installs the speech engine first
+(no admin rights), because the sign-in runs on it; the sign-in form comes right after the install. Nothing with your calls, tasks, search, projects or settings
 opens before that, whichever button, `pacenote://` link, tray item, notification or second start asks for it: the
 tray's Open last call folder only shows the window, a meeting app or a calendar call is not offered, and a link waits
 up to 3 minutes for the sign-in and then opens once. Signing out, or a session the server ended, covers the window with
-the sign-in screen and closes the console and the Pacenote browser; the next sign-in starts at Home. A call that is
-running is never cut: it goes on, with its tips window, strip and shortcuts, and the sign-in screen comes after it
-ends. Offline with a saved sign-in Pacenote opens as before, so a network failure never locks you out, and a build
-with no account server opens without a sign-in. Signing out never changes or removes anything on this PC.
+the sign-in screen and closes every other window: the console, the Pacenote browser, the tips window with its
+after-call screen and the call strip; the next sign-in starts at Home. A call that is running is never cut: it goes on,
+with its tips window, strip and shortcuts, and the sign-in screen comes after it ends, when the tips window closes. Offline with a saved sign-in Pacenote opens as before, so a network failure never locks you out, and a build
+with no account server opens without a sign-in. Your calls and files stay on this PC when you sign out;
+the organization's Company playbook copy is removed, as before.
 
 Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
 the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit

@@ -8,8 +8,12 @@
 //! - Signed in means a saved session in Credential Manager (and, with the Windows Hello lock on, unlocked in this run).
 //!   Offline with a saved session the app opens as before: nobody is locked out by a network failure.
 //! - A line with no account server (`api` empty, a developer build) is never closed.
-//! - Sign out and a session the server ended (`session.rs` deletes the entry) wake `watch`, which tells the page
-//!   (`pn://signin-gate`) and closes the console and the Pacenote browser. Local files are never touched here.
+//! - Sign out and a session the server ended (`session.rs` deletes the entry) wake `signin_watch` in lib.rs, which
+//!   tells the page (`pn://signin-gate`) and closes every other window (`CLOSE_SIGNED_OUT`: the console, the Pacenote
+//!   browser, the tips window with its after-call screen and the call strip). The end of a call wakes it too (`wake`).
+//!   Local files are never touched here.
+//! - A first run has no speech engine yet, and the account steps run on its Python: `pn_setup` stays open, so the
+//!   sign-in screen installs the engine first.
 //! - A `pacenote://` link that came signed out waits for the sign-in (`KEEP_FOR_S`), then opens once.
 //!
 //! Memory and Credential Manager only: the cached answer is read again after every change of the saved session.
@@ -87,6 +91,7 @@ pub const OPEN_SIGNED_OUT: &[(&str, Option<&[&str]>, &str)] = &[
     ("pn_account_google_cancel", None, "Cancel of Continue with Google (AC 5)"),
     ("pn_account_lock", Some(&["get", "unlock"]), "the Windows Hello unlock of the saved session; turning the lock on or off stays signed in"),
     ("pn_overview", None, "the product name and badge of the sign-in screen: the line and the engine, no calls"),
+    ("pn_setup", None, "a first run installs the speech engine on the sign-in screen: the account steps run on its Python (AC 5); no calls"),
     ("pn_set_lang", None, "the language of the sign-in screen and the tray"),
     ("pn_ui_mark", None, "the stall watch's screen marks, no data"),
     ("pn_analytics", Some(&["track"]), "the sign-in events (G7): sign_in, signin_failed, screen_view"),
@@ -94,6 +99,11 @@ pub const OPEN_SIGNED_OUT: &[(&str, Option<&[&str]>, &str)] = &[
     ("pn_update_install", None, "the update install, as on the Mac"),
     ("pn_call_state", None, "null with no call; a live call opens the gate (AC 2)"),
 ];
+
+/// The windows that close when the gate closes (sign-out, a session the server ended, the end of a call signed out):
+/// every window but the main one, which covers itself with the sign-in screen. A live call keeps the gate open, so
+/// its tips window and strip stay through the call (AC 2) and close after it.
+pub const CLOSE_SIGNED_OUT: &[&str] = &["console", "browser", "tips", "strip"];
 
 /// Whether a command may run now. `op`: the request's `op`, when it has one.
 pub fn allowed(cmd: &str, op: Option<&str>, d: Decision) -> bool {
@@ -173,6 +183,12 @@ pub fn wait_change(seen: u64, every: Duration) -> u64 {
     CHANGES.load(Ordering::SeqCst)
 }
 
+/// Something besides the saved session moved the gate (a call ended): the watch looks again at once.
+pub fn wake() {
+    CHANGES.fetch_add(1, Ordering::SeqCst);
+    WAKE.1.notify_all();
+}
+
 pub fn changes() -> u64 {
     CHANGES.load(Ordering::SeqCst)
 }
@@ -237,6 +253,17 @@ mod tests {
         // every command that is not on the list is refused: a new command is closed until it is named here
         let open: Vec<&String> = all.iter().filter(|c| allowed(c, Some("track"), Decision::SignIn) || allowed(c, Some("get"), Decision::SignIn)).collect();
         assert_eq!(open.len(), OPEN_SIGNED_OUT.len(), "{open:?}");
+        // a first run installs the engine before the sign-in (the account steps run on its Python)
+        assert!(allowed("pn_setup", None, Decision::SignIn));
+        assert!(!allowed("pn_engine_remove", None, Decision::SignIn));
+    }
+
+    #[test]
+    fn every_window_but_the_main_one_closes_with_the_gate() {
+        for label in ["console", crate::browser::LABEL, "tips", crate::strip::LABEL] {
+            assert!(CLOSE_SIGNED_OUT.contains(&label), "{label}");
+        }
+        assert!(!CLOSE_SIGNED_OUT.contains(&"main"));
     }
 
     #[test]
@@ -265,6 +292,11 @@ mod tests {
         let t = std::thread::spawn(move || wait_change(seen, Duration::from_secs(5)));
         std::thread::sleep(Duration::from_millis(50));
         session_moved();
+        assert!(t.join().unwrap() > seen);
+        let seen = changes();
+        let t = std::thread::spawn(move || wait_change(seen, Duration::from_secs(5)));
+        std::thread::sleep(Duration::from_millis(50));
+        wake(); // the end of a call
         assert!(t.join().unwrap() > seen);
     }
 }

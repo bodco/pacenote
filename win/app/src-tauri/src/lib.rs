@@ -944,6 +944,7 @@ fn pn_call_start(
             |line| tips::log_window(&data, line),
         );
         expand_card(&app, false); // B11: the after-call screen needs the full window, without taking the focus
+        signin::wake(); // PB-445: the gate applies after the call; signed out, this after-call screen closes now
         notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
@@ -4139,8 +4140,10 @@ fn pn_signin_gate(app: AppHandle) -> serde_json::Value {
 }
 
 /// PB-445: what follows a change of the sign-in gate. Closed (sign-out, a session the server ended, the end of a call
-/// signed out): the page covers itself with the sign-in screen (`pn://signin-gate`), the console and the Pacenote
-/// browser close, the meeting offer goes. Open: a link that waited for the sign-in opens once. Local files stay.
+/// signed out): the page covers itself with the sign-in screen (`pn://signin-gate`), every other window closes
+/// (`signin::CLOSE_SIGNED_OUT`: the console, the Pacenote browser, the tips window with its after-call screen, the
+/// call strip), the meeting offer goes. Open: a link that waited for the sign-in opens once. Local files stay.
+/// It reads the saved session again every 5 seconds too, so a change made outside `session.rs` is seen.
 fn signin_watch(app: AppHandle) {
     let mut last: Option<signin::Decision> = None;
     let mut seen = signin::changes();
@@ -4164,7 +4167,7 @@ fn signin_watch(app: AppHandle) {
                     }
                 }
             } else {
-                for label in ["console", browser::LABEL] {
+                for label in signin::CLOSE_SIGNED_OUT {
                     if let Some(w) = app.get_webview_window(label) {
                         let _ = w.destroy();
                     }

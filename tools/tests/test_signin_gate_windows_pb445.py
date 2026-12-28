@@ -33,8 +33,8 @@ def fn_body(src: str, name: str) -> str:
 
 # Every window the shell builds (the label of each WebviewWindowBuilder::new) and why it is fine signed out.
 WINDOWS = {
-    '"tips"': "the tips window of a live call (AC 2): a call keeps the gate open",
-    "LABEL, WebviewUrl::App(\"strip.html\"": "the floating call strip, only while a call is live (AC 2)",
+    '"tips"': "the tips window: open through a live call (AC 2), and its after-call screen closes when the gate closes",
+    "LABEL, WebviewUrl::App(\"strip.html\"": "the floating call strip: open through a live call, closed with the gate",
     '"console"': "the web console: needs a session, and signin_watch destroys it when the gate closes",
     "LABEL, WebviewUrl::External": "the Pacenote browser (browser.rs): signin_watch destroys it when the gate closes",
 }
@@ -88,8 +88,17 @@ def test_every_window_the_shell_builds_has_a_reason():
             assert hit, f"{p.name}: a new window ({arg[:60]}) without a reason in WINDOWS"
             found.append(hit[0])
     assert sorted(set(found)) == sorted(WINDOWS), f"a window named here no longer exists: {set(WINDOWS) - set(found)}"
+    # every window but the main one closes when the gate closes (a live call keeps it open, so a call is never cut)
+    closes = re.search(r"pub const CLOSE_SIGNED_OUT: &\[&str\] = &\[([^\]]*)\]", gate_src())
+    assert closes, "signin.rs names the windows that close when the gate closes (CLOSE_SIGNED_OUT)"
+    named = set(re.findall(r'"(\w+)"', closes.group(1)))
+    labels = {"tips", "console"} | {re.search(r'pub const LABEL: &str = "(\w+)"', read(SRC / f)).group(1) for f in ("strip.rs", "browser.rs")}
+    assert labels <= named, f"a window stays open signed out: {labels - named}"
     watch = fn_body(read(SRC / "lib.rs"), "signin_watch")
-    assert '"console"' in watch and "browser::LABEL" in watch and "destroy()" in watch, "the console and browser close on sign-out"
+    assert "signin::CLOSE_SIGNED_OUT" in watch and "destroy()" in watch, "signin_watch closes those windows"
+    lib = read(SRC / "lib.rs")
+    end = lib.index("expand_card(&app, false)")
+    assert "signin::wake()" in lib[end:end + 300], "the end of a call wakes the watch, so the after-call screen closes signed out"
     assert 'emit("pn://signin-gate"' in watch, "the page hears that the gate closed"
 
 
@@ -127,3 +136,13 @@ def test_the_page_shows_only_the_sign_in_screen_signed_out():
     for banned in ["NoticeBar", "TasksAddedToast", "Home", "Settings", "pn_calls_list", "pn_settings_get"]:
         assert banned not in screen, f"the sign-in screen must not hold {banned}"
     assert "<AccountCard" in screen, "the sign-in screen carries the full account card (Google, two-step, reset)"
+
+
+def test_a_first_run_can_install_the_engine_signed_out():
+    """The account steps run on the engine's Python (sidecar::probe_here): with no engine yet the sign-in screen
+    installs it, so pn_setup is open signed out (it touches no call)."""
+    allowed = {n for n, _ in re.findall(r'\("(pn_[a-z0-9_]+)", (?:None|Some\(&\[[^\]]*\]\)), "([^"]+)"\)', gate_src())}
+    assert "pn_setup" in allowed, "pn_setup must run signed out (the first run installs the engine before the sign-in)"
+    assert "sidecar::probe_here" in fn_body(read(SRC / "lib.rs"), "pn_account"), "the reason above still holds"
+    screen = read(PAGE / "signinscreen.tsx")
+    assert '"pn_setup"' in screen and "pn://setup-done" in screen, "the sign-in screen installs the engine and hears it finish"

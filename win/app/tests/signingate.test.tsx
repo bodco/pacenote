@@ -131,6 +131,39 @@ describe("PB-445: the sign-in gate of the Windows window", () => {
     expect(screen.queryByRole("navigation")).toBeNull();
   });
 
+  it("a first run with no speech engine installs it from the sign-in screen, then the account card comes", async () => {
+    // the account steps run on the engine's Python: before it is there the screen offers to install it
+    let ov: unknown = { ...overview, core: null, coreError: "The speech engine is not installed yet", setup: { ready: false, todo: ["python"] } };
+    answers.pn_overview = () => ov;
+    answers.pn_setup = null;
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Install the speech engine" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_setup")).toBe(true));
+    expect(screen.queryByTestId("account-card")).toBeNull();
+    emit("pn://setup-line", { text: "Installing packages" });
+    expect(await screen.findByTestId("setup-step")).toBeTruthy();
+    ov = overview;
+    emit("pn://setup-done", { ok: true, error: null });
+    expect(await screen.findByTestId("account-card")).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+
+  it("a failed engine install says why and offers it again", async () => {
+    answers.pn_overview = { ...overview, core: null, coreError: "x", setup: { ready: false, todo: ["python"] } };
+    answers.pn_setup = null;
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Install the speech engine" }));
+    emit("pn://setup-done", { ok: false, error: "no network" });
+    expect(await screen.findByTestId("signin-install-error")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install the speech engine" })).toBeTruthy();
+  });
+
+  it("an overview that fails keeps the account card (nobody is locked out by it)", async () => {
+    answers.pn_overview = new Error("boom");
+    render(<App />);
+    expect(await screen.findByTestId("account-card")).toBeTruthy();
+  });
+
   it("a build without the gate (no account server) opens as before", async () => {
     delete answers.pn_signin_gate;
     render(<App />);
