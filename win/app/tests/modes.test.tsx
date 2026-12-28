@@ -217,6 +217,7 @@ describe("Settings", () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Call recording" }));
     fireEvent.click(await screen.findByLabelText("Record every call"));
     await waitFor(() => expect(calls.filter((c) => c.cmd === "pn_rec_settings").pop()?.args).toEqual({ change: { auto: true } }));
     fireEvent.click(screen.getByLabelText("Copy the text for the meeting chat"));

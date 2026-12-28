@@ -5,12 +5,14 @@ import { TeamSettings } from "./teamsettings";
 import { invoke } from "@tauri-apps/api/core";
 import { LANGS, type Lang, type T } from "./i18n";
 import { LanguagePicker } from "./calllangview";
-import type { Ctx } from "./ctx";
+import type { Ctx, SettingsNav } from "./ctx";
 import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
-import { W15SettingsCards } from "./w15settings";
+import { AgentCard, GeneralCard, LoadModeCard, NamesCard, PrivacyCard, SettingsNotice, SpendCard, TipsCard, useSettings } from "./w15settings";
+import { SettingsShell } from "./settingsshell";
+import { DEFAULT_PANE, type PaneId } from "./settingspanes";
 import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
@@ -20,7 +22,7 @@ import { HomeTeam, TeamCalendarLine, WhoseCalls, useTeamHome } from "./teamcal";
 import { AiCard } from "./aiview";
 import { AnswerCards, RecLine, RecordingSettings, StartOptions } from "./modesview";
 import { LaunchPanel } from "./launch";
-import { FirstCheck } from "./w15help";
+import { FirstCheck, HelpCard } from "./w15help";
 import { WhatsNewCard } from "./whatsnew";
 import { DataFolderCard } from "./datafolder";
 import { noAi } from "./account";
@@ -41,7 +43,6 @@ import { audioText, callIdOf, choiceText, lagText, lengthText, linesText, progre
 import { ShortcutsCard } from "./ShortcutsCard";
 import { ContinueButton } from "./continue";
 import { TranscribeCard } from "./transcribe";
-import { SettingsSearch } from "./settingssearch";
 import { PlaybookCard } from "./orgctx";
 
 /** The screen's heading takes the focus when the screen (or the step) changes, so a screen reader starts there. */
@@ -257,7 +258,7 @@ export function startOffer(c: Ctx, t: Ctx["t"]) {
   c.startCall(undefined, e.title || t("upnext.untitled"), eventOf(e));
 }
 
-export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void }) {
+export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: (target?: string) => void; goStats?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const team = useTeamHome();
@@ -293,20 +294,20 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
           </div>
         )}
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
-        {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={goSettings}>{t("nav.settings")}</button></p>}
+        {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={() => goSettings("components.engine")}>{t("nav.settings")}</button></p>}
         {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
         {noAi(c) && <p className="muted">{t("home.call.needsKey")}</p>}
-        <AccountNote t={t} goSettings={goSettings} />
+        <AccountNote t={t} goSettings={() => goSettings("account")} />
         <ContinueButton c={c} />
-        {!needsEngine && <ReadyBanner t={t} goSettings={goSettings} />}
+        {!needsEngine && <ReadyBanner t={t} goSettings={() => goSettings("ai")} />}
       </form>
       <WhatsNewCard t={t} lang={c.lang} />
       <LaunchPanel t={t} />
-      <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
+      <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={() => goSettings("integrations.google")} />
       {c.ov?.core && <StorageFirstRun t={c.t} />}
       <PrepareCard c={c} />
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
-      <TeamCalendarLine t={t} goSettings={goSettings} />
+      <TeamCalendarLine t={t} goSettings={() => goSettings("integrations.google")} />
       <h2>{t("home.recentCalls")}</h2>
       {team.lead && <WhoseCalls t={t} value={team.filter} set={team.setFilter} />}
       {team.showsMine && <CallList c={c} openNotes={openNotes} />}
@@ -399,93 +400,148 @@ function EngineCard({ c }: { c: Ctx }) {
 export function Settings({ c }: { c: Ctx }) {
   const { t } = c;
   const { update } = c;
-  const page = useRef<HTMLElement>(null);
-  return (
-    <main className="screen" aria-labelledby="h" ref={page}>
-      <Title id="h">{t("settings.title")}</Title>
-      <SettingsSearch t={t} within={page} />
-      <AccountCard t={t} lang={c.lang} />
-      <AiCard t={t} lang={c.lang} />
-      <StorageDefaults t={t} />
-      <TeamSettings t={t} lang={c.lang} />
-      <PlaybookCard t={t} lang={c.lang} />
-      <section className="card" aria-labelledby="h-key">
-        <h2 id="h-key">{t("settings.key.title")}</h2>
-        {c.hasKey ? (
-          <p>{t("settings.key.saved")} <button onClick={c.clearKey}>{t("app.remove")}</button></p>
-        ) : (
-          <KeyForm c={c} />
+  const st = useSettings();
+  const [own, setOwn] = useState<PaneId>(DEFAULT_PANE);
+  // a screen tested alone has no App: its own page and no team lead
+  const nav: SettingsNav = c.settings ?? { pane: own, n: 0, setPane: setOwn, team: false };
+  // PB-404: the pages of the Mac's menu (settingspanes.ts holds the list the menu, the search and the links read)
+  const pages: Partial<Record<PaneId, ReactNode>> = {
+    account: <AccountCard t={t} lang={c.lang} />,
+    team: <TeamSettings t={t} lang={c.lang} />,
+    general: (
+      <>
+        <SettingsNotice t={t} st={st} />
+        <GeneralCard t={t} st={st} />
+        <TipsCard t={t} st={st} />
+        <AnswerCards t={t} report={c.report} />
+        {c.meetingPrefs && (
+          <section className="card" aria-labelledby="h-meet">
+            <h2 id="h-meet">{t("settings.meeting.title")}</h2>
+            <p>
+              <label>
+                <input type="checkbox" checked={c.meetingPrefs.stopOnEnd} onChange={(e) => c.setMeetingPrefs({ ...c.meetingPrefs!, stopOnEnd: e.target.checked })} />{" "}
+                {t("settings.meeting.stop")}
+              </label>
+            </p>
+            <p className="muted">{t("settings.meeting.stopNote")}</p>
+            <p>
+              <label>
+                <input type="checkbox" checked={c.meetingPrefs.suggest} onChange={(e) => c.setMeetingPrefs({ ...c.meetingPrefs!, suggest: e.target.checked })} />{" "}
+                {t("settings.meeting.suggest")}
+              </label>
+            </p>
+            <p className="muted">{t("settings.meeting.suggestNote")}</p>
+          </section>
         )}
-      </section>
-      <ProjectsSettings c={c} />
-      <ViewsCard t={t} lang={c.lang} />
-      <GoogleCalendar c={c} />
-      <OutlookCalendar c={c} />
-      <NotionCard c={c} />
-      <HubSpotCard c={c} />
-      <W15SettingsCards t={t} lang={c.lang} />
-      <DictionaryCard t={t} />
-      <EngineCard c={c} />
-      <DataFolderCard t={t} />
-      <LocalAiCard t={t} />
-      <MemoryCard t={t} lang={c.lang} />
-      <RecordingSettings t={t} report={c.report} />
-      <DriveCard c={c} />
-      <AnswerCards t={t} report={c.report} />
-      <section className="card" aria-labelledby="h-model">
-        <h2 id="h-model">{t("settings.model.title")}</h2>
-        <SpeedTest c={c} />
-      </section>
-      <section className="card" aria-labelledby="h-upd">
-        <h2 id="h-upd">{t("settings.updates.title")}</h2>
-        <div aria-live="polite">
-          {update.info && !update.info.enabled && <p>{t("settings.updates.off", { v: update.info.current })}</p>}
-          {update.info?.enabled && !update.info.available && <p>{t("settings.updates.latest", { v: update.info.current })}</p>}
-          {update.info?.available && <p>{t("settings.updates.ready", { v: update.info.available })}</p>}
-        </div>
-        {update.info?.available ? (
-          <button className="primary" disabled={update.busy} onClick={update.install}>{update.busy ? t("settings.updates.installing") : t("settings.updates.install")}</button>
-        ) : (
-          <button disabled={update.busy} onClick={update.check}>{update.busy ? t("settings.updates.checking") : t("settings.about.checkUpdates")}</button>
-        )}
-      </section>
-      {c.meetingPrefs && (
-        <section className="card" aria-labelledby="h-meet">
-          <h2 id="h-meet">{t("settings.meeting.title")}</h2>
-          <p>
-            <label>
-              <input type="checkbox" checked={c.meetingPrefs.stopOnEnd} onChange={(e) => c.setMeetingPrefs({ ...c.meetingPrefs!, stopOnEnd: e.target.checked })} />{" "}
-              {t("settings.meeting.stop")}
-            </label>
-          </p>
-          <p className="muted">{t("settings.meeting.stopNote")}</p>
-          <p>
-            <label>
-              <input type="checkbox" checked={c.meetingPrefs.suggest} onChange={(e) => c.setMeetingPrefs({ ...c.meetingPrefs!, suggest: e.target.checked })} />{" "}
-              {t("settings.meeting.suggest")}
-            </label>
-          </p>
-          <p className="muted">{t("settings.meeting.suggestNote")}</p>
+        <section className="card" aria-labelledby="h-lang">
+          <h2 id="h-lang">{t("callSettings.uiLang")}</h2>
+          <label>
+            {t("settings.language.label")}{" "}
+            <select value={c.lang} onChange={(e) => c.setLang(e.target.value as Lang)}>
+              {LANGS.map((l) => <option key={l} value={l}>{t(`lang.${l}`)}</option>)}
+            </select>
+          </label>
         </section>
-      )}
-      <section className="card" aria-labelledby="h-lang">
-        <h2 id="h-lang">{t("callSettings.uiLang")}</h2>
-        <label>
-          {t("settings.language.label")}{" "}
-          <select value={c.lang} onChange={(e) => c.setLang(e.target.value as Lang)}>
-            {LANGS.map((l) => <option key={l} value={l}>{t(`lang.${l}`)}</option>)}
-          </select>
-        </label>
+        <ShortcutsCard c={c} />
+        <ViewsCard t={t} lang={c.lang} />
+        <DataFolderCard t={t} />
+        <PrivacyCard t={t} />
+      </>
+    ),
+    projects: (
+      <>
+        <ProjectsSettings c={c} />
+        <PlaybookCard t={t} lang={c.lang} />
+        <MemoryCard t={t} lang={c.lang} />
+      </>
+    ),
+    storage: <StorageDefaults t={t} />,
+    recording: <RecordingSettings t={t} report={c.report} />,
+    transcription: (
+      <>
+        <SettingsNotice t={t} st={st} />
+        <DictionaryCard t={t} />
+        <NamesCard t={t} st={st} />
+        <section className="card" aria-labelledby="h-model">
+          <h2 id="h-model">{t("settings.model.title")}</h2>
+          <SpeedTest c={c} />
+        </section>
+        <LoadModeCard t={t} />
+      </>
+    ),
+    integrations: (
+      <>
+        <GoogleCalendar c={c} />
+        <OutlookCalendar c={c} />
+        <NotionCard c={c} />
+        <HubSpotCard c={c} />
+        <DriveCard c={c} />
+      </>
+    ),
+    // one page for every AI: what is connected on top, the Claude key, then under Advanced the AI of each job, its order,
+    // the models, the call agent, the spending limits and Local AI
+    ai: (
+      <>
+        <SettingsNotice t={t} st={st} />
+        <AiCard t={t} lang={c.lang}
+          keyCard={(
+            <section className="card" aria-labelledby="h-key">
+              <h2 id="h-key">{t("settings.key.title")}</h2>
+              {c.hasKey ? (
+                <p>{t("settings.key.saved")} <button onClick={c.clearKey}>{t("app.remove")}</button></p>
+              ) : (
+                <KeyForm c={c} />
+              )}
+            </section>
+          )}
+          extra={(
+            <>
+              <AgentCard t={t} st={st} />
+              <SpendCard t={t} st={st} />
+              <LocalAiCard t={t} />
+            </>
+          )} />
+      </>
+    ),
+    components: <EngineCard c={c} />,
+    usage: (
+      <section className="card" aria-labelledby="h-usage">
+        <h2 id="h-usage">{t("settings.tab.usage")}</h2>
+        <p className="muted">{t("settings.usage.note")}</p>
+        {nav.goStats && <button type="button" onClick={nav.goStats}>{t("settings.usage.open")}</button>}
       </section>
-      <ShortcutsCard c={c} />
-      <section className="card" aria-labelledby="h-about">
-        <h2 id="h-about">{t("settings.about.title")}</h2>
-        <dl>
-          <dt>{t("settings.about.version")}</dt><dd>{c.version ?? "?"}</dd>
-          <dt>{t("settings.about.data")}</dt><dd>{c.ov?.dataDir ?? ""}</dd>
-          <dt>{t("settings.about.server")}</dt><dd>{c.ov?.line.api || t("settings.about.serverOff")}</dd>
-        </dl>
-      </section>
+    ),
+    help: <HelpCard t={t} lang={c.lang} />,
+    about: (
+      <>
+        <section className="card" aria-labelledby="h-upd">
+          <h2 id="h-upd">{t("settings.updates.title")}</h2>
+          <div aria-live="polite">
+            {update.info && !update.info.enabled && <p>{t("settings.updates.off", { v: update.info.current })}</p>}
+            {update.info?.enabled && !update.info.available && <p>{t("settings.updates.latest", { v: update.info.current })}</p>}
+            {update.info?.available && <p>{t("settings.updates.ready", { v: update.info.available })}</p>}
+          </div>
+          {update.info?.available ? (
+            <button className="primary" disabled={update.busy} onClick={update.install}>{update.busy ? t("settings.updates.installing") : t("settings.updates.install")}</button>
+          ) : (
+            <button disabled={update.busy} onClick={update.check}>{update.busy ? t("settings.updates.checking") : t("settings.about.checkUpdates")}</button>
+          )}
+        </section>
+        <section className="card" aria-labelledby="h-about">
+          <h2 id="h-about">{t("settings.about.title")}</h2>
+          <dl>
+            <dt>{t("settings.about.version")}</dt><dd>{c.version ?? "?"}</dd>
+            <dt>{t("settings.about.data")}</dt><dd>{c.ov?.dataDir ?? ""}</dd>
+            <dt>{t("settings.about.server")}</dt><dd>{c.ov?.line.api || t("settings.about.serverOff")}</dd>
+          </dl>
+        </section>
+      </>
+    ),
+  };
+  return (
+    <main className="screen settings" aria-labelledby="h">
+      <Title id="h">{t("settings.title")}</Title>
+      <SettingsShell t={t} nav={nav} pages={pages} />
     </main>
   );
 }

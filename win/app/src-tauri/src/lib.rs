@@ -1106,7 +1106,7 @@ impl EngineStart {
             Ok(None) => {
                 tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
                 let t = notices::texts(&ui_lang());
-                notices::post(&self.app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
+                notices::post(&self.app, t.no_ai, notices::Level::Warning, Some((notices::Act::SettingsAt("ai".into()), t.settings.into())));
                 return Err(tips::Engine::NoKey);
             }
             Err(e) => {
@@ -4385,7 +4385,7 @@ pub fn run() {
                             Ok(v) => {
                                 for row in v["alerts"].as_array().cloned().unwrap_or_default() {
                                     let level = if row["level"].as_str() == Some("capped") { notices::Level::Error } else { notices::Level::Warning };
-                                    notices::post(&h, &ai::spend_text(&row, ui_lang() == "uk"), level, Some((notices::Act::Settings, notices::texts(&ui_lang()).settings.into())));
+                                    notices::post(&h, &ai::spend_text(&row, ui_lang() == "uk"), level, Some((notices::Act::SettingsAt("ai.spend".into()), notices::texts(&ui_lang()).settings.into())));
                                 }
                             }
                             Err(e) => log(format!("spending alerts: {e}")),
@@ -4460,7 +4460,7 @@ pub fn run() {
                             }
                             for name in cut {
                                 let t = notices::texts(&ui_lang());
-                                notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
+                                notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::SettingsAt("storage.where".into()), t.settings.into())));
                             }
                             std::thread::sleep(std::time::Duration::from_secs(20));
                             match sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {
