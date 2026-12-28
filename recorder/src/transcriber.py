@@ -1700,6 +1700,24 @@ def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | N
     return None
 
 
+def timing_record(line: Line, rec: dict) -> dict:
+    """The line's timing record (latency analysis; the live engine pairs a row with it by time and channel), under the
+    line's time as it is now, kept on the line. PB-442: a mic line cut in Writer.add has the time of its own words."""
+    line.timing = {"t": hhmmss(line.t), "ch": line.channel, **rec}
+    return line.timing
+
+
+def retimed_record(line: Line) -> dict | None:
+    """PB-442: a mic line cut while it was held, after its timing record was written: the same record under the row's
+    time, appended just before the row event, so the live engine finds it for the row and takes the lines in time order
+    (PB-440). None when there is no record yet or it has the row's time already."""
+    rec = getattr(line, "timing", None)
+    if rec is None or rec.get("t") == hhmmss(line.t):
+        return None
+    line.timing = {**rec, "t": hhmmss(line.t), "chars": len(line.text), "retimed_from": rec.get("t")}
+    return line.timing
+
+
 def count_echo_drop(why: str, share: float) -> None:
     """Count one mic line dropped as echo and log it: the reason and the score, never the text."""
     ECHO_DROPPED[why] = ECHO_DROPPED.get(why, 0) + 1
@@ -9004,6 +9022,9 @@ def main() -> int:
         """The writer is about to append this row: publish its seq. Readers pair rows with seq by this event (time,
         channel, text), not by the timing entries, which also exist for mic lines the writer drops as echo."""
         with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
+            again = retimed_record(line)            # PB-442: a mic line cut after its timing record was written
+            if again is not None:
+                tf.write(json.dumps(again, ensure_ascii=False) + "\n")
             tf.write(json.dumps({"event": "row", "seq": line.seq, "t": hhmmss(line.t), "ch": line.channel,
                                  "text": line.text}, ensure_ascii=False) + "\n")
 
@@ -9175,16 +9196,15 @@ def main() -> int:
         # Timing sidecar (latency analysis): where time goes between speech and the line.
         try:
             with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
-                tf.write(json.dumps({
-                    "t": dt.datetime.fromtimestamp(seg.t_start).strftime("%H:%M:%S"),
-                    "ch": seg.channel, "lang": lang, "dur": round(seg.duration, 1),
+                tf.write(json.dumps(timing_record(line_obj, {   # PB-442: the time of the line, a cut one's own words
+                    "lang": lang, "dur": round(seg.duration, 1),
                     "seg_end": dt.datetime.fromtimestamp(seg.t_end).strftime("%H:%M:%S.%f")[:-3],
                     "queued_s": round(t_asr0 - seg.t_end, 2),
                     "asr_s": round(t_asr1 - t_asr0, 2),
                     "written": dt.datetime.fromtimestamp(t_asr1).strftime("%H:%M:%S.%f")[:-3],
-                    "chars": len(text), "seq": line_obj.seq,
+                    "chars": len(line_obj.text), "seq": line_obj.seq,
                     # PB-30: set only when the line was written in another language than spoken (UI: "translated from")
-                    **({"translated_from": translated_from} if translated_from else {})}, ensure_ascii=False) + "\n")
+                    **({"translated_from": translated_from} if translated_from else {})}), ensure_ascii=False) + "\n")
         except Exception:  # noqa: BLE001
             pass
 

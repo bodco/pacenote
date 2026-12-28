@@ -339,9 +339,10 @@ def test_a_late_translation_does_not_bring_the_echo_back(T, tmp_path, lang, writ
     assert not told                                        # live readers are not told to show the echo again
 
 
-def _live(T, tmp_path):
-    """PB-440: the tips engine follows the file by offset. The timing record keeps the segment's own start (the
-    recorder writes it from the segment), the row and its row event carry the cut line's time and text."""
+def _live(T, tmp_path, first):
+    """PB-440: the tips engine follows the file by offset and pairs a row with its timing record by time and channel.
+    The records are written as the recorder writes them (timing_record after Writer.add, retimed_record before the row
+    event). `first`: which side of each pair reaches the writer first; "me" is cut later, while it is held."""
     import threading
     from livetips_m0.live import LiveRun
 
@@ -359,36 +360,33 @@ def _live(T, tmp_path):
     run = LiveRun({"me_label": T.DEFAULTS["me_label"]}, eng, md, from_start=True)
     w = T.Writer(md, dict(T.DEFAULTS), "# Live transcript: test\n\n", them_speech=lambda: T.now() + 10 ** 9)
 
-    def rec(**kw):
-        with tm.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(kw) + "\n")
-    w.on_row = lambda ln: rec(event="row", seq=ln.seq, t=T.hhmmss(ln.t), ch=ln.channel, text=ln.text)
+    def rec(r):
+        with tm.open("a", encoding="utf-8", newline="") as f:
+            f.write(json.dumps(r) + "\n")
+
+    def on_row(ln):
+        again = T.retimed_record(ln)
+        if again is not None:
+            rec(again)
+        rec({"event": "row", "seq": ln.seq, "t": T.hhmmss(ln.t), "ch": ln.channel, "text": ln.text})
+    w.on_row = on_row
     pairs = _call(T, "en", "them")[:2]
     for a, b, _ in pairs:
-        for ln in (a, b):
-            t_seg = ln.t
+        for ln in ((a, b) if first == "them" else (b, a)):
             w.add(ln)
-            rec(t=T.hhmmss(t_seg), ch=ln.channel, seg_end="10:00:02.000", written="10:00:03.000", seq=ln.seq)
+            rec(T.timing_record(ln, {"seg_end": "10:00:02.000", "written": "10:00:03.000", "seq": ln.seq}))
             run.step()
     w.close("\n--- end of recording ---\n")
-    run.step()
-    time.sleep(1.1)              # no timing record has the cut line's time: the engine takes it after its 1 s wait
-    for _ in range(3):
+    for _ in range(3):           # no sleep: a line whose record is not found waits 1 s, so it is not taken here
         run.step()
-    return [h.text for h in eng.history]
+    return eng.history
 
 
-def test_the_live_engine_gets_each_cut_line_once_after_its_question(T, tmp_path):
-    got, c = _live(T, tmp_path), CALLS["en"]
-    assert sorted(got) == sorted(c["them"][:2] + c["me"][:2]), got
-    assert got.index(c["me"][0]) > got.index(c["them"][0]) and got.index(c["me"][1]) > got.index(c["them"][1])
-
-
-@pytest.mark.xfail(strict=True, reason="follow-up: the timing record of a cut line keeps the segment's start, so the "
-                                       "live engine takes the cut line after its 1 s wait, after a later line")
-def test_the_live_engine_gets_the_cut_lines_in_time_order(T, tmp_path):
-    c = CALLS["en"]
-    assert _live(T, tmp_path) == [c["them"][0], c["me"][0], c["them"][1], c["me"][1]]
+@pytest.mark.parametrize("first", ["them", "me"])
+def test_the_live_engine_gets_the_cut_lines_at_once_in_time_order(T, tmp_path, first):
+    c, got = CALLS["en"], _live(T, tmp_path, first)
+    assert [h.text for h in got] == [c["them"][0], c["me"][0], c["them"][1], c["me"][1]], [h.text for h in got]
+    assert all(h.seg_end is not None for h in got)     # each line found its timing record, none came by the 1 s wait
 
 
 def test_the_named_transcript_keeps_the_cut_line(T, tmp_path):
