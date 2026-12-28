@@ -248,9 +248,10 @@ function Ahead({ c, d, a, ev, row, phone }: { c: Ctx; d: Day; a: Actions; ev: Up
   const others = row?.standing[0] === "joined" ? row.standing[1] as string[] : row?.standing[0] === "left" ? [row.standing[1] as string] : [];
   const left = row?.standing[0] === "left";
   const startBtn = (main: boolean) => (
-    <button className={main ? "primary" : ""} disabled={!a.canStart} onClick={start} aria-label={t("upnext.start", { title })}>{t("home.call.start")}</button>
+    <button key="start" className={main ? "primary" : ""} disabled={!a.canStart} onClick={start} aria-label={t("upnext.start", { title })}>{t("home.call.start")}</button>
   );
-  const prepBtn = (main: boolean) => <button className={main ? "primary" : ""} onClick={() => a.prepare(title, ev)}>{t("day.prep.run")}</button>;
+  // keyed: each button keeps its node (focus, Narrator) when the two swap places as the preparation's state arrives
+  const prepBtn = (main: boolean) => <button key="prep" className={main ? "primary" : ""} onClick={() => a.prepare(title, ev)}>{t("day.prep.run")}</button>;
   return (
     <>
       <p className="muted"><span data-testid="next-when">{whenText(t, c.lang, ev, now)}</span>{soon && <span>{`, ${soon}`}</span>}</p>
@@ -260,7 +261,7 @@ function Ahead({ c, d, a, ev, row, phone }: { c: Ctx; d: Day; a: Actions; ev: Up
       </p>
       <div className="row">
         {/* one main action: Start once the call is prepared, Prepare before it */}
-        {prep === "ready" ? <>{startBtn(true)}{prepBtn(false)}</> : <>{prepBtn(true)}{startBtn(false)}</>}
+        {prep === "ready" ? [startBtn(true), prepBtn(false)] : [prepBtn(true), startBtn(false)]}
         <LanguagePicker t={t} ui={c.lang} label={t("home.call.lang")} codes={c.langs} on={c.setLangs} />
       </div>
       {phone && <PhonePrepLine t={t} url={phone} report={c.report} />}

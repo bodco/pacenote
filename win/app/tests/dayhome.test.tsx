@@ -109,12 +109,33 @@ describe("the next call on top", () => {
     };
     const c = ctx();
     render(<DayBoard c={c} a={acts()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Start the call Weekly sync with Emily" }));
+    await waitFor(() => expect(screen.getByTestId("next-prep").textContent).toBe("Ready"));
+    fireEvent.click(screen.getByRole("button", { name: "Start the call Weekly sync with Emily" }));
     expect(c.startCall).toHaveBeenCalledWith(undefined, "Weekly sync with Emily", expect.objectContaining({ id: "k1@1", link: false }));
     await waitFor(() => expect(calls.find((x) => x.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1@1" }));
     cleanup();
     render(<DayBoard c={ctx()} a={acts({ canStart: false })} />);
     expect(await screen.findByRole("button", { name: "Start the call Weekly sync with Emily" })).toHaveProperty("disabled", true);
+  });
+
+  it("keeps Start itself when the preparation's state arrives and the buttons swap places", async () => {
+    let found: (v: unknown) => void = () => {};
+    answers = {
+      pn_upnext: { enabled: true, accounts: [], empty: null, events: [ev("k1", "Weekly sync with Emily", 10)] },
+      pn_day_plan: plan([row("k1", 10)], "k1"), pn_upnext_started: null,
+      pn_sheet: () => new Promise((r) => { found = r; }),
+    };
+    const c = ctx();
+    const a = acts();
+    render(<DayBoard c={c} a={a} />);
+    const start = await screen.findByRole("button", { name: "Start the call Weekly sync with Emily" });
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_sheet")).toBe(true));
+    found({ found: true });
+    await waitFor(() => expect(screen.getByTestId("next-prep").textContent).toBe("Ready"));
+    expect(start.className).toBe("primary");
+    fireEvent.click(start);
+    expect(c.startCall).toHaveBeenCalled();
+    expect(a.prepare).not.toHaveBeenCalled();
   });
 
   it("asks which of two calls at the same time is joined, and a join goes to the core", async () => {
