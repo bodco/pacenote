@@ -102,6 +102,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Fixed on Windows: the start cleanup of a project kept on the Pacenote server alone runs (G8, M2).** The app refused that step at every start, so temporary call files left by a crash were not looked at. It now runs while you are signed out too: it asks the server nothing.
 - **Windows: what you change on your phone shows on this computer.** A task you tick, a task, a decision or a risk you edit and a note you add on the phone now come to Windows, as on the Mac: in On you, the Tracker and the call page, within 2 minutes while the window is open, or at once with Refresh in the Tracker. The phone's note stands at the end of the call's notes under "From your phone" and stays there when the notes are written again.
 - **Windows: an edited decision or risk and rewritten notes go to the server by themselves.** They used to wait for Sync now. An opened call page also sends what changed, and after a start the calls of the last 30 days that waited (no network, the app was closed) are sent. A call stopped before anything was recorded is never sent (PB-335).
+- **Fixed on Windows: clearer words when a move stops and at the end of a call.** A move to the server that stops says why in words, not as a code, and a notice shown at the start is in the window's language. After End call the window says Call ended, and the line about a late transcript no longer moves the End call button.
 
 ## 0.36.3 (2026-12-28)
 
