@@ -1392,7 +1392,7 @@ def _run(a, t_main: float) -> int:
     if a.agreements:
         kw["agreements"] = True
     kept = None
-    if a.phone_notes:
+    if getattr(a, "phone_notes", ""):
         from . import phone_notes
         kept = phone_notes.Kept(a.md.replace(".named.md", ".md"))
     global _RUN_STARTED

@@ -42,7 +42,7 @@ def record(data, fake, synced=True):
     ws = W.ws_root(data)
     files = {MD: b"# Live transcript: Weekly sync\n[00:00:01] Mike (en): hello\n",
              CALL + "/" + STEM + ".app.notes.md": b"# Notes\n",
-             CALL + "/.work/" + STEM + ".tips.jsonl": b"{}\n",
+             CALL + "/.work/" + STEM + ".app.quality.json": b'{"judge": {"state": "done"}}',   # PB-367: no wipe before it
              CALL + "/.work/" + STEM + ".voices.json": b'{"v": [1]}',
              "orbit/video/" + STEM + ".recording.mp4": b"\x00video" * 10}
     if synced:
@@ -119,6 +119,18 @@ def test_files_go_only_after_the_server_confirmed_and_read_them_back(tmp_path):
     assert all(o["verified_at"] for o in fake.objects.values() if o["state"] == "confirmed")
     assert (W.ws_root(data) / CALL / ".work" / (STEM + ".voices.json")).exists()   # never sent, never removed
     assert W.read_index(data)["calls"][MD]["removed"]
+
+
+def test_a_call_stays_until_its_quality_file_is_written_and_confirmed(tmp_path):
+    data, fake, s = setup(tmp_path)
+    md = record(data, fake)
+    q = md.parent / ".work" / (STEM + ".app.quality.json")
+    q.unlink()
+    W.register(data, md)
+    assert a_pass(data, s)["confirmed"] == 4 and md.exists()    # PB-367: the judge has not written it yet
+    quality(md, "done")
+    W.known(data)                                                # the pass after the judge registers it
+    assert a_pass(data, s)["confirmed"] == 1 and not md.exists() and not q.exists()
 
 
 def test_no_network_keeps_every_file(tmp_path):

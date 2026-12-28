@@ -3,7 +3,7 @@
 dropped the spool of a transcript that is gone, so the call's last part was lost)."""
 import json
 from pathlib import Path
-from livetips_m0 import call_tail, projects, workspace_m2 as W
+from livetips_m0 import call_layout, call_tail, projects, workspace_m2 as W
 from livetips_m0.sx3.workspace import Workspace
 
 def test_an_unfinished_transcript_is_never_wiped(tmp_path):
@@ -37,11 +37,12 @@ def setup(tmp_path, record):
     md = live / "2026-12-23-1000-weekly.app.md"
     md.write_text("# Live transcript: Weekly\n", encoding="utf-8")
     (live / "2026-12-23-1000-weekly.app.notes.md").write_text("## Notes\n", encoding="utf-8")   # notes written (test_g8_notes_hold)
+    call_layout.sidecar_mk(md.with_suffix(""), ".quality.json").write_text('{"judge": {"state": "done"}}', encoding="utf-8")   # PB-367: no wipe before it
     (tmp_path / "state" / "tails" / "k.json").write_text(record if isinstance(record, str) else json.dumps(dict(record, file=str(md))),
                                                           encoding="utf-8")
     assert W.known(tmp_path)["ok"]
     ws = Workspace(W.ws_root(tmp_path))
-    for rel in list(ws.entries()):                                      # the transcript and its notes
+    for rel in list(ws.entries()):                                      # the transcript, its notes and its quality
         ws.stamp(rel, "h")
         assert ws.confirm(rel, "h", "obj-" + rel[-12:], verified_at="2026-12-23T11:00:00Z")
     return p, md

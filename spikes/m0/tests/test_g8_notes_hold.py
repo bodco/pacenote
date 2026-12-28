@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from livetips_m0 import notes_owed as N
+from livetips_m0 import call_layout, notes_owed as N
 from livetips_m0 import projects, workspace_m2 as W
 from livetips_m0.sx3.workspace import Workspace
 
@@ -120,6 +120,7 @@ def ws_world(tmp_path, owed=True):
         "root": str(tmp_path / "proj")}], "current": "orbit"}), encoding="utf-8")
     p = projects.Registry(tmp_path).by_slug("orbit")
     md = call(W.project_dir(tmp_path, p) / "live" / "2026-12-24-release-call", "2026-12-24-1000-release-call")
+    call_layout.sidecar_mk(md.with_suffix(""), ".quality.json").write_text('{"judge": {"state": "done"}}', encoding="utf-8")   # PB-367: no wipe before it
     if owed:
         N.mark(tmp_path, md)
     return p, md
