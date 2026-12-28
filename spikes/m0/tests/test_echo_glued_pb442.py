@@ -130,6 +130,56 @@ def test_an_echo_of_two_lines_glued_before_the_reply(T, tmp_path, lang, path):
     assert [(r.channel, r.text) for r in rows] == [("them", first), ("them", second), ("me", reply)]
 
 
+@pytest.mark.parametrize("path", ["add", "held"])
+@pytest.mark.parametrize("lang, own", [("en", "Got it."), ("en", "Sounds good."), ("en", "I see, thanks."), ("en", "So do we."),
+                                       ("uk", "Зрозумів."), ("uk", "Та й ми."), ("uk", "Ну от, ок.")])
+@pytest.mark.parametrize("glue", ["own", "to-b", "to-a"])
+@pytest.mark.parametrize("gap", [0.35, 0.1])
+def test_an_own_phrase_between_two_echoes_is_never_cut(T, tmp_path, lang, own, path, gap, glue):
+    """Echo A, the owner's short phrase in the pause, echo B, the reply: the phrase is the owner's own words and must stay
+    (round 2: the beginning was checked only as a whole, so a few short own words inside it passed as mishearings)."""
+    c = CALLS[lang]
+    first, second, reply = c["them"][0], c["them"][1], c["me"][0]
+    b_at = _secs(first) + gap + _secs(own) + gap
+    a = T.Line("them", T0 - PRE, lang, first, end=T0 + _secs(first))
+    b = T.Line("them", T0 + b_at - PRE, lang, second, end=T0 + b_at + _secs(second))
+    reply_at = b_at + _secs(second) + LATE + PAUSE
+    joined = {"own": f"{first} {own} {second} {reply}",
+              "to-b": f"{first} {own[:-1]}, {second[0].lower()}{second[1:]} {reply}",     # one sentence with echo B
+              "to-a": f"{first[:-1]} {own[0].lower()}{own[1:]} {second} {reply}"}[glue]   # one sentence with echo A
+    m = T.Line("me", T0 + LATE - PRE, lang, joined, end=T0 + reply_at + _secs(reply))
+    md = tmp_path / "c.md"
+    w, rows = _writer(T, md)
+    for ln in ([a, b, m] if path == "add" else [m, a, b]):
+        w.add(ln)
+    w.close("")
+    me = [r.text for r in rows if r.channel == "me"]
+    words, got = [w for w, _ in T.echo_words(own)], [w for w, _ in T.echo_words(me[0])] if me else []
+    assert len(me) == 1 and me[0].endswith(reply), me
+    assert any(got[i:i + len(words)] == words for i in range(len(got))), me        # the own words stay, maybe whole line
+
+
+@pytest.mark.parametrize("path", ["add", "held"])
+@pytest.mark.parametrize("lang", ["en", "uk"])
+def test_an_own_repeat_of_their_last_words_between_two_echoes_stays(T, tmp_path, lang, path):
+    """"Echo A. For the pilot. Echo B. Reply": a part of A said again in the pause is the owner's, so it stays."""
+    c = CALLS[lang]
+    first, second, reply = c["them"][0], c["them"][1], c["me"][0]
+    own = {"en": "For the pilot.", "uk": "На пілот."}[lang]
+    b_at = _secs(first) + 0.35 + _secs(own) + 0.35
+    a = T.Line("them", T0 - PRE, lang, first, end=T0 + _secs(first))
+    b = T.Line("them", T0 + b_at - PRE, lang, second, end=T0 + b_at + _secs(second))
+    reply_at = b_at + _secs(second) + LATE + PAUSE
+    m = T.Line("me", T0 + LATE - PRE, lang, f"{first} {own} {second} {reply}", end=T0 + reply_at + _secs(reply))
+    md = tmp_path / "c.md"
+    w, rows = _writer(T, md)
+    for ln in ([a, b, m] if path == "add" else [m, a, b]):
+        w.add(ln)
+    w.close("")
+    me = [r.text for r in rows if r.channel == "me"]
+    assert len(me) == 1 and me[0].startswith(own) and me[0].endswith(reply), me
+
+
 @pytest.mark.parametrize("shift", [-0.5, 0.0, 0.5])
 @pytest.mark.parametrize("path", ["add", "held"])
 @pytest.mark.parametrize("lang, them, me", [

@@ -1648,12 +1648,28 @@ def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
     return True, "misheard" if new or share < 1 else "part" if part else "same", share
 
 
+def _echo_each(me: Line, words: list, ends: list, n: int, near: list, cfg: dict) -> bool:
+    """Is every sentence of the beginning words[:ends[-1]], on its own and at the moment it was said, an echo
+    (echo_check)? "Our budget is $12,000. Got it. We want to start in March.": "Got it." is the owner's, so no."""
+    pre = float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    speech, at, done = me.end - me.t - pre, 0, 0
+    for e in ends:
+        k = len(echo_words(" ".join(words[at:e])))
+        start, stop = me.t + pre + speech * done / n, me.t + pre + speech * (done + k) / n
+        if not echo_check(Line(me.channel, start - pre, me.lang, " ".join(words[at:e]), end=stop), near, cfg)[0]:
+            return False
+        at, done = e, done + k
+    return True
+
+
 def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | None:
     """PB-442: with no echo cancelling the mic hears the other side, and a reply less than end_silence after that echo
     ends is in the same segment: "Our budget for the pilot is $12,000. Okay, great." For a mic line that is not wholly
     an echo: is a beginning of whole sentences an echo (echo_check), heard from the moment the other side started? ->
     (the own words, when they start, words cut, why), the longest such beginning that ends with the last word of one of
-    their lines; None keeps the line whole. Only timed lines, never all of it, never a beginning that is a part of their
+    their lines and whose every sentence alone is an echo too (_echo_each: own words between two echoes stay), with no more words than their lines it repeats (a few short own
+    words inside an echo sentence, "...$12,000, got it.", are not taken for mishearings); None
+    keeps the line whole. Only timed lines, never all of it, never a beginning that is a part of their
     line said again ("part"). A beginning of less than 3 words is never cut: a short line said again as it ends ("On
     Monday?" -> "On Monday. That works.") looks the same in time as its echo, so in doubt the line stays whole."""
     lag, pre = float(cfg.get("echo_lag", DEFAULTS["echo_lag"])), float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
@@ -1671,12 +1687,15 @@ def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | N
         hn = len(hw)
         if hn < 3 or hn >= n or not any(_echo_same(hw[-1][0], w) for w in last):
             continue                                # it must end where they ended: "Got it." is not their words
-        split = me.t + pre + (me.end - me.t - pre) * hn / n     # the segment starts pre_roll before its speech
+        speech = me.end - me.t - pre                # the segment starts pre_roll before its speech
+        split = me.t + pre + speech * hn / n
         echo, why, _ = echo_check(Line(me.channel, me.t, me.lang, head, end=split), near, cfg)
-        if not echo or why == "part":
+        if not echo or why == "part" or not _echo_each(me, words, [e for e in ends if e < k] + [k], n, near, cfg):
             continue
-        said = [x.end for x in near if x.end <= split + lag]   # the echo ends with their speech: the reply comes after
-        t = max(said) if said else split
+        said = [x for x in near if me.t + pre < x.end <= split + lag and x.t + pre < split]
+        if hn > sum(len(echo_words(x.text)) for x in said):
+            continue                                # a word misheard takes the place of theirs, an own word is added
+        t = max(x.end for x in said)                # the echo ends with their speech: the reply comes after
         return tail, min(max(t, me.t), me.end), hn, why
     return None
 
