@@ -42,6 +42,21 @@ enum ComponentsInstalled {
     static func post() { NotificationCenter.default.post(name: note, object: nil) }
 }
 
+/// PB-444: what the demo window shows when its page did not load or its script did not start, instead of an empty
+/// window. Components missing: the shared sentence with the install button. Components there: the demo's own sentence.
+struct DemoUnavailableView: View {
+    let missing: Bool
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(missing ? EngineGate.sentence : L("demo.unavailable")).multilineTextAlignment(.center)
+            if missing { InstallComponentsButton() }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
 /// Opens the components' install (the Setup window).
 struct InstallComponentsButton: View {
     var body: some View {

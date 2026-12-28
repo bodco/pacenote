@@ -5986,5 +5986,6 @@
  "day.team.i.changed": "Someone changed this meanwhile. It is now: {text}. Save again to put your version in its place.",
  "day.set.hint": "What it does",
  "day.set.langs.help": "These languages come first when you start a call of this project, up to five. Tips come in English or Ukrainian.",
- "day.set.clientLang.help": "One language: the follow-up to the client is offered in it."
+ "day.set.clientLang.help": "One language: the follow-up to the client is offered in it.",
+ "demo.unavailable": "The demo window could not open. Quit Pacenote and open it again."
 }

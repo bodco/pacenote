@@ -5,6 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Mac: Help > Demo call and Demo presentation explain themselves instead of staying an empty white window.** On a Mac with nothing installed the demo window could be a plain white window with no line in the log. If the demo page does not load, its script does not start or it draws nothing within a few seconds, the window now says so: "Pacenote's components are not installed on this Mac yet." with the Install components button when they are missing, or a short sentence to quit and reopen Pacenote when they are there. The failure is written to `logs/app.log` as an error domain and number only (PB-444).
+
 ## 0.36.3 (2026-12-28)
 
 - **Fixed: a quick answer stays below your question in the transcript.** A quick answer of the other side was written above your question, because your line waits up to 3 s for a possible echo while theirs is written at once; the notes, Ask about this call, the call page and the live tips read that order. Now a line of the other side that comes in while an earlier line of yours still waits is written right after it, so the transcript, the transcript with speaker names and the tips get those lines in time order (lines spoken over each other can still come out of order). Such a line can reach the tips about 3 s later; any other line is written at once as before. Rows already written never move, markers such as paused, muted and call started keep their place, and an earlier part of a continued call stays as it was (PB-440).
