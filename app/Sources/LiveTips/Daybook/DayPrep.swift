@@ -264,8 +264,7 @@ struct DayPrepHero: View {
         let stopped = job != nil && (job?.failed != nil || runner.pendingSwitch?.callID == model.id)
         return DayButtons {
             if job == nil {
-                Button(L("day.prep.run")) { draft.dayRun() }.buttonStyle(DayHeroButtonStyle(main: true)).keyboardShortcut(.defaultAction)
-                    .disabled(draft.dayBlocked).help(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"]))
+                DayRunButton(draft: draft, style: .hero)
             } else if !stopped {
                 Button(L("home.check.preparing", ["p": "\(Int((progress ?? 0) * 100))"])) {}
                     .buttonStyle(DayHeroButtonStyle(main: true, progress: progress ?? 0)).disabled(true).accessibilityAddTraits(.updatesFrequently)
@@ -316,6 +315,24 @@ private struct DayPrepRunning<V: View>: View {
     @ObservedObject var job: SheetJob
     @ViewBuilder let content: (Double) -> V
     var body: some View { content(job.progress) }
+}
+
+/// The Prepare button: one piece of code for the coloured head and the end of Quick (PB-457).
+/// Only the head's one is the default button (Return).
+struct DayRunButton: View {
+    enum Style { case hero, bottom }
+    @ObservedObject var draft: SheetDraft
+    let style: Style
+    var pressed: () -> Void = {}
+
+    var body: some View {
+        let run = Button(L("day.prep.run")) { draft.dayRun(); pressed() }
+        Group {
+            if style == .hero { run.buttonStyle(DayHeroButtonStyle(main: true)).keyboardShortcut(.defaultAction) }
+            else { run.buttonStyle(PNSolidButtonStyle(height: 44)) }
+        }
+        .disabled(draft.dayBlocked).help(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"]))
+    }
 }
 
 /// What stands in the way, in words with its fix; nothing when all is well.
@@ -372,21 +389,34 @@ struct DayQuick: View {
     @ObservedObject private var lib = SheetLibrary.shared
     @State private var opened: String?
     @State private var link = ""
+    @State private var fromBottom = false          // PB-457: the run was started at the bottom
     @Environment(\.pnTheme) private var t
 
     init(draft: SheetDraft, last: AnyView) { self.draft = draft; self.model = draft.model; self.last = last }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DayPrepHero(draft: draft)
-            VStack(alignment: .leading, spacing: 26) {
-                DayPrepNotes(draft: draft)
-                if let j = draft.job { SheetBuildProgress(draft: draft, job: j, head: false) } else { form; last }
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                DayPrepHero(draft: draft)
+                VStack(alignment: .leading, spacing: 26) {
+                    DayPrepNotes(draft: draft).id("day.prep.notes")
+                    if let j = draft.job {
+                        SheetBuildProgress(draft: draft, job: j, head: false)
+                            .onReceive(j.$failed.dropFirst()) { if $0 != nil { showMessage(proxy) } }
+                    } else { form; last; DayRunButton(draft: draft, style: .bottom) { fromBottom = true; showMessage(proxy) } }
+                }
+                .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 20)
             }
-            .padding(.horizontal, 24).padding(.top, 10).padding(.bottom, 20)
+            .onChange(of: draft.note) { if !draft.note.isEmpty { showMessage(proxy) } }
         }
         .modifier(SheetPrepLife(draft: draft))
         .trackScreen("sheet_quick")
+    }
+
+    /// A message that follows a press of the bottom Prepare comes into view; the head's one is already there.
+    private func showMessage(_ proxy: ScrollViewProxy) {
+        guard fromBottom else { return }
+        withAnimation { proxy.scrollTo("day.prep.notes", anchor: .top) }
     }
 
     @ViewBuilder private var form: some View {

@@ -76,8 +76,8 @@ export function TeamSettings({ t, lang }: { t: T; lang: string }) {
     return () => { live = false; };
   }, [org, lang]);
 
-  if (orgs.length === 0) return null;
   const row = orgs.find((o) => o.id === org) ?? orgs[0];
+  if (!row) return null;
   const c = v?.controls ?? row.controls;
   const state = v?.state;
 
