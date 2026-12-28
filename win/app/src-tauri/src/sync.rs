@@ -151,7 +151,7 @@ mod tests {
     fn a_project_kept_on_the_server_always_syncs_its_calls() {
         // G8: without `sx3` the core never saw M2 or M3, so an M2 call had no server record and its files waited
         for op in ["sync", "status", "skip", "remove"] {
-            assert_eq!(request(op, None, "MIKE-PC")["sx3"], true);
+            assert_eq!(request(op, None, "MIKE-PC", None)["sx3"], true);
         }
     }
 

@@ -110,11 +110,13 @@ export function moveStopWords(t: T, a: MoveEnd | null | undefined): string {
   return parts.length ? parts.join("; ") : t("storage.migrate.why.other");
 }
 
-/** The end of a move: the engine's counts first (PB-438), else its known reason (offline, quota) in the window's words. */
-export function moveEndWords(t: T, a: MoveEnd): string {
+/** The end of a move: the engine's counts first (PB-438), else its own reason in the window's words (QA live, 0.36.1). */
+const COUNTED = new Set(["", "calls_not_synced", "files_not_uploaded", "files_not_fetched", "folder_missing", "folder_unreadable"]);
+export function moveEndWords(t: T, a: MoveEnd & { pending?: number; flagged?: number }): string {
   const counted = (a.calls?.length ?? 0) + (a.call_files ?? 0) + (a.fetch ?? 0) + (a.upload ?? 0) > 0;
   const why = a.reason ?? a.code ?? "";
-  return !counted && why !== "incomplete" && MOVE_WHY.has(why) ? moveWhy(t, why) : moveStopWords(t, a);
+  if (counted || COUNTED.has(why) || (why === "incomplete" && !((a.pending ?? 0) + (a.flagged ?? 0)))) return moveStopWords(t, a);
+  return moveWhy(t, why, a);
 }
 
 export const pcWords = (t: T): T => (k, v) => t(k.startsWith("storage.") && PC.has(k.slice(8)) ? `storageWin.${k.slice(8)}` : k, v);

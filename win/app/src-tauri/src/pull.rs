@@ -168,7 +168,7 @@ pub fn send_later(app: &AppHandle, core: &crate::sidecar::Core, data: &Path, md:
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(2));
         let version = app.package_info().version.to_string();
-        match crate::sync::run(&python, &root, &data, &crate::line::current(), &version, "sync", &md, slug.as_deref()) {
+        match crate::sync::run(&python, &root, &data, &crate::line::current(), &version, "sync", &md, slug.as_deref(), None) {
             Ok(v) => tell(&app, &v, &md),
             Err(e) => crate::tips::log_window(&data, &format!("sync: {e}")),
         }

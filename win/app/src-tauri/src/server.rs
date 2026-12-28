@@ -197,7 +197,7 @@ mod tests {
                                                     "session": "dropped", "op": "dropped" }), Some(&account)),
             },
             "sx3": crate::sx3::request("after_call", "orbit", &json!({ "workspace": "C:/w", "session": "dropped" }), Some(&account), "KEY"),
-            "sync": crate::sync::request("sync", Some(&account), "PC-1"),
+            "sync": crate::sync::request("sync", Some(&account), "PC-1", None),
             "account": crate::account::request(&json!({ "op": "rights", "session": "dropped" }), Some(&account), "PC-1").unwrap(),
             "analytics": crate::analytics::flush_request(Some(&account)),
             "pull": crate::pull::request(&account, "en", true),
