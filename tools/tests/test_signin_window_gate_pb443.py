@@ -44,6 +44,7 @@ ALLOW = {
     "ShotMode.stripDragProbe": "screenshot mode (--shots), demo data, no AppDelegate",
     "StealthDelegate.applicationDidFinishLaunching": "developer test window (--stealth-window), no data",
     "NoticeWindowCheck.run": "screenshot mode (--shots) size check (PB-439), invisible windows, demo text",
+    "SheetMenuWindowCheck.run": "screenshot mode (--shots) menu check (PB-447), demo sheet, no AppDelegate",
     "HomeWindow.makeWindow": "builds the window for HomeWindow.show (gated) and the --shots size check",
     "SettingsWindow.makeWindow": "builds the window for SettingsWindow.show (gated) and the --shots size check",
     "DeleteCallPanel.makeWindow": "builds the window for DeleteCallPanel.show (gated) and the --shots size check",

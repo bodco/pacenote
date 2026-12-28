@@ -79,7 +79,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
     Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
     the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
-    `src/GoogleCalendar.tsx` (Settings). `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
+    `src/GoogleCalendar.tsx` (Settings). `mscal.rs` keeps the Outlook calendar's Microsoft accounts (PB-456, rules/microsoft.yaml:
+    refresh tokens in `<credentialTarget>/microsoft/<email>`, `<data>/microsoft/accounts.json`, the public client id baked in from
+    `PACENOTE_MS_CLIENT_ID`, without it nothing about Outlook shows) and runs the core's `livetips_m0.mscal` (sign-in); its events
+    come through the `microsoft` part of `gcal events`; the page part is `src/Outlook.tsx`. `notion.rs` keeps Notion (the OAuth pair in `<credentialTarget>/notion_oauth`, a
     pasted key in `/notion_token`, choices in `<data>/state/notion.json`), runs the core's `livetips_m0.notion_link`
     (Connect with Notion through the server, token check and refresh) and after the notes `livetips_m0.wrapup_notion`
     with `<data>\bin\lt` and NOTION_TOKEN in that child only; the page part is `src/Notion.tsx`. `notionmirror.rs` runs the Notion local copy (`livetips_m0.notion_mirror` over the staged

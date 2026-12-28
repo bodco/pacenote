@@ -42,6 +42,14 @@ export function googleEnv(secrets) {
   return Object.fromEntries(GOOGLE_VARS.map((k) => [k, secrets[k]]));
 }
 
+/// PB-456: the Outlook calendar's public client id (mscal.rs, rules/microsoft.yaml). Not a secret, but kept with the
+/// other build values; without it the build has no Outlook, which is not an error.
+export const OUTLOOK_VAR = "PACENOTE_MS_CLIENT_ID";
+export function outlookEnv(secrets) {
+  const id = (secrets[OUTLOOK_VAR] || "").trim();
+  return id ? { [OUTLOOK_VAR]: id } : {};
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const id = process.argv[2];
   const loaded = loadLine(id || "");
@@ -51,8 +59,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const file = process.env.PN_SECRETS || join(homedir(), "work", "Secrets", "secrets.env");
   const secrets = existsSync(file) ? parseEnv(readFileSync(file, "utf8")) : {};
   const google = googleEnv(secrets);
-  const env = { ...process.env, ...signingEnv(loaded.line, secrets), ...google };
+  const outlook = outlookEnv(secrets);
+  const env = { ...process.env, ...signingEnv(loaded.line, secrets), ...google, ...outlook };
   console.log(google.PACENOTE_GOOGLE_CLIENT_ID ? "google: sign-in on" : "google: no OAuth client in the secrets file, Google sign-in is off in this build");
+  console.log(outlook[OUTLOOK_VAR] ? "outlook: calendar on" : "outlook: no client id in the secrets file, Outlook is off in this build");
   execFileSync("npx", ["tauri", "build", "--config", "src-tauri/line.gen.conf.json"], { cwd: APP, env, stdio: "inherit", shell: true });
   console.log(loaded.line.updaterPubkey ? `signed build; next: node scripts/feed.mjs ${id}` : "unsigned build: this line has no updaterPubkey");
 }

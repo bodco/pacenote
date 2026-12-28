@@ -7,7 +7,7 @@ import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 import { GoogleLinksRow } from "./GoogleLinks";
 import { GoogleMeetRow } from "./GoogleMeet";
-import { parseUpNext, signinError, type CalAccount, type GoogleStatus } from "./calendar";
+import { isOutlook, parseUpNext, signinError, type CalAccount, type GoogleStatus } from "./calendar";
 
 export function GoogleCalendar({ c }: { c: Ctx }) {
   const { t } = c;
@@ -63,7 +63,7 @@ export function GoogleCalendar({ c }: { c: Ctx }) {
           {status.accounts.length > 0 && (
             <ul className="accounts">
               {status.accounts.map((a) => {
-                const v = cals.find((x) => x.email === a.email);
+                const v = cals.find((x) => !isOutlook(x) && x.email === a.email);
                 return (
                   <li key={a.email} data-testid="google-account">
                     <div className="row">
@@ -101,6 +101,7 @@ export function GoogleCalendar({ c }: { c: Ctx }) {
               })}
             </ul>
           )}
+          {/* the team and phone calendar boxes list every calendar, Outlook's too (PB-456) */}
           {cals.length > 0 && <TeamCalendarSettings t={t} accounts={cals} />}
           <p>
             <button className={status.accounts.length ? "" : "primary"} disabled={waiting} onClick={() => connect()}>

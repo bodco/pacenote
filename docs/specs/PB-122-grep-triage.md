@@ -239,6 +239,7 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `rules/analytics.yaml: network, offline, server_5xx` | not user text | an error code list |
 | `rules/analytics.yaml: # never sent; S4 adds a CoreChecks case` | not user text | comment on analytics fields |
 | `rules/analytics.yaml: Topic and hash only; the words stay on the Mac.` | stays true | product analytics carry no words |
+| `rules/microsoft.yaml: calendar: [Calendars.Read, offline_access]` | not user text | the Microsoft Graph scope names of the Outlook calendar sign-in (PB-456) |
 | `rules/call-analysis.yaml: пошук лишається в цьому` | not user text | an example phrase of a decision, not about storage |
 | `rules/commitments.yaml: someone else never go to Notion` | stays true | Notion |
 | `rules/commitments.yaml: call that the PM has not touched` | stays true | unrelated wording (an untouched item) |

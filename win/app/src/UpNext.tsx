@@ -17,6 +17,12 @@ export function eventOf(e: UpEvent): CallEvent {
   return { id: e.id, endMs: Number.isFinite(end) ? end : null, link: !!e.link, startMs: Number.isFinite(start) ? start : null, meetLink: meet, uid };
 }
 
+/** Why Up next is empty, as a text key: without Outlook in this build the words name Google, as before (PB-456). */
+export function emptyKey(d: UpNextData): string {
+  const any = d.outlook && ["no_account", "no_scope", "reconnect"].includes(d.empty ?? "");
+  return `upnext.empty.${d.empty}${any ? "_any" : ""}`;
+}
+
 export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean; goSettings: () => void }) {
   const { t } = c;
   const [data, setData] = useState<UpNextData | null>(null);
@@ -74,7 +80,7 @@ export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean;
         <ul className="calls">{list.map(row)}</ul>
       ) : data.empty ? (
         <p className="muted" data-testid="upnext-empty">
-          {t(`upnext.empty.${data.empty}`)} <button className="link" onClick={goSettings}>{t("upnext.empty.open")}</button>
+          {t(emptyKey(data))} <button className="link" onClick={goSettings}>{t("upnext.empty.open")}</button>
         </p>
       ) : (
         <p className="muted" data-testid="upnext-empty">{t("upnext.empty.none", { accounts: data.accounts.map((a) => a.email).join(", ") })}</p>
