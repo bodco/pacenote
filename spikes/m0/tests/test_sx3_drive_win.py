@@ -136,7 +136,7 @@ def test_a_move_answers_the_token_and_the_mode_then_runs_the_backfill_it_queued(
     assert projects.Registry(tmp_path).by_slug(slug)["storage_mode"] == "server"
     assert h.refreshes == 2                                    # the first token, then the one need_token asked for
     names = [e["event"] for e in lines]
-    assert names == ["progress", "mode", "state", "graph_progress"]
+    assert names == ["register_progress", "progress", "mode", "state", "graph_progress"]   # PB-438: the calls first
     assert not any("a1" in json.dumps(e) or "a2" in json.dumps(e) or KEY in json.dumps(e) for e in lines)
     assert [o["op"] for o in FakeWorker.seen[1:]] == ["start", "graph_backfill"]
 

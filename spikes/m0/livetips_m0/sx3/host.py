@@ -544,9 +544,10 @@ class ProjectHost:
     def migration(self, *, conditions=None, events=None, after_upload=None) -> Migration:
         root = self._need_root()
         man = self.manifest("migration.json")
+        from .move_calls import kept_here                          # PB-438: a call kept here (Don't sync) is never sent
         return Migration(self.project_id, root, man, inventory=self.inventory,
                          uploader=self.migration_uploader(man, after_upload), build_archives=self.build_archives,
-                         conditions=conditions, events=events)
+                         conditions=conditions, events=events, call_kept_here=lambda rel: kept_here(root, rel))
 
     def local_delete(self, mode: str = "M2", events=None) -> LocalDelete:
         return LocalDelete(self.migration(events=events), status=self.status, mode=mode,

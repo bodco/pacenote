@@ -1766,9 +1766,13 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
     and then removed (or replaced by the read-only file of the copy). The move first uploads the local graph (nodes,
     edges and your own edits), compares the counts with the server's answers and reads your edits back; the mode
-    changes only when everything matches (a call whose file is not confirmed yet waits). A move that stops says why,
-    with counts and what to do: calls that are not on the Pacenote server yet (by name; opening the call's page sends
-    it), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
+    changes only when everything matches (a call whose file is not confirmed yet waits). Before any file goes, the move
+    sends the project's calls that are not on the Pacenote server yet (their details and notes, as Sync to Pacenote
+    server sends them), all of them whatever their age, oldest first, with "Sending calls to the server: N of M" in the
+    window; the confirmation says so. Only the calls of this project go; a call you keep off the server (Don't sync),
+    removed from the server or deleted on another device is not sent by the move, and the end of the move names it. The project's Sync switch is not changed by the move; in a server mode its calls always sync. A
+    move that stops says why, with counts and what to do: calls Pacenote could not send to the server yet (by name, for
+    example no connection or the server refused one; Continue tries only those again), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
     or cannot be read now (then nothing is changed). The same words stand in the stopped window, after Continue and in
     the line of Settings > Storage. Once the cause is gone, press
     Continue in the window or Try again in Settings > Storage on the Mac; on Windows choose where to keep the project

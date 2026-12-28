@@ -463,7 +463,7 @@ class Worker:
         if target == M3:
             ph.switcher(M3).adopt_copy(mig)
         self.emit("state", id=oid, project=ph.project_id, state="done", reason=None, mode=wire_mode(target),
-                  kept_here=len(mig.kept_here()))
+                  kept_here=len(mig.kept_here()), kept_calls=mig.kept_calls())
         self._queue_backfill(ph, "{}.graph".format(oid) if oid else None)
 
     def _fail(self, op: dict, reason: str, **extra: Any) -> None:

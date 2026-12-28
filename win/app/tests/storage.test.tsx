@@ -34,9 +34,31 @@ describe("where a project is kept", () => {
     }
     expect(moveStopWords(t, { reason: "files_not_fetched", fetch: 3 })).toContain("files from Google Drive that did not arrive: 3");
     expect(moveStopWords(t, { reason: "calls_not_synced", calls: ["a", "b"], call_files: 5, upload: 1 }))
-      .toBe("calls not on the Pacenote server yet: 2 (a, b); open the page of each call once, that sends it; files that did not upload: 1; check the connection");
+      .toBe("calls Pacenote could not send to the server yet: 2 (a, b); check the connection and that you are signed in; files that did not upload: 1; check the connection");
     expect(moveStopWords(t, { calls: ["a", "b", "c", "d", "e", "f"], call_files: 6 })).toContain("(a, b, c, d, e, ...)");
-    expect(moveStopWords(t, { reason: "calls_not_synced", call_files: 3 })).toContain("yet: 3; open");      // no names: no empty brackets
+    expect(moveStopWords(t, { reason: "calls_not_synced", call_files: 3 })).toContain("yet: 3; check");      // no names: no empty brackets
+  });
+
+  it("PB-438: the move says the calls go first, shows their progress, and names the calls kept off the server", async () => {
+    for (const lang of ["en", "uk"] as Lang[]) {
+      const tl = translator(lang);
+      let finish: (v: unknown) => void = () => {};
+      answer = (a) => (a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", plan: { event: "dry_run", files: 3, bytes: 900 } }
+        : new Promise((r) => { finish = r; }));
+      render(<ProjectStorage t={tl} slug="nw" mode="local" lang={lang} />);
+      fireEvent.click(screen.getAllByRole("radio")[2]!);
+      expect(await screen.findByText(tl("storage.migrate.callsFirst"))).toBeTruthy();
+      expect(tl("storage.migrate.callsFirst")).not.toContain("storage.migrate");
+      fireEvent.click(screen.getByText(tl("storage.migrate.start")));
+      await waitFor(() => expect(push).not.toBeNull());
+      act(() => push!({ slug: "nw", event: { event: "register_progress", done: 1, total: 4 } }));
+      expect(await screen.findByText(tl("storage.migrate.registering", { done: 1, n: 4 }))).toBeTruthy();
+      await act(async () => finish({ ok: true, mode: "server_copy", answer: { state: "done", kept_calls: ["2026-11-10-orbit-private"] } }));
+      const moved = (await screen.findByTestId("storage-moved")).textContent ?? "";
+      expect(moved).toContain("2026-11-10-orbit-private");
+      expect(moved).not.toContain("storage.migrate");
+      cleanup();
+    }
   });
 
   it("PB-438: a stopped move names the button that is here (Move this project), never Continue, and the files kept here", async () => {

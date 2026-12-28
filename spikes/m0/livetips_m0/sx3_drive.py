@@ -395,8 +395,15 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         to = args.get("to")
         if cur != "local" or to not in ("server", "server_copy"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
+        from .sx3 import move_calls as MC                       # PB-438: the project's calls get their rows first
+        reg = MC.register_project(api, data, p, emit, conditions)
         a = run([base_op(p, sid, org, "start", "move", target=WIRE[to], dry_run=False)])[0]
-        return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
+        if a and a.get("reason") == "calls_not_synced":         # a call ended meanwhile, or one is still refused
+            reg = MC.register_project(api, data, p, emit, conditions)
+            if reg["registered"]:
+                a = run([base_op(p, sid, org, "start", "move", target=WIRE[to], dry_run=False)])[0]
+        return {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug)),
+                "calls": {k: reg[k] for k in ("waiting", "kept", "stopped")}}
     if op == "switch":
         to = args.get("to")
         if kind_of(cur, to) in (None, "m1_to_m2", "m1_to_m3"):

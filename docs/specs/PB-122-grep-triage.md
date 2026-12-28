@@ -209,6 +209,8 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `storage.failed.step.folder` | stays true | PB-438: "available offline" is an instruction for a cloud folder (the move needs the project folder readable), not a promise about Pacenote |
 | `storage.migrate.why.folder_unreadable` | stays true | same |
 | `storage.switch.refused.folder` | stays true | same |
+| `storage.migrate.callsFirst` | stays true | PB-438: a call kept off the server (Don't sync, removed, deleted elsewhere) is never registered by the move (`move_calls.call_state`, `MoveCallRegistration.choice`) and its files are never listed (`Migration(call_kept_here=...)`), so nothing of it is sent (`test_the_move_registers_every_call_of_the_project_in_order_then_every_file_goes`) |
+| `storage.migrate.keptCalls` | stays true | same, and the text speaks of this move only: those files are dropped from migration.json, never uploaded by it, and left unchanged on disk; local delete never sees them (a later sync in a server mode is the existing rule, PB-122 app-T6) |
 | `storage.migrate.keptHere` | stays true | PB-438: a .work file whose name Pacenote does not know (`migrate.is_unknown_work`) is left out of the move: dropped from migration.json, never uploaded, left unchanged on disk and counted as `kept_here` (`test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block`) |
 | `lead.err.later` | stays true | PB-330: the lead's own unsent text stays in `lead-items-outbox.json` on this Mac, for that account only, and `LeadItemsStore.load` sends it when the call is opened |
 | `lead.notSent` | stays true | PB-330: the state of that text until the server has it |

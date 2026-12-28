@@ -14,7 +14,7 @@ type Plan = { event: string; files?: number; bytes?: number; plan_id?: string; b
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
   plan?: Plan | null; answer?: (MoveEnd & { state?: string; reason?: string; code?: string; event?: string }) | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean };
-type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
+type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string; done?: number; total?: number } };
 
 export function size(b: number | undefined, lang = "en"): string {
   const n = b ?? 0;
@@ -55,7 +55,14 @@ export function pausedText(t: T, reason: string, lang = "en"): string {
 }
 
 /** PB-438: the engine's end of a move (the final `state` event: `reason` and its counts). */
-export type MoveEnd = { reason?: string | null; code?: string; calls?: string[]; call_files?: number; fetch?: number; upload?: number; kept_here?: number };
+export type MoveEnd = { reason?: string | null; code?: string; calls?: string[]; call_files?: number; fetch?: number; upload?: number; kept_here?: number; kept_calls?: string[] };
+
+/** PB-438: the calls the person keeps off the server (Don't sync) are never sent; the window names them. */
+export function keptCallsWords(t: T, calls: string[] | undefined): string {
+  if (!calls || calls.length === 0) return "";
+  const list = calls.slice(0, 5).join(", ") + (calls.length > 5 ? ", ..." : "");
+  return t("storage.migrate.keptCalls", { n: calls.length, calls: ` (${list})` });
+}
 
 /** PB-438: why a move stopped, in words with counts and what to do. Never the bare code ("incomplete", "bad_op"). */
 export function moveStopWords(t: T, a: MoveEnd | null | undefined): string {
@@ -94,6 +101,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       const e = m.payload.event;
       setStage((st) => {
         if (st.at !== "running") return st;
+        if (e.event === "register_progress") return { ...st, line: t("storage.migrate.registering", { done: e.done ?? 0, n: e.total ?? 0 }) };
         if (e.event === "progress") {
           const k = st.kind === "to_m1" ? "storage.toLocal.progress" : st.kind === "m2_to_m3" ? "storage.toCopy.progress" : "storage.migrate.progress";
           return { ...st, line: t(k, { done: e.files_done ?? 0, n: e.files_total ?? 0 }) };
@@ -124,13 +132,16 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.ok) {
         const kept = move ? a.answer?.kept_here ?? 0 : 0;
         const done = s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`);
-        setStage({ at: "result", error: false, moved: move, text: kept > 0 ? `${done} ${t("storage.migrate.keptHere", { n: kept })}` : done });
+        const calls = move ? keptCallsWords(t, a.answer?.kept_calls) : "";
+        setStage({ at: "result", error: false, moved: move, text: [done, kept > 0 ? t("storage.migrate.keptHere", { n: kept }) : "", calls].filter(Boolean).join(" ") });
       } else {
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         // PB-438: a move that stopped says why in words; a missing answer keeps the sign-in or offline words
         const words = a.answer ? moveStopWords(t, a.answer) : a.signed_in === false || a.offline ? problem(a) : t("storage.migrate.why.other");
         // PB-438: the files kept here, then the button that is really here (choose the mode again, Move this project)
-        const kept = (a.answer?.kept_here ?? 0) > 0 ? ` ${t("storage.migrate.keptHere", { n: a.answer?.kept_here ?? 0 })}` : "";
+        const keptCalls = keptCallsWords(t, a.answer?.kept_calls);
+        const kept = ((a.answer?.kept_here ?? 0) > 0 ? ` ${t("storage.migrate.keptHere", { n: a.answer?.kept_here ?? 0 })}` : "")
+          + (keptCalls ? ` ${keptCalls}` : "");
         const stopped = `${t("storage.migrate.failed", { reason: words })}${kept} ${t("storage.migrate.then")}`;
         setStage({ at: "result", error: true, text: why === "checksum" ? t("storage.switch.checksumFailed") : move ? stopped : t("storage.switch.interrupted") });
       }
@@ -160,6 +171,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         <div className="note" role="status">
           {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && <h3>{t("storage.migrate.dryRun.title")}</h3>}
           <p>{planText(t, stage.kind, stage.plan, lang)}</p>
+          {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && <p>{t("storage.migrate.callsFirst")}</p>}
           <p>
             <button className="primary" onClick={() => go(stage)}>{t(stage.kind.startsWith("m1_") ? "storage.migrate.start" : "storage.switch.confirm")}</button>{" "}
             <button onClick={() => setStage({ at: "idle" })}>{t("common.cancel")}</button>
