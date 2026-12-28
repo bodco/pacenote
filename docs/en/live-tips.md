@@ -2376,6 +2376,8 @@ on the page.
 
 **Menus in Daybook** (the three dots, filters, the project and kind chips) open under their button in Daybook's own look instead of the system menu: your ground and text colour, rows at least 32 px high, a soft hover, thin lines between groups and one soft shadow. A tick marks the chosen value, a row with an arrow opens a submenu, and a long list scrolls. They close on a choice, on Esc, on a click outside and when another window takes the keyboard, and work with Up, Down, Home, End, Tab, Return, Space and VoiceOver; a submenu also opens when the pointer rests on its row, and a long title wraps; the focus goes back to the button. The three dots of a call page are grouped: parts of the notes; ask and series; open or copy (Notion, link, Finder, transcript, Google Meet record); this call (project, sync, HubSpot update); and last, in red, Delete call and Delete from server. A Connect HubSpot row is not shown there when no CRM is connected. The menus of a call's speakers, of a task, of the preparation, of the Meeting Sheet, of the menu bar panel and of the buttons in Settings look the same way. A right-click menu stays the system one, and so do the plain lists in the forms of Settings.
 
+**Prepare at the end of the form.** On a call's own page in Daybook the same Prepare button also stands after everything in the quick form (the one in the coloured head stays the one Return presses), and a message of a stopped preparation scrolls into view.
+
 The other screens and the menu bar take Daybook's colours and shapes and keep their layout. No other style changes, and no update moves you to Daybook.
 
 **Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
