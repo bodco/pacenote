@@ -5987,5 +5987,5 @@
  "day.set.hint": "What it does",
  "day.set.langs.help": "These languages come first when you start a call of this project, up to five. Tips come in English or Ukrainian.",
  "day.set.clientLang.help": "One language: the follow-up to the client is offered in it.",
- "demo.unavailable": "The demo window could not open. Quit Pacenote and open it again."
+ "demo.unavailable": "The demo window could not open. Copy diagnostics and paste it into your bug report."
 }

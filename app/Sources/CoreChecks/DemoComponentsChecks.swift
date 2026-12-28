@@ -58,19 +58,34 @@ func demoWithoutComponentsPB444() {
            && prompter.contains("guard !windowClosed, !pageFailureLogged"), "PB-444: the failure goes to app.log once, by domain and number only")
     expect(prompter.contains("typeof window.addItems === 'function'") && prompter.contains("typeof window.setStatus === 'function'"),
            "PB-444: the demo checks that the page's script started")
-    expect(prompter.contains("innerText.trim().length > 0") && prompter.contains("code: 3)") && prompter.contains("!self.demoShowedFailure, !self.windowClosed"),
+    // fix round 2: a hidden feed tab is not a failure (textContent, not innerText); the shell must have a height
+    expect(prompter.contains("e.textContent.trim().length > 0") && !prompter.contains("e.innerText.trim()") && prompter.contains("getElementById('shell')")
+           && prompter.contains("done(3, s)") && prompter.contains("!self.demoShowedFailure, !self.windowClosed"),
            "PB-444: a page that started but drew nothing is caught while the window is open")
+    // fix round 2: the cause is not proved yet, so the log line carries the page's own numbers (errors, file, line)
+    expect(prompter.contains("if args.demo { uc.addUserScript(WKUserScript(source: Self.demoErrorsJS, injectionTime: .atDocumentStart")
+           && prompter.contains("window.addEventListener('error'") && prompter.contains("x.n, x.f, x.l].join(' ')")
+           && prompter.contains("$0.isNumber || $0 == \" \" || $0 == \"-\""),
+           "PB-444: the demo page counts its errors from the start and app.log gets them as numbers only")
+    expect(prompter.contains("document.body.innerText.trim().length") && prompter.contains("n[2] <= 0 || n[3] <= 0"),
+           "PB-444: sample lines in the page that nobody can see still count as drawn nothing")
+    expect(prompter.contains("if args.demo {\n                demoPartErrors += 1") && prompter.contains("\\(self.demoPartErrors) \\(self.demoFirstPart)"),
+           "PB-444: render parts that failed (guard in tips.js, window.log) are counted in the demo's probe")
+    expect(prompter.contains("AppLog.app(\"tips window: demo page probe \\(Self.probeNumbers(s))\")"),
+           "PB-444: every demo open writes its probe numbers once, a working one too, so a harness run names the cause")
     expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && ShotDemo.frozen == nil"),
            "PB-444: a page that never answers is caught by a time limit (not in the shot modes)")
     expect(prompter.contains("DemoUnavailableView()"), "PB-444: a demo page that failed is replaced by the explaining view")
     let view = gate.components(separatedBy: "struct DemoUnavailableView").dropFirst().first?.components(separatedBy: "\n}\n").first ?? ""
-    expect(view.contains("L(\"demo.unavailable\")") && !view.contains("EngineGate") && !view.contains("InstallComponentsButton"),
-           "PB-444: the demo window says it could not open and never asks to install the components it does not need")
+    expect(view.contains("L(\"demo.unavailable\")") && view.contains("CopyDiagnosticsButton()") && !view.contains("EngineGate") && !view.contains("InstallComponentsButton"),
+           "PB-444: the demo window says it could not open, offers Copy diagnostics and never asks to install the components it does not need")
     expect(menu.contains("PrompterController(args: prompterArgs([\"LiveTips\", flag]))") && menu.contains("openDemo(\"--prompter-demo\")")
            && menu.contains("openDemo(\"--prompter-demo-presentation\")"), "PB-444: both demos (call, presentation) open through the one entry")
     for l in ["en", "uk"] {
         let o = (try? Data(contentsOf: res.appendingPathComponent("i18n/\(l).json"))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: String] } ?? [:]
         expect(!(o["demo.unavailable"] ?? "").isEmpty, "PB-444: \(l) has the demo sentence")
         expect(!(o["demo.unavailable"] ?? "").contains("\u{2014}"), "PB-444: \(l) text has no long dash")
+        expect(!(o["demo.unavailable"] ?? "").lowercased().contains(l == "en" ? "open it again" : "відкрийте знову"),
+               "PB-444: \(l) text does not promise that opening it again helps (the cause is not proved)")
     }
 }
