@@ -462,7 +462,7 @@ struct DayMenu<Content: View, Label: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: .pnShotTab)) { _ in inlineOpen = false }
             .onReceive(NotificationCenter.default.publisher(for: .pnShotPress)) { n in
                 // SwiftUI wraps the anchor in a host view: the check names either
-                if let v = n.object as? NSView, let mine = anchor.view, v === mine || mine.isDescendant(of: v) { open() }
+                if SheetShots.active, let v = n.object as? NSView, let mine = anchor.view, v === mine || mine.isDescendant(of: v) { open() }
             }
             .onAppear { DayMenuController.start() }
             .onDisappear { controller.close() }
