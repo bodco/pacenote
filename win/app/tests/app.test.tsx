@@ -119,7 +119,7 @@ describe("Home and Settings", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
-  it("finds a setting by its words and hides the other cards (H3 search)", async () => {
+  it("finds a setting by its words, opens its page and marks it (H3 search, PB-404)", async () => {
     answers.pn_ai_way = { key: false, claudeCode: false, route: "none" };
     render(<App />);
     fireEvent.click(within(await screen.findByTestId("ready-transcript")).getByRole("button", { name: "Connect AI" }));
@@ -127,14 +127,16 @@ describe("Home and Settings", () => {
     const box = screen.getByRole("searchbox", { name: "Search" });
     fireEvent.change(box, { target: { value: "UPDATES" } });
     await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toMatch(/^Found: [1-9]/));
-    const upd = screen.getByRole("heading", { name: "Updates" }).closest("section")!;
-    expect(upd.hidden).toBe(false);
-    expect(screen.getByRole("heading", { name: "About", hidden: true }).closest("section")!.hidden).toBe(true);
-    fireEvent.change(box, { target: { value: "zebra quantum" } });
+    fireEvent.click(within(screen.getByTestId("settings-results")).getByRole("button", { name: "Updates" }));
+    const upd = document.getElementById("h-upd")!.closest("section")!;
+    await waitFor(() => expect(upd.classList.contains("setting-mark")).toBe(true));
+    expect(upd.closest(".settings-page")!.hasAttribute("hidden")).toBe(false);
+    expect(upd.closest(".settings-page")!.getAttribute("data-pane")).toBe("about");
+    expect((screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "zebra quantum" } });
     await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toContain("Nothing found"));
-    fireEvent.keyDown(box, { key: "Escape" });
-    await waitFor(() => expect(upd.hidden).toBe(false));
-    expect(screen.getByRole("heading", { name: "About" }).closest("section")!.hidden).toBe(false);
+    fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("settings-results")).toBeNull());
   });
 
   it("shows no transcript-only card when the AI way is there", async () => {
@@ -216,6 +218,7 @@ describe("Home and Settings", () => {
   it("settings: engine controls say 'Not available in this build' when the commands are missing, no error", async () => {
     render(<App />);
     fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Components" }));
     expect((await screen.findByTestId("engine-unavailable")).textContent).toBe("Not available in this build");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("C:\\data")).toBeTruthy();
@@ -226,6 +229,7 @@ describe("Home and Settings", () => {
     answers.pn_engine_remove = null;
     render(<App />);
     fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Components" }));
     expect(await screen.findByText(/Installed\. Version 1\.2\. 640 MB on disk\./)).toBeTruthy();
     expect(document.querySelector(".danger")).toBeNull(); // no red for actions: the opener
     fireEvent.click(screen.getByText("Remove the speech engine"));

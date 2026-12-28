@@ -585,5 +585,8 @@
   "memwin.index.call": "Waits for the call to end.",
   "memwin.hidden.title": "Calls removed from Home: {count}",
   "memwin.hidden.show": "Show again",
-  "problem.memory": "Project memory could not do that"
+  "problem.memory": "Project memory could not do that",
+  "settings.menu.label": "Settings pages",
+  "settings.usage.open": "Open Insights",
+  "settings.usage.note": "Calls this week and the full statistics are on the Insights screen."
 }

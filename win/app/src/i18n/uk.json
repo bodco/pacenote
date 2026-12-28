@@ -585,5 +585,8 @@
   "memwin.index.call": "Чекає кінця дзвінка.",
   "memwin.hidden.title": "Дзвінки, прибрані з Головної: {count}",
   "memwin.hidden.show": "Показати знову",
-  "problem.memory": "Памʼять проєкту не змогла це зробити"
+  "problem.memory": "Памʼять проєкту не змогла це зробити",
+  "settings.menu.label": "Сторінки налаштувань",
+  "settings.usage.open": "Відкрити Insights",
+  "settings.usage.note": "Дзвінки цього тижня і повна статистика на екрані Insights."
 }

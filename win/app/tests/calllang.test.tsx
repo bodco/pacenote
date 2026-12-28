@@ -174,6 +174,7 @@ describe("the other places", () => {
     await waitFor(() => expect(sent("create")).toMatchObject({ name: "Globex", language: "uk+en", clientLanguage: "de" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Projects" }));
     fireEvent.click(await screen.findByTestId("langs-acme"));
     fireEvent.click(screen.getByTestId("proj-lang"));
     fireEvent.click(within(screen.getByTestId("proj-lang-panel")).getByRole("checkbox", { name: "Polish" }));

@@ -42,6 +42,9 @@ pub enum Act {
     RetryNotes(String),
     /// The main window's Settings.
     Settings,
+    /// The main window's Settings on one page or setting (PB-404): "ai", "ai.spend", "storage.where"; the names are the
+    /// ones of `win/app/src/settingspanes.ts` (`parseTarget`).
+    SettingsAt(String),
     /// Explorer with this file selected.
     Folder(String),
     /// Turn the microphone on in Pacenote (a set, never a toggle).
@@ -508,6 +511,11 @@ fn act(app: &AppHandle, a: Act) -> Result<(), String> {
             let _ = app.emit("pn://goto", "settings");
             Ok(())
         }
+        Act::SettingsAt(target) => {
+            crate::show_main(app);
+            let _ = app.emit("pn://goto", format!("settings:{target}"));
+            Ok(())
+        }
         Act::Folder(f) => crate::open_call(std::path::Path::new(&f), "folder"),
         Act::Unmute => {
             let data = crate::line::data_dir(&crate::line::current(), crate::line::appdata())?;
@@ -654,6 +662,13 @@ mod tests {
         assert_eq!(c.answer(e, "made-up"), None);
         c.ask("end-call", "tips", "End the call?", "", end_call_buttons("en"));
         assert!(c.call_ended());
+    }
+
+    #[test]
+    fn a_settings_notice_names_its_page() {
+        let mut c = Center::default();
+        let id = c.post("x", Level::Warning, Some((Act::SettingsAt("ai.spend".into()), "Settings".into())), 0.0, true);
+        assert_eq!(c.perform(id), Some(Act::SettingsAt("ai.spend".into())));
     }
 
     #[test]

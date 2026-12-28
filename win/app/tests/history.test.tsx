@@ -600,7 +600,7 @@ describe("the call page", () => {
     const first = screen.getByRole("button", { name: "Export first (recommended)" });
     expect(document.activeElement).toBe(first);
     fireEvent.click(first);
-    expect(emitted).toHaveBeenCalledWith("pn://goto", "settings");
+    expect(emitted).toHaveBeenCalledWith("pn://goto", "settings:storage.where");
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
     fireEvent.click(screen.getByText("Delete call..."));
     fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));

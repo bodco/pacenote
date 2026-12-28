@@ -124,6 +124,11 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     (`day_plan colours`, the Mac's `<data>/project-colours.json`). The line's `defaultStyle` (from `app/variants`,
     `line::Line.default_style`) reaches the core as `PN_DEFAULT_STYLE`; `app_settings.resolved_style` is the Mac's
     resolvedStyle, so the Dev line opens in Daybook once, and `tips::look_in` gives the tips window the same look.
+    Settings (PB-404, the Mac's menu of groups): `src/settingspanes.ts` is the one table (groups, pages, `ENTRIES` = the list of
+    settings with their page and selector, `parseTarget` for a link such as `openSettings("ai.spend")` or the event
+    `pn://goto` with `settings:<page or setting>`); `settingsshell.tsx` draws the menu, the page and the mark;
+    `settingssearch.tsx` is the search field; a new card needs an entry in `ENTRIES` and a page in `Settings` (`screens.tsx`),
+    and `tests/settingspanes.test.ts` keeps the schema's keys and defaults. `aiview.tsx` keeps the AI page (Advanced).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.

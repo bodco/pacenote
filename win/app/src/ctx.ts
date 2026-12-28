@@ -5,6 +5,7 @@ import type { Lang, T } from "./i18n";
 import type { Progress, Status } from "./setup";
 import type { ModesCtx } from "./modesview";
 import type { UpEvent } from "./calendar";
+import type { PaneId } from "./settingspanes";
 
 /** `defaultStyle` (PB-449): the style a fresh install of this line opens in (Daybook for Dev, Broadsheet for Prod). */
 export type Line = { line: string; productName: string; identifier: string; api: string; badge?: string; defaultStyle?: string };
@@ -21,7 +22,21 @@ export type MeetingPrefs = { stopOnEnd: boolean; suggest: boolean };
 // C9: startMs and meetLink (a meet.google.com link only) let the shell read the Google Meet record after the call
 export type CallEvent = { id: string; endMs: number | null; link: boolean; startMs?: number | null; meetLink?: string | null; uid?: string | null };
 
+/** PB-404: which page of Settings is open and what a link or the search asked to mark (`n` counts the asks, so the same
+ *  one again marks again). Absent in screens tested alone. */
+export type SettingsNav = {
+  pane: PaneId;
+  entry?: string;
+  n: number;
+  setPane: (p: PaneId) => void;
+  /** Team shows in the menu only for a team lead or C-level (as on the Mac). */
+  team: boolean;
+  goStats?: () => void;
+};
+
 export type Ctx = {
+  /** PB-404: the page of Settings. */
+  settings?: SettingsNav;
   t: T;
   lang: Lang;
   setLang: (l: Lang) => void;
