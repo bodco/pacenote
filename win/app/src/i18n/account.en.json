@@ -98,5 +98,8 @@
   "account.err.misfit": "The plan does not fit yet.",
   "account.err.askOwner": "The owner or an admin changes the plan.",
   "account.err.teamName": "Name the organization (up to 100 characters).",
-  "account.err.plansOld": "The server does not offer this yet. Try again after it updates, or open the console in your browser."
+  "account.err.plansOld": "The server does not offer this yet. Try again after it updates, or open the console in your browser.",
+  "signin.intro": "Pacenote needs an account. Your calls, projects and settings open after you sign in, so nobody else on this PC can open them. Audio is never sent to an AI, and nothing on this PC is removed when you sign out.",
+  "signin.waiting": "Opening Pacenote...",
+  "account.signedOut": "Sign in to Pacenote to open this."
 }

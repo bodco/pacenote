@@ -16,7 +16,8 @@ pub fn unlocked() -> bool {
 }
 
 pub fn set_unlocked(v: bool) {
-    UNLOCKED.store(v, Ordering::SeqCst)
+    UNLOCKED.store(v, Ordering::SeqCst);
+    crate::signin::session_moved(); // PB-445: an unlocked session opens the sign-in gate
 }
 
 /// Whether the lock is on for this line (a read error counts as on: the session waits rather than opens).

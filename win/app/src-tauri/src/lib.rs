@@ -49,6 +49,7 @@ pub mod slice7;
 pub mod tips;
 pub mod secret;
 pub mod session;
+pub mod signin;
 #[cfg(all(test, windows))]
 mod session_tests;
 mod sx3;
@@ -81,6 +82,16 @@ struct Running(Arc<Mutex<Option<Child>>>);
 /// The recorder of the call in progress (W4 step 5). One call at a time, as on the Mac.
 #[derive(Default)]
 struct Call(Arc<Mutex<Option<Child>>>);
+
+/// PB-445: a call runs in this app now (the sign-in gate never cuts it).
+fn call_live(app: &AppHandle) -> bool {
+    app.try_state::<Call>().map(|c| c.0.lock().map(|g| g.is_some()).unwrap_or(true)).unwrap_or(false)
+}
+
+/// PB-445: the sign-in gate now (signin.rs).
+fn gate(app: &AppHandle) -> signin::Decision {
+    signin::now(&line::current(), || call_live(app))
+}
 
 /// The tips page of the call: its pushes wait until the page says it is ready (W4 step 6).
 #[derive(Default)]
@@ -296,7 +307,8 @@ fn meeting_watch(app: AppHandle, slot: Arc<Mutex<Option<Child>>>, bundled: Optio
         if tick % meeting::SUGGEST_EVERY != 0 {
             continue;
         }
-        if !prefs.suggest {
+        // PB-445: signed out no meeting is offered (its toast would name a calendar event and start nothing)
+        if !prefs.suggest || gate(&app) != signin::Decision::Open {
             set_offer(&app, None);
             continue;
         }
@@ -3444,6 +3456,18 @@ where
 {
     move |invoke| {
         let cmd = invoke.message.command().to_string();
+        // PB-445: signed out, only the sign-in screen's commands run; every other one answers signed out
+        let d = gate(invoke.message.webview_ref().app_handle());
+        if d != signin::Decision::Open {
+            let op = match invoke.message.payload() {
+                tauri::ipc::InvokeBody::Json(v) => signin::op_of(v).map(String::from),
+                _ => None,
+            };
+            if !signin::allowed(&cmd, op.as_deref(), d) {
+                invoke.resolver.reject(signin::SIGNED_OUT);
+                return true;
+            }
+        }
         let t0 = std::time::Instant::now();
         let r = handler(invoke);
         stall::dispatched(&cmd, t0.elapsed());
@@ -4051,6 +4075,19 @@ struct PendingLink(std::sync::Mutex<Option<(std::time::Instant, serde_json::Valu
 /// W15 (D15): what a `pacenote://` link does on Windows: a call page, the call form with a title, or a notice.
 fn open_link(app: &AppHandle, url: &str) {
     let Some(l) = links::parse(url) else { return };
+    // PB-445: signed out the link finds no call; it waits for the sign-in (signin::KEEP_FOR_S) and opens once after it
+    if gate(app) != signin::Decision::Open {
+        if let Some(p) = app.try_state::<GatedLink>() {
+            if let Ok(mut g) = p.0.lock() {
+                *g = Some((std::time::Instant::now(), url.to_string()));
+            }
+        }
+        if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
+            tips::log_window(&d, "link: waits for the sign-in");
+        }
+        show_main(app);
+        return;
+    }
     if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
         tips::log_window(&d, &format!("link: {}", match &l { links::Link::Call(_) => "call", links::Link::Start { .. } => "start", links::Link::Invite(_) => "invite", links::Link::Malformed(w) => w }));
     }
@@ -4087,6 +4124,67 @@ fn open_link(app: &AppHandle, url: &str) {
         }
     }
     let _ = app.emit("pn://link", ev);
+}
+
+/// PB-445: a `pacenote://` link that came while the sign-in gate was closed, with its time.
+#[derive(Default)]
+struct GatedLink(std::sync::Mutex<Option<(std::time::Instant, String)>>);
+
+/// PB-445: the sign-in gate for the page: `open`, `wait` or `signIn`, and whether this build has Continue with Google
+/// (the Google button of the sign-in screen; pn_google_status lists calendar accounts and stays closed signed out).
+#[tauri::command]
+fn pn_signin_gate(app: AppHandle) -> serde_json::Value {
+    let d = signin::fresh(&line::current(), || call_live(&app));
+    serde_json::json!({ "decision": d.as_str(), "google": gcal::client().is_some() })
+}
+
+/// PB-445: what follows a change of the sign-in gate. Closed (sign-out, a session the server ended, the end of a call
+/// signed out): the page covers itself with the sign-in screen (`pn://signin-gate`), the console and the Pacenote
+/// browser close, the meeting offer goes. Open: a link that waited for the sign-in opens once. Local files stay.
+fn signin_watch(app: AppHandle) {
+    let mut last: Option<signin::Decision> = None;
+    let mut seen = signin::changes();
+    loop {
+        let d = signin::fresh(&line::current(), || call_live(&app));
+        if last != Some(d) {
+            if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+                tips::log_window(&data, &format!("sign-in gate: {}", d.as_str()));
+            }
+            let _ = app.emit("pn://signin-gate", serde_json::json!({ "decision": d.as_str() }));
+            if d == signin::Decision::Open {
+                let mut waiting = None;
+                if let Some(p) = app.try_state::<GatedLink>() {
+                    if let Ok(mut g) = p.0.lock() {
+                        waiting = g.take();
+                    }
+                }
+                if let Some((at, url)) = waiting {
+                    if signin::pending(d, true, at.elapsed().as_secs()) == signin::Pending::Run {
+                        open_link(&app, &url);
+                    }
+                }
+            } else {
+                for label in ["console", browser::LABEL] {
+                    if let Some(w) = app.get_webview_window(label) {
+                        let _ = w.destroy();
+                    }
+                }
+                set_offer(&app, None);
+                if d == signin::Decision::SignIn {
+                    // a waiting link outlives the sign-out only for its own time
+                    if let Some(p) = app.try_state::<GatedLink>() {
+                        if let Ok(mut g) = p.0.lock() {
+                            if g.as_ref().is_some_and(|(at, _)| signin::pending(d, true, at.elapsed().as_secs()) == signin::Pending::Drop) {
+                                *g = None;
+                            }
+                        }
+                    }
+                }
+            }
+            last = Some(d);
+        }
+        seen = signin::wait_change(seen, std::time::Duration::from_secs(5));
+    }
 }
 
 /// W15 (D15): the link the window has not taken yet (at most PENDING_MAX_S old), once.
@@ -4231,10 +4329,11 @@ pub fn run() {
         .manage(strip::StripState::default())
         .manage(notices::State::default())
         .manage(PendingLink(std::sync::Mutex::new(None)))
+        .manage(GatedLink::default())
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_signin_gate,pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -4277,6 +4376,9 @@ pub fn run() {
             let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
             let ahandle = app.handle().clone();
             std::thread::spawn(move || meeting_watch(handle, slot, core));
+            // PB-445: the sign-in gate's changes (sign-out, a session the server ended, the end of a call signed out)
+            let ghandle = app.handle().clone();
+            std::thread::spawn(move || signin_watch(ghandle));
             // W15 (G7): app_launch now, then this week's calls and a send after 60 s and every hour (AnalyticsTracker)
             std::thread::spawn(move || analytics_loop(ahandle));
             // W15 (A22, A25): a dead call's status closed, a quit's tail finished (CallEngine.finishLeftTails)
@@ -4415,7 +4517,8 @@ pub fn run() {
                 "open" | "start" => show_main(app),
                 // W15 (D16): End the call? and Quit during a call are asked in the main window, never a system alert
                 "end" => notices::ask_end_call(app, "window"),
-                "folder" => match last_call_file() {
+                // PB-445: signed out the last call's folder stays closed; the window shows the sign-in screen
+                "folder" => match last_call_file().filter(|_| gate(app) == signin::Decision::Open) {
                     Some(md) => {
                         let _ = open_call(&md, "folder");
                     }

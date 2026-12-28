@@ -75,8 +75,12 @@ export async function googleSignIn(hint: string | null): Promise<Answer | null> 
   return r.available ? r.value : null;
 }
 
-/** G1: whether this build has the Google client (pn_google_status.enabled), so the Google button is shown. */
+/** G1: whether this build has the Google client (pn_google_status.enabled), so the Google button is shown. PB-445:
+ * signed out pn_google_status (it lists the calendar accounts) is closed; the sign-in gate says it instead. */
 export async function googleInBuild(): Promise<boolean> {
+  const g = await optional<{ google?: boolean }>("pn_signin_gate").catch(() => ({ available: false as const }));
+  const told = g.available ? g.value?.google : undefined;
+  if (typeof told === "boolean") return told;
   const r = await optional<{ enabled?: boolean }>("pn_google_status");
   return r.available && r.value?.enabled === true;
 }
