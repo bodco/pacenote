@@ -32,3 +32,38 @@ describe("Daybook two panes in the Windows shell", () => {
     for (const text of [js, css]) expect(text.includes("\u2014")).toBe(false);
   });
 });
+
+// PB-405: the tips window of the Windows client, one thing at a time. The page's behavior is tested in a real browser
+// engine (app/WebTests/tips-window.test.js: "windows head", "windows menu", "windows words", "windows keys", "windows tip card");
+// these checks pin that the change stays Windows-only (the Mac draws the page as before) and that both languages have the words.
+describe("PB-405 tips window: one thing at a time (Windows only)", () => {
+  const js = read("app/Resources/tips/tips.js");
+  const css = read("app/Resources/tips/tips.css");
+
+  it("keys every new rule on the platform, so the Mac page is unchanged", () => {
+    const block = css.slice(css.indexOf("/* PB-405 (Windows only"));
+    expect(block.length).toBeGreaterThan(200);
+    const rules = block.split("\n").filter((l) => /\{.*\}\s*$/.test(l));
+    expect(rules.length).toBeGreaterThan(5);
+    for (const r of rules) expect(r.startsWith('[data-platform="windows"]'), r).toBe(true);
+    expect(js).toContain("const WIN = PREFS.platform === 'windows';");
+  });
+
+  it("has the Windows words in English and Ukrainian, and the Mac's texts are not edited", () => {
+    for (const k of ["screenOn", "soundOn", "screenPaused", "soundPaused", "recordHead"]) expect(js.split(`${k}:`).length - 1, k).toBe(2);
+    expect(js.split("menu: { recordHead:").length - 1).toBe(2);
+    expect(js).toContain("notRecording: 'Not recording'");
+    expect(js).toContain("notRecording: '\u0417\u0430\u043f\u0438\u0441 \u043d\u0435 \u0439\u0434\u0435'");
+  });
+
+  it("never prints a Mac sign on Windows: keys merge through mergeKeys and the menu hints are empty there", () => {
+    expect(js).toContain("const MAC_SIGNS = /[⌘⌥⌃⇧]/;");
+    expect(js).not.toMatch(/S\.keys = Object\.assign/);
+    expect(js).toContain("WIN ? '' : '\u2318,'");
+  });
+
+  it("moves the head's controls into the three dots with the head's own actions, not new shell messages", () => {
+    for (const item of ["'mute'", "'proactive'", "'lang-menu'", "'rec-start-video'", "'rec-start-audio'", "'rec-settings'"]) expect(js).toContain(item);
+    expect(js).toContain("post('rec', { a: item.slice(4) })");
+  });
+});

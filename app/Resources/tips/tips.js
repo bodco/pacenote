@@ -250,6 +250,16 @@
 
   // ---------- State ----------
   const PREFS = window.LT_PREFS || {};
+  // PB-405: the Windows client (the shell sets LT_PREFS.platform). Everything marked WIN below runs only there; without the
+  // prefs (the Mac) the page is as it was. The Windows window names shortcuts by their Windows keys and never shows the
+  // Mac's signs (⌘ ⌥ ⌃ ⇧): a key that has no Windows twin is not shown at all.
+  const WIN = PREFS.platform === 'windows';
+  const MAC_SIGNS = /[⌘⌥⌃⇧]/;
+  const mergeKeys = (base, add) => {
+    const o = Object.assign({}, base, add);
+    if (WIN) for (const k of Object.keys(o)) if (MAC_SIGNS.test(String(o[k] == null ? '' : o[k]))) delete o[k];
+    return o;
+  };
   // The app's styles (PNStyle). PB-74: Volya, so the tips window takes it at start and when Settings switches to it.
   const STYLES = ['classic', 'roadbook', 'broadsheet', 'volya', 'daybook'];
   const S = {
@@ -259,7 +269,7 @@
     call: { title: '', state: 'live', startedAt: null, paused: false, micOff: false, minutesLeft: null, mode: 'normal', recap: '', briefLine: '', alert: null },
     agenda: [], questions: [], cards: [], onMe: [], next: null, deal: null,
     transcript: [], speakers: {}, brief: null, briefText: '', verbatim: [], steps: [], toast: null,
-    keys: { help: '⌃⌥H', pause: '⌃⌥P', mute: '⌃⌥M', present: '⌃⌥S', prev: '⌃⌥←', next: '⌃⌥→', add30: '⌃⌥=', transcript: '⌘⇧T' },
+    keys: mergeKeys({}, { help: '⌃⌥H', pause: '⌃⌥P', mute: '⌃⌥M', present: '⌃⌥S', prev: '⌃⌥←', next: '⌃⌥→', add30: '⌃⌥=', transcript: '⌘⇧T' }),
     rec: { state: 'off', kind: 'video', elapsed: 0, source: '', note: '' },
     pres: { slide: null, slideRx: 0, timeline: null, moveAsk: null, follow: null }, thumbs: {}, syncA: null, extra: {}, after: null, sys: null, meetEnd: null, notice: null, ask: null, rosterSide: {}, roster: [], knownNames: [], knownSrc: {}, tipsLang: null, callLangSeed: null,
     openItems: [], notionItems: [], notionProject: '', hubspotItems: [], hubspotProject: '', minePending: [], mineN: 0, spkPrompt: 15,
@@ -267,7 +277,39 @@
           lineWho: {}, lineDel: {}, delArm: null, openPts: {}, vbOpen: {}, vbScroll: {}, heroMin: {}, paneTab: 'transcript', sheet: null, menuOpen: false, langMenu: false, langPending: null, pendingTr: false, heroOverride: null, follow: true, editing: null, rateOpen: null, briefEdit: false,
           present: { index: 0, running: false, stepStart: 0 }, presentForced: null }
   };
-  const T = () => STR[S.lang] || STR.en;
+  // PB-405 (Windows only): the words that differ there. Listening is the tips engine; Screen recording and Sound recording
+  // are the call's file recording (own mark in the head); the audio problem says what is wrong, never "Not recording", so
+  // "Recording 12:35" never stands next to "Not recording". Merged one level deep over STR.
+  const WINSTR = {
+    en: {
+      sys: { notRecording: 'Audio is not captured', noAudio: 'No audio is coming in' },
+      cl: { off: 'The recorder is not running.' },
+      card: { rec: 'Listening', problem: 'Audio problem' },
+      rec: { screenOn: 'Screen recording', soundOn: 'Sound recording', screenPaused: 'Screen recording paused', soundPaused: 'Sound recording paused' },
+      menu: { recordHead: 'Record the call', language: 'Call language' },
+      firstHint: (k) => `Press ${k.h} when you need help${k.l ? ` · ${k.l} proactive tips` : ''}`
+    },
+    uk: {
+      sys: { notRecording: 'Звук не захоплюється', noAudio: 'Звук не надходить' },
+      cl: { off: 'Рекордер не працює.' },
+      card: { rec: 'Слухаю', problem: 'Проблема зі звуком' },
+      rec: { screenOn: 'Запис екрана', soundOn: 'Запис звуку', screenPaused: 'Запис екрана на паузі', soundPaused: 'Запис звуку на паузі' },
+      menu: { recordHead: 'Записати дзвінок', language: 'Мова дзвінка' },
+      firstHint: (k) => `Натисніть ${k.h}, коли потрібна допомога${k.l ? ` · ${k.l} проактивні підказки` : ''}`
+    }
+  };
+  const WINMERGED = {};
+  const T = () => {
+    const base = STR[S.lang] || STR.en;
+    if (!WIN) return base;
+    const lang = STR[S.lang] ? S.lang : 'en';
+    if (!WINMERGED[lang]) {
+      const o = Object.assign({}, base), w = WINSTR[lang];
+      for (const k of Object.keys(w)) o[k] = w[k] && typeof w[k] === 'object' ? Object.assign({}, base[k], w[k]) : w[k];
+      WINMERGED[lang] = o;
+    }
+    return WINMERGED[lang];
+  };
   const tr = (k, p) => { const v = T()[k]; return typeof v === 'function' ? v(p || {}) : (v == null ? k : v); };
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -469,6 +511,19 @@
     const on = r.state === 'recording' || r.state === 'paused';
     el.classList.toggle('paused', r.state === 'paused');
     let html;
+    if (WIN) {
+      // PB-405: in the head the recording is only a state (its own mark and words); Start, Pause, Stop, the window or screen
+      // and the settings are in the three dots (menuItems), so the head keeps four controls.
+      const p = r.state === 'paused', video = r.kind === 'video';
+      const label = video ? (p ? tr2.screenPaused : tr2.screenOn) : (p ? tr2.soundPaused : tr2.soundOn);
+      const mark = video
+        ? '<svg class="recmark" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.4"/><path d="M5.5 13.6h5"/><circle cx="8" cy="7" r="1.5" fill="currentColor" stroke="none"/></svg>'
+        : '<svg class="recmark" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 6.5v3M6 4.5v7M9 3v10M12 5.5v5"/></svg>';
+      html = on ? `<span class="pill" title="${esc(r.source ? label + ': ' + r.source : label)}">${mark}<span class="lbl">${esc(label)}</span><span>${mmss(r.elapsed)}</span></span>` : '';
+      el.hidden = !on;
+      if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+      return;
+    }
     if (on) {
       const p = r.state === 'paused';
       html = `<button class="pill" type="button" data-act="rec-menu" title="${esc(r.source ? tr2.menu + ': ' + r.source : tr2.menu)}" aria-haspopup="menu"><span class="dot"></span><span class="lbl">${esc(p ? tr2.paused : tr2.rec)}</span><span>${mmss(r.elapsed)}</span></button>`
@@ -565,6 +620,7 @@
     $('dealBtn').hidden = !dealChip; $('dealBtn').textContent = dealChip;
     $('onmeBtn').setAttribute('aria-label', t.onMe + ': ' + openOnMe);   // below 460 px only the count is visible
     $('moreBtn').setAttribute('aria-label', t.more);
+    if (WIN) { const hb = $('homeBtn'); hb.title = t.day.home; hb.setAttribute('aria-label', t.day.home); }   // PB-405: index.html carries the Mac's "(⌘0)"
     // PB-49: the Transcript button is always there (no count or call state hides it); pressed while the transcript is showing
     const trb = $('trBtn'), trOn = transcriptShown();
     if (!trb.firstChild) trb.innerHTML = TR_ICON(16);
@@ -878,12 +934,23 @@
                    say: String(card.say || '').slice(0, 300) });
     usage('tip_rated', { kind: String(raw.kind || card.kind || 'tip').slice(0, 40), verdict: r.v, reason: (r.reasons || [])[0] || '' });
   }
+  /** PB-405 (Windows): the current tip is never cut off. The card is as tall as its text up to the window; a longer tip scrolls
+   *  inside the card (tips.css) and `data-more` draws the fade and the arrow at its foot while there is more below. */
+  function heroSign(el) {
+    const sync = () => { el.dataset.more = el.scrollHeight - el.clientHeight > 2 && el.scrollTop + el.clientHeight < el.scrollHeight - 2 ? '1' : ''; };
+    if (!el.dataset.sign) {
+      el.dataset.sign = '1';
+      el.addEventListener('scroll', sync, { passive: true });
+      if (window.ResizeObserver) new ResizeObserver(sync).observe(el);
+    }
+    sync();
+  }
   function renderHero(c) {
     const el = $('hero'), t = T();
     if (!c) { el.hidden = true; el.dataset.id = ''; return; }
     if (S.ui.editing === c.id && el.dataset.id === c.id && el.querySelector('[data-edit][contenteditable="true"]')) return;   // the PM is typing
     if (S.ui.rateOpen === c.id && el.dataset.id === c.id && el.contains(document.activeElement) && document.activeElement.matches('.ratebox input')) return;   // 0.9.4: typing a rating comment
-    if (el.dataset.id !== c.id) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; }
+    if (el.dataset.id !== c.id) { el.style.animation = 'none'; void el.offsetWidth; el.style.animation = ''; if (WIN) el.scrollTop = 0; }
     el.hidden = false; el.dataset.id = c.id;
     el.classList.toggle('finish', c.kind === 'finish');
     el.classList.toggle('hold', c.kind === 'hold');      // PB-176: a muted card that never reads as the answer
@@ -922,6 +989,7 @@
         ${rateHtml(c)}
       </div>${rateBoxHtml(c)}`}`;
     if (ptsTop) { const p = el.querySelector('.items.pts'); if (p) p.scrollTop = ptsTop; }
+    if (WIN) heroSign(el);
     if (editing) { const s = el.querySelector('[data-edit]'); if (s) { s.focus(); document.getSelection().selectAllChildren(s); } }
   }
 
@@ -1242,8 +1310,8 @@
       <div class="dk-row r1"><span class="dk-num" id="dkNum"></span><span class="dk-ttl" id="dkTtl"></span><span class="dk-rem" id="dkRem">0:00</span></div>
       <div class="dk-row r2" role="toolbar" aria-label="${esc(T().pm.mode)}">
         <button class="dk-b pri" type="button" id="dkStart" data-act="dk-start"></button>
-        <button class="dk-b" type="button" data-act="dk-prev" title="${esc(T().pm.prev + ' ' + S.keys.prev)}" aria-label="${esc(T().pm.prev)}">${ICO.prev}</button>
-        <button class="dk-b" type="button" data-act="dk-next" title="${esc(T().pm.nextBtn + ' ' + S.keys.next)}" aria-label="${esc(T().pm.nextBtn)}">${ICO.next}</button>
+        <button class="dk-b" type="button" data-act="dk-prev" title="${esc(T().pm.prev + (S.keys.prev ? ' ' + S.keys.prev : ''))}" aria-label="${esc(T().pm.prev)}">${ICO.prev}</button>
+        <button class="dk-b" type="button" data-act="dk-next" title="${esc(T().pm.nextBtn + (S.keys.next ? ' ' + S.keys.next : ''))}" aria-label="${esc(T().pm.nextBtn)}">${ICO.next}</button>
         <button class="dk-b" type="button" id="dkAuto" data-act="dk-auto" title="${esc(d.autoTt)}">${esc(d.auto)}</button>
         <button class="dk-b" type="button" id="dkComp" data-act="dk-comp" title="${esc(d.compTt)}">${esc(d.comp)}</button>
         <button class="dk-b" type="button" id="dkSnd" data-act="dk-snd" title="${esc(d.snd)}" aria-label="${esc(d.snd)}">${ICO.bell}</button>
@@ -1633,7 +1701,7 @@
     $('langList').setAttribute('role', d.tips ? 'radiogroup' : 'group'); $('langList').setAttribute('aria-label', d.tips ? t.tipsHead : t.head);
     $('langFoot').textContent = d.tips ? t.tipsFoot : !d.langs.length ? t.pickOne : d.langs.length >= MAX_CALL_LANGS ? t.max(MAX_CALL_LANGS) : t.foot;
     $('langDone').textContent = d.tips ? t.back : t.done; $('langDone').disabled = !d.tips && !d.langs.length;
-    const r = $('langBtn').getBoundingClientRect(), room = window.innerHeight - Math.round(r.bottom + 6) - 8;
+    const r = (WIN ? $('moreBtn') : $('langBtn')).getBoundingClientRect(), room = window.innerHeight - Math.round(r.bottom + 6) - 8;
     m.style.top = Math.round(r.bottom + 6) + 'px';
     m.style.maxHeight = Math.max(80, Math.min(room, 440)) + 'px';   // short windows: the list scrolls, the search and Done stay
     m.style.left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - m.offsetWidth - 8)) + 'px';
@@ -1650,7 +1718,7 @@
     S.ui.langMenu = false; S.ui.langDraft = null;
     if (!validCallLangs(langs)) { showToast({ text: T().cl.fail, kind: 'warn', at: Date.now() }); render(); return; }
     if (S.ui.langPending && !S.ui.langPending.demo && !fromQueue) {   // the recorder has not answered yet: a second write could be confirmed by the old echo, so it waits its turn
-      S.ui.langQueued = v; render(); const b = $('langBtn'); if (b && !b.hidden) b.focus(); return;
+      S.ui.langQueued = v; render(); const b = $(WIN ? 'moreBtn' : 'langBtn'); if (b && !b.hidden) b.focus(); return;
     }
     const same = sameLangs(langs, cl.langs) && main === cl.main && !S.ui.langPending;
     // PB-381: a tips language picked by hand outside the call's languages is the PM's own choice: the call language never resets it
@@ -1667,7 +1735,7 @@
       if (!own && langs.length === 1 && main && (tipsWanted() !== main || tipsConfirmed() !== main)) S.ui.langPending.tips = main;
       setTimeout(render, 4100);
     }
-    render(); const b = $('langBtn'); if (b && !b.hidden) b.focus();
+    render(); const b = $(WIN ? 'moreBtn' : 'langBtn'); if (b && !b.hidden) b.focus();
   }
   function transcriptShown() { if (isDay()) return dayTab() === 'transcript' && !(S.ui.dayTwo && S.ui.dayHide); return S.ui.sheet === 'transcript' || !!((paneShown() || S.ui.paneGrown) && S.ui.paneTab === 'transcript'); }
   function toggleTranscript() {
@@ -2122,21 +2190,46 @@
     return out;
   }
 
+  /** PB-405 (Windows only): what the head no longer draws, as the first items of the three dots: the microphone, proactive
+   *  tips, the call language and the call recording (Start, Pause, Stop, the window or screen, its settings). The same
+   *  actions as the head's buttons had (toggleMute, toggleProactive, showLangMenu, post('rec')); nothing new for the shell. */
+  function winMenuItems(t) {
+    if (!liveNow()) return [];
+    const key = (n) => (S.keys && S.keys[n]) || '', T0 = T(), r = S.rec || {}, w = T0.rec, cl = T0.cl;
+    const l = langShown(), recOn = r.state === 'recording' || r.state === 'paused', busy = r.state === 'choosing' || r.state === 'starting';
+    const out = [
+      ['mute', S.call.micOff ? t.unmute : t.mute, key('mute')],
+      ['proactive', proactiveOn() ? T0.proactiveOn : T0.proactiveOff, key('proactive')],
+      (S.sys && S.sys.kind === 'notRecording') ? ['lang-menu', t.language, '', cl.off] : ['lang-menu', t.language + ' · ' + (l.main ? langCode(l) : cl.pick), ''],
+      ...(S.deal && S.deal.chip ? [['deal', S.deal.name + ' ' + S.deal.known + '/' + S.deal.total, '']] : []),
+      '-', ['kind-head', t.recordHead, '']
+    ];
+    if (recOn) {
+      if (r.kind === 'video') out.push(['rec-source', w.source, '']);
+      out.push([r.state === 'paused' ? 'rec-resume' : 'rec-pause', r.state === 'paused' ? w.resume : w.pause, ''], ['rec-stop', w.stop, '']);
+    } else {
+      out.push(['rec-start-video', busy ? (r.state === 'choosing' ? w.choosing : w.starting) : w.screen, ''], ['rec-start-audio', w.sound, '']);   // while busy a click does nothing (the menu handler)
+    }
+    out.push(['rec-settings', w.settings, ''], '-');
+    return out;
+  }
+
   function renderMenu() {
     const m = $('menu'), t = T().menu, k = S.keys;
     m.hidden = !S.ui.menuOpen;
     if (!S.ui.menuOpen) return;
-    // 0.8 (spec 3.7): pause and the microphone live in the top bar, not repeated here.
+    // 0.8 (spec 3.7): pause and the microphone live in the top bar, not repeated here (PB-405: on Windows only pause stays there).
     const items = [
+      ...(WIN ? winMenuItems(t) : []),
       // 0.8.7 (L2): without a deck the item stays, greyed, with the condition; a click attaches a deck
-      (S.steps.length || S.call.presType) ? ['present', presenting() ? t.stopPresent : t.present, k.present] : ['present-off', t.present, '', t.presentNeedDeck],
+      (S.steps.length || S.call.presType) ? ['present', presenting() ? t.stopPresent : t.present, k.present || ''] : ['present-off', t.present, '', t.presentNeedDeck],
       ['hero', heroOffNow() ? t.heroShow : t.heroHide, ''],
       ['transcript', t.transcript, ''], ['brief', t.brief, ''], ['open-sheet', t.openSheet, ''],
       '-',
       // PB-250: the call type (and its mode) as the engine reported it; a pick is kept for the series
       ...callKindItems(t),
       ['clear-speakers', t.clearSpeakers, ''],
-      ['switch-call', t.switchCall, ''], ...(isDay() ? [['home', T().day.home, '⌘0'], ...(S.ai && S.ai.level ? [['ai-open', T().day.ai, '']] : [])] : []), ['settings', t.settings, '⌘,']
+      ['switch-call', t.switchCall, ''], ...(isDay() || WIN ? [['home', T().day.home, WIN ? '' : '⌘0'], ...((isDay() || WIN) && S.ai && S.ai.level ? [['ai-open', T().day.ai, '']] : [])] : []), ['settings', t.settings, WIN ? '' : '⌘,']
     ].filter(Boolean);
     m.innerHTML = items.map((i) => i === '-' ? '<div class="sep"></div>' : i[0] === 'kind-head'
       ? `<div class="sep-label" role="presentation">${esc(i[1])}</div>` : i[3]
@@ -2161,9 +2254,9 @@
     if (PREFS.firstCallHintShown === '1' || PREFS.demo === '1' || S.call.state !== 'live' || !S.call.startedAt) return;
     PREFS.firstCallHintShown = '1';
     post('pref', { k: 'firstCallHintShown', v: '1' });
-    const k = Object.assign({}, S.keys, PREFS.keys || {});
+    const k = mergeKeys(S.keys, PREFS.keys || {});
     const el = $('toast');
-    el.textContent = T().firstHint({ h: k.help, l: k.proactive || '⌃⌥L' });
+    el.textContent = T().firstHint({ h: k.help, l: k.proactive || (WIN ? '' : '⌃⌥L') });
     el.className = 'toast show first';
     el.onclick = () => { el.className = 'toast'; el.onclick = null; };
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.className = 'toast'; }, 20000);
@@ -2627,6 +2720,15 @@
         else if (item === 'ai-open') S.ui.aiOpen = true;   // Daybook: the AI icon is in the head only when something is wrong
         else if (item === 'pause') { togglePause(); return; }
         else if (item === 'mute') { toggleMute(); return; }
+        // PB-405 (Windows menu items of winMenuItems): the head's own actions; none of them goes to the shell as a menu item
+        else if (item === 'proactive') { toggleProactive(); return; }
+        else if (item === 'lang-menu') { if (!b.classList.contains('off')) { showLangMenu(); return; } }
+        else if (item === 'deal') { openTab('deal'); return; }
+        else if (item === 'rec-start-video' || item === 'rec-start-audio') {
+          if (S.rec && (S.rec.state === 'choosing' || S.rec.state === 'starting')) { render(); return; }
+          S.rec = Object.assign({}, S.rec, { state: 'starting' }); post('rec', { a: 'start', kind: item === 'rec-start-audio' ? 'audio' : 'video' });
+        }
+        else if (/^rec-(pause|resume|stop|source|settings)$/.test(item)) post('rec', { a: item.slice(4) });
         else if (item && item.startsWith('kind:')) post('setting', { key: 'call_kind', value: item.slice(5) });   // PB-250
         else if (item === 'kind-reset') post('setting', { key: 'call_kind', value: 'auto' });
         else post('menu', { item });
@@ -2698,7 +2800,7 @@
       e.preventDefault(); const f = e.target.value.trim() && $('langList').querySelector('.lpick:not(:disabled)'); if (f) { if (S.ui.langDraft && S.ui.langDraft.tips) f.click(); else langToggle(f.dataset.c); } return;
     }
     if (e.key === 'Escape' && S.ui.langMenu && S.ui.langDraft && S.ui.langDraft.tips) { e.preventDefault(); langTipsMode(false); return; }   // back to the call languages
-    if (e.key === 'Escape' && S.ui.langMenu) { e.preventDefault(); closeLangMenu(false); const lb = $('langBtn'); if (lb) lb.focus(); return; }
+    if (e.key === 'Escape' && S.ui.langMenu) { e.preventDefault(); closeLangMenu(false); const lb = $(WIN ? 'moreBtn' : 'langBtn'); if (lb) lb.focus(); return; }
     if (e.metaKey && e.key === ',') { e.preventDefault(); post('menu', { item: 'settings' }); return; }
     const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
     if (e.key === 'Escape') {
@@ -2804,7 +2906,8 @@
     setState(partial) {
       for (const k of Object.keys(partial || {})) {
         if (k === 'call') { S.call = Object.assign({}, S.call, partial.call); S.call.mode = 'normal'; }   // a stored compact mode is ignored
-        else if (k === 'speakers' || k === 'keys') S[k] = Object.assign({}, S[k], partial[k]);
+        else if (k === 'keys') S.keys = mergeKeys(S.keys, partial.keys);
+        else if (k === 'speakers') S[k] = Object.assign({}, S[k], partial[k]);
         else if (k === 'ui') S.ui = Object.assign({}, S.ui, partial.ui);
         else if (k === 'toast') showToast(partial.toast);
         else S[k] = partial[k];
@@ -2817,7 +2920,7 @@
     setStyle(st) { if (STYLES.includes(st)) { S.style = st; render(); } },     // redesign block 1: the app's style changed
     setOpacity(v) { document.documentElement.style.setProperty('--fade', String(Math.max(0.35, Math.min(1, +v || 1)))); },
     setMode,
-    setKeys(k) { S.keys = Object.assign({}, S.keys, k); render(); },
+    setKeys(k) { S.keys = mergeKeys(S.keys, k); render(); },
     togglePause, toggleMute, unmute, toggleProactive, openTab, setView,
     /** 0.8.5 shortcuts: 'prev' | 'next' | 'add30' | 'mode'. */
     presentKey(k) {
@@ -2877,7 +2980,7 @@
     window.enableGlass = () => {};
   }
   if (PREFS.opacity) window.LiveTips.setOpacity(PREFS.opacity);
-  if (PREFS.keys) S.keys = Object.assign({}, S.keys, PREFS.keys);
+  if (PREFS.keys) S.keys = mergeKeys(S.keys, PREFS.keys);
   // PB-294: a shell that cannot do everything the Mac window does (Windows) lists what it lacks in LT_PREFS.unsupported
   // = { acts: [data-act...], menu: [data-item...], hide: [css selector...] }. Those controls are hidden and a click on one
   // does nothing. Without LT_PREFS.unsupported (the Mac) nothing here runs.
