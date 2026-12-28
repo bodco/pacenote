@@ -288,3 +288,71 @@ def test_a_wrong_request_changes_nothing(support):
 def test_a_broken_file_reads_as_empty(support):
     (support / "project-colours.json").write_text("{not json", encoding="utf-8")
     assert run("get")["colours"] == {"project:orbit": 0, "project:northwind": 1}
+
+
+# the Day screen of the Windows window (PB-403): the whole day from the calendar's events and the recordings
+
+def _ev(i, title, start, minutes):
+    s = datetime.fromisoformat(start)
+    return {"id": i, "title": title, "start": s.isoformat(), "end": (s + timedelta(minutes=minutes)).isoformat()}
+
+
+def day(body):
+    return dp.day_op(body.pop("op", "day"), body)
+
+
+def test_the_day_opens_on_the_next_call_with_lanes_colours_and_the_strip(support):
+    now = "2026-12-28T09:50:00"                                   # a Monday, in the computer's zone
+    got = day({"now": now, "events": [_ev("a", "Orbit Launch weekly", "2026-12-28T10:00:00", 30),
+                                      _ev("b", "Hiring sync", "2026-12-29T11:00:00", 60)],
+               "recordings": [{"id": "r1", "title": "Standup", "start": "2026-12-28T09:00:00", "minutes": 15}]})
+    assert got["ok"] and got["opening"] == "a" and got["day"] == "2026-12-28"
+    assert got["strip"] == ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01"]
+    rows = {r["id"]: r for r in got["rows"]}
+    assert set(rows) == {"a", "r1"}                               # the open day only
+    assert rows["a"]["slot"] == 0 and rows["a"]["project"] == "project:orbit"   # named in the title: its colour
+    assert rows["r1"]["slot"] is None and rows["r1"]["kind"] == "recording" and rows["r1"]["over"]
+    assert rows["a"]["lane"] == [0, 1] and rows["a"]["standing"] == ["alone"] and not rows["a"]["over"]
+    assert got["dots"]["2026-12-29"] == [None] and got["hours"] == [9, 17]
+    other = day({"now": now, "day": "2026-12-29", "events": [_ev("b", "Hiring sync", "2026-12-29T11:00:00", 60)]})
+    assert [r["id"] for r in other["rows"]] == ["b"] and other["day"] == "2026-12-29"
+
+
+def test_two_calls_at_the_same_time_ask_and_a_join_is_kept_in_the_macs_file(support):
+    now = "2026-12-28T09:00:00"
+    evs = [_ev("a", "Orbit review", "2026-12-28T10:00:00", 60), _ev("b", "Northwind call", "2026-12-28T10:30:00", 30)]
+    rows = {r["id"]: r for r in day({"now": now, "events": evs})["rows"]}
+    assert rows["a"]["standing"] == ["ask", ["b"]] and rows["b"]["standing"] == ["ask", ["a"]]
+    assert rows["a"]["lane"] == [0, 2] and rows["b"]["lane"] == [1, 2]
+    got = day({"op": "join", "id": "b", "now": now, "events": evs})
+    rows = {r["id"]: r for r in got["rows"]}
+    assert rows["b"]["standing"] == ["joined", ["a"]] and rows["a"]["standing"] == ["left", "b"] and got["opening"] == "b"
+    joined = json.loads((support / "day-choices.json").read_text(encoding="utf-8"))["joined"]
+    assert list(joined) == ["b"] and isinstance(joined["b"], float)
+    got = day({"op": "join", "id": "a", "now": now, "events": evs})          # Swap
+    assert {r["id"]: r for r in got["rows"]}["a"]["standing"] == ["joined", ["b"]]
+
+
+def test_a_recorded_call_is_over_and_the_next_call_on_another_day_comes_with_its_row(support):
+    now = "2026-12-28T10:10:00"
+    evs = [_ev("a", "Orbit review", "2026-12-28T10:00:00", 60), _ev("b", "Hiring sync", "2026-12-29T11:00:00", 60),
+           _ev("c", "Northwind call", "2026-12-29T11:30:00", 30)]
+    got = day({"now": now, "events": evs,
+               "recordings": [{"id": "rec:r1", "title": "Orbit review", "start": "2026-12-28T10:01:00", "minutes": 40}]})
+    rows = {r["id"]: r for r in got["rows"]}
+    assert set(rows) == {"a"} and rows["a"]["over"] and rows["a"]["record"] == "rec:r1"     # one block, recorded
+    assert got["opening"] == "b"                                                            # not the recorded one
+    assert got["opening_row"]["id"] == "b" and got["opening_row"]["standing"] == ["ask", ["c"]]
+    assert got["opening_row"]["lane"] == [0, 2]
+    assert day({"now": "2027-01-10T10:00:00", "events": evs})["opening_row"] is None
+
+
+def test_a_call_that_is_over_does_not_compete_and_a_bad_request_changes_nothing(support):
+    now = "2026-12-28T10:40:00"
+    evs = [_ev("a", "Orbit review", "2026-12-28T10:00:00", 30), _ev("b", "Late call", "2026-12-28T10:15:00", 60)]
+    rows = {r["id"]: r for r in day({"now": now, "events": evs})["rows"]}
+    assert rows["a"]["over"] and rows["b"]["standing"] == ["alone"]
+    assert not day({"op": "join", "id": "zzz", "now": now, "events": evs})["ok"]
+    assert not (support / "day-choices.json").exists()
+    assert not day({"now": "yesterday"})["ok"] and not dp.day_op("nope", {})["ok"]
+    assert day({"now": now, "events": [{"id": "x", "start": "bad"}, "junk"]})["rows"] == []

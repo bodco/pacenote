@@ -119,6 +119,11 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     corners (`tokens.css`, `data-style`). `src/daybook.tsx` holds the side menu (the Mac's names and order), the
     shared parts (menu, card, chip, time line item, the main and side columns) and `menuMove` (DayMenuPlan);
     `src/daybook.css` its layout; `src/callsscreen.tsx` the Calls screen; `src/palette.ts` the project palette.
+    Home is the Day screen (PB-403, the Mac's DayBoard): `src/dayhome.tsx` (the next call, This week's time line, the
+    same-time question) over the core's `livetips_m0.day_plan day` (`day_op`: strip, lanes, standing, opening; `join`
+    keeps the choice in the Mac's `<data>/day-choices.json`) through `pn_day_plan`, the events from `pn_upnext` with
+    `aheadH` to the end of the week; the call form, Plan a call and Transcribe a recording are Home's forms
+    (`HomeForm` in `screens.tsx`, opened by Start a call now or New), On you is on Tasks (`tracker.tsx`).
     The day rules of DayPlan, DayDue, ProjectKey and ProjectColours are the core's `livetips_m0.day_plan` (vectors of
     DayPlanChecks); a project's colour is picked in `src/projectcolour.tsx` through `pn_project_colours`
     (`day_plan colours`, the Mac's `<data>/project-colours.json`). The line's `defaultStyle` (from `app/variants`,

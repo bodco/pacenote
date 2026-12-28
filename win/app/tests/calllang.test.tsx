@@ -43,6 +43,12 @@ beforeEach(() => {
   };
 });
 afterEach(cleanup);
+// PB-403: the call form opens from Home by one button, Transcribe a recording from New in the side menu
+const openForm = async () => fireEvent.click(await screen.findByTestId("start-form"));
+const openNew = async (item: string) => {
+  fireEvent.click(await screen.findByRole("button", { name: "New call" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
 
 const start = async () => {
   fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
@@ -99,12 +105,14 @@ describe("the rules", () => {
 describe("Start call", () => {
   it("shows the languages next to Start; nothing chosen is Ukrainian and English, not the window's language", async () => {
     render(<App />);
+    await openForm();
     expect((await screen.findByTestId("call-lang")).textContent).toContain("Ukrainian + English");
     expect(await start()).toMatchObject({ meLang: "uk", otherLangs: ["en"], uiLang: "en" });
   });
 
   it("finds and adds a language, makes it main, remembers the pick for the project and starts with it", async () => {
     render(<App />);
+    await openForm();
     const b = await screen.findByTestId("call-lang");
     fireEvent.click(b);
     const panel = within(screen.getByTestId("call-lang-panel"));
@@ -125,6 +133,7 @@ describe("Start call", () => {
   it("allows five languages, and never none", async () => {
     kept = "uk+en+de+fr";
     render(<App />);
+    await openForm();
     const b = await screen.findByTestId("call-lang");
     await waitFor(() => expect(b.textContent).toContain("Ukrainian + 3 more"));
     fireEvent.click(b);
@@ -140,6 +149,7 @@ describe("Start call", () => {
   it("starts with the project's own languages when nothing was picked for it", async () => {
     answers.pn_projects = list(project({ callLanguages: "de", clientLanguage: "en" }));
     render(<App />);
+    await openForm();
     await waitFor(() => expect(screen.getByTestId("call-lang").textContent).toContain("German + English"));
   });
 });
@@ -149,6 +159,7 @@ describe("the other places", () => {
     answers.pn_transcribe_pick = "C:\\Users\\Mike\\Music\\Interview.m4a";
     answers.pn_transcribe_start = { stage: "stopped" };
     render(<App />);
+    await openNew("Transcribe a recording");
     const card = within(await screen.findByTestId("transcribe"));
     fireEvent.click(card.getByRole("button", { name: /Choose file/ }));
     fireEvent.click(await card.findByTestId("tr-lang"));
@@ -160,6 +171,7 @@ describe("the other places", () => {
 
   it("the wizard and Settings > Projects take the project's and the client's languages", async () => {
     render(<App />);
+    await openForm();                                      // PB-403: the project bar is in the call form
     fireEvent.click(await screen.findByRole("button", { name: /New project/ }));
     fireEvent.change(within(screen.getByTestId("project-wizard")).getByRole("textbox"), { target: { value: "Globex" } });
     const next = () => fireEvent.click(within(screen.getByTestId("project-wizard")).getByRole("button", { name: "Next" }));

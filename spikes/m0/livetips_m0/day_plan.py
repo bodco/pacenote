@@ -10,6 +10,8 @@ aware datetimes; every comparison is made on the instant, so a day of 23 or 25 h
 
   python -m livetips_m0.day_plan colours   (stdin: {"op": "get"} or {"op": "set", "key": "project:<slug>", "slot": n|null})
     -> {"ok": true, "colours": {key: slot}, "chosen": [key, ...], "offered": [0, 1, 2, 3, 5, 7]}
+  python -m livetips_m0.day_plan day       (stdin: {"op": "day" | "join", "now", "day"?, "events", "recordings", "id"?})
+    -> the Day screen of one day (PB-403, `day_op`); join keeps the PM's choice in `<support>/day-choices.json`
 """
 from __future__ import annotations
 
@@ -506,15 +508,151 @@ def colours_op(op: str, body: dict) -> dict:
     return {"ok": True, "colours": shown, "chosen": sorted(c.chosen), "offered": list(ProjectColours.AUTOMATIC)}
 
 
+# ---------------------------------------------------------------- the Day screen of the Windows window (PB-403)
+
+
+def choices_path() -> Path:
+    return support_dir() / "day-choices.json"
+
+
+def _when(v) -> datetime | None:
+    """An ISO time; a time without a zone is read in the computer's zone."""
+    if not isinstance(v, str) or not v:
+        return None
+    try:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo is not None else d.astimezone()
+
+
+def _title_project(title: str, projects: list[tuple[str, str, str]]) -> str | None:
+    """The colour key of a project named in the call's title (DayModel.project: a project named in the title). The
+    series and the project last used with the calendar are the Mac's other sources; Windows has no such memory yet."""
+    t = (title or "").lower()
+    for slug, name, status in projects:
+        if status != "archived" and ((name and name.lower() in t) or (slug and slug.lower() in t)):
+            return "project:" + slug
+    return None
+
+
+def _items(raw, kind: str) -> list[tuple[Slot, str]]:
+    out = []
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not e["id"]:
+            continue
+        start = _when(e.get("start"))
+        if start is None:
+            continue
+        end = _when(e.get("end"))
+        if end is None and kind == "recording":
+            m = e.get("minutes")
+            end = start + timedelta(minutes=m if isinstance(m, int) and not isinstance(m, bool) and m > 0 else 15)
+        if end is None or end <= start:
+            continue
+        out.append((Slot(e["id"], start, end), str(e.get("title") or "")))
+    return out
+
+
+def _read_choices() -> Choices:
+    try:
+        return Choices.from_json(json.loads(choices_path().read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return Choices()
+
+
+def _write_choices(c: Choices) -> None:
+    path = choices_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(json.dumps(c.to_json(), ensure_ascii=False, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+def day_op(op: str, body: dict) -> dict:
+    """day: the whole Day screen of one day from the calendar's events and the recorded calls (the strip of the week,
+    the hours, every call of the day with its lane, its project's colour and how it stands against the calls at the
+    same time, the call the screen opens on). join: the PM joins one of the calls at the same time (also Swap); the
+    choice is kept in the Mac's `<support>/day-choices.json`. Nothing is guessed: two open calls at one time ask."""
+    if op not in ("day", "join"):
+        return {"ok": False, "error": f"unknown op {op}"}
+    body = body if isinstance(body, dict) else {}
+    now = _when(body.get("now"))
+    if now is None:
+        return {"ok": False, "error": "now"}
+    events = _items(body.get("events"), "event")
+    recs = _items(body.get("recordings"), "recording")
+    # a recording joins its call (DayPlan.recordings): that call is over, and the recording is not a second block
+    rec_of = recordings([Recording(s.id, t, s.start) for s, t in recs], events)
+    recs = [(s, t) for s, t in recs if s.id not in set(rec_of.values())]
+    choices = _read_choices()
+    ahead = [s for s, _ in events if s.end > _utc(now) and s.id not in rec_of]   # what is over does not compete
+    if op == "join":
+        pick = next((s for s in ahead if s.id == body.get("id")), None)
+        if pick is None:
+            return {"ok": False, "error": "id"}
+        choices.join(pick, ahead)
+        choices.prune(now)
+        _write_choices(choices)
+    shown = _when(str(body.get("day")) + "T12:00:00") if isinstance(body.get("day"), str) else None
+    shown = shown or now
+    every = [s for s, _ in events] + [s for s, _ in recs]
+    try:
+        r = reg_projects()
+        col = colours_op("get", {})["colours"]                  # a new project gets its colour, as DayModel.colour
+    except Exception:  # noqa: BLE001 - no registry: every call is grey
+        r, col = [], {}
+    titles = {s.id: t for s, t in events + recs}
+    kinds = {s.id: "recording" for s, _ in recs}
+
+    def slot(sid: str):
+        k = _title_project(titles.get(sid, ""), r)
+        return k, (col.get(k) if k else None)
+
+    def row(s: Slot, ln: dict) -> dict:
+        k, sl = slot(s.id)
+        rec = s.id in kinds or s.id in rec_of
+        over = rec or s.end <= _utc(now)
+        st = ("alone",) if over else standing(s, ahead, choices)
+        out = {"id": s.id, "kind": kinds.get(s.id, "event"), "start": s.start.isoformat(), "end": s.end.isoformat(),
+               "lane": list(ln.get(s.id, (0, 1))), "project": k, "slot": sl, "over": over, "standing": list(st)}
+        if s.id in rec_of:
+            out["record"] = rec_of[s.id]
+        return out
+
+    todays = on(shown, every)
+    ln = lanes(todays)
+    rows = [row(s, ln) for s in todays]
+    days = strip(shown, every)
+    fmt = lambda d: _local(d, None).date().isoformat()            # noqa: E731
+    dots = {fmt(d): [slot(s.id)[1] for s in on(d, every)] for d in days}
+    first = opening(ahead, choices, now)
+    # the next call may be on another day than the one shown: its own row comes with it (its lane on its own day)
+    pick = next((s for s in ahead if s.id == first), None)
+    open_row = row(pick, lanes(on(pick.start, every))) if pick is not None else None
+    return {"ok": True, "day": fmt(bounds(shown)[0]), "strip": [fmt(d) for d in days], "hours": list(hours(shown, every)),
+            "rows": rows, "dots": dots, "opening": first, "opening_row": open_row}
+
+
+def reg_projects() -> list[tuple[str, str, str]]:
+    from livetips_m0 import projects as reg
+    return [(str(p["slug"]), str(p.get("name") or ""), str(p.get("status") or "active"))
+            for p in reg.Registry(support_dir()).projects if p.get("slug")]
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] != "colours":
-        print(json.dumps({"ok": False, "error": "usage: day_plan colours"}))
+    if not argv or argv[0] not in ("colours", "day"):
+        print(json.dumps({"ok": False, "error": "usage: day_plan colours|day"}))
         return 2
     try:
         body = json.loads(sys.stdin.read() or "{}")
         body = body if isinstance(body, dict) else {}
-        out = colours_op(str(body.get("op") or "get"), body)
+        if argv[0] == "day":
+            out = day_op(str(body.get("op") or "day"), body)
+        else:
+            out = colours_op(str(body.get("op") or "get"), body)
         print(json.dumps(out, ensure_ascii=False))
         return 0 if out.get("ok") else 2
     except Exception as e:  # noqa: BLE001 - the shell shows the reason

@@ -14,7 +14,6 @@ import { AgentCard, GeneralCard, LoadModeCard, NamesCard, PrivacyCard, SettingsN
 import { SettingsShell } from "./settingsshell";
 import { DEFAULT_PANE, type PaneId } from "./settingspanes";
 import { DictionaryCard } from "./dictionary";
-import { OnYouCard } from "./onyou";
 import { LocalAiCard } from "./localai";
 import { MemoryCard } from "./memory";
 import { ViewsCard } from "./team";
@@ -30,10 +29,11 @@ import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareCard } from "./prepare";
-import { CallSearch, WeekStats } from "./search";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
-import { UpNext, eventOf } from "./UpNext";
+import { eventOf } from "./UpNext";
+import { DayBoard, startEvent, type Actions } from "./dayhome";
+import type { UpEvent } from "./calendar";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { OutlookCalendar } from "./Outlook";
 import { NotionAfterCall, NotionCard } from "./Notion";
@@ -258,28 +258,109 @@ export function startOffer(c: Ctx, t: Ctx["t"]) {
   c.startCall(undefined, e.title || t("upnext.untitled"), eventOf(e));
 }
 
-export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: (target?: string) => void; goStats?: () => void }) {
+/** PB-403: what Home opens in place of the day's call: the Start call form, Plan a call (the preparation) or
+ *  Transcribe a recording. New in the side menu and the buttons of the day open them. */
+export type HomeForm = "call" | "plan" | "transcribe" | null;
+
+/** PB-403 (parity E9, M02): Home is the Mac's Day screen. The next call on top (name, time, the state of its
+ *  preparation, one main action), the week and the open day as a time line in project colours, the recent calls. A
+ *  call by hand, Plan a call and Transcribe a recording are forms opened by one button (or New in the side menu);
+ *  tasks are in Tasks, the numbers in Statistics (from Calls), the search in the header. */
+export function Home({ c, openNotes, goSettings, goCalls, form, setForm }: {
+  c: Ctx; openNotes: (id: string) => void; goSettings: (target?: string) => void; goCalls?: () => void; form: HomeForm; setForm: (f: HomeForm) => void;
+}) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const team = useTeamHome();
-  const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
+  const ready = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy;
+  // the calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own
+  const [planEvent, setPlanEvent] = useState<{ ev: UpEvent; title: string } | null>(null);
+  const shut = () => { c.setTitle(""); setPlanEvent(null); setForm(null); };
+  // the event belongs to Plan a call only: any other form (or none) drops it, whoever closed or switched the form
+  useEffect(() => { if (form !== "plan") setPlanEvent(null); }, [form]);
+  const actions: Actions = {
+    canStart: ready, openNotes, goSettings: () => goSettings("integrations.google"),
+    prepare: (title: string, ev?: UpEvent) => { c.setTitle(title); setPlanEvent(ev ? { ev, title } : null); setForm("plan"); },
+    newCall: () => { setPlanEvent(null); setForm("call"); }, planCall: () => { setPlanEvent(null); setForm("plan"); }, transcribe: () => setForm("transcribe"),
+  };
   return (
-    <main className="screen" aria-labelledby="h">
+    <main className="screen wide" aria-labelledby="h">
       <Title id="h">{t("home.title")}</Title>
-      {c.meetingOffer && (
-        <section className="card offer" role="status" aria-labelledby="h-offer" data-testid="meeting-offer">
-          <h2 id="h-offer">{c.meetingEvent ? t("auto.title", { title: c.meetingEvent.title || t("upnext.untitled") }) : t("home.offer.title", { app: c.meetingOffer })}</h2>
-          <p>{t("home.offer.body")}</p>
-          <div className="row">
-            <button className="primary" disabled={!c.ov?.core || needsEngine || c.install.running || c.bench.busy} onClick={() => startOffer(c, t)}>{t("home.offer.start")}</button>
-            <button onClick={c.dismissOffer}>{t("home.offer.later")}</button>
-          </div>
-        </section>
-      )}
-      <form className="card" onSubmit={(e) => { e.preventDefault(); if (canStart) c.startCall(); }}>
+      <DayBoard c={c} a={actions}
+        top={c.meetingOffer ? <MeetingOffer c={c} needsEngine={needsEngine} /> : null}
+        instead={form ? <HomeFormCard c={c} form={form} ev={planEvent} close={shut} openNotes={openNotes} /> : undefined}
+        main={<>
+          {!form && (
+            <div className="row">
+              <button type="button" data-testid="start-form" onClick={() => { c.setTitle(""); setForm("call"); }}>{t("home.startCallNow")}</button>
+            </div>
+          )}
+          <HomeNotes c={c} needsEngine={needsEngine} goSettings={goSettings} />
+          <section aria-labelledby="h-recent">
+            <h2 id="h-recent">{t("home.recentCalls")}</h2>
+            {team.lead && <WhoseCalls t={t} value={team.filter} set={team.setFilter} />}
+            {team.showsMine && <CallList c={c} openNotes={openNotes} limit={5} />}
+            <HomeTeam t={t} lang={c.lang} team={team} />
+            {goCalls && c.recent.length > 5 && <p><button className="link" onClick={goCalls}>{t("home.allPast")}</button></p>}
+          </section>
+        </>}
+        side={<>
+          <WhatsNewCard t={t} lang={c.lang} />
+          {c.ov?.core && <StorageFirstRun t={c.t} />}
+          <TeamCalendarLine t={t} goSettings={() => goSettings("integrations.google")} />
+        </>}
+      />
+      <LaunchPanel t={t} />
+    </main>
+  );
+}
+
+/** D9: the meeting offer, above the day's call: a call that begins now is the next call. */
+function MeetingOffer({ c, needsEngine }: { c: Ctx; needsEngine: boolean }) {
+  const { t } = c;
+  return (
+    <section className="card offer" role="status" aria-labelledby="h-offer" data-testid="meeting-offer">
+      <h2 id="h-offer">{c.meetingEvent ? t("auto.title", { title: c.meetingEvent.title || t("upnext.untitled") }) : t("home.offer.title", { app: c.meetingOffer ?? "" })}</h2>
+      <p>{t("home.offer.body")}</p>
+      <div className="row">
+        <button className="primary" disabled={!c.ov?.core || needsEngine || c.install.running || c.bench.busy} onClick={() => startOffer(c, t)}>{t("home.offer.start")}</button>
+        <button onClick={c.dismissOffer}>{t("home.offer.later")}</button>
+      </div>
+    </section>
+  );
+}
+
+/** Am I ready: the engine, the core, the AI way, the account, Continue call. Home shows them with the form closed too. */
+function HomeNotes({ c, needsEngine, goSettings }: { c: Ctx; needsEngine: boolean; goSettings: (target?: string) => void }) {
+  const { t } = c;
+  return (
+    <div className="home-notes">
+      {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={() => goSettings("components.engine")}>{t("nav.settings")}</button></p>}
+      {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
+      {noAi(c) && <p className="muted">{t("home.call.needsKey")}</p>}
+      <AccountNote t={t} goSettings={() => goSettings("account")} />
+      <ContinueButton c={c} />
+      {!needsEngine && <ReadyBanner t={t} goSettings={() => goSettings("ai")} />}
+    </div>
+  );
+}
+
+/** The form Home opens: a call by hand, Plan a call, or Transcribe a recording; Close goes back to the day. */
+function HomeFormCard({ c, form, ev, close, openNotes }: { c: Ctx; form: Exclude<HomeForm, null>; ev: { ev: UpEvent; title: string } | null; close: () => void; openNotes: (id: string) => void }) {
+  const { t } = c;
+  const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
+  const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
+  const shut = <div className="row"><button type="button" data-testid="form-close" onClick={close}>{t("common.close")}</button></div>;
+  if (form === "transcribe") return <div data-testid="home-form">{shut}<TranscribeCard c={c} open={openNotes} /></div>;
+  // Plan a call is the same form with the preparation under it: prepare, then start (the brief joins this title)
+  return (
+    <div data-testid="home-form">
+      {shut}
+      <form className="card" onSubmit={(e) => { e.preventDefault(); if (!canStart) return; if (ev && c.title.trim() === ev.title.trim()) startEvent(c, ev.ev, c.title); else c.startCall(); }}>
         <ProjectBar c={c} />
         <div className="row">
           <input id="call-title" aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
+          {/* the call's languages are a button before the start (up to five, the first is the main one) */}
           <LanguagePicker t={t} ui={c.lang} label={t("home.call.lang")} codes={c.langs} on={c.setLangs} />
           <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
         </div>
@@ -294,38 +375,19 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
           </div>
         )}
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
-        {needsEngine && <p className="note">{t("home.call.needsEngine")} <button type="button" className="link" onClick={() => goSettings("components.engine")}>{t("nav.settings")}</button></p>}
-        {!c.ov?.core && c.ov?.coreError && !needsEngine && <ProblemText t={t} what="problem.core" detail={c.ov.coreError} testId="problem-core" />}
-        {noAi(c) && <p className="muted">{t("home.call.needsKey")}</p>}
-        <AccountNote t={t} goSettings={() => goSettings("account")} />
-        <ContinueButton c={c} />
-        {!needsEngine && <ReadyBanner t={t} goSettings={() => goSettings("ai")} />}
       </form>
-      <WhatsNewCard t={t} lang={c.lang} />
-      <LaunchPanel t={t} />
-      <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={() => goSettings("integrations.google")} />
-      {c.ov?.core && <StorageFirstRun t={c.t} />}
-      <PrepareCard c={c} />
-      <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
-      <TeamCalendarLine t={t} goSettings={() => goSettings("integrations.google")} />
-      <h2>{t("home.recentCalls")}</h2>
-      {team.lead && <WhoseCalls t={t} value={team.filter} set={team.setFilter} />}
-      {team.showsMine && <CallList c={c} openNotes={openNotes} />}
-      <HomeTeam t={t} lang={c.lang} team={team} />
-      <WeekStats c={c} openStats={goStats} />
-      <CallSearch c={c} open={openNotes} />
-      <TranscribeCard c={c} open={openNotes} />
-    </main>
+      {form === "plan" && <PrepareCard c={c} />}
+    </div>
   );
 }
 
-/** The PM's own past calls (Home and, PB-449, the Calls screen of the side menu): open one, or hide it. */
-export function CallList({ c, openNotes }: { c: Ctx; openNotes: (id: string) => void }) {
+/** The PM's own past calls (Home, the newest `limit`, and, PB-449, the Calls screen of the side menu): open one, or hide it. */
+export function CallList({ c, openNotes, limit }: { c: Ctx; openNotes: (id: string) => void; limit?: number }) {
   const { t } = c;
   if (c.recent.length === 0) return <p className="muted" data-testid="recent-empty">{t("home.recent.empty")}</p>;
   return (
     <ul className="calls">
-      {c.recent.map((r) => (
+      {(limit ? c.recent.slice(0, limit) : c.recent).map((r) => (
         <li key={r.id}>
           <button className="callrow" aria-label={t("home.recent.open", { title: r.title })} onClick={() => openNotes(r.id)}>
             <span className="ctitle">{r.title}</span>
