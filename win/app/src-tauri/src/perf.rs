@@ -506,11 +506,14 @@ mod os {
         fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         fn GetSystemPowerStatus(s: *mut PowerStatus) -> i32;
         fn GetCurrentProcessId() -> u32;
+        #[cfg(test)]
+        fn GetCurrentProcess() -> Handle;
     }
 
     #[link(name = "ntdll")]
     extern "system" {
         fn NtQueryInformationProcess(h: Handle, class: i32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
+        fn NtQuerySystemInformation(class: i32, info: *mut c_void, len: u32, ret: *mut u32) -> i32;
     }
 
     #[link(name = "advapi32")]
@@ -522,6 +525,9 @@ mod os {
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     /// ProcessCommandLineInformation: needs only PROCESS_QUERY_LIMITED_INFORMATION (Windows 8.1 and later).
     const PROCESS_COMMAND_LINE_INFORMATION: i32 = 60;
+    /// SystemProcessInformation and the status for a buffer that is too small.
+    const SYSTEM_PROCESS_INFORMATION: i32 = 5;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
     const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
     const RRF_RT_REG_SZ: u32 = 2;
 
@@ -589,10 +595,103 @@ mod os {
         Some(String::from_utf16_lossy(units))
     }
 
+    /// One row of the process list: what the system gives without opening the process.
+    pub struct Entry {
+        pub pid: u32,
+        pub parent: u32,
+        pub name: String,
+        /// Creation time (FILETIME ticks, the same clock as `GetProcessTimes`); only the system walk has it.
+        pub created: Option<u64>,
+    }
+
+    /// The process list through the Toolhelp snapshot (no creation times): the fallback of `system_processes`.
+    fn toolhelp_processes() -> Vec<Entry> {
+        let mut out = Vec::new();
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap.is_null() || snap as isize == -1 {
+            return out;
+        }
+        let mut e: ProcessEntry32W = unsafe { std::mem::zeroed() };
+        e.size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        let mut ok = unsafe { Process32FirstW(snap, &mut e) } != 0;
+        while ok {
+            let name_len = e.exe.iter().position(|c| *c == 0).unwrap_or(e.exe.len());
+            out.push(Entry { pid: e.pid, parent: e.parent, name: String::from_utf16_lossy(&e.exe[..name_len]), created: None });
+            ok = unsafe { Process32NextW(snap, &mut e) } != 0;
+        }
+        unsafe { CloseHandle(snap) };
+        out
+    }
+
+    /// The process list in one call without opening any process (PB-424): SYSTEM_PROCESS_INFORMATION has the pid, the
+    /// parent, the image name and the creation time of every process. The creation time is what tells a process we
+    /// know is not ours from a new one that got the same pid, so a known one needs no OpenProcess. None when the call
+    /// or the layout cannot be trusted (then the Toolhelp list is used, as before).
+    fn system_processes(buf: &mut Vec<u64>) -> Option<Vec<Entry>> {
+        // Offsets of the 64-bit layout.
+        const CREATE_TIME: usize = 32;
+        const IMAGE_NAME: usize = 56; // UNICODE_STRING: length u16, maximum u16, the pointer at +8
+        const PID: usize = 80;
+        const PARENT: usize = 88;
+        const MIN_ENTRY: usize = 96;
+        if std::mem::size_of::<usize>() != 8 {
+            return None;
+        }
+        if buf.len() < 1 << 17 {
+            buf.resize(1 << 17, 0); // 1 MB, kept between readings
+        }
+        let mut ret = 0u32;
+        let mut tries = 0;
+        loop {
+            let st = unsafe { NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, buf.as_mut_ptr() as *mut c_void, (buf.len() * 8) as u32, &mut ret) };
+            if st == STATUS_INFO_LENGTH_MISMATCH && tries < 4 {
+                tries += 1;
+                buf.resize((ret as usize + 65_536) / 8 + 1, 0);
+                continue;
+            }
+            if st < 0 {
+                return None;
+            }
+            break;
+        }
+        let total = buf.len() * 8;
+        let base = buf.as_ptr() as *const u8;
+        let base_addr = base as usize;
+        let mut out = Vec::with_capacity(512);
+        let mut off = 0usize;
+        while off + MIN_ENTRY <= total {
+            let at = |o: usize| unsafe { base.add(off + o) };
+            let next = unsafe { (at(0) as *const u32).read_unaligned() } as usize;
+            let created = unsafe { (at(CREATE_TIME) as *const i64).read_unaligned() };
+            let name_bytes = unsafe { (at(IMAGE_NAME) as *const u16).read_unaligned() } as usize;
+            let name_ptr = unsafe { (at(IMAGE_NAME + 8) as *const usize).read_unaligned() };
+            let pid = unsafe { (at(PID) as *const usize).read_unaligned() } as u32;
+            let parent = unsafe { (at(PARENT) as *const usize).read_unaligned() } as u32;
+            let name = if name_bytes > 0 && name_ptr % 2 == 0 && name_ptr >= base_addr && name_ptr + name_bytes <= base_addr + total {
+                let units = unsafe { std::slice::from_raw_parts(name_ptr as *const u16, name_bytes / 2) };
+                String::from_utf16_lossy(units)
+            } else {
+                String::new()
+            };
+            out.push(Entry { pid, parent, name, created: (created > 0).then_some(created as u64) });
+            if next == 0 {
+                break;
+            }
+            off += next;
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
     #[derive(Default)]
     pub struct OsSource {
-        /// pid -> (creation time, role): the command line is read once per process start.
+        /// pid -> (creation time, role): the command line is read once per process start. A process that is not ours
+        /// (role None) is not opened again while the system list shows the same creation time for its pid (PB-424).
         cache: HashMap<u32, (u64, Option<&'static str>)>,
+        /// The system list's buffer, kept between readings.
+        list_buf: Vec<u64>,
+        /// Test only (PB-424): how many times a process already known not to be ours was opened again.
+        #[cfg(test)]
+        pub not_ours_opens: usize,
     }
 
     impl Source for OsSource {
@@ -600,23 +699,23 @@ mod os {
             let mut procs = Vec::new();
             let mut seen = std::collections::HashSet::new();
             let me = unsafe { GetCurrentProcessId() };
-            let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-            if !snap.is_null() && snap as isize != -1 {
-                let mut e: ProcessEntry32W = unsafe { std::mem::zeroed() };
-                e.size = std::mem::size_of::<ProcessEntry32W>() as u32;
-                let mut ok = unsafe { Process32FirstW(snap, &mut e) } != 0;
-                while ok {
-                    let name_len = e.exe.iter().position(|c| *c == 0).unwrap_or(e.exe.len());
-                    let name = String::from_utf16_lossy(&e.exe[..name_len]);
-                    if e.pid == me || is_candidate(&name) {
-                        seen.insert(e.pid);
-                        if let Some(p) = self.proc(e.pid, e.parent, &name, e.pid == me) {
-                            procs.push(p);
+            let list = system_processes(&mut self.list_buf).unwrap_or_else(toolhelp_processes);
+            for e in &list {
+                let is_me = e.pid == me;
+                if !is_me && !is_candidate(&e.name) {
+                    continue;
+                }
+                seen.insert(e.pid);
+                if !is_me {
+                    if let (Some(created), Some((cached, None))) = (e.created, self.cache.get(&e.pid)) {
+                        if *cached == created {
+                            continue; // the same process, known not to be ours: nothing to open
                         }
                     }
-                    ok = unsafe { Process32NextW(snap, &mut e) } != 0;
                 }
-                unsafe { CloseHandle(snap) };
+                if let Some(p) = self.proc(e.pid, e.parent, &e.name, is_me, e.created) {
+                    procs.push(p);
+                }
             }
             self.cache.retain(|pid, _| seen.contains(pid));
             let procs = drop_launchers(procs);
@@ -626,6 +725,20 @@ mod os {
             let sys = (unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0).then(|| (idle.ticks(), kernel.ticks() + user.ticks()));
             Reading { procs, machine: Machine { cores: cores(), battery, battery_saver, mem_load: m.map(|m| m.load).unwrap_or(0) }, sys }
         }
+    }
+
+    /// Test only (PB-424): the system list's row of this process and the Toolhelp row of it, with this process's
+    /// creation time by `GetProcessTimes`, to prove the system list reads the layout right.
+    #[cfg(test)]
+    pub fn own_rows() -> (Option<Entry>, Option<Entry>, u64) {
+        let me = unsafe { GetCurrentProcessId() };
+        let mut buf = Vec::new();
+        let sys = system_processes(&mut buf).and_then(|l| l.into_iter().find(|e| e.pid == me));
+        let tool = toolhelp_processes().into_iter().find(|e| e.pid == me);
+        let (mut c, mut x, mut k, mut u) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+        let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut x, &mut k, &mut u) };
+        assert!(ok != 0, "GetProcessTimes failed");
+        (sys, tool, c.ticks())
     }
 
     /// Test only (PB-423): every process the snapshot walks and how many of them are candidates (each one costs an
@@ -653,10 +766,21 @@ mod os {
     }
 
     impl OsSource {
-        fn proc(&mut self, pid: u32, parent: u32, name: &str, is_me: bool) -> Option<Proc> {
+        fn proc(&mut self, pid: u32, parent: u32, name: &str, is_me: bool, listed_created: Option<u64>) -> Option<Proc> {
+            #[cfg(test)]
+            if matches!(self.cache.get(&pid), Some((_, None))) {
+                self.not_ours_opens += 1;
+            }
             let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
             if h.is_null() {
-                return None; // access denied or gone: silently skipped
+                // Access denied or gone: silently skipped. A denied process is not ours either (ours run as this user),
+                // so with its creation time from the list it is not asked again while it is the same process.
+                if let Some(created) = listed_created {
+                    if !matches!(self.cache.get(&pid), Some((c, _)) if *c == created) {
+                        self.cache.insert(pid, (created, None));
+                    }
+                }
+                return None;
             }
             let out = (|| {
                 let (mut c, mut x, mut k, mut u) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
@@ -1042,7 +1166,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    const READING_CPU_LIMIT_US: u64 = 25_000;
+    const READING_CPU_LIMIT_US: u64 = 10_000;
 
     /// How many candidate processes (`is_candidate`) a quiet PC runs: 28 to 31 were counted in PB-423.
     #[cfg(windows)]
@@ -1053,7 +1177,8 @@ mod tests {
     /// (15 to 17 ms per reading); this PC with the agent pipelines and the load job running has 42 to 49 (22 to 27 ms). So a fixed
     /// limit tested how many shells the machine runs, not the code (PB-423). Up to `REFERENCE_CANDIDATES` the limit is
     /// `READING_CPU_LIMIT_US` as before; above it each extra candidate adds `READING_CPU_LIMIT_US / REFERENCE_CANDIDATES`
-    /// (about 833 us, about 1.5 times the measured cost). The cost per candidate itself is a product question (PB-424).
+    /// (about 333 us). Since PB-424 a known process that is not ours is not opened again, so a reading costs about 5 ms at 60
+    /// candidates (12 ms before) and the limit is 10 ms (it was 25 ms).
     #[cfg(windows)]
     fn reading_allowance_us(candidates: usize) -> u64 {
         READING_CPU_LIMIT_US * (candidates as u64).max(REFERENCE_CANDIDATES) / REFERENCE_CANDIDATES
@@ -1063,7 +1188,7 @@ mod tests {
     #[cfg(windows)]
     const READING_BATCHES: usize = 5;
 
-    /// The rule both tests go through: 0.5% of a core every 5 s is 25 ms of CPU per reading at up to 30 candidate
+    /// The rule both tests go through: 10 ms of CPU per reading (0.2% of a core every 5 s; 25 ms before PB-424) at up to 30 candidate
     /// processes and more above that (`reading_allowance_us` of the larger count taken before and after), measured as the thread's
     /// CPU time per reading, not wall time. The readings run in `READING_BATCHES` batches of `n`, spread over time by a
     /// short sleep (which costs no CPU), and the cheapest batch counts: contention from other tests only adds CPU to a
@@ -1104,13 +1229,105 @@ mod tests {
         });
     }
 
+    /// Shells that only wait (PB-424): `cmd /k` on a piped stdin, hidden, no child of its own. They carry a candidate
+    /// name, are not ours, and end when the guard goes (also when a test panics).
+    #[cfg(windows)]
+    struct Waiters(Vec<std::process::Child>);
+
+    #[cfg(windows)]
+    impl Waiters {
+        fn start(n: usize) -> Waiters {
+            use std::os::windows::process::CommandExt;
+            use std::process::{Command, Stdio};
+            let mut guard = Waiters(Vec::new());
+            for _ in 0..n {
+                let child = Command::new("cmd")
+                    .args(["/d", "/q", "/k"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                    .spawn()
+                    .expect("start a waiting cmd");
+                guard.0.push(child);
+            }
+            guard
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Waiters {
+        fn drop(&mut self) {
+            for c in &mut self.0 {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+
+    /// PB-424: the system list reads this process's row like the Toolhelp snapshot and `GetProcessTimes` do (the
+    /// creation time is what a known process is told by without being opened).
+    #[cfg(windows)]
+    #[test]
+    fn the_system_list_gives_this_process_the_same_facts_as_the_snapshot() {
+        let (sys, tool, created) = os::own_rows();
+        let (sys, tool) = (sys.expect("system list has this process"), tool.expect("snapshot has this process"));
+        assert_eq!(sys.created, Some(created), "creation time");
+        assert_eq!(sys.parent, tool.parent, "parent");
+        assert!(sys.name.eq_ignore_ascii_case(&tool.name) && !sys.name.is_empty(), "name {:?} vs {:?}", sys.name, tool.name);
+    }
+
+    /// PB-424: once a reading has seen a candidate that is not ours, the next readings do not open it again.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_known_not_to_be_ours_is_not_opened_again() {
+        let (_, have) = os::process_population();
+        let _waiters = Waiters::start(60usize.saturating_sub(have).max(10));
+        let mut src = os::OsSource::default();
+        src.read(); // first sight: the command line is read once
+        let before = src.not_ours_opens;
+        for _ in 0..3 {
+            let r = src.read();
+            assert!(r.procs.iter().any(|p| p.role == "app"));
+        }
+        let again = src.not_ours_opens - before;
+        println!("opens of a known not-ours process in 3 readings: {again}");
+        assert_eq!(again, 0, "{again} opens of processes already known not to be ours in 3 readings");
+    }
+
+    /// PB-424: with 60 candidate processes a reading costs at most 10 ms of thread CPU (one reading cost 0.51 to 0.58 ms
+    /// for every candidate by the PB-423 estimate; measured in PB-424: 12.3 ms at 60 candidates before, about 5 ms after).
+    #[cfg(windows)]
+    #[test]
+    fn a_reading_with_sixty_candidates_costs_at_most_ten_milliseconds() {
+        let _waiters = Waiters::start(60); // its own 60: another test's waiters may end while this one measures
+        let mut src = os::OsSource::default();
+        src.read(); // the command lines are read once, in the first reading
+        thread_cpu_us(); // the clock's one-time calibration stays out of the batches
+        let mut batches = Vec::new();
+        for i in 0..READING_BATCHES {
+            if i > 0 {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            batches.push(cpu_us_per_call(8, || {
+                src.read();
+            }));
+        }
+        let per_call = *batches.iter().min().unwrap();
+        let (all, candidates) = os::process_population();
+        let facts = format!("batches {batches:?}, processes {all}, candidates {candidates}");
+        assert!(candidates >= 60, "fewer than 60 candidates ran: {facts}");
+        println!("PB-424 one reading, CPU microseconds per call: {per_call} ({facts})");
+        assert!(per_call <= 10_000, "CPU per reading: {per_call} us; {facts}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_allowance_follows_the_candidate_count_above_the_reference() {
-        assert_eq!(reading_allowance_us(0), 25_000);
-        assert_eq!(reading_allowance_us(30), 25_000);
-        assert_eq!(reading_allowance_us(45), 37_500);
-        assert_eq!(reading_allowance_us(60), 50_000);
+        assert_eq!(reading_allowance_us(0), 10_000);
+        assert_eq!(reading_allowance_us(30), 10_000);
+        assert_eq!(reading_allowance_us(45), 15_000);
+        assert_eq!(reading_allowance_us(60), 20_000);
     }
 
     #[cfg(windows)]
