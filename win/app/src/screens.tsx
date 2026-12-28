@@ -10,6 +10,7 @@ import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
+import { AppsCard } from "./apps";
 import { W15SettingsCards } from "./w15settings";
 import { DictionaryCard } from "./dictionary";
 import { OnYouCard } from "./onyou";
@@ -400,6 +401,7 @@ export function Settings({ c }: { c: Ctx }) {
       <Title id="h">{t("settings.title")}</Title>
       <SettingsSearch t={t} within={page} />
       <AccountCard t={t} lang={c.lang} />
+      <AppsCard t={t} lang={c.lang} />
       <AiCard t={t} lang={c.lang} />
       <StorageDefaults t={t} />
       <TeamSettings t={t} lang={c.lang} />

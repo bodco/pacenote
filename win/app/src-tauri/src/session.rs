@@ -281,6 +281,11 @@ fn access(ctx: &Ctx, step: &mut Step, stale: bool) -> Value {
     json!({ "access_token": t, "for": secs })
 }
 
+/// PB-454: the answer to the Ask your computer link's `access` need (`apps.rs`), with the same rules as a step's.
+pub fn access_for(ctx: &Ctx, step: &mut Step, stale: bool) -> Value {
+    access(ctx, step, stale)
+}
+
 /// Runs a step of the core: the request on stdin, which stays open for the answers to its access requests, and every
 /// other JSON line to `on_line`. Answers the last line.
 pub fn run(ctx: &Ctx, what: &str, mut cmd: Command, req: &Value, step: &mut Step, mut on_line: impl FnMut(&Value)) -> Result<Value, String> {

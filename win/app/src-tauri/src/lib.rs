@@ -18,6 +18,7 @@ pub mod embed;
 pub mod evidence;
 pub mod links;
 pub mod analytics;
+pub mod apps;
 pub mod history;
 pub mod hello;
 pub mod gcal;
@@ -2426,6 +2427,29 @@ async fn pn_analytics(app: AppHandle, bundled: State<'_, Bundled>, op: String, o
     Ok(r)
 }
 
+/// PB-454 (parity H23): Settings > Account > Apps (`apps.rs`): the settings, the server's switch, the token list, a
+/// token made or revoked after Windows Hello confirms the owner, Clear holds. No key reaches the page; a new token's
+/// string comes once, in the answer to `create`.
+#[tauri::command]
+async fn pn_apps(app: AppHandle, bundled: State<'_, Bundled>, op: String, args: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let env = apps::Env { python: core.python, core: core.root, data, version: app.package_info().version.to_string() };
+    #[cfg(windows)]
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let hwnd = { let _ = &app; 0isize };
+    let uk = ui_lang() == "uk";
+    let reason = match (op.as_str(), uk) {
+        ("revoke", true) => "відкликати токен застосунку",
+        ("revoke", false) => "revoke an app token",
+        (_, true) => "створити токен застосунку для ваших AI-маршрутів",
+        _ => "make an app token for your AI routes",
+    }
+    .to_string();
+    let args = args.unwrap_or_default();
+    off_main(move || apps::op(&env, &line::current(), &op, &args, &|| hello::verify(hwnd, &reason))).await
+}
+
 /// W15 (G2): the Windows Hello lock of the saved session (`hello.rs`): "get" says whether it is on and unlocked,
 /// "set" turns it on or off after Windows Hello confirms the owner, "unlock" opens the saved session for this run.
 #[tauri::command]
@@ -4264,6 +4288,7 @@ fn stop_call_for_quit(app: &AppHandle) {
 }
 
 fn stop_core(app: &AppHandle) {
+    apps::shutdown(); // PB-454: the Ask your computer link ends with the app
     stop_call_for_quit(app);
     if let Some(r) = app.try_state::<Running>() {
         if let Ok(mut g) = r.0.lock() {
@@ -4337,7 +4362,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, mscal::pn_outlook_status, mscal::pn_outlook_signin, mscal::pn_outlook_remove, mscal::pn_outlook_calendar_set, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open, pn_signin_gate,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_apps, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, mscal::pn_outlook_status, mscal::pn_outlook_signin, mscal::pn_outlook_remove, mscal::pn_outlook_calendar_set, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open, pn_signin_gate,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
@@ -4474,6 +4499,9 @@ pub fn run() {
                         });
                     }
                     company::start_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                    // PB-454: Ask your computer, one link process while signed in, awake and switched on (off by default)
+                    apps::set_app(app.handle().clone());
+                    apps::start(apps::Env { python: c.python.clone(), core: c.root.clone(), data: d.clone(), version: app.package_info().version.to_string() });
                     evidence::start_worker(c.python, c.root, d, move || secret::get(&target).ok().flatten());
                 }
             }
