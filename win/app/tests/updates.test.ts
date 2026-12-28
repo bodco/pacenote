@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { feedJson, installerUrl } from "../scripts/feed.mjs";
-import { googleEnv, parseEnv, signingEnv } from "../scripts/build-line.mjs";
+import { googleEnv, outlookEnv, parseEnv, signingEnv } from "../scripts/build-line.mjs";
 import { loadLine, tauriOverlay, testOverride } from "../scripts/line-config.mjs";
 
 const line = { productName: "Pacenote Dev", signingKeyVar: "TAURI_SIGNING_PRIVATE_KEY_DEV", updates: "https://pacenote-volya-api.bodco.pm/updates/win/latest.json" };
@@ -81,5 +81,13 @@ describe("the Google client of the build", () => {
     expect(googleEnv({ PACENOTE_GOOGLE_CLIENT_ID: "id", PACENOTE_GOOGLE_CLIENT_SECRET: "s", OTHER: "x" })).toEqual({ PACENOTE_GOOGLE_CLIENT_ID: "id", PACENOTE_GOOGLE_CLIENT_SECRET: "s" });
     expect(googleEnv({ PACENOTE_GOOGLE_CLIENT_ID: "id" })).toEqual({});
     expect(googleEnv({})).toEqual({});
+  });
+});
+
+describe("the Outlook client id of the build (PB-456)", () => {
+  it("passes the id alone, trimmed, or nothing", () => {
+    expect(outlookEnv({ PACENOTE_MS_CLIENT_ID: " 0000-id ", PACENOTE_GOOGLE_CLIENT_SECRET: "s" })).toEqual({ PACENOTE_MS_CLIENT_ID: "0000-id" });
+    expect(outlookEnv({ PACENOTE_MS_CLIENT_ID: "  " })).toEqual({});
+    expect(outlookEnv({})).toEqual({});
   });
 });

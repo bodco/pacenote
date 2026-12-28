@@ -136,6 +136,14 @@ def google_key(account: str, calendar: str) -> str:
     return "g:" + (account or "") + "|" + (calendar or "")
 
 
+def cal_key(account: str, calendar: str, provider: Any = None) -> str:
+    """A calendar's key: Google's `g:` (the Mac's TeamCalendar.googleKey), `m:` for an Outlook calendar (PB-456), so
+    one address with a Google and a Microsoft account keeps two calendars apart."""
+    if provider == "microsoft":
+        return "m:" + (account or "") + "|" + (calendar or "")
+    return google_key(account, calendar)
+
+
 # ---------------------------------------------------------------- which events go, and what leaves the PC
 
 def _date(s: Any) -> Optional[_dt.datetime]:
@@ -174,7 +182,7 @@ def source(row: dict) -> Optional[dict]:
     s, e = _date(row.get("start")), _date(row.get("end"))
     if not s or not e:
         return None
-    keys = row.get("calendars") if isinstance(row.get("calendars"), list) else [google_key(row.get("account", ""), row.get("calendar", ""))]
+    keys = row.get("calendars") if isinstance(row.get("calendars"), list) else [cal_key(row.get("account", ""), row.get("calendar", ""), row.get("provider"))]
     people = row.get("people") if isinstance(row.get("people"), list) else []
     att = row.get("attendees") if isinstance(row.get("attendees"), int) else len(people)
     return {"title": (row.get("title") or "").strip(), "start": s, "end": e, "attendees": max(0, att),
@@ -399,7 +407,7 @@ def settings_view(st: dict, me: str, calendars: Any) -> dict:
     cals = []
     for c in calendars if isinstance(calendars, list) else []:
         if isinstance(c, dict) and isinstance(c.get("account"), str) and isinstance(c.get("id"), str):
-            k = google_key(c["account"], c["id"])
+            k = cal_key(c["account"], c["id"], c.get("provider"))
             cals.append({"key": k, "account": c["account"], "name": c.get("name") or c["id"], "team": k in ticked(st, me),
                          "phone": k in phone_ticked(st, me)})
     return {"ok": True, "email": owner(me), "team": {"on": enabled(st, me), "ticked": ticked(st, me), "notice_seen": notice_seen(st, me)},

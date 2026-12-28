@@ -1,5 +1,5 @@
-// Up next and the Google calendars (parity D7, D8): the shapes the shell returns (gcal.rs, from the core's
-// livetips_m0.gcal) and the pure helpers the two components use.
+// Up next and the Google and Outlook calendars (parity D7, D8, PB-456): the shapes the shell returns (gcal.rs and
+// mscal.rs, from the core's livetips_m0.gcal and mscal) and the pure helpers the components use.
 import type { Lang, T } from "./i18n";
 
 export type Place = "now" | "up_next" | "missed";
@@ -15,13 +15,18 @@ export type UpEvent = {
   link: string | null;
   place: Place;
   people: { name: string; email: string }[];
+  /** PB-456: "microsoft" for an Outlook event; a Google one has none */
+  provider?: "microsoft";
 };
 export type Calendar = { id: string; name: string; primary: boolean; on: boolean };
 export type AccountStatus = "ok" | "reconnect" | "no_scope" | "error";
-export type CalAccount = { email: string; status: AccountStatus; calendars: Calendar[] };
+/** `provider` "microsoft": an Outlook account (PB-456); a Google one has none. */
+export type CalAccount = { email: string; status: AccountStatus; calendars: Calendar[]; provider?: "microsoft" };
 export type EmptyCause = "no_account" | "no_scope" | "reconnect" | "all_off" | "error";
-export type UpNextData = { enabled: boolean; accounts: CalAccount[]; events: UpEvent[]; empty: EmptyCause | null };
+/** `outlook`: this build has the Outlook calendar (only then is it named on Home). */
+export type UpNextData = { enabled: boolean; accounts: CalAccount[]; events: UpEvent[]; empty: EmptyCause | null; outlook?: true };
 export type GoogleStatus = { enabled: boolean; accounts: { email: string; calendar: boolean; drive?: boolean; links?: boolean; meet?: boolean }[] };
+export type OutlookStatus = { enabled: boolean; accounts: { email: string; calendar: boolean }[] };
 
 /** Refresh every 5 minutes, as on the Mac (rules/google.yaml > calendar.window). */
 export const REFRESH_MS = 5 * 60 * 1000;
@@ -33,7 +38,17 @@ export function parseUpNext(v: unknown): UpNextData {
     accounts: Array.isArray(o.accounts) ? o.accounts : [],
     events: Array.isArray(o.events) ? o.events.filter((e) => e && e.place !== undefined) : [],
     empty: (o.empty ?? null) as EmptyCause | null,
+    ...(o.outlook ? { outlook: true as const } : {}),
   };
+}
+
+export const isOutlook = (a: { provider?: string }) => a.provider === "microsoft";
+
+/** The Outlook sign-in's errors from the shell (`outlook_<why>`, mscal.rs) as text keys. */
+export function outlookSigninError(e: unknown): string | null {
+  const s = String((e as { message?: unknown })?.message ?? e);
+  const m = /outlook_(denied|timeout|exchange_failed|bad_callback|no_client)/.exec(s);
+  return m ? `outlook.error.${m[1]}` : null;
 }
 
 /** Now first, then Up next by start, then Missed, newest first. */
