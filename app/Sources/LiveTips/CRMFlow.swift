@@ -400,6 +400,7 @@ struct CRMCallRow: View {
 enum CRMUpdateWindow {
     static var window: NSWindow?
     static func show(file: String, only: Set<String>? = nil, portal: String? = nil) {
+        guard SignInGate.pass("crm update", again: { show(file: file, only: only, portal: portal) }) else { return }      // PB-443
         let w = window ?? NSWindow(contentViewController: NSHostingController(rootView: AnyView(EmptyView())))
         let hc = NSHostingController(rootView: Localized { CRMUpdateView(file: file, only: only, retryPortal: portal) })
         hc.sizingOptions = []      // 0.8.7.1: the window grew to 1572 pt and Apply was below the screen

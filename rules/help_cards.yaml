@@ -183,7 +183,7 @@
   what: {en: "Picture chooses what is on the screen recording: a call window found by itself (Zoom, Teams, Webex, FaceTime, a Slack huddle, a browser tab) or a whole display. Quality sets the file size.", uk: "Картинка обирає, що буде на відеозаписі: вікно дзвінка, знайдене само (Zoom, Teams, Webex, FaceTime, Slack huddle, вкладка браузера), або весь дисплей. Якість задає розмір файлу."}
   how: {en: "Pick the window or display, then a quality.", uk: "Оберіть вікно чи дисплей, потім якість."}
   where: {en: "Settings > Call recording > Advanced", uk: "Налаштування > Запис дзвінка > Додатково"}
-  limits: {en: "Pacenote's own windows (tips, brief) are never in the recording.", uk: "Власні вікна Pacenote (підказки, бриф) ніколи не потрапляють у запис."}
+  limits: {en: "Pacenote's own windows (tips, Meeting Sheet) are never in the recording.", uk: "Власні вікна Pacenote (підказки, Meeting Sheet) ніколи не потрапляють у запис."}
   words: {en: ["picture", "window", "display", "quality", "codec", "size"], uk: ["картинка", "вікно", "дисплей", "якість", "кодек", "розмір"]}
 
 - id: "recording-upload"
@@ -395,7 +395,7 @@
   setting_ids: ["ai.agent"]
   anchor: {en: "141z1-co-driver-a-prompter-and-answers-to-anyones-questions-0100-beta", uk: "141z1-co-driver-суфлер-і-відповіді-на-питання-будь-кого-0100-бета"}
   title: {en: "Call agent (beta)", uk: "Агент дзвінка (бета)"}
-  what: {en: "One Claude agent for the whole call. When the brief has no answer, it looks through the brief, the call so far, your project folders and earlier calls.", uk: "Один агент Claude на весь дзвінок. Коли в брифі немає відповіді, він шукає в брифі, в дзвінку досі, у ваших папках проєктів і в попередніх дзвінках."}
+  what: {en: "One Claude agent for the whole call. When the Meeting Sheet has no answer, it looks through that, the call so far, your project folders and earlier calls.", uk: "Один агент Claude на весь дзвінок. Коли в Meeting Sheet немає відповіді, він шукає в ньому, в дзвінку досі, у ваших папках проєктів і в попередніх дзвінках."}
   how: {en: "Turn the agent on, then choose its model and how much it may spend on one call.", uk: "Увімкніть агента, потім оберіть його модель і скільки він може витратити на один дзвінок."}
   where: {en: "Settings > AI > Advanced", uk: "Налаштування > AI > Додатково"}
   limits: {en: "It needs a Claude API key, your Claude account is not used for it. Sonnet answers best, Haiku costs about twenty times less.", uk: "Йому потрібен API-ключ Claude, ваш акаунт Claude для нього не використовується. Sonnet відповідає найкраще, Haiku коштує приблизно у двадцять разів менше."}
@@ -548,7 +548,7 @@
   setting_ids: []
   anchor: {en: "50-before-the-call-model-and-preparation", uk: "50-перед-дзвінком-модель-і-підготовка"}
   title: {en: "Prepare before a call", uk: "Підготовка перед дзвінком"}
-  what: {en: "A short brief before the call: facts from your project folders and notes, so the tips during the call are richer.", uk: "Короткий бриф перед дзвінком: факти з ваших папок проєкту і нотаток, щоб підказки під час дзвінка були багатші."}
+  what: {en: "A short Meeting Sheet before the call: facts from your project folders and notes, so the tips during the call are richer.", uk: "Короткий Meeting Sheet перед дзвінком: факти з ваших папок проєкту і нотаток, щоб підказки під час дзвінка були багатші."}
   how: {en: "Open Start call, pick the call and press Prepare now. Two lines in Call context (the goal, what to look for) already help a lot.", uk: "Відкрийте Start call, оберіть дзвінок і натисніть Prepare now. Дві стрічки в Call context (мета, на що звернути увагу) уже дуже допомагають."}
   where: {en: "Start call", uk: "Start call"}
   limits: {en: "It takes time and some AI cost. Which AI does it is chosen in Settings > AI.", uk: "Це забирає час і трохи грошей на AI. Який AI це робить, обирають у Налаштування > AI."}

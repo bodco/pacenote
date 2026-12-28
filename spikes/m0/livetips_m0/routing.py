@@ -948,6 +948,16 @@ class RoutedProvider(Provider):
         """PB-162 T2: the one place a leg is called (an answer, a probe, the quota_error pass), so a per-request
         recorder sees every provider call; the call gate of an ask (spec 6.3, T9) goes here too."""
         why = self._refusal(route, kind)
+        if why == "executor_busy":
+            # PB-162 T15 (4.4): a call, a preparation or a Meeting Sheet build began after order() was taken; the
+            # local model is theirs now. A refusal like the spend one: no call, no mark, the walk goes on.
+            self._refused.add(route)
+            if self.recorder is not None:
+                self.recorder.refuse(route, kind, why)
+            c = Completion(model=kw.get("model", ""), t_start=time.monotonic(), t_done=time.monotonic(),
+                           error="Refused: " + why)
+            c.refused = why
+            return c
         if why and why not in SPEND_REFUSALS:   # T9 backstop: never reached through order(), probe() or _run
             raise RuntimeError("call gate: refused call reached _call")
         hold, book = None, None

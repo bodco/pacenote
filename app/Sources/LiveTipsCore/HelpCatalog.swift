@@ -12,7 +12,7 @@ public enum HelpCatalogData {
 """#
     /// "<docs file>:<lang>": SHA-256 of every heading slug of docs/<lang>/<file>.md, in order, NFC, joined by LF.
     public static let docsHeadingsSHA256: [String: String] = [
-        "live-tips:en": "6dc985d500b7dc5b5880a97dfbd53f0b07e5dba98ece977adf117b60af96b096",
-        "live-tips:uk": "d754cd7d01f66d39173c1862e3e1a9af834df752f741220408f6fd64aefdc2f7",
+        "live-tips:en": "4200daebb76ef65118dadd575febebe09c31beee70b67ca45e1dc151dd720cd1",
+        "live-tips:uk": "bddd86808a91f9360d923fc84c988e1953bd5a34ecdac36d42443ff0bd9e5dd9",
     ]
 }

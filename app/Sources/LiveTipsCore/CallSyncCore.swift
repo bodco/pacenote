@@ -358,11 +358,40 @@ public enum CallSync {
 
     static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
 
+    /// PB-388: the call's calendar event in the state's `meta` (this Mac only): its uid and its start as the key hashes it.
+    public static let eventMetaKeys = ["event_uid", "event_start"]
+
+    /// PB-388: what a call keeps of the calendar event it was started from (`uid ?? id` and the start, as the phone
+    /// calendar upload takes them); empty without both.
+    public static func eventMeta(uid: String?, start: Date?) -> [String: String] {
+        guard let u = uid, !u.isEmpty, let s = start else { return [:] }
+        return ["event_uid": String(u.prefix(600)), "event_start": iso.string(from: s)]
+    }
+
+    /// PB-388: the call's details at its end: the latest wins, except the event kept first (a continued part, a moved or
+    /// deleted event never changes it). Half an event is never kept. The same rule as the PC's call_sync.merge_meta.
+    public static func mergeMeta(_ old: [String: String], _ new: [String: String]) -> [String: String] {
+        var o = old
+        for (k, v) in new where !eventMetaKeys.contains(k) && !v.isEmpty { o[k] = v }
+        let has = { (m: [String: String]) in eventMetaKeys.allSatisfy { !(m[$0] ?? "").isEmpty } }
+        if !has(old), has(new) { for k in eventMetaKeys { o[k] = new[k] } }
+        return o
+    }
+
+    /// PB-388: the call's event_key, the phone calendar upload's key of its event (PhoneCalendar.eventKey with the same
+    /// account id); nil without a kept event or an account id, and for a private project or call.
+    public static func eventKey(meta: [String: String], userID: String, privateProject: Bool, privateCall: Bool) -> String? {
+        guard !privateProject, !privateCall, !userID.isEmpty, let uid = meta["event_uid"], !uid.isEmpty,
+              let s = meta["event_start"], let start = iso.date(from: s) else { return nil }
+        return PhoneCalendar.eventKey(userID: userID, sourceKey: uid, start: start)
+    }
+
     /// PUT /v1/calls/{client_call_id}. 0.13.0: with the consent record and the call's numbers. No participants: their
     /// names wait for the lawyer (owner 15.11) and their emails are never sent.
     public static func callBody(projectID: String, title: String, start: Date, durationS: Int, meta: [String: String],
                                 appVersion: String, consent: [String: Any]? = nil, analysis: [String: Any]? = nil,
-                                orgID: String = "", isPrivate: Bool = false, seriesKey: String? = nil) -> [String: Any] {
+                                orgID: String = "", isPrivate: Bool = false, seriesKey: String? = nil,
+                                eventKey: String? = nil) -> [String: Any] {
         func m(_ k: String, _ max: Int) -> String { String((meta[k] ?? "").prefix(max)) }
         var o: [String: Any] = ["project_id": projectID, "title": String(title.prefix(300)), "started_at": iso.string(from: start),
                                 "duration_s": max(0, durationS), "call_type": m("call_type", 50), "audience": m("audience", 50),
@@ -374,6 +403,8 @@ public enum CallSync {
         if isPrivate { o["is_private"] = true }
         // 0.20.0 (B9, server 0.12.0): the series as an opaque HMAC (TeamCalls.seriesKey), never the title or the rule
         if let k = seriesKey, k.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil { o["series_key"] = k }
+        // PB-388 (server PB-29 4.9): the calendar event the call was held for, as its opaque key only
+        if let k = eventKey, PhoneCalendar.Contract.validKey(k) { o["event_key"] = k }
         return o
     }
 

@@ -182,7 +182,7 @@ struct MeetingSheetTab: View {
                         if !doc.note.isEmpty { Text(doc.note).font(PN.Font.caption).foregroundStyle(PN.C.pending) }
                         // PB-100: the last fact of a block deleted and the block is no longer shown: Undo stays here
                         if let u = doc.undo, !(u.blockID == s.block(.myFocus)?.id ? myFocusShown(s) : s.shownBlocks.contains(where: { $0.id == u.blockID })) {
-                            PageCard(spacing: 4) { SheetUndoRow(doc: doc, undo: u) }
+                            PageCard(spacing: 4) { SheetUndoRow(doc: doc, undo: u) }.id("sheet-undo-top")
                         }
                         myFocus(s).id("sheet-block-" + (s.block(.myFocus)?.id ?? "my_focus"))
                         ForEach(s.shownBlocks.filter { $0.type != .myFocus }) { b in
@@ -200,6 +200,12 @@ struct MeetingSheetTab: View {
                 .background(GeometryReader { g in
                     Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w }
                 })
+                // PB-432: the Undo of a block that just went away sits at the top: bring it into view
+                .onChange(of: doc.undo?.fact.id) { _, id in
+                    guard id != nil, let u = doc.undo, let s = doc.sheet,
+                          !(u.blockID == s.block(.myFocus)?.id ? myFocusShown(s) : s.shownBlocks.contains(where: { $0.id == u.blockID })) else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("sheet-undo-top", anchor: .top) }
+                }
             }
         } else {
             PageCard { PageEmpty(icon: "doc.text", title: L("sheet.ui.err.read"), text: doc.path) }
@@ -255,16 +261,12 @@ struct MeetingSheetTab: View {
                 PageLabel(text: L("sheet.ui.myFocus")) { Text(L("sheet.ui.myFocus.yours")).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
                 let facts = b.facts
                 let extra = facts.filter { f in !prefs.focus.contains { $0.caseInsensitiveCompare(f.label ?? "") == .orderedSame } }
-                ForEach(prefs.focus, id: \.self) { field in
-                    if let f = facts.first(where: { ($0.label ?? "").caseInsensitiveCompare(field) == .orderedSame }) {
-                        SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable()
-                    } else {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(field + ":").font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)
-                            Label(L("sheet.ui.status.notFound"), systemImage: "questionmark.circle").font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.pending)
-                        }
-                        .padding(.vertical, 3)
-                    }
+                // PB-399: the fields with an answer are rows; the ones nobody answered are one short line, not one warning each
+                let rows = SheetFocusRows.of(fields: prefs.focus, facts: facts)
+                ForEach(rows.answered) { f in SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable() }
+                if !rows.unanswered.isEmpty {
+                    Label(L("sheet.ui.myFocus.noAnswer", ["list": rows.unanswered.joined(separator: ", ")]), systemImage: "questionmark.circle")
+                        .font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.pending).padding(.vertical, 3)
                 }
                 ForEach(extra) { f in SheetFactRow(doc: doc, fact: f, ctx: .of(s, f)).equatable() }
                 if let u = doc.undo, u.blockID == b.id { SheetUndoRow(doc: doc, undo: u) }   // PB-100
@@ -776,10 +778,6 @@ struct SheetReadinessTab: View {
                     }
                     if (s.readiness?.checks ?? []).isEmpty { Text(L("sheet.ui.ready.noChecks")).font(PN.Font.body).foregroundStyle(PN.C.text3) }
                 }
-                PageCard(spacing: 4) {
-                    PageLabel(text: L("sheet.ui.ready.team"))
-                    Text(L("sheet.ui.ready.teamLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                }
             }
         }
     }
@@ -1167,6 +1165,7 @@ enum SheetViewWindow {
     static var windows: [String: NSWindow] = [:]
 
     static func show(path: String, model m: StartCallModel) {
+        guard SignInGate.pass("sheet view", again: { show(path: path, model: m) }) else { return }      // PB-443
         if let w = windows[path], w.isVisible { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         AnalyticsTracker.shared.begin("sheet_open")      // S5: perf sheet_open, to the sheet on screen (SheetWindowBody)
         let doc = SheetDoc(path: path)

@@ -14,9 +14,9 @@ the last 14 days).
 
 H20 (PB-29 P1, the Mac's LiveTipsCore/PhoneCalendar.swift and LiveTips/PhoneCalendarSync.swift): the same sync also
 uploads, owner only, the events of the calendars ticked under Show on my phone (off until turned on) to PUT
-/v1/m/events (the whole set, with an opaque event key and the project id of a project that syncs and is not private by
+/v1/me/events (the whole set, with an opaque event key and the project id of a project that syncs and is not private by
 default), and for an upcoming event with a prepared Meeting Sheet in that project, that sheet (as the call sync sends
-it, PUT /v1/m/events/<key>/sheet); a sheet the person took back is deleted there (DELETE). Windows has one current
+it, PUT /v1/me/events/<key>/sheet); a sheet the person took back is deleted there (DELETE). Windows has one current
 project (`project` in the request, from projects.json); SX3 modes are not on Windows yet, so every project acts as M1.
 
 `events` are the rows of `gcal events` (account, calendar, title, start, end, link, people): the calendar key of a row
@@ -408,8 +408,9 @@ def settings_view(st: dict, me: str, calendars: Any) -> dict:
 
 # ---------------------------------------------------------------- H20: the phone calendar (owner only)
 
-EVENTS_PATH = "/v1/m/events"
-PHONE_FIELDS = FIELDS + ("event_key", "project_id")
+EVENTS_PATH = "/v1/me/events"   # PB-384: the server's upload route (bearer); /v1/m/... is the phone's own reading side
+# PB-384: the names of the server's EventIn (PUT /v1/me/events refuses any other field), not the team calendar's
+PHONE_FIELDS = ("event_key", "title", "starts_at", "ends_at", "attendee_count", "link", "project_id")
 
 
 def sheet_path(key: str) -> str:
@@ -465,9 +466,10 @@ def phone_state(st: dict, me: str) -> dict:
 
 
 def event_key(user_id: str, source_key: str, start: _dt.datetime) -> str:
-    """Opaque and stable: the same occurrence keeps it on every PC of the account; it says nothing about the event."""
+    """Opaque and stable: the same occurrence keeps it on every PC and Mac of the account; it says nothing about the
+    event. PB-384: the whole SHA-256, 64 lowercase hex characters, the only form the server takes (`^[0-9a-f]{64}$`)."""
     s = "pn-event|" + user_id + "|" + source_key + "|" + iso(start)
-    return hashlib.sha256(s.encode("utf-8")).digest()[:16].hex()
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
 def in_window(e: dict, now: _dt.datetime) -> bool:
@@ -479,8 +481,9 @@ def phone_select(rows: List[dict], on: bool, ticks: List[str], now: _dt.datetime
 
 
 def phone_event(e: dict, user_id: str) -> dict:
-    o = event(e)
-    o["event_key"] = event_key(user_id, e["uid"], e["start"])
+    t = event(e)
+    o = {"event_key": event_key(user_id, e["uid"], e["start"]), "title": t["title"], "starts_at": t["start"],
+         "ends_at": t["end"], "attendee_count": t["attendees"], "link": t["link"]}
     if e.get("project_id"):
         o["project_id"] = e["project_id"]
     return o
@@ -488,7 +491,13 @@ def phone_event(e: dict, user_id: str) -> dict:
 
 def phone_body(rows: List[dict], user_id: str) -> dict:
     evs = sorted(rows, key=lambda e: (e["start"], e["title"], event_key(user_id, e["uid"], e["start"])))
-    return {"events": [phone_event(e, user_id) for e in evs]}
+    out, seen = [], set()
+    for e in evs:   # PB-384: one event per event_key (the server refuses the set otherwise); one event in two calendars
+        o = phone_event(e, user_id)
+        if o["event_key"] not in seen:
+            seen.add(o["event_key"])
+            out.append(o)
+    return {"events": out}
 
 
 def project_goes(syncs: bool, private_by_default: bool) -> bool:

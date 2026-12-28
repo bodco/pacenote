@@ -75,7 +75,7 @@ describe("Up next on Home", () => {
     expect(rows[1]!.querySelector("button")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Start the call Weekly sync with Emily" }));
     // W15 (D11): the event's id and end go with the call (one call per meeting, the time coach); no link, no opening
-    expect(c.startCall).toHaveBeenCalledWith(undefined, "Weekly sync with Emily", { id: "k1@1", endMs: Date.parse(at(10, 30, 18)), link: false, startMs: expect.any(Number), meetLink: null });
+    expect(c.startCall).toHaveBeenCalledWith(undefined, "Weekly sync with Emily", { id: "k1@1", endMs: Date.parse(at(10, 30, 18)), link: false, startMs: expect.any(Number), meetLink: null, uid: "k1@1" });
     await waitFor(() => expect(calls.find((x) => x.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1@1" }));
     expect(calls.some((x) => x.cmd === "pn_open_meeting")).toBe(false);
   });

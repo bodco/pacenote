@@ -247,7 +247,12 @@ public struct StorageMigrationScreen: Equatable {
     /// Local delete is part of this move only in M2 and only for a folder known to be plain and local (4.6, 8.2 step 5).
     public var removesLocally: Bool { target == .server && folder.mayDeleteLocally }
 
-    public var title: MigrationText { MigrationText("storage.migrate.dryRun.title") }
+    /// PB-438: a move that ended says so in its title, never "Check before moving" again.
+    public var title: MigrationText { MigrationText(phase == .done ? "storage.migrate.doneTitle" : "storage.migrate.dryRun.title") }
+    /// PB-438: the done line with the number of files, shown with a check once the move ended; nil before.
+    public var doneLine: MigrationText? {
+        phase == .done ? MigrationText("storage.migrate.done", ["n": "\(dryRun.files)"]) : nil
+    }
     public var subtitle: MigrationText { MigrationText("storage.migrate.dryRun.sub") }
 
     public var summary: MigrationText {

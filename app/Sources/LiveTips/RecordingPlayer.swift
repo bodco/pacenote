@@ -13,6 +13,7 @@ final class RecordingPlayerWindow: NSObject, NSWindowDelegate {
     private let player: AVPlayer
 
     static func show(path: String) {
+        guard SignInGate.pass("recording player", again: { show(path: path) }) else { return }      // PB-443
         if let w = windows[path] { w.window.makeKeyAndOrderFront(nil); return }
         let w = RecordingPlayerWindow(path: path)
         windows[path] = w

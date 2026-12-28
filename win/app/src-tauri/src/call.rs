@@ -40,6 +40,9 @@ pub struct StartArgs {
     pub event_start_ms: Option<i64>,
     #[serde(default)]
     pub meet_link: Option<String>,
+    /// PB-388: the event's calendar uid (iCalUID, else its id), the source of the key the phone calendar upload makes
+    #[serde(default)]
+    pub event_uid: Option<String>,
     /// W15 (A16, PB-130): continue the last ended call (its stored request plus `resume_file`, from the core).
     #[serde(default)]
     pub continue_call: bool,
@@ -77,6 +80,14 @@ pub struct StartArgs {
     /// standby call too.
     #[serde(default)]
     pub meeting_event: Option<bool>,
+}
+
+/// PB-388: the calendar event a call started from, as the core's call_sync keeps it ({"uid", "start_ms"}), taken from
+/// the start's arguments (a later move or delete of the event never changes it). None without both.
+pub fn event_ref(a: &StartArgs) -> Option<Value> {
+    let uid = a.event_uid.as_deref().map(str::trim).filter(|u| !u.is_empty())?;
+    let start = a.event_start_ms?;
+    Some(json!({ "uid": uid, "start_ms": start }))
 }
 
 /// The meeting types Start call offers (the Mac's call_type values the engine and the recorder know).
@@ -368,6 +379,24 @@ mod tests {
         for k in ["call_type", "sales", "recording", "rec_source", "deck"] {
             assert!(r.get(k).is_none(), "{k}");
         }
+    }
+
+    #[test]
+    fn the_calls_event_goes_to_the_sync_and_never_to_the_recorder() {
+        // PB-388: the event's uid and start, from the start's arguments; nothing without both
+        let mut a = args("Pricing", "en", &[]);
+        a.event_id = Some("g-123".into());
+        a.event_uid = Some(" uid-a ".into());
+        a.event_start_ms = Some(1_800_000_000_000);
+        assert_eq!(event_ref(&a), Some(json!({"uid": "uid-a", "start_ms": 1_800_000_000_000i64})));
+        let r = start_request(&a, Path::new("C:/calls")).unwrap();
+        assert!(r.get("event_uid").is_none() && !r.to_string().contains("uid-a"), "the start request does not carry it");
+        a.event_start_ms = None;
+        assert_eq!(event_ref(&a), None);
+        a.event_start_ms = Some(1);
+        a.event_uid = Some("  ".into());
+        assert_eq!(event_ref(&a), None);
+        assert_eq!(event_ref(&args("Ad hoc", "en", &[])), None, "a call without an event");
     }
 
     #[test]

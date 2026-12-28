@@ -13,11 +13,31 @@ final class CallEngine {
     var sidecar: Process?
     /// PB-190: the error code (Analytics.errorCode) of the last 2 KB of one of the app's logs; never the text.
     func logTailCode(_ name: String) -> String {
-        guard let h = FileHandle(forReadingAtPath: (appRoot as NSString).appendingPathComponent("logs/" + name)) else { return "other" }
+        guard let tail = logTail(name) else { return "other" }
+        return Analytics.errorCode(message: tail)
+    }
+    /// The last 2 KB of one of the app's logs (read it off the main thread), nil when there is no log.
+    func logTail(_ name: String) -> String? {
+        guard let h = FileHandle(forReadingAtPath: (appRoot as NSString).appendingPathComponent("logs/" + name)) else { return nil }
         defer { try? h.close() }
         let size = (try? h.seekToEnd()) ?? 0
         try? h.seek(toOffset: size > 2048 ? size - 2048 : 0)
-        return Analytics.errorCode(message: String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self))
+        return String(decoding: (try? h.readToEnd()) ?? Data(), as: UTF8.self)
+    }
+    /// PB-430 (part 2): the notes of a call failed. No AI signed in (the engine's `no_ai` on its last line of this run in
+    /// notes.log) says so with Settings > AI and that the notes can be made later on the call page; any other failure
+    /// keeps `key` (or `key.other`). Never the log's words or path.
+    func notifyNotesFailed(key: String) {
+        DispatchQueue.global(qos: .utility).async {
+            guard NoAIGate.notesNoAI(logTail: self.logTail("notes.log") ?? "") else {
+                self.notifyFromLogTail("notes.log", key: key)
+                return
+            }
+            AppLog.app("notes: no AI signed in")
+            DispatchQueue.main.async {
+                self.notify(AIGate.sentence + " " + L(key + ".noAI"), level: .error, settingsTab: NoAIGate.settingsTab)
+            }
+        }
     }
     /// PB-190: shows `key` (or `key.other`) as an error notice; the log is read off the main thread (PB-164).
     func notifyFromLogTail(_ log: String, key: String) {
@@ -479,7 +499,12 @@ final class CallEngine {
         }
         recorder = p
         CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])     // PB-274: call_ended on_battery and energy_mw
-        PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) })     // PB-344: logs/perf.jsonl every 5 s
+        // PB-344: logs/perf.jsonl every 5 s; 0.36.2: with what was on in this call (code words and yes or no only)
+        PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) },
+                                 features: ["type": Analytics.callType(request["call_type"] as? String), "tips": Analytics.provider(route: tipsRoute),
+                                            "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
+                                            "brief": CallBriefSignal.chosen(request), "auto_record": c.recording.auto,
+                                            "resumed": resume != nil, "ready": startReady])
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
@@ -571,6 +596,9 @@ final class CallEngine {
             if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
                p.resume == nil || p.accepted != nil {
                 p.sidecarStarted = true
+                // PB-388: the calendar event the call started from stays with the call from now on (the first kept wins)
+                let req = callRequest
+                MainActor.assumeIsolated { CallSyncService.shared.keepEvent(request: req, transcript: file) }    // the poll runs on main
                 if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
@@ -623,7 +651,7 @@ final class CallEngine {
             // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
             let refused = p.resume != nil && p.accepted == nil
             let prior = refused ? 0 : (p.resume?.lines ?? 0)
-            if refused { self.stopAt = nil } else {
+            if refused { self.stopAt = nil; PerfSampler.shared.cancel() } else {      // no call: the performance log is back outside a call
                 self.recorderEnded(file: st.file ?? self.lastFile, priorLines: prior, resumed: p.accepted ?? 0,
                                    priorSeconds: p.resume?.recordedSeconds)
             }
@@ -654,7 +682,10 @@ final class CallEngine {
                                        // 0.12.0 (B8b): kept for the server copy of the call
                                        "call_type": (self.callRequest["call_type"] as? String) ?? "",
                                        "audience": (self.callRequest["audience"] as? String) ?? "",
-                                       "language": (self.callRequest["me_lang"] as? String) ?? ""]
+                                       "language": (self.callRequest["me_lang"] as? String) ?? "",
+                                       // PB-388: the calendar event the call was started from (uid and start, local only)
+                                       "event_uid": (self.callRequest["event_uid"] as? String) ?? "",
+                                       "event_start": (self.callRequest["event_start"] as? String) ?? ""]
             if let h = ResumableCall.historyAtPartEnd(ended, continued: p.resume != nil) {
                 info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
             }
@@ -1101,7 +1132,7 @@ final class CallEngine {
             // PB-190: notes that did not come say so (the log has the reason), instead of writing nothing
             if !ok {
                 AppLog.app("notes: failed call=\(AppLog.stem(file)) exit=\(proc.terminationStatus) (see notes.log)")
-                CallEngine.shared.notifyFromLogTail("notes.log", key: "preflight.notesFailed")
+                CallEngine.shared.notifyNotesFailed(key: "preflight.notesFailed")      // PB-430: no AI signed in says so
             }
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("notes_after", ms: ms, provider: actual ?? prov, ok: ok)
@@ -1282,7 +1313,9 @@ final class CallEngine {
                     MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, usd) }
                 }
                 let err: String? = (d["ok"] as? Bool) == true ? nil
-                    : otherRun ? L("transcript.spk.rewriteBusy") : ((d["error"] as? String) ?? L("page.mn.failed"))
+                    : otherRun ? L("transcript.spk.rewriteBusy")
+                    : NoAIGate.isNoAI(d) ? AIGate.sentence      // PB-430 (part 2): never the engine's raw text
+                    : ((d["error"] as? String) ?? L("page.mn.failed"))
                 if err == nil { CallEngine.shared.settleOwedNotes(file: file) }      // PB-377: Make wrote the owed notes
                 MainActor.assumeIsolated {
                     if err == nil { CallEngine.shared.fillNotionNotes(file: file) }     // PB-127: the Notion page gets the new notes
@@ -1353,6 +1386,8 @@ final class CallEngine {
                     guard ok else {
                         AnalyticsTracker.shared.error("ai", proc.terminationReason == .uncaughtSignal ? "crashed" : "other", provider: prov, fallbackTo: nil)
                         AppLog.app("notes: rewrite failed call=\(AppLog.stem(file))")
+                        // PB-430 (part 2): no AI signed in is the shared sentence, never the engine's raw text
+                        if NoAIGate.isNoAI(d) { done(AIGate.sentence, []); return }
                         done((d["error"] as? String).map { L("transcript.spk.rewriteFailed", ["error": String($0.prefix(200))]) } ?? L("page.mn.failed"), [])
                         return
                     }
@@ -2139,7 +2174,12 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             let power = CallEnergy.shared.end()       // PB-274: on_battery and energy_mw of this call, before a next start
-            PerfSampler.shared.stop()                 // PB-344
+            // PB-344; 0.36.2: the call's one line in logs/perf-calls.jsonl, with how the speech model kept up
+            var perfEnd: [String: Any] = ["lines": lines, "on_battery": power?.onBattery ?? false]
+            if let r = lastAsrRtf { perfEnd["asr_rtf"] = r }
+            if let q = lastQueuePeak { perfEnd["queue_peak"] = q }
+            if let mw = power?.milliwatts { perfEnd["energy_mw"] = mw }
+            PerfSampler.shared.stop(summary: perfEnd)
             if let power { AppLog.app(PerfSampler.energyLine(power)) }      // PB-344: the same energy in app.log
             // PB-130: the quality facts and the judge of a continued part read the whole call's minutes (call_ended: this part's)
             let callMins = resumed > 0 ? ResumableCall.wholeCallMinutes(partSeconds: Date().timeIntervalSince(s), priorSeconds: priorSeconds)

@@ -160,7 +160,18 @@ func notesOwedHoldThroughCore() {
     }
     let size = ((try? fm.attributesOfItem(atPath: md))?[.size] as? NSNumber)?.intValue ?? 0
     e["state"] = "confirmed"; e["hmac_plain"] = "h"; e["object_id"] = "o-1"; e["size"] = size; e["mtime_ns"] = NSNull()
-    ents[key] = e; doc["entries"] = ents
+    ents[key] = e
+    // PB-367: the call's quality file, written and confirmed (a recorded call is wiped only after it)
+    let quality = (md as NSString).deletingLastPathComponent + "/.work/sync.app.quality.json"
+    try? fm.createDirectory(atPath: (quality as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    fm.createFile(atPath: quality, contents: Data("{\"local\": {}, \"judge\": {\"state\": \"done\"}}\n".utf8))   // the judge is done
+    if let qrel = WorkspaceService.relative(quality, root: root) {
+        var q = e
+        q["size"] = ((try? fm.attributesOfItem(atPath: quality))?[.size] as? NSNumber)?.intValue ?? 0
+        q["object_id"] = "o-2"
+        ents[qrel] = q
+    }
+    doc["entries"] = ents
     try? JSONSerialization.data(withJSONObject: doc).write(to: url)
     let hold = WorkspaceService.relative(NotesOwed.holdPath(transcript: md), root: root) ?? ""
     expect(WorkspaceService.entries(root: root, bridge: bridge).entries[hold]?.state == "pending", "PB-377: the hold entry is pending")

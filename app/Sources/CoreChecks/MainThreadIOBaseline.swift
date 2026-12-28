@@ -133,7 +133,10 @@ enum MainThreadIOBaseline {
     /// same helpers as `barMenu` (the sync state of the call, the CRM link) while it is built, and `barMenu` stays for the
     /// other styles. No new file access: the sinks are the ones `barMenu` already reaches.
     /// 315 with 0.36.1: the Company playbook sync and clean-up run off the main thread (`CompanyPlaybookSync.syncAll`).
-    static let maxRoots = 315
+    /// 316 with PB-430 (part 2): `SheetDraft.checkAgain`, the preparation form's checks run again after Install components
+    /// or when Get ready brings the open form forward. No new file access: it calls `checkSources`, `checkSize` and
+    /// `loadCandidates`, which already reach the same sinks (`GoogleDriveCopy.existing` through `SheetDraft.request`).
+    static let maxRoots = 316
 
     /// 2026-12-23: old code of Settings and the project wizard that the guard sees for the first time, because their
     /// Daybook bodies are in the `Daybook/` surface. Clicks: the usage preview, Show log, Add sample, Import configs, Scan,

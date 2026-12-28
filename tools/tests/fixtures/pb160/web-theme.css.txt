@@ -589,7 +589,7 @@
   --pn-lbl-case: none;
   --pn-b-track: 0;
   --pn-lbl-track: 0;
-  --pn-d-track: -0.04em;
+  --pn-d-track: -0.02em;
   --pn-i-track: -0.02em;
   --pn-hero-w: 900;
   --pn-b-size: 14px;
@@ -676,7 +676,7 @@
   --pn-lbl-case: none;
   --pn-b-track: 0;
   --pn-lbl-track: 0;
-  --pn-d-track: -0.04em;
+  --pn-d-track: -0.02em;
   --pn-i-track: -0.02em;
   --pn-hero-w: 900;
   --pn-b-size: 14px;
@@ -764,7 +764,7 @@
   --pn-lbl-case: none;
   --pn-b-track: 0;
   --pn-lbl-track: 0;
-  --pn-d-track: -0.04em;
+  --pn-d-track: -0.02em;
   --pn-i-track: -0.02em;
   --pn-hero-w: 900;
   --pn-b-size: 14px;

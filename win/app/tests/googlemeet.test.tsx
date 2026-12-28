@@ -113,8 +113,13 @@ describe("a call started from the calendar carries its Meet link", () => {
   it("a Meet link goes to the shell, any other link does not", () => {
     expect(eventOf({ ...ev, link: "https://meet.google.com/abc-defg-hij" })).toEqual({
       id: "e1", endMs: Date.parse("2026-12-21T10:30:00Z"), link: true, startMs: Date.parse("2026-12-21T10:00:00Z"),
-      meetLink: "https://meet.google.com/abc-defg-hij" });
+      meetLink: "https://meet.google.com/abc-defg-hij", uid: "e1" });
     expect(eventOf({ ...ev, link: "https://zoom.us/j/1" }).meetLink).toBeNull();
     expect(eventOf({ ...ev, link: null }).meetLink).toBeNull();
+  });
+
+  it("PB-388: the event's calendar uid goes to the shell (its id without one), as the phone calendar keys it", () => {
+    expect(eventOf({ ...ev, link: null, uid: "abc123@google.com" }).uid).toBe("abc123@google.com");
+    expect(eventOf({ ...ev, link: null, uid: "" }).uid).toBe("e1");
   });
 });

@@ -296,13 +296,44 @@ func callDeleteSheetPB6() {
            "PB-6 T10a r2: the after-call HubSpot tasks mark their call while they run")
     expect(flow.contains("if running == nil { flow.loadSheet() }"), "PB-6 T10a r2: opening again during a run shows that run, not a new sheet")
 
-    // MARK: design r2: the confirm action uses the square Pacenote primary style, never a red or system prominent button
+    // MARK: PB-398: the buttons that delete are red (replaces the PB-6 design r2 rule "never red"); Cancel stays the default
     let sheetView = src("CallDeleteSheetView.swift")
-    let confirmLine = sheetView.components(separatedBy: "\n").first { $0.contains("L(\"call.delete.confirm\")") } ?? ""
-    expect(confirmLine.contains("Button(L(\"call.delete.confirm\"), action: confirm).buttonStyle(.pnPrimary)") && !confirmLine.contains("role:"),
-           "PB-6 design r2: Delete call is a .pnPrimary button with no destructive role")
+    func sheetLine(_ key: String) -> String { sheetView.components(separatedBy: "\n").first { $0.contains(key) } ?? "" }
+    let confirmLine = sheetLine("L(\"call.delete.confirm\")")
+    let everywhereLine = sheetLine("L(\"storage.delete.everywhere\")")
+    expect(confirmLine.contains("Button(L(\"call.delete.confirm\"), action: confirm).buttonStyle(.pnDanger)") && !confirmLine.contains("role:"),
+           "PB-398: Delete call is a .pnDanger button")
+    expect(everywhereLine.contains("action: deleteEverywhere).buttonStyle(.pnDanger)"),
+           "PB-398: Delete everywhere is a .pnDanger button")
+    expect(sheetLine("action: cancel).buttonStyle(.pnSecondary)").contains(".keyboardShortcut(.defaultAction)"),
+           "PB-398: in the first form Cancel is the default for Return")
+    let sheetOnly = sheetView.components(separatedBy: "struct PNDangerButtonStyle").first ?? ""
+    expect(sheetOnly.components(separatedBy: ".keyboardShortcut(.defaultAction)").count - 1 == 2
+           && !confirmLine.contains("keyboardShortcut") && !everywhereLine.contains("keyboardShortcut"),
+           "PB-398: neither red button takes Return (Cancel in the first form, Export first in the second)")
+    expect(sheetView.contains("struct PNDangerButtonStyle") && sheetView.contains(".background(PN.C.danger.opacity(")
+           && sheetView.contains(".foregroundStyle(t.dark ? Color(pnHex: t.edge) : Color.white)"),
+           "PB-398: the red style fills with the theme's danger colour and writes in the theme's on-solid colour")
     expect(!sheetView.contains(".borderedProminent") && !sheetView.contains(".tint(PN.C.danger)"),
-           "PB-6 design r2: the sheet has no red tint and no system prominent button")
+           "PB-398: the sheet uses no system prominent button")
+
+    // MARK: PB-428: the window takes the height of its rows (a ScrollView with only a maximum may shrink to nothing)
+    let scrollTails = sheetView.components(separatedBy: "\n").filter { $0.contains(".frame(maxHeight: 520)") }
+    expect(scrollTails.count == 2 && scrollTails.allSatisfy { $0.contains(".fixedSize(horizontal: false, vertical: true)") },
+           "PB-428: the sheet's list and the result's list take their content's height up to 520 pt (fixedSize after the frame)")
+    expect(flow.contains("flow.sizeWatch = flow.$phase") && flow.contains("static func fit(") && flow.contains("w.setContentSize(size)")
+           && flow.contains("let w = makeWindow(flow: flow)") && !flow.contains("static var phaseWatch"),
+           "PB-428: the window (one factory for show and the check) follows its own flow's phase and takes the fitting size")
+    expect(flow.contains(".visibleFrame") && flow.contains("max(vis.minY"),
+           "PB-428: the grown window stays on its screen (no taller than the visible frame, moved up when needed)")
+    let updateLines = src("UpdateService.swift").components(separatedBy: "\n").filter { $0.contains(".frame(maxHeight: 220)") }
+    expect(updateLines.count == 1 && updateLines[0].contains(".fixedSize(horizontal: false, vertical: true)"),
+           "PB-428: the update prompt's list of changes (a self-sizing window) takes its content's height up to 220 pt")
+    let measure = src("CallDeleteWindowCheck.swift"), shots = src("ShotMode.swift")
+    expect(measure.contains("NSHostingView(") && measure.contains(".fittingSize") && measure.contains("DeleteCallPanel.makeWindow(flow: winFlow)"),
+           "PB-428: the size check measures the real hosting view and the real window for loading, list and result")
+    expect(shots.contains("self.deleteWindowProbe()") && shots.contains("CallDeleteWindowCheck.run") && shots.contains("exit(2)"),
+           "PB-428: --shots (the gate's appshots step) runs the size check first and exits 2 when it fails")
 
     // MARK: main thread (4.6, test 12): opening, confirming, retrying and stopping reach no file and wait for nothing
     let srcRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

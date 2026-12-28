@@ -213,7 +213,14 @@ public enum SheetEdit {
         case .moveUp, .moveDown:
             let sorted = s.blocks.indices.sorted { s.blocks[$0].order < s.blocks[$1].order }
             guard let pos = sorted.firstIndex(of: i) else { return false }
-            let other = a == .moveUp ? pos - 1 : pos + 1
+            // PB-432: move past the next block the person sees (shownBlocks); hidden blocks are skipped over.
+            // A block that is itself not shown moves among all blocks as before.
+            let shownIDs = Set(s.shownBlocks.map(\.id))
+            let step = a == .moveUp ? -1 : 1
+            var other = pos + step
+            if shownIDs.contains(id) {
+                while other >= 0 && other < sorted.count && !shownIDs.contains(s.blocks[sorted[other]].id) { other += step }
+            }
             guard other >= 0 && other < sorted.count else { return false }
             // Renumber in order first so equal orders never block a move.
             for (k, bi) in sorted.enumerated() { s.blocks[bi].order = k }
@@ -535,6 +542,20 @@ public extension SheetFact {
     /// PB-112 (SX5): a criterion of the call's method not known yet (Sales on): "Unknown, ask on the call", never
     /// "Not found" (the engine sets value.ask only then).
     var askOnCall: Bool { status == .notFound && !(value?.ask ?? "").isEmpty }
+}
+
+/// PB-399: My focus shows each field with an answer as a row and the fields nobody answered as one short line.
+public struct SheetFocusRows: Equatable {
+    public var answered: [SheetFact], unanswered: [String]
+
+    public static func of(fields: [String], facts: [SheetFact]) -> SheetFocusRows {
+        var rows: [SheetFact] = [], missing: [String] = []
+        for field in fields {
+            let mine = facts.filter { ($0.label ?? "").caseInsensitiveCompare(field) == .orderedSame }
+            if let f = mine.first(where: { $0.status != .notFound || $0.askOnCall }) { rows.append(f) } else { missing.append(field) }
+        }
+        return SheetFocusRows(answered: rows, unanswered: missing)
+    }
 }
 
 // 0.10.0 (Meeting Sheet, polish): the right column "On this sheet" (mockup S6): per block the facts shown, not found and

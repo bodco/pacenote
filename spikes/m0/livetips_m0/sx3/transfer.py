@@ -24,6 +24,10 @@ matter (spec 3.1, 4.3, 7, 8.3):
   object is never confirmed. A source that changed since the journal was written abandons it: a new revision starts
   and no failure is counted. The journal is dropped when the revision is dead (mismatch, expired or deleted session,
   changed source) or done; it is kept on offline, 402, 503, 401 and other waits.
+- Single PUT (PB-421): the same journal is written after `init` answers `single` and before the PUT. A restart reads
+  the object back first: a confirm that went through but whose answer was lost ends confirmed on the object already
+  sent; otherwise the same `init` (same id, key and fields, so idempotent) signs a new PUT for the same bytes. Without
+  this a lost 200 confirm answer left nothing to resume and the next revision was refused as `replaces_stale`.
 
 The manifest file itself belongs to engine-T7: this module talks to the manifest only through the small
 `ManifestPort`.
@@ -263,23 +267,33 @@ class Transfer:
             try:
                 out = replace(self._attempt(spec, attempts), attempts=attempts)
                 if out.state == "confirmed" or out.reason == "verification_pending":
-                    journal.drop(key)               # after the manifest says so: a kill in between resumes safely
+                    self._drop(journal, spec)       # after the manifest says so: a kill in between resumes safely
                 return self._pending(key, out)
             except _Stop as stop:
                 if stop.outcome.reason in _DEAD_REASONS:
-                    journal.drop(key)
+                    self._drop(journal, spec)
                 return self._pending(key, replace(stop.outcome, attempts=attempts))
             except _Mismatch as m:
-                journal.drop(key)
+                self._drop(journal, spec)
                 failures, flagged = self._count_mismatch(key, failures, m)
                 if flagged:
                     return UploadOutcome("flagged", "flagged", attempts=attempts)
             except _Restart as r:
-                journal.drop(key)
+                self._drop(journal, spec)
                 self._manifest.update(key, awaiting_object_id=None)    # that revision is dead: nothing to wait for
                 restarts += 1
                 if restarts > MAX_RESTARTS:
                     return self._pending(key, UploadOutcome("pending", r.reason, attempts=attempts))
+
+    def _drop(self, journal: PT.Journal, spec: UploadSpec) -> None:
+        """Drop the journal of this key, then the own temp folder beside the source if that left it empty (a
+        single-PUT journal is still there when `_attempt` tidies up)."""
+        journal.drop(spec.manifest_key)
+        if self._tmp_dir is None:                               # never the host's tmp_dir
+            try:
+                self._tmp_root(spec).rmdir()                    # only when empty
+            except OSError:
+                pass
 
     def _count_mismatch(self, key: str, known: int, m: "_Mismatch") -> "tuple[int, bool]":
         """Store one failed revision (durable before anything else happens); flag the path from the third one."""
@@ -322,11 +336,6 @@ class Transfer:
                 except FileNotFoundError:
                     raise _Stop(UploadOutcome("pending", "source_missing"))
                 cipher.flush()
-                if resume is not None:
-                    if (sealed.bytes, sealed.sha256_cipher, sealed.hmac_plain) != (
-                            resume.bytes, resume.sha256_cipher, resume.hmac_plain):
-                        raise _Restart("source_changed")        # the file is not what was sealed: a new revision
-                    return self._multipart(spec, resume, cipher, sealed, journal, resumed=True)
                 request = {"object_id": str(object_id), "project_id": spec.project_id, "kind": spec.kind,
                            "bytes": sealed.bytes, "chunk_log2": chunk_log2, "hmac_plain": sealed.hmac_plain,
                            "stripped": spec.stripped, "origin": spec.origin,
@@ -335,6 +344,13 @@ class Transfer:
                                     ("replaces", spec.replaces)):
                     if value is not None:
                         request[name] = value
+                if resume is not None:
+                    if (sealed.bytes, sealed.sha256_cipher, sealed.hmac_plain) != (
+                            resume.bytes, resume.sha256_cipher, resume.hmac_plain):
+                        raise _Restart("source_changed")        # the file is not what was sealed: a new revision
+                    if resume.single:
+                        return self._single_resumed(spec, request, resume, cipher, sealed)
+                    return self._multipart(spec, resume, cipher, sealed, journal, resumed=True)
                 init = self._init(request)
                 if init.get("mode") == "multipart":
                     PT.check_geometry(sealed.bytes, init.get("part_size"), init.get("part_count"))
@@ -349,6 +365,15 @@ class Transfer:
                     return self._multipart(spec, entry, cipher, sealed, journal, resumed=False)
                 if init.get("mode") != "single" or sealed.bytes > int(init.get("single_put_max") or sealed.bytes):
                     raise A.ServerError(200, "", "bad_body", "init answer does not fit the object")
+                # PB-421: the single-PUT session is journaled too, before the PUT, so a lost confirm answer resumes
+                # this object (read back, or the same init and PUT again) instead of minting a new revision that the
+                # server refuses as replaces_stale. A journal that cannot be written only loses that resume.
+                try:
+                    journal.save(key, PT.JournalEntry(str(object_id), obj_key, prefix, chunk_log2, sealed.bytes,
+                                                      sealed.sha256_cipher, sealed.hmac_plain, init["rev"],
+                                                      sealed.bytes, single=True))
+                except OSError:
+                    pass
                 self._put(request, init, cipher, sealed.bytes)
                 return self._confirm(spec, str(object_id), sealed, init)
         except A.ApiError as e:
@@ -372,27 +397,10 @@ class Transfer:
                    journal: PT.Journal, resumed: bool) -> UploadOutcome:
         key, oid = spec.manifest_key, entry.object_id
         try:
-            send_parts = True
             if resumed:                                         # the confirm may have gone through before the kill
-                meta = self._call(lambda: self._api.get_object(oid))
-                verdict = _read_back(meta)
-                if verdict == "confirmed":
-                    return self._confirmed(key, oid, sealed.hmac_plain, meta)
-                if verdict == "deleted":
-                    raise _Restart("object_deleted")
-                if verdict == "mismatch":
-                    known = int((self._manifest.get(key) or {}).get("confirm_failures") or 0)
-                    theirs = int(meta.get("confirm_failures") or 0)
-                    if theirs > known:                          # a failure the manifest has not counted yet
-                        raise _Mismatch(theirs, bool(meta.get("flagged")))
-                    raise _Restart("revision_failed")           # already counted (or counted per path): not twice
-                send_parts = meta.get("state") != "pending_verification"
-            if not send_parts:                                  # the confirm was accepted and is being read back
-                self._manifest.update(key, awaiting_object_id=oid, state="pending", hmac_plain=sealed.hmac_plain)
-                done = self._poll(key, oid)                     # the contract is silent on a second confirm: wait
-                if done is None:
-                    return UploadOutcome("pending", "verification_pending", oid, entry.rev)
-                return self._confirmed(key, oid, sealed.hmac_plain, done)
+                done = self._read_back_resumed(key, entry, sealed)
+                if done is not None:
+                    return done
             self._send_parts(key, entry, cipher, journal)
         except A.ObjectGone as g:
             if g.reason in ("upload_expired", ""):
@@ -401,6 +409,57 @@ class Transfer:
         except A.NotFound:
             raise _Restart("session_gone")                      # the server no longer knows this session
         return self._confirm(spec, oid, sealed, {"rev": entry.rev})
+
+    def _read_back_resumed(self, key: str, entry: PT.JournalEntry,
+                           sealed: crypto.SealResult) -> Optional[UploadOutcome]:
+        """What the server holds for a journaled session after a restart: an outcome when the earlier confirm went
+        through (or is being read back), None when the bytes still have to be sent."""
+        oid = entry.object_id
+        meta = self._call(lambda: self._api.get_object(oid))
+        verdict = _read_back(meta)
+        if verdict == "confirmed":
+            return self._confirmed(key, oid, sealed.hmac_plain, meta)
+        if verdict == "deleted":
+            raise _Restart("object_deleted")
+        if verdict == "mismatch":
+            known = int((self._manifest.get(key) or {}).get("confirm_failures") or 0)
+            theirs = int(meta.get("confirm_failures") or 0)
+            if theirs > known:                                  # a failure the manifest has not counted yet
+                raise _Mismatch(theirs, bool(meta.get("flagged")))
+            raise _Restart("revision_failed")                   # already counted (or counted per path): not twice
+        if meta.get("state") == "pending_verification":         # the confirm was accepted and is being read back
+            self._manifest.update(key, awaiting_object_id=oid, state="pending", hmac_plain=sealed.hmac_plain)
+            done = self._poll(key, oid)                         # the contract is silent on a second confirm: wait
+            if done is None:
+                return UploadOutcome("pending", "verification_pending", oid, entry.rev)
+            return self._confirmed(key, oid, sealed.hmac_plain, done)
+        if entry.single and meta.get("state") == "confirmed":   # a 200 confirm whose read-back has not run yet
+            return self._confirmed(key, oid, sealed.hmac_plain, meta)
+        return None
+
+    def _single_resumed(self, spec: UploadSpec, request: dict, entry: PT.JournalEntry, cipher: BinaryIO,
+                        sealed: crypto.SealResult) -> UploadOutcome:
+        """PB-421: a single-PUT session cut off after init. The object is read back first (a lost 200 confirm answer
+        ends here, on the object already sent); otherwise the same init (idempotent: same id, key and fields) signs a
+        fresh PUT and the same bytes are sent and confirmed. No new revision, so no replaces_stale."""
+        oid = entry.object_id
+        try:
+            done = self._read_back_resumed(spec.manifest_key, entry, sealed)
+            if done is not None:
+                return done
+            init = self._init(request)
+        except A.ObjectGone as g:
+            if g.reason in ("upload_expired", ""):
+                raise _Restart("upload_expired")
+            raise
+        except A.NotFound:
+            raise _Restart("session_gone")                      # the server no longer knows this session
+        if init.get("mode") != "single":
+            raise _Restart("mode_changed")                      # the server now wants parts: a new revision
+        if sealed.bytes > int(init.get("single_put_max") or sealed.bytes):
+            raise A.ServerError(200, "", "bad_body", "init answer does not fit the object")
+        self._put(request, init, cipher, sealed.bytes)
+        return self._confirm(spec, oid, sealed, init)
 
     def _send_parts(self, key: str, entry: PT.JournalEntry, cipher: BinaryIO, journal: PT.Journal) -> None:
         """Return only when a fresh listing shows every part at its exact size; the bucket is the truth."""

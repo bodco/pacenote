@@ -12,6 +12,7 @@ those checks, never before them."""
 import copy
 import hashlib
 import json
+import math
 import os
 import threading
 import time
@@ -178,11 +179,27 @@ class AskRecord:
         fin = next((o for o in lines if o["ask_id"] == ask_id and o.get("event") == "finished"), None)
         return self._gone(ask_id, fin) if fin is not None else self._unknown(ask_id, lines)
 
-    def ask(self, req: dict, go: Callable[[str, Callable[[str, str], None]], dict]):
+    def known(self, req: dict):
+        """T15: the 5.6 row of an ask this record already has (Pending, the held result or a 409 or 422 problem),
+        else None; never starts an ask. The server link answers with it when `ask` raised, so a raising run gets the
+        same ask_outcome_unknown its retries get. Raises like `ask` when the record cannot be read."""
+        key = (req["token_id"], req["client_request_id"])
+        with filelock.locked(self.lock_path, timeout=LOCK_WAIT_S) as f:
+            if f is None:
+                raise TimeoutError("ask record is locked")
+            lines = self._lines()
+            started = next((o for o in reversed(lines) if o.get("event") == "started"
+                            and (o.get("token"), o.get("crid")) == key), None)
+            return None if started is None else self._retry(key, ask_hash(req), started, lines)
+
+    def ask(self, req: dict, go: Callable[[str, Callable[[str, str], None]], dict], daily_limit: Optional[int] = None):
         """Answer one trusted request (5.6). A retry of a known (token_id, client_request_id) gets the row of the table:
         Pending, the held result, or a 409 or 422 problem, with no provider call. A new ask gets an ask_id and its
         `started` line on disk, then runs `go(ask_id, on_call)`; `go` builds the ask's CallRecorder with `on_call`.
-        If the record cannot be written, nothing is called (the OSError or TimeoutError is raised)."""
+        If the record cannot be written, nothing is called (the OSError or TimeoutError is raised).
+        PB-412 (8.2, T20): `daily_limit` is the token's daily number of asks. A new ask over it is the sealed 429
+        `rate_limited` with `retry_after`, answered before any `started` line, so it calls nothing, counts for nothing
+        and does not burn its id; a retry of a known id is answered as 5.6 says whatever the count is."""
         key = (req["token_id"], req["client_request_id"])
         h = ask_hash(req)
         with self._mem:
@@ -195,6 +212,15 @@ class AskRecord:
                             and (o.get("token"), o.get("crid")) == key), None)
             if started is not None:
                 return self._retry(key, h, started, lines)
+            if daily_limit is not None:
+                mine = [o["at"] for o in lines if o.get("event") == "started" and o.get("token") == key[0]]
+                if len(mine) >= daily_limit:
+                    # the day is a rolling window of ask_dedup_window_s: a place opens when enough asks have left it to
+                    # bring the count under the number (the oldest one when the count is at the number, later when the
+                    # number was lowered below the count)
+                    wait = sorted(mine)[len(mine) - daily_limit] + self.window_s - self.clock()
+                    return {"type": "rate_limited", "title": "Rate limited", "status": 429, "scope": "day",
+                            "retry_after": max(1, int(math.ceil(wait)))}
             ask_id = "ask_" + uuid.uuid4().hex[:16]
             self._rewrite(lines + [{"event": "started", "ask_id": ask_id, "token": key[0], "crid": key[1],
                                     "hash": h, "at": self.clock()}])

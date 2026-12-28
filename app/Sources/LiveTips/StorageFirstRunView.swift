@@ -184,6 +184,7 @@ enum StorageFirstRunWindow {
     }
 
     static func showIfNeeded(flagOn: Bool, signedIn: Bool, callIsLive: Bool, onboardedBefore: Bool, projects: [StorageFirstRunProject]) {
+        guard SignInGate.pass("storage first run") else { return }      // PB-443
         let d = UserDefaults.standard
         guard StorageFirstRun.due(flagOn: flagOn, signedIn: signedIn, confirmedBefore: d.bool(forKey: confirmedKey)), !callIsLive, window == nil
         else { return }

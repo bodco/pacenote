@@ -95,6 +95,12 @@ public enum OrgSetup {
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    /// PB-433: up to this many team lines show as before; more scroll inside `teamsListMaxHeight`
+    /// so the title, the new team row and the buttons keep their place in the 540x500 window.
+    public static let teamsListRows = 6
+    public static let teamsListMaxHeight: Double = 140
+    public static func teamsListScrolls(_ count: Int) -> Bool { count > teamsListRows }
+
     public static func teamBody(name: String, leadID: String) -> [String: Any]? {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty else { return nil }

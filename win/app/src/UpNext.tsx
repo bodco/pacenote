@@ -13,7 +13,8 @@ export function eventOf(e: UpEvent): CallEvent {
   const end = Date.parse(e.end);
   const start = Date.parse(e.start);
   const meet = e.link && /^https:\/\/meet\.google\.com\//.test(e.link) ? e.link : null;
-  return { id: e.id, endMs: Number.isFinite(end) ? end : null, link: !!e.link, startMs: Number.isFinite(start) ? start : null, meetLink: meet };
+  const uid = typeof e.uid === "string" && e.uid ? e.uid : e.id;      // PB-388: as the phone calendar upload keys it
+  return { id: e.id, endMs: Number.isFinite(end) ? end : null, link: !!e.link, startMs: Number.isFinite(start) ? start : null, meetLink: meet, uid };
 }
 
 export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean; goSettings: () => void }) {

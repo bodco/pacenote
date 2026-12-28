@@ -1,0 +1,29 @@
+{
+  "about": "PB-385 (PB-162 T15): the pipe answers of the Mac's supervisor to the needs of the link process (python -m livetips_m0.apps_link serve). CoreChecks appsLinkSupervisorPB385 checks that AppsLinkSupervisor writes exactly these lines from the stores below; spikes/m0/tests/test_apps_link_supervisor_pb385.py answers the real serve with them. Values in angle brackets are made at run time by each side (keys, the access token): no key is written here. An empty answer {} is no answer: the process treats a missing field so and the link lives on.",
+  "stores": {
+    "executor_id": "ex_01",
+    "access": {"token": "<access>", "seconds": 900},
+    "request_keys": {"tok_mike": "<request_key>"},
+    "settings": {"enabled": true, "explanationSeen": true, "appsMayUseKeys": false,
+                 "planRoutes": {"code": true, "codex": false},
+                 "tokens": {"tok_mike": {"routes": ["local", "code"], "appCeiling": 0}}},
+    "secrets": {"CLAUDE_API": "<claude_key>"},
+    "ai": {"cfg": {"api_key_env": "CLAUDE_API", "ai": {"routes": {"prep": "local"}, "auto": true}, "provider_caps": {}},
+           "model": "claude-sonnet-5-5", "chain": ["local"], "chosen_ask": "local", "connected": ["local"],
+           "local_model": "gemma4:26b", "caps": {}}
+  },
+  "cases": [
+    {"need": {"need": "access", "stale": false}, "answer": {"access_token": "<access>", "for": 840}},
+    {"need": {"need": "access", "stale": true}, "answer": {"access_token": "<access>", "for": 840}},
+    {"need": {"need": "keys"}, "answer": {"enc_private_key": "<enc>", "signing_seed": "<seed>"}},
+    {"need": {"need": "request_key", "token_id": "tok_mike"}, "answer": {"request_key": "<request_key>"}},
+    {"need": {"need": "request_key", "token_id": "tok_emily"}, "answer": {"request_key": null}},
+    {"need": {"need": "token", "token_id": "tok_mike"}, "answer": {"token": {"routes": ["code", "local"], "app_ceiling": 0, "apps_may_use_keys": false}}},
+    {"need": {"need": "token", "token_id": "tok_emily"}, "answer": {"token": null}},
+    {"need": {"need": "plan_switches"}, "answer": {"plan_switches": {"code": true, "codex": false}}},
+    {"need": {"need": "ai"}, "answer": {"ai": "<ai>"}},
+    {"need": {"need": "secret", "name": "CLAUDE_API"}, "answer": {"value": ""}},
+    {"need": {"need": "secret", "name": "SOME_OTHER_KEY"}, "answer": {}},
+    {"need": {"need": "something_new"}, "answer": {}}
+  ]
+}

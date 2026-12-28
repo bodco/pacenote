@@ -14,8 +14,8 @@ items:
     version: 0.34.1
     title_en: "Prepare for a call on Windows"
     title_uk: "Підготовка до дзвінка на Windows"
-    body_en: "Home lists Up next from your Google Calendar. Prepare builds the Meeting Sheet with a short brief, and Start a call opens the tips window next to your meeting."
-    body_uk: "Home показує Up next з вашого Google Calendar. Підготувати збирає Meeting Sheet з коротким брифом, а Почати дзвінок відкриває вікно підказок поруч із мітингом."
+    body_en: "Home lists Up next from your Google Calendar. Prepare builds the Meeting Sheet, and Start call opens the tips window next to your meeting."
+    body_uk: "Home показує Up next з вашого Google Calendar. Підготувати збирає Meeting Sheet, а Почати дзвінок відкриває вікно підказок поруч із мітингом."
   - id: win_call_page
     version: 0.34.1
     title_en: "Everything about a call on one page"

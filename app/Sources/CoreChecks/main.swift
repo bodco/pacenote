@@ -11,6 +11,51 @@ func expect(_ ok: @autoclosure () -> Bool, _ what: String = "", line: Int = #lin
     if ok() { passed += 1 } else { failures += 1; print("FAIL line \(line) \(what)") }
 }
 
+/// PB-439: a notice must not size Home and Settings. The real-window check is app/Sources/LiveTips/NoticeWindowCheck.swift
+/// (run by --shots, LT_SHOTS_ONLY=pb439); here the wiring it depends on: both windows come from one maker that turns the
+/// hosting controller's sizing off, Settings keeps its minimum by hand, a saved frame is cut to the screen, the check is run.
+func noticeWindowSizePB439() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    let home = src("HomeWindow.swift"), settings = src("SettingsView.swift"), probe = src("NoticeWindowCheck.swift"), shots = src("ShotMode.swift")
+    let homeMaker = home.components(separatedBy: "static func makeWindow(delegate: AppDelegate, autosave: String) -> NSWindow {").dropFirst().first?
+        .components(separatedBy: "\n    }\n").first ?? ""
+    let settingsMaker = settings.components(separatedBy: "static func makeWindow() -> NSWindow {").dropFirst().first?
+        .components(separatedBy: "\n    }\n").first ?? ""
+    expect(homeMaker.contains("hc.sizingOptions = []") && homeMaker.contains("NSWindow(contentViewController: hc)"), "PB-439: Home's hosting controller does not size the window")
+    expect(settingsMaker.contains("hc.sizingOptions = []") && settingsMaker.contains("NSWindow(contentViewController: hc)"), "PB-439: Settings' hosting controller does not size the window")
+    expect(settingsMaker.contains("w.contentMinSize = NSSize(width: 900, height: 600)"), "PB-439: Settings keeps the view's minimum by hand")
+    expect(homeMaker.contains("w.contentMinSize = minContent()") && home.contains("NSSize(width: PNThemeModel.shared.style == .daybook ? 640 : 680, height: 560)") && homeMaker.contains("WindowFit.cutToScreen(w)"), "PB-439: Home keeps its minimum and cuts a saved frame to the screen")
+    expect(home.components(separatedBy: "NSHostingController(rootView: Localized { HomeView(").count == 2, "PB-439: Home's window has one maker")
+    expect(settings.components(separatedBy: "NSHostingController(rootView: Localized { SettingsView(").count == 2, "PB-439: Settings' window has one maker")
+    expect(probe.contains("HomeWindow.makeWindow(") && probe.contains("SettingsWindow.makeWindow()") && probe.contains("PNStyle.allCases")
+           && probe.contains("level: .error") && probe.contains("\"uk\""), "PB-439: the check opens the real windows, every style, both languages")
+    expect(shots.contains("self.noticeWindowProbe()") && shots.contains("\"pb439\""), "PB-439: --shots runs the check")
+}
+
+/// PB-437: Help menu > What's New in Pacenote opens Settings > Help with the What's new part in view (not the top),
+/// also when Settings is open already; the other doors to Help (no anchor) still open the top.
+func whatsNewMenuTargetPB437() {
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func src(_ f: String) -> String { (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    let anchor = SettingsSearch.whatsNewAnchor
+    let entry = SettingsSearch.entries.first { $0.id == anchor }
+    expect(entry?.pane == "help" && entry?.projectPage == false, "PB-437: the What's new anchor is a search entry on the Help pane")
+    let menu = src("MenuBar.swift"), news = src("WhatsNewWindow.swift"), win = src("SettingsView.swift")
+    let body = menu.components(separatedBy: "@objc func openWhatsNew()").dropFirst().first?.components(separatedBy: "\n").first ?? ""
+    expect(body.contains("SettingsWindow.show(tab: \"help\", anchor: SettingsSearch.whatsNewAnchor)"), "PB-437: the menu item opens Help at the What's new anchor")
+    // the anchor sits on the title line: the pane centers the anchor, and the whole history is far taller than the window
+    let titleLine = news.components(separatedBy: "\n").first { $0.contains("Text(L(\"wn.history\"))") } ?? ""
+    // the view spells the name out (check d2 looks for the literal); the constant must be the same name
+    expect(anchor == "help.whatsnew", "PB-437: the anchor constant is the name the view uses")
+    expect(titleLine.contains(".settingsAnchor(\"help.whatsnew\")"), "PB-437: the What's new title carries the anchor")
+    expect(news.components(separatedBy: ".settingsAnchor(").count == 2, "PB-437: the anchor is set once, on the title only")
+    expect(win.contains("static func show(tab: String = \"general\", anchor: String? = nil)"), "PB-437: show takes an optional anchor")
+    expect(menu.components(separatedBy: "SettingsWindow.show(tab: \"help\")").count == 1, "PB-437: no door to Help still lacks the anchor by mistake")
+    // other doors to Help keep opening its top: tab "help" without an anchor stays valid
+    expect(SettingsSearch.entries.filter { $0.pane == "help" }.map(\.id).contains(anchor), "PB-437: Help pane entries include the anchor")
+}
+
 func frameRoundTripAcrossChunks() {
     let frames = [Frame(kind: .heartbeat, payload: Data("{\"t\":1}".utf8)),
                   Frame(kind: .micAudio, payload: Data(repeating: 7, count: 640))]
@@ -3251,6 +3296,18 @@ func meetingSheetUI0100() {
     expect(SheetEdit.block(&b, id: second, .moveUp) && b.shownBlocks.first?.id == second, "block: move up")
     expect(SheetEdit.block(&b, id: second, .moveDown) && b.shownBlocks.map(\.id) == shown, "block: move down back")
     expect(!SheetEdit.block(&b, id: shown[0], .moveUp), "block: first cannot go up")
+    // PB-432: a hidden empty only-if-found block between two shown blocks does not eat a move
+    if shown.count >= 3, let hi = b.blocks.firstIndex(where: { $0.id == shown[1] }) {
+        var hb = b
+        hb.blocks[hi].onlyIfData = true; hb.blocks[hi].facts = []
+        let vis = hb.shownBlocks.map(\.id)
+        expect(vis.count == shown.count - 1 && !vis.contains(shown[1]), "block: empty only-if-found is hidden \(vis.count)")
+        if vis.count >= 2 {
+            expect(SheetEdit.block(&hb, id: vis[1], .moveUp) && hb.shownBlocks.map(\.id).prefix(2).elementsEqual([vis[1], vis[0]]), "block: move up passes a hidden empty block")
+            expect(SheetEdit.block(&hb, id: vis[1], .moveDown) && hb.shownBlocks.map(\.id).prefix(2).elementsEqual([vis[0], vis[1]]), "block: move down passes a hidden empty block")
+            expect(!SheetEdit.block(&hb, id: vis[0], .moveUp), "block: first shown cannot go up past hidden ones")
+        }
+    } else { expect(false, "block: fixture has 3 shown blocks") }
     expect(SheetEdit.block(&b, id: second, .hide) && !b.shownBlocks.contains { $0.id == second }, "block: hide")
     expect(SheetEdit.block(&b, id: second, .show) && b.shownBlocks.contains { $0.id == second }, "block: show")
     expect(SheetEdit.block(&b, id: second, .delete) && !b.blocks.contains { $0.id == second }, "block: delete")
@@ -4884,6 +4941,25 @@ func projectsWizard0170() {
     for s in [SampleProject.transcript, SampleProject.notes, SampleProject.task, sp.about, sp.client, sp.goal] {
         expect(!s.contains("\u{2014}"), "sample: no long dash")
     }
+    sampleCallLinesPB429()
+}
+
+/// PB-429: the sample call shows its four lines, in the file as made now and in the one earlier versions wrote
+/// (no language tag), read by the same reader the call page and Transcript use.
+func sampleCallLinesPB429() {
+    func lines(_ text: String) -> [CallSpeakers.Line] { CallSpeakers.parse(md: text, snapshot: nil, voicesFile: nil, me: "Me").lines }
+    let now = lines(SampleProject.transcript)
+    expect(now.count == 4 && now.first?.label == "Mike" && now.first?.t == "00:00:05" && now.allSatisfy { $0.lang == "en" } && now.last?.text.hasPrefix("Good.") == true,
+           "pb429: the sample call has its four lines on the call page (\(now.count))")
+    let legacy = "# Call: Sample kickoff\n- source: sample\n\n[00:00:05] Mike: Thanks for joining.\n[00:00:21] Emily: Most people ask for e-bikes.\n[00:01:02] Emily: I can share the first design next Tuesday.\n[00:01:40] Mike: Good. Let's keep the deposit: 20 euros.\n"
+    let old = lines(legacy)
+    expect(old.count == 4 && old[1].label == "Emily" && old.allSatisfy { $0.lang.isEmpty && $0.tag == nil } && old[3].text == "Good. Let's keep the deposit: 20 euros.",
+           "pb429: a sample call of an earlier version shows its lines too (\(old.count))")
+    let real = lines("[10:00:24] Other [S2] (en): Hello: there")
+    expect(real.count == 1 && real[0].label == "Other" && real[0].tag == "S2" && real[0].lang == "en" && real[0].text == "Hello: there", "pb429: a line with a language still reads as before")
+    let colon = lines("[10:00:24] Dr: Smith (en): hi")
+    expect(colon.first?.label == "Dr: Smith" && colon.first?.text == "hi", "pb429: a colon in a label with a language stays in the label")
+    expect(lines("# Call: Sample kickoff\n- source: sample\nnot a line\n--- end of recording 00:02:00 ---\n").isEmpty, "pb429: a header or a marker is not a line")
 }
 
 func itemIDs0170() {
@@ -5116,6 +5192,11 @@ func orgSetup0170() {
     expect(t.map(\.name) == ["Delivery", "Sales"] && t[0].leadID == "" && t[1].memberIDs == ["u2"], "orgsetup: teams")
     expect(OrgSetup.teamBody(name: " Sales ", leadID: "u1")?["lead_user_id"] as? String == "u1" && OrgSetup.teamBody(name: "", leadID: "") == nil
            && OrgSetup.teamBody(name: "Ops", leadID: "")?["lead_user_id"] == nil, "orgsetup: team body")
+
+    // PB-433: a long list of teams scrolls inside a fixed height; a short one stays as it was
+    expect(!OrgSetup.teamsListScrolls(0) && !OrgSetup.teamsListScrolls(3) && !OrgSetup.teamsListScrolls(OrgSetup.teamsListRows)
+           && OrgSetup.teamsListScrolls(OrgSetup.teamsListRows + 1) && OrgSetup.teamsListScrolls(50), "orgsetup: teams list scrolls only when long")
+    expect(OrgSetup.teamsListMaxHeight >= Double(OrgSetup.teamsListRows) * 20 && OrgSetup.teamsListMaxHeight <= 200, "orgsetup: teams list height fits the window")
 
     let p0 = OrgSetup.policy(["allow_private_calls": false, "share_meeting_sheets": true, "require_transcript_in_drive": false])
     expect(p0 == .init(allowPrivateCalls: false, shareMeetingSheets: true) && OrgSetup.policy([:]) == .init(), "orgsetup: policy")
@@ -6458,6 +6539,21 @@ func passwordFlowsPB110() {
     }
     expect(keys.contains("auth.reset.done"), "pb110: after a reset the app says other devices are signed out")
 
+    // PB-419: an empty code says what to do (not the field's own name); the eye button keeps its own accessibility name
+    let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func enText(_ k: String) -> String {
+        let f = appDir.appendingPathComponent("Resources/i18n/en.json")
+        return (((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: f)) ?? Data())) as? [String: Any])?[k] as? String) ?? ""
+    }
+    expect(keys.contains("auth.code.enter") && enText("auth.code.enter") != enText("auth.code.field")
+           && enText("auth.code.enter").hasPrefix("Enter"), "pb419: the empty-code hint exists in en and uk and is not the label")
+    let signInSrc = (try? String(contentsOf: appDir.appendingPathComponent("Sources/LiveTips/SignInWindow.swift"), encoding: .utf8)) ?? ""
+    expect(!signInSrc.isEmpty && !signInSrc.contains("local(\"auth.code.field\"")
+           && signInSrc.components(separatedBy: "local(\"auth.code.enter\", .code)").count == 3,
+           "pb419: verify and the reset submit show the hint, not the label")
+    expect(signInSrc.contains("field(label, f, labelAll: false)") && signInSrc.contains("\"auth.password.hide\" : \"auth.password.show\""),
+           "pb419: the password field does not put its label on the eye button")
+
     // 2) Change password: current + new, a wrong current one is 403 and keeps the session
     expect(S.MethodAction.change.needsCurrent && S.MethodAction.change.needsNew, "pb110: Change password asks for the current and a new one")
     expect(Set(obj(S.setPasswordBody(current: "the old password", new: "a long new password")).keys) == ["current_password", "new_password"],
@@ -6612,6 +6708,10 @@ entitlementsB3()
 entitlementsB3UI()
 teamCalendarSX1()
 phoneCalendarPB29()
+phoneCalendarPB384()
+callEventKeyPB388()
+phonePrepPB363()
+phonePrepPB365()
 analyticsS4()
 briefSignalPB89()
 callTagPB127()
@@ -6887,6 +6987,7 @@ func appearanceStyleR1() {
     expect(cl?.appearanceStyle == "broadsheet" && cl?.appearance == "dark", "theme pass: a config on Classic moves to the build default, keeps its mode")
     // PB-152: the Info.plist override (bundle.sh PACENOTE_DEFAULT_STYLE)
     expect(AppConfig.defaultStyle(plist: "roadbook") == "roadbook" && AppConfig.defaultStyle(plist: "volya") == "volya"
+           && AppConfig.defaultStyle(plist: "daybook") == "daybook"
            && AppConfig.defaultStyle(plist: "broadsheet") == "broadsheet", "PB-152: PNDefaultStyle sets the build default")
     expect(AppConfig.defaultStyle(plist: nil) == "broadsheet" && AppConfig.defaultStyle(plist: "classic") == "broadsheet"
            && AppConfig.defaultStyle(plist: "") == "broadsheet" && AppConfig.defaultStyle(plist: 1) == "broadsheet",
@@ -6924,10 +7025,28 @@ func appearanceStyleR1() {
         expect(AppConfig.resolvedStyle(stored: s, passDone: true, buildDefault: def, volyaPassDone: done) == want,
                "0.32.0 Volya style: style \(s ?? "none"), Volya pass done \(done), build \(def) -> \(want)")
     }
+    // Owner 24.12: the Dev build opens in Daybook; once per config Volya (and the defaults before it, when the Volya pass
+    // never ran) moves there, a style picked after that is kept, and no other build moves anything
+    typealias D = (String?, Bool, Bool, String, String)     // stored, Volya pass done, Daybook pass done, build, want
+    let daybook: [D] = [("volya", true, false, "daybook", "daybook"), ("volya", true, true, "daybook", "volya"),
+                        ("roadbook", true, false, "daybook", "roadbook"), ("broadsheet", true, false, "daybook", "broadsheet"),
+                        ("roadbook", false, false, "daybook", "daybook"), ("broadsheet", false, false, "daybook", "daybook"),
+                        ("daybook", true, false, "daybook", "daybook"), (nil, true, true, "daybook", "daybook"),
+                        ("volya", true, false, "broadsheet", "volya"), ("volya", true, false, "volya", "volya"),
+                        ("daybook", true, false, "broadsheet", "daybook")]
+    for (s, vDone, dDone, def, want) in daybook {
+        expect(AppConfig.resolvedStyle(stored: s, passDone: true, buildDefault: def, volyaPassDone: vDone, daybookPassDone: dDone) == want,
+               "Daybook default: style \(s ?? "none"), Volya pass \(vDone), Daybook pass \(dDone), build \(def) -> \(want)")
+    }
+    let devOld = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"volya\",\"appearance\":\"dark\",\"appearanceStyleVolyaPass\":true}".utf8))
+    expect(devOld?.appearanceStyle == "volya" && devOld?.appearance == "dark" && devOld?.appearanceStyleDaybookPass == true,
+           "Daybook default: a build that does not default to Daybook keeps Volya and the mode, and marks the pass done")
     let fresh = AppConfig()
     expect(fresh.appearanceStyleVolyaPass, "0.32.0: a fresh config has the Volya pass done")
+    expect(fresh.appearanceStyleDaybookPass, "Daybook default: a fresh config has the Daybook pass done")
     let saved = (try? JSONEncoder().encode(fresh)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     expect(saved.contains("\"appearanceStyleVolyaPass\":true"), "0.32.0: the Volya pass flag is saved")
+    expect(saved.contains("\"appearanceStyleDaybookPass\":true"), "Daybook default: the Daybook pass flag is saved")
 }
 
 // MARK: 2026-11-18 (0.23.0): the update window on every launch, once per launch and version
@@ -8018,7 +8137,8 @@ func allLanguagesPB381() {
     has("Rehearsal.swift", "\"--answers\", tmp, \"--lang\", lang,", "a rehearsal is scored in the call's language")
     has("OrgCardViews.swift", "LanguageMenu(codes: languageCodes)", "the organization card has the whole list")
     has("Languages.swift", "LazyVStack(alignment: .leading, spacing: 1)", "the list draws only the rows in sight")
-    has("PyTool.swift", "(yue|haw|", "the call page reads Cantonese and Hawaiian lines")
+    let yueHaw = CallSpeakers.parse(md: "[00:00:05] Mike (yue): hi\n[00:00:06] Mike (haw): hi", snapshot: nil, voicesFile: nil, me: "Me").lines
+    expect(yueHaw.map(\.lang) == ["yue", "haw"] && yueHaw.allSatisfy { $0.label == "Mike" && $0.text == "hi" }, "pb381: the call page reads Cantonese and Hawaiian lines")
 }
 
 /// PB-32 S1 (FB2, D56, rules/output_language.yaml): the output language resolver gives the same answers as the Python one
@@ -8995,6 +9115,22 @@ func salesPrepPB112() {
 }
 salesPrepPB112()
 
+/// PB-399: My focus shows the fields with an answer as rows and the fields nobody answered as one list for one line.
+func focusRowsPB399() {
+    let facts = #"[{"id":"f1","label":"Budget","text":"50k approved","source_ids":["s1"],"status":"found","origin":"model"},{"id":"f2","label":"decision maker","text":"Not found","source_ids":[],"status":"not_found","origin":"model"},{"id":"f3","label":"Next step","text":"Send the plan","source_ids":["s1"],"status":"found","origin":"model"}]"#
+    guard let fs = try? JSONDecoder().decode([SheetFact].self, from: Data(facts.utf8)) else { expect(false, "PB-399: the facts decode"); return }
+    let r = SheetFocusRows.of(fields: ["Budget", "Decision maker", "Next step", "Red flags"], facts: fs)
+    expect(r.answered.map(\.id) == ["f1", "f3"], "PB-399: the fields with an answer are rows \(r.answered.map(\.id))")
+    expect(r.unanswered == ["Decision maker", "Red flags"], "PB-399: a not found fact and a missing field are one list \(r.unanswered)")
+    let none = SheetFocusRows.of(fields: ["Budget", "Red flags"], facts: [])
+    expect(none.answered.isEmpty && none.unanswered == ["Budget", "Red flags"], "PB-399: no facts, every field in the one line")
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let i18n = { (l: String) in ((try? JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(l).json")))) as? [String: String]) ?? [:] }
+    expect(i18n("en")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true && i18n("uk")["sheet.ui.myFocus.noAnswer"]?.contains("{list}") == true,
+           "PB-399: the one line is in EN and UK")
+}
+focusRowsPB399()
+
 /// PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method gives the same answers as the
 /// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (no quotes since
 /// PB-15 A12, nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
@@ -9076,6 +9212,7 @@ func salesScorePB113() {
 }
 salesScorePB113()
 setupPageExitPB134()
+viewBriefTabPB391()
 tipsActionNamesPB194()
 tipsAgendaPointsPB253D()
 aiCreditPB132()
@@ -9226,6 +9363,7 @@ mainThreadRound10PB164()
 mainThreadRound11PB164()
 indexBandPB340()
 commitmentSortPB183()
+trackerDoneChecksPB431()
 recordingMetaLockPB164()
 switchTimingPB164()
 supportFolderPB155()
@@ -9694,22 +9832,37 @@ participantsLinePB319()
 teamCallPagePB329()
 leadItemsPB330()
 copyDiagnosticsPlacesPB243()
+componentsMissingPB430()
+noAISignedInPB430()
 await sx3Checks()   // PB-122 (SX3): the runner of SX3Checks.swift and SX3Checks/*.swift
 appsCryptoPB162()
+await appsTokensPB162()
 aiRoutesPB162()
 prepLanguagePB315()
 appsRoutesPB162()
+appsLinkPB162()
+appsSettingsPB162()
+appsLinkSupervisorPB385()
 sheetSyncPB270()
 heardSuggestionsPB255()
 batteryModePB274()
 loadModePB354()
 perfSamplerPB344()
+perfSamplerWave2()
+perfSamplerWave2Review()
 telemetryQueuePB338()
 notionConnectFlowPB297()
 spendLedgerPB341()
 l10nThreads()
 systemAudioHealthPB357()
+systemTapBufferPB358()
 slowSpeechNoticePB343()
 notesOwedPB377()
+readinessNoPlansPB396()
+memoryAskPB436()
+whatsNewMenuTargetPB437()
+windowGatePB443()
+noticeWindowSizePB439()
+demoWithoutComponentsPB444()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

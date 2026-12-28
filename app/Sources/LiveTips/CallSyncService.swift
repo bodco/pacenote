@@ -107,7 +107,7 @@ final class CallSyncService: ObservableObject {
             let file = n.userInfo?["file"] as? String ?? ""
             guard !file.isEmpty else { return }
             var meta: [String: String] = [:]
-            for k in ["call_type", "audience", "language"] { if let v = n.userInfo?[k] as? String, !v.isEmpty { meta[k] = v } }
+            for k in ["call_type", "audience", "language"] + CallSync.eventMetaKeys { if let v = n.userInfo?[k] as? String, !v.isEmpty { meta[k] = v } }
             MainActor.assumeIsolated { CallSyncService.shared.remember(meta: meta, transcript: file) }
             // the notes are written in the background after the call; the call page and the next launch send later changes
             DispatchQueue.main.asyncAfter(deadline: .now() + 120) { MainActor.assumeIsolated { CallSyncService.shared.sync(file) } }
@@ -492,6 +492,24 @@ final class CallSyncService: ObservableObject {
         return (keys, Set(byID.keys))
     }
 
+    /// PB-388: the calendar event a call started from (its uid and start in the start request), kept in the call's state
+    /// as soon as its transcript is named, so a quit or a failed sync after the call never loses it. Nothing is sent; an
+    /// unreadable state is kept as it is; the first event kept wins (CallSync.mergeMeta).
+    func keepEvent(request: [String: Any], transcript t: String) {
+        var ev: [String: String] = [:]
+        for k in CallSync.eventMetaKeys { if let v = request[k] as? String, !v.isEmpty { ev[k] = v } }
+        guard ev.count == CallSync.eventMetaKeys.count, !t.isEmpty else { return }
+        let p = CallSync.statePath(transcript: t)
+        Self.stateQueue.async {
+            let r = CallSync.update(p) { $0.meta = CallSync.mergeMeta($0.meta, ev) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let saved = r.saved { self.cacheState(saved, for: t) } else { AppLog.app("sync: the call's event not kept") }
+                }
+            }
+        }
+    }
+
     private func remember(meta: [String: String], transcript t: String) {
         let p = CallSync.statePath(transcript: t)
         let me = PacenoteAccount.shared.me
@@ -505,7 +523,7 @@ final class CallSyncService: ObservableObject {
             case .missing: st = CallSync.State()
             case .state(let s): st = s
             }
-            st.meta.merge(meta) { _, new in new }
+            st.meta = CallSync.mergeMeta(st.meta, meta)      // PB-388: the event kept first stays
             if st.ownerID.isEmpty, st.callID.isEmpty { st.ownerID = owner }
             // 0.17.0 (B6b, D36): the call's organization is where new calls go when it ends (or where its project is
             // linked), and stays so; a project's "private by default" marks it private when the organization allows that
@@ -970,7 +988,10 @@ final class CallSyncService: ObservableObject {
                                                        appVersion: PacenoteAccount.appVersion,
                                                        consent: CallSync.consent(callFiles.consent), analysis: analysis,
                                                        orgID: bodyOrg, isPrivate: st.isPrivate,
-                                                       seriesKey: Self.seriesKey(project: p.slug, title: rec?.title ?? "")))
+                                                       seriesKey: Self.seriesKey(project: p.slug, title: rec?.title ?? ""),
+                                                       // PB-388: the account id the phone calendar upload keys its events with
+                                                       eventKey: CallSync.eventKey(meta: st.meta, userID: PacenoteAccount.shared.session?.userID ?? "",
+                                                                                   privateProject: p.privateByDefault, privateCall: st.isPrivate)))
             if st.callID.isEmpty || st.hashes["call"] != CallSync.hash(call) {
                 // PB-164 (fix round 6): checked after the token and again before a retry after 401
                 let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/" + st.clientCallID, body: call, allowed: allowed)

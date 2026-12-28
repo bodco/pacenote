@@ -623,6 +623,8 @@ pub fn action(m: &Value) -> Action {
         "open-source" => Action::OpenSource(m.get("ref").and_then(|v| v.as_str()).unwrap_or("").to_string()),
         "menu" if item == "home" => Action::Main("home".into()),
         "menu" if item == "settings" => Action::Main("settings".into()),
+        // PB-430: Open Settings > AI under the no-AI sentence of a tip or an answer: the main window's Settings
+        "menu" if item == "ai-settings" => Action::Main("settings".into()),
         "after" => Action::Main("call".into()),
         "sys" if item == "check" => Action::SoundSettings,
         "notice" => Action::Notice(m.get("id").and_then(|v| v.as_str()).unwrap_or("").into(), if item == "act" { "act".into() } else { "close".into() }),

@@ -168,6 +168,7 @@ struct ModuleBadge: View {
 enum LockedModuleWindow {
     static var window: NSWindow?
     static func show(module: String, state: Entitlements.State, org: String?) {
+        guard SignInGate.pass("locked module", again: { show(module: module, state: state, org: org) }) else { return }      // PB-443
         window?.close()
         let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.contentViewController = NSHostingController(rootView: Localized {

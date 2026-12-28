@@ -29,7 +29,7 @@ Two projects (plus the code repository as a daily file-change reference):
   owner's Mac. The numbers of that run (no text) were copied into `results/owner-size-2026-12-01.json` by hand, so that
   file is a summary, not the command's raw output. It holds 213 active sources, of which 202
   documents are read by AI (193 files, 4 call transcripts, 4 call notes, 1 project state; the other 11 are the
-  commitments register, briefs, sheets and link sidecars that are not sent to AI).
+  commitments register, Meeting Sheets and link sidecars that are not sent to AI).
 - **Pacenote code repository (changed files reference)**: the tracked files of this repository at `36ef850` exported
   with `git archive`, replayed day by day over 7 full days (2026-11-23 to 2026-11-29) from git history. The owner's
   project folder run has dated calls (`calls_by_day`). By the 2026-12-02 decision, this benchmark uses the code

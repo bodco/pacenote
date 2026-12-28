@@ -392,7 +392,7 @@ enum SheetCLI {
         if SheetShots.active { return }      // 0.10.0 (Meeting Sheet, smoke): offscreen pictures never start the sidecar
         // PB-99: the request file, the config and the child's environment (Keychain reads) are made off the main thread,
         // so Get ready opens at once; only a caller that must hold the process (`started`) gets it made here, as before
-        let noEngine = L("sheet.ui.err.noEngine")
+        let noEngine = EngineGate.sentence      // PB-430: the shared sentence; the views add Install next to it
         func make() -> (Process?, Result?) {
             var a = args
             if let r = request {
@@ -420,12 +420,23 @@ enum SheetCLI {
             let o = Pipe(), e = Pipe()
             p.standardOutput = o; p.standardError = e
             var r = Result(code: 127, json: nil, lines: [], text: "")
-            if (try? p.run()) != nil {
+            // PB-430: the shared components check, here off the main thread, before the tool starts
+            guard ComponentsGate.installedOnDisk(python: p.executableURL?.path ?? "", dir: p.currentDirectoryURL?.path ?? "") else {
+                r.text = noEngine
+                DispatchQueue.main.async { done(r) }
+                return
+            }
+            do {
+                try p.run()
                 let out = o.fileHandleForReading.readDataToEndOfFile()
                 let err = e.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
                 r = parse(out, code: p.terminationStatus)
                 if r.json == nil { r.text = String(decoding: err.suffix(600), as: UTF8.self) }
+            } catch {
+                // PB-430: the launch error is logged (domain and number); a missing program is the components sentence
+                let text = EngineGate.launchFailed("sheet " + cmd, error, fallback: "")
+                r.text = EngineGate.isSentence(text) ? text : ""
             }
             DispatchQueue.main.async { done(r) }
         }
@@ -447,6 +458,17 @@ enum SheetCLI {
         if let e = r.json?["error"] as? String { return e }
         if r.code != 0 { return r.text.isEmpty ? L("sheet.ui.err.engine", ["code": "\(r.code)"]) : String(r.text.suffix(300)) }
         return nil
+    }
+
+    /// PB-430: the error for a status line in the preparation form (Sources, the project folder): the components
+    /// sentence alone (the view adds Install), the engine's own message inside `key`, or for a stopped engine the
+    /// readable "stopped (code N)" inside `key` with its error class in the log (never its raw output, which may name files).
+    static func formError(_ r: Result, key: String, what: String) -> String? {
+        if r.json?["error"] == nil, EngineGate.isSentence(r.text) { return r.text }
+        if let e = r.json?["error"] as? String { return L(key, ["e": e]) }
+        guard r.code != 0 else { return nil }
+        if !r.text.isEmpty { AppLog.app("sheet \(what): stopped (code \(r.code), \(Analytics.errorCode(message: r.text)))") }
+        return L(key, ["e": L("sheet.ui.err.engine", ["code": "\(r.code)"])])
     }
 }
 
@@ -484,7 +506,7 @@ final class SheetJob: ObservableObject, Identifiable {
         req["control"] = ownControlPath
         req["control_wait_s"] = 30
         guard SheetCLI.writeRequest(req, to: requestPath) else { failed = "request"; return }
-        guard let p = SheetCLI.process(kind, ["--request", requestPath]) else { failed = L("sheet.ui.err.noEngine"); return }
+        guard let p = SheetCLI.process(kind, ["--request", requestPath]) else { failed = EngineGate.sentence; return }     // PB-430
         let o = Pipe(), e = Pipe()
         p.standardOutput = o; p.standardError = e
         process = p
@@ -498,7 +520,7 @@ final class SheetJob: ObservableObject, Identifiable {
             let err = String(decoding: e.fileHandleForReading.readDataToEndOfFile().suffix(400), as: UTF8.self)
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.finish(code: pr.terminationStatus, err: err) } }
         }
-        do { try p.run() } catch { failed = error.localizedDescription }
+        do { try p.run() } catch { failed = EngineGate.launchFailed("sheet " + kind, error, fallback: L("prep.err.cantStart")) }     // PB-430
     }
 
     private var buffer = ""

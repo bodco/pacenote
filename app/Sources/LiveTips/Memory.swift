@@ -7,16 +7,20 @@ import LiveTipsCore
 @MainActor
 enum MemoryWindow {
     static var window: NSWindow?
+    static let model = MemoryModel()      // PB-436: one state for the one window, every opening updates it
     static func show(project: String? = nil) {
+        guard SignInGate.pass("search", again: { show(project: project) }) else { return }      // PB-443
         guard ModuleGate.allow("search") else { return }            // 0.18.0 (B3)
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { MemoryView(initial: project).frame(minWidth: 560, minHeight: 420) }))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { MemoryView(model: model).frame(minWidth: 560, minHeight: 420) }))
             w.setContentSize(NSSize(width: 640, height: 520))      // 0.8.7 (A6)
             w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
             w.styleMask.insert(.resizable)
             w.isReleasedWhenClosed = false
             window = w
         }
+        // PB-436: Ask about this call names its project (every time, the window may be open); nil keeps the last one
+        model.open(project: project, choices: MemoryView.targets.map(\.0), fallback: project == nil && model.s.target.isEmpty ? MemoryView.lastCallTarget() : nil)
         window?.title = L("memory.title")
         window?.center()
         window?.makeKeyAndOrderFront(nil)
@@ -24,54 +28,60 @@ enum MemoryWindow {
     }
 }
 
+/// PB-436: the window's state (project, question, answer, error) outside the view, so a later opening can set it.
+@MainActor
+final class MemoryModel: ObservableObject {
+    @Published var s = MemoryAsk()
+    func open(project: String?, choices: [String], fallback: String?) { s.open(project: project, choices: choices, fallback: fallback) }
+}
+
 struct MemoryView: View {
-    var initial: String?
-    @State private var target = ""           // the folder of the project or workspace
-    @State private var q = ""
-    @State private var busy = false
-    @State private var answer: [String: Any] = [:]
-    @State private var error = ""
+    @ObservedObject var model: MemoryModel
+    private var target: String { model.s.target }       // the folder of the project or workspace
+    private var busy: Bool { model.s.busy }
+    private var answer: [String: Any] { model.s.answer }
+    private var error: String { model.s.error }
     @AppStorage("memoryRecent") private var recent = ""     // 0.8.7 (A6): the last 3 questions, joined by "\n"
 
-    private var targets: [(String, String)] {
+    static var targets: [(String, String)] {
         let reg = ProjectRegistry.load(from: AppPaths.projects)
         return reg.projects.filter { $0.status != "archived" && !$0.root.isEmpty }.map { ($0.root, $0.name) } + reg.workspaces.map { ($0.root, $0.name) }
     }
 
+    /// 0.8.7 (A6): the project of the last call, chosen in advance when no project is chosen yet.
+    static func lastCallTarget() -> String? {
+        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        guard let last = CallStats.calls().max(by: { $0.start < $1.start }) else { return nil }
+        let k = CallStats.key(last)
+        return reg.projects.first { $0.slug == k }?.root ?? reg.workspaces.first { "workspace:" + $0.name == k }?.root
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker(L("memory.project"), selection: $target) {
+            Picker(L("memory.project"), selection: Binding(get: { model.s.target }, set: { model.s.choose($0) })) {
                 Text(L("memory.chooseProject")).tag("")
-                ForEach(targets, id: \.0) { t in Text(t.1).tag(t.0) }
+                ForEach(Self.targets, id: \.0) { t in Text(t.1).tag(t.0) }
             }
             HStack {
-                TextField("", text: $q, prompt: Text(L("memory.prompt"))).textFieldStyle(.roundedBorder).onSubmit { ask() }
-                Button(L("memory.ask")) { ask() }.buttonStyle(.pnPrimary).disabled(target.isEmpty || q.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                TextField("", text: $model.s.q, prompt: Text(L("memory.prompt"))).textFieldStyle(.roundedBorder).onSubmit { ask() }
+                Button(L("memory.ask")) { ask() }.buttonStyle(.pnPrimary).disabled(target.isEmpty || model.s.q.trimmingCharacters(in: .whitespaces).isEmpty || busy)
             }
             let rq = recent.split(separator: "\n").map(String.init).prefix(3)
             if !rq.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(Array(rq), id: \.self) { x in Button(x) { q = x; ask() }.buttonStyle(.pnTertiary).lineLimit(1) }
+                    ForEach(Array(rq), id: \.self) { x in Button(x) { model.s.q = x; ask() }.buttonStyle(.pnTertiary).lineLimit(1) }
                 }
             }
             Text(L("memory.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             if busy { HStack(spacing: 8) { PNSpinner(size: 16); Text(L("memory.searching")).foregroundStyle(PN.C.text2) } }
             if !error.isEmpty { Text(error).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
+            if EngineGate.isSentence(error) { InstallComponentsButton() }      // PB-430
+            if AIGate.isSentence(error) { OpenAISettingsButton() }      // PB-430 (part 2): no AI signed in
             if !answer.isEmpty { result }
             Spacer()
         }
         .padding(20)
         .background(PN.C.bg)
-        .onAppear {
-            if let i = initial { target = i } else if target.isEmpty {
-                // 0.8.7 (A6): the project of the last call is chosen in advance
-                let reg = ProjectRegistry.load(from: AppPaths.projects)
-                if let last = CallStats.calls().max(by: { $0.start < $1.start }) {
-                    let k = CallStats.key(last)
-                    target = reg.projects.first { $0.slug == k }?.root ?? reg.workspaces.first { "workspace:" + $0.name == k }?.root ?? ""
-                }
-            }
-        }
     }
 
     @ViewBuilder private var result: some View {
@@ -98,8 +108,9 @@ struct MemoryView: View {
     }
 
     private func ask() {
-        guard !target.isEmpty, !q.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        busy = true; error = ""; answer = [:]
+        // PB-436: the token ties the answer to this project and question; a later one drops it
+        let target = model.s.target, q = model.s.q
+        guard let tok = model.s.begin() else { return }
         UsageLog.log("search_calls")
         let qq = q.trimmingCharacters(in: .whitespaces)
         recent = ([qq] + recent.split(separator: "\n").map(String.init).filter { $0 != qq }).prefix(3).joined(separator: "\n")
@@ -110,15 +121,26 @@ struct MemoryView: View {
         // PB-195: a workspace reads its own calls and its projects' calls (its root may be the "* General" folder)
         let also = ProjectRegistry.load(from: AppPaths.projects).searchAlso(target: target).flatMap { ["--also", $0] }
         // PB-381: the answer is in the language of the calls found, not the interface's
-        PyTool.run("memory", ["--root", target, "--q", q] + also + ["--lt", c.engine.python, lt, "--model", c.models.classify, "--lang", "auto"]) { r in
-            busy = false
+        PyTool.run("memory", ["--root", target, "--q", q] + also + ["--lt", c.engine.python, lt, "--model", c.models.classify, "--lang", "auto"]) { [model] r in
             let ok = (r["ok"] as? Bool) == true
             let ms = Int(Date().timeIntervalSince(t0) * 1000), code = Analytics.errorCode(message: r["error"] as? String ?? "")
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("search", ms: ms, ok: ok)
                 if !ok { AnalyticsTracker.shared.error("ai", code) }
             }
-            if ok { answer = r } else { error = L("memory.failed", ["err": r["error"] as? String ?? ""]) }
+            model.s.finish(tok, ok: ok, result: r, error: ok ? "" : Self.errorText(r, code: code))
+        }
+    }
+
+    /// PB-430: the components sentence (with Install next to it), an app sentence, or the search's own sentence; the
+    /// tool's raw text never shows here, the log gets its error class only (no question, no project).
+    static func errorText(_ r: [String: Any], code: String) -> String {
+        switch ComponentsGate.failure(r) {
+        case .components: return EngineGate.sentence
+        case .sentence(let s): return s
+        case .generic:
+            AppLog.app("search: failed (\(code))")
+            return L("memory.failed")
         }
     }
 }

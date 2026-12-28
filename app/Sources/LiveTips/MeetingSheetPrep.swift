@@ -11,6 +11,9 @@ import UniformTypeIdentifiers
 @MainActor
 enum SheetPrepWindow {
     static var windows: [UUID: NSWindow] = [:]
+    /// PB-430 (part 2): Get ready brought an open form forward: its checks that failed run again.
+    static let reopened = Notification.Name("PacenoteSheetPrepReopened")
+
     /// PB-99: the call each window was opened for (its calendar event tells a second click on the same call).
     static var events: [UUID: String] = [:]
 
@@ -24,9 +27,11 @@ enum SheetPrepWindow {
 
     /// Get ready: Quick or Expert by the default rules (mode nil), or the one asked for; step for Expert.
     static func show(_ m: StartCallModel, mode: SheetMode? = nil, step: Int = 1, live: Bool = false) {
+        guard SignInGate.pass("meeting sheet", again: { show(m, mode: mode, step: step, live: live) }) else { return }      // PB-443
         // PB-99: a second click on Get ready (the first one still opening, or the window already open) brings that window
         // forward and keeps what was typed in it; an explicit mode or step (Add a source, Expert) still opens it anew
         if mode == nil, step == 1, !live, let w = openWindow(for: m) {
+            NotificationCenter.default.post(name: reopened, object: nil)      // PB-430 (part 2): a failed check runs again
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -53,6 +58,7 @@ enum SheetPrepWindow {
     static var opening: [UUID: (token: UUID, event: String?)] = [:]
 
     private static func open(_ m: StartCallModel, mode: SheetMode?, step: Int, live: Bool, preload: SheetCache.Preload) {
+        guard SignInGate.pass("meeting sheet", again: { open(m, mode: mode, step: step, live: live, preload: preload) }) else { return }      // PB-443
         SheetLibrary.shared.reload()
         let d = SheetDraft(model: m, preload: preload)
         d.live = live
@@ -96,6 +102,9 @@ struct SheetPrepLife: ViewModifier {
         // PB-96: the sign-in is checked again when Get ready opens and when the app comes back (a sign-in in Terminal),
         // and the route lines redraw on its answer and on the out state's next check time
         .onAppear { draft.model.adoptStartLanguages(); draft.objectWillChange.send(); draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132; PB-315: the output language default is the call's start language
+        // PB-430 (part 2): Install components finished: the checks the engine could not run run again (Quick, Expert, Daybook)
+        .onReceive(NotificationCenter.default.publisher(for: ComponentsInstalled.note)) { _ in draft.checkAgain() }
+        .onReceive(NotificationCenter.default.publisher(for: SheetPrepWindow.reopened)) { _ in draft.checkAgain() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
         }
@@ -334,6 +343,7 @@ struct SheetQuickView: View {
             }
             if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
             if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+            if EngineGate.isSentence(draft.note) { InstallComponentsButton() }      // PB-430
             SheetNoProjectOffer(draft: draft)
             HStack(spacing: 12) {
                 HomeLink(L("common.cancel")) { SheetPrepWindow.close(m) }.keyboardShortcut(.cancelAction)
@@ -722,6 +732,7 @@ struct SheetExpertView: View {
                     }
                     if !draft.note.isEmpty { Text(draft.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
                     if SystemProbe.isHelperError(draft.note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+                    if EngineGate.isSentence(draft.note) { InstallComponentsButton() }      // PB-430
                     SheetNoProjectOffer(draft: draft)
                 }
                 .padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
@@ -1684,6 +1695,7 @@ struct SheetSourcesStep: View {
         let ticked = draft.candidates.filter(\.checked).count
         VStack(alignment: .leading, spacing: 0) {
             PrepSectionHead(number: nil, title: L("sheet.ui.s3.fromFolder", ["name": draft.model.targetName]), note: draft.candidateNote, mono: true)
+            if EngineGate.isSentence(draft.candidateNote) { InstallComponentsButton().pageRow(8) }      // PB-430
             ForEach(list) { c in
                 let i = draft.candidates.firstIndex { $0.id == c.id }
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1733,7 +1745,8 @@ struct SheetEvidencePreviewRow: View {
     @State private var open = false
 
     var body: some View {
-        let lines = EvidenceSourcesText.wizard(draft.evidence, off: draft.evidenceOff, locale: L10n.lang)
+        let lines = EvidenceSourcesText.wizard(draft.evidence, off: draft.evidenceOff, failed: draft.evidenceFailed && !draft.evidenceLoading,
+                                               missing: draft.evidenceMissing, locale: L10n.lang)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Toggle("", isOn: Binding(get: { !draft.evidenceOff }, set: { draft.evidenceOff = !$0 }))
@@ -1743,6 +1756,7 @@ struct SheetEvidencePreviewRow: View {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                         Text(L(l.key, l.vars)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                     }
+                    if draft.evidenceMissing && !draft.evidenceOff { InstallComponentsButton().padding(.top, 4) }      // PB-430
                 }
                 Spacer(minLength: 8)
                 if draft.evidenceLoading { PNSpinner(size: 14) }
@@ -2115,7 +2129,8 @@ struct SheetSizeStep: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear { if draft.size == nil { draft.checkSize() }; PrepRunner.shared.refreshAuth() }     // PB-96: every Check rechecks the sign-in
+        // PB-96: every Check rechecks the sign-in; PB-430 (part 2): a size the engine could not count is counted again
+        .onAppear { if draft.size == nil || draft.sizeFailed { draft.checkSize() }; PrepRunner.shared.refreshAuth() }
     }
 
     /// "236K": the count without the unit, for the big number and the mark.

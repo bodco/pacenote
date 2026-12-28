@@ -111,6 +111,7 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `team.lead_view_note` | changed | "stay on each person's Mac" became "stay with each person" (the call's files go to the server, owner only) |
 | `wiz.orgProject.noneSub` | changed | by mode: always for M2 and M3 (no Sync switch, decision 3), with sync on for M1 (open question 8) |
 | `wiz.orgProject.planSub` | changed | same |
+| `apps.plan.text` | stays true | PB-162 T16 (11.2): Pacenote does not read, copy or send the sign-in of the official CLI; the plan route runs on this Mac through that CLI and the executor never touches its credentials (the Mac executor has no code that reads them) |
 | `sheet.ui.sources.confirmed` | changed | the confirmed text is the Google copy (`GooglePicker.confirm`), which moves to the server with the call for M2 and M3 (`PRIVACY.md:13`): "kept in Pacenote", not "on this Mac" |
 | `how.10` | changed | "nothing is sent to anyone" became "to other people": the uncovered-question fetch of 5.3 is a request during the call |
 | `how.32` | changed | the transcript is kept with the call, not "saved in the project folder" |
@@ -205,6 +206,10 @@ Mac". No text says or implies a DPA (breakdown 2.7, answer 7).
 | `storage.flagged.sub` | stays true | same |
 | `storage.quota.hit` | stays true | same |
 | `storage.failed.step.files` | stays true | PB-331: the switch stopped because files were kept in the project folder (`kept_files`, `conflict`); nothing was removed or overwritten |
+| `storage.failed.step.folder` | stays true | PB-438: "available offline" is an instruction for a cloud folder (the move needs the project folder readable), not a promise about Pacenote |
+| `storage.migrate.why.folder_unreadable` | stays true | same |
+| `storage.switch.refused.folder` | stays true | same |
+| `storage.migrate.keptHere` | stays true | PB-438: a .work file whose name Pacenote does not know (`migrate.is_unknown_work`) is left out of the move: dropped from migration.json, never uploaded, left unchanged on disk and counted as `kept_here` (`test_pb438_a_work_file_with_an_unknown_name_stays_here_and_does_not_block`) |
 | `lead.err.later` | stays true | PB-330: the lead's own unsent text stays in `lead-items-outbox.json` on this Mac, for that account only, and `LeadItemsStore.load` sends it when the call is opened |
 | `lead.notSent` | stays true | PB-330: the state of that text until the server has it |
 | `storage.notSynced.now` | stays true | PB-332: a true count of files the server has not confirmed (UK "Не синхронізовано") |

@@ -1648,6 +1648,76 @@ def echo_check(me: Line, near: list, cfg: dict) -> tuple[bool, str, float]:
     return True, "misheard" if new or share < 1 else "part" if part else "same", share
 
 
+def _echo_each(me: Line, words: list, ends: list, n: int, near: list, cfg: dict) -> bool:
+    """Is every sentence of the beginning words[:ends[-1]], on its own and at the moment it was said, an echo
+    (echo_check)? "Our budget is $12,000. Got it. We want to start in March.": "Got it." is the owner's, so no."""
+    pre = float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    speech, at, done = me.end - me.t - pre, 0, 0
+    for e in ends:
+        k = len(echo_words(" ".join(words[at:e])))
+        start, stop = me.t + pre + speech * done / n, me.t + pre + speech * (done + k) / n
+        if not echo_check(Line(me.channel, start - pre, me.lang, " ".join(words[at:e]), end=stop), near, cfg)[0]:
+            return False
+        at, done = e, done + k
+    return True
+
+
+def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | None:
+    """PB-442: with no echo cancelling the mic hears the other side, and a reply less than end_silence after that echo
+    ends is in the same segment: "Our budget for the pilot is $12,000. Okay, great." For a mic line that is not wholly
+    an echo: is a beginning of whole sentences an echo (echo_check), heard from the moment the other side started? ->
+    (the own words, when they start, words cut, why), the longest such beginning that ends with the last word of one of
+    their lines and whose every sentence alone is an echo too (_echo_each: own words between two echoes stay), with no more words than their lines it repeats (a few short own
+    words inside an echo sentence, "...$12,000, got it.", are not taken for mishearings); None
+    keeps the line whole. Only timed lines, never all of it, never a beginning that is a part of their
+    line said again ("part"). A beginning of less than 3 words is never cut: a short line said again as it ends ("On
+    Monday?" -> "On Monday. That works.") looks the same in time as its echo, so in doubt the line stays whole."""
+    lag, pre = float(cfg.get("echo_lag", DEFAULTS["echo_lag"])), float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    if me.end is None or me.end - me.t <= pre or not near or any(x.end is None for x in near):
+        return None
+    if not any(abs(x.t - me.t) <= lag for x in near):
+        return None                                 # an echo starts when the other side starts, a reply after it
+    words = me.text.split()
+    ends = [i + 1 for i, w in enumerate(words[:-1]) if w.rstrip("\"'»)")[-1:] in ".?!…"]
+    n = len(echo_words(me.text))
+    last = [ws[-1][0] for ws in (echo_words(x.text) for x in near) if ws]
+    for k in reversed(ends):
+        head, tail = " ".join(words[:k]), " ".join(words[k:])
+        hw = echo_words(head)
+        hn = len(hw)
+        if hn < 3 or hn >= n or not any(_echo_same(hw[-1][0], w) for w in last):
+            continue                                # it must end where they ended: "Got it." is not their words
+        speech = me.end - me.t - pre                # the segment starts pre_roll before its speech
+        split = me.t + pre + speech * hn / n
+        echo, why, _ = echo_check(Line(me.channel, me.t, me.lang, head, end=split), near, cfg)
+        if not echo or why == "part" or not _echo_each(me, words, [e for e in ends if e < k] + [k], n, near, cfg):
+            continue
+        said = [x for x in near if me.t + pre < x.end <= split + lag and x.t + pre < split]
+        if hn > sum(len(echo_words(x.text)) for x in said):
+            continue                                # a word misheard takes the place of theirs, an own word is added
+        t = max(x.end for x in said)                # the echo ends with their speech: the reply comes after
+        return tail, min(max(t, me.t), me.end), hn, why
+    return None
+
+
+def timing_record(line: Line, rec: dict) -> dict:
+    """The line's timing record (latency analysis; the live engine pairs a row with it by time and channel), under the
+    line's time as it is now, kept on the line. PB-442: a mic line cut in Writer.add has the time of its own words."""
+    line.timing = {"t": hhmmss(line.t), "ch": line.channel, **rec}
+    return line.timing
+
+
+def retimed_record(line: Line) -> dict | None:
+    """PB-442: a mic line cut while it was held, after its timing record was written: the same record under the row's
+    time, appended just before the row event, so the live engine finds it for the row and takes the lines in time order
+    (PB-440). None when there is no record yet or it has the row's time already."""
+    rec = getattr(line, "timing", None)
+    if rec is None or rec.get("t") == hhmmss(line.t):
+        return None
+    line.timing = {**rec, "t": hhmmss(line.t), "chars": len(line.text), "retimed_from": rec.get("t")}
+    return line.timing
+
+
 def count_echo_drop(why: str, share: float) -> None:
     """Count one mic line dropped as echo and log it: the reason and the score, never the text."""
     ECHO_DROPPED[why] = ECHO_DROPPED.get(why, 0) + 1
@@ -1668,6 +1738,7 @@ class Writer:
         self.lock = threading.Lock()
         self.recent_them: list[Line] = []
         self.held_me: list[Line] = []
+        self.held_them: list[Line] = []   # PB-440: call-side lines waiting behind an earlier mic line still held
         self.lines = 0
         self.last_line_at = None
         self.first_line: dict[str, float] = {}      # PB-245: channel -> wall time of its first written line (logged once)
@@ -1685,19 +1756,37 @@ class Writer:
             them.end is not None and me.end is not None and them.t < me.end and me.t < them.end)
 
     def _echo(self, me: Line) -> bool:
-        """Is this mic line an echo of the other side's lines written so far (echo_check)? A drop is counted."""
+        """Is this mic line an echo of the other side's lines heard so far, written or still waiting (echo_check)? A drop is counted."""
         near = [t for t in self.recent_them if self._near(t, me)]
         if not near:
             return False
         echo, why, share = echo_check(me, near, self.cfg)
         if echo:
             count_echo_drop(why, share)
+        else:
+            self._cut(me, near)
         return echo
+
+    def _cut(self, me: Line, near: list, text: str | None = None) -> bool:
+        """PB-442: a mic line not yet written that begins with an echo keeps only its own words, at the time they start
+        (echo_cut); _release then writes it by that time. `text`: a new text of a line already cut (a translation)."""
+        was = getattr(me, "echo_from", None)        # (time, text) as decoded, before a cut
+        src = me if text is None else Line(me.channel, was[0], me.lang, text, end=me.end)
+        cut = echo_cut(src, near, self.cfg)
+        if cut is None:
+            return False
+        tail, t, hn, why = cut
+        n = len(echo_words(src.text))
+        if was is None:
+            me.echo_from = (me.t, me.text)
+        me.text, me.t = tail, t
+        log(f"echo: mic line cut ({why}, its first {hn} of {n} words were an echo)")
+        return True
 
     def add(self, line: Line) -> None:
         with self.lock:
             if line.channel == "them":
-                self._write(line)
+                self.held_them.append(line)     # PB-440: written by _release, at once unless an earlier mic line waits
                 self.recent_them.append(line)
                 self.recent_them = [l for l in self.recent_them if line.t - l.t <= 30]
                 # Remove held mic lines that are an echo of this system line (with the ones just before it).
@@ -1723,14 +1812,19 @@ class Writer:
         keep = []
         last_them = self.them_speech()
         win = float(self.cfg.get("mic_hold_window", 4.0))
-        for m in sorted(self.held_me, key=lambda x: x.t):
+        # PB-440: the held lines of both sides in time order. A call-side line never waits for itself, only behind an
+        # earlier mic line that is still held, so a line that arrives while an earlier mic line waits is written in
+        # time order (a quick answer stays below the question); the file is only appended to, readers that follow it by
+        # offset never see a row move.
+        for m in sorted(self.held_me + self.held_them, key=lambda x: x.t):
             # Once one line is kept, the later ones wait too, so the order stays by time.
-            if not keep and (force or now() - m.created >= self.cfg["mic_hold"]
+            if not keep and (m.channel == "them" or force or now() - m.created >= self.cfg["mic_hold"]
                              or not hold_me_line(last_them, m.t, win)):
                 self._write(m)
             else:
                 keep.append(m)
-        self.held_me = keep
+        self.held_me = [m for m in keep if m.channel != "them"]
+        self.held_them = [m for m in keep if m.channel == "them"]
 
     def _row(self, line: Line) -> str:
         label = self.cfg["me_label"] if line.channel == "me" else self.cfg["them_label"]
@@ -1748,7 +1842,15 @@ class Writer:
             if self.closed:
                 return None
             old = line.row
-            line.text = " ".join(text.split())      # a row is one line; a break would leave an untagged tail
+            was = getattr(line, "echo_from", None)
+            if was is not None:                     # PB-442: the new text is of the whole segment, the echo included
+                probe = Line(line.channel, was[0], line.lang, "", end=line.end)
+                near = [t for t in self.recent_them if self._near(t, probe)]
+                if old or not self._cut(line, near, " ".join(text.split())):
+                    log("echo: a new text of a cut mic line is not applied, the own words stay as heard")
+                    return old
+            else:
+                line.text = " ".join(text.split())  # a row is one line; a break would leave an untagged tail
             if lang:                                # PB-267: decoded again in the language now allowed
                 line.lang, line.translated_from = lang, None
                 if credit is not None and not old:
@@ -5865,6 +5967,36 @@ def call_audio_state(*, now_t: float, zero_since: float, output_playing, zero_s:
     return "zeros" if (output_playing() if callable(output_playing) else output_playing) else "ok"
 
 
+def call_audio_zero_clock(*, last_nonzero: float | None, started_at: float | None, now_t: float,
+                          episode: float | None) -> tuple[float, float | None]:
+    """PB-410: where the call channel's zero clock starts, and the open zeros episode. A rebuild of the system tap
+    moves started_at to now; counting from it made the warning end ("non-zero samples again") although nothing was
+    heard. While an episode is open (the warning was raised) the clock stays at its start until a non-zero sample
+    arrives after that start; a rebuild never closes it. Returns (zero_since, episode); episode is None when closed."""
+    heard = last_nonzero or 0.0
+    if episode is not None and heard <= episode:
+        return episode, episode
+    return max(heard, started_at or now_t), None
+
+
+def call_audio_report(*, alive: bool, output_playing, last_nonzero: float | None, started_at: float | None,
+                      now_t: float, episode: float | None, prev: str, zero_s: float = 45.0) -> dict:
+    """PB-410: one report pass for status.json call_audio. Returns ca, z_since, episode and log (None, "zeros" or
+    "again"). During a tap rebuild the process is gone for a moment: while an episode is open the status is held
+    then, not reset. "again" is logged only when a non-zero sample really closed the episode."""
+    z_since, ep = call_audio_zero_clock(last_nonzero=last_nonzero, started_at=started_at, now_t=now_t, episode=episode)
+    if alive:
+        ca = call_audio_state(now_t=now_t, zero_since=z_since, output_playing=output_playing, zero_s=zero_s)
+    else:
+        ca = prev if ep is not None else "ok"
+    if ca == "zeros" and ep is None:
+        ep = z_since
+    log_kind = None
+    if ca != prev:
+        log_kind = "zeros" if ca == "zeros" else ("again" if ep is None else None)
+    return {"ca": ca, "z_since": z_since, "episode": ep, "log": log_kind}
+
+
 def mic_audio_state(*, now_t: float, since: float, last_nonzero: float | None, unmuted_at: float, muted: bool,
                     blocked: bool, zero_s: float = 60.0) -> str:
     """PB-293: what status.json says about the mic channel for the window's warning. "blocked": Windows blocks the
@@ -9009,6 +9141,9 @@ def main() -> int:
         """The writer is about to append this row: publish its seq. Readers pair rows with seq by this event (time,
         channel, text), not by the timing entries, which also exist for mic lines the writer drops as echo."""
         with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
+            again = retimed_record(line)            # PB-442: a mic line cut after its timing record was written
+            if again is not None:
+                tf.write(json.dumps(again, ensure_ascii=False) + "\n")
             tf.write(json.dumps({"event": "row", "seq": line.seq, "t": hhmmss(line.t), "ch": line.channel,
                                  "text": line.text}, ensure_ascii=False) + "\n")
 
@@ -9180,16 +9315,15 @@ def main() -> int:
         # Timing sidecar (latency analysis): where time goes between speech and the line.
         try:
             with open(call_layout.sidecar_of(out, ".timing.jsonl"), "a", encoding="utf-8") as tf:
-                tf.write(json.dumps({
-                    "t": dt.datetime.fromtimestamp(seg.t_start).strftime("%H:%M:%S"),
-                    "ch": seg.channel, "lang": lang, "dur": round(seg.duration, 1),
+                tf.write(json.dumps(timing_record(line_obj, {   # PB-442: the time of the line, a cut one's own words
+                    "lang": lang, "dur": round(seg.duration, 1),
                     "seg_end": dt.datetime.fromtimestamp(seg.t_end).strftime("%H:%M:%S.%f")[:-3],
                     "queued_s": round(t_asr0 - seg.t_end, 2),
                     "asr_s": round(t_asr1 - t_asr0, 2),
                     "written": dt.datetime.fromtimestamp(t_asr1).strftime("%H:%M:%S.%f")[:-3],
-                    "chars": len(text), "seq": line_obj.seq,
+                    "chars": len(line_obj.text), "seq": line_obj.seq,
                     # PB-30: set only when the line was written in another language than spoken (UI: "translated from")
-                    **({"translated_from": translated_from} if translated_from else {})}, ensure_ascii=False) + "\n")
+                    **({"translated_from": translated_from} if translated_from else {})}), ensure_ascii=False) + "\n")
         except Exception:  # noqa: BLE001
             pass
 
@@ -9528,7 +9662,7 @@ def main() -> int:
     if meet is not None:
         meet.clear()
     meet_t = 0.0
-    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0}    # 0.8.7: tap_recovery, once per call
+    tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0, "zero_ep": None}    # 0.8.7: tap_recovery, once per call
     while not stop_ev.is_set():
         time.sleep(0.5)
         writer.tick()
@@ -9638,14 +9772,16 @@ def main() -> int:
         if now() - tap_fix["reported_at"] >= 10:
             tap_fix["reported_at"] = now()
             alive = sys_cap.proc is not None and sys_cap.proc.poll() is None
-            z_since = max(segs["them"].last_nonzero or 0.0, sys_cap.started_at or now())
-            ca = call_audio_state(now_t=now(), zero_since=z_since, output_playing=out_running,
-                                  zero_s=float(cfg.get("tap_zero_s", 45))) if alive else "ok"
-            if ca != status.get("call_audio", "ok"):
+            rep = call_audio_report(alive=alive, output_playing=out_running, last_nonzero=segs["them"].last_nonzero,
+                                    started_at=sys_cap.started_at, now_t=now(), episode=tap_fix["zero_ep"],
+                                    prev=status.get("call_audio", "ok"), zero_s=float(cfg.get("tap_zero_s", 45)))
+            ca, z_since, tap_fix["zero_ep"] = rep["ca"], rep["z_since"], rep["episode"]
+            if rep["log"] == "zeros":
                 log(f"call audio: only exact zeros for {now() - z_since:.0f} s while the output device is running "
                     f"({'standby' if standby['on'] else 'recording'}): either nobody on the call has spoken yet or "
-                    "the system audio tap does not get the call (audio route)" if ca == "zeros"
-                    else "call audio: non-zero samples again")
+                    "the system audio tap does not get the call (audio route)")
+            elif rep["log"] == "again":
+                log("call audio: non-zero samples again")
             status["call_audio"] = ca
             status["call_zero_s"] = round(now() - z_since) if ca == "zeros" else 0
         muted = mute_file.exists()

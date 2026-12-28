@@ -959,6 +959,7 @@ struct CallPageView: View {
                 if !makeNote.isEmpty {
                     Text(makeNote).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true)
                 }
+                if AIGate.isSentence(makeNote) { OpenAISettingsButton() }      // PB-430 (part 2): no AI signed in
                 HomeLink(L("page.mn.openTranscript")) { tab = "transcript" }.padding(.top, 4)
             }
         } right: {
@@ -2118,6 +2119,7 @@ struct TranscriptView: View {
 @MainActor
 enum FollowUpWindow {
     static func show(file: String) {
+        guard SignInGate.pass("follow-up", again: { show(file: file) }) else { return }      // PB-443
         guard ModuleGate.allow("followup") else { return }          // 0.18.0 (B3)
         HomeNav.shared.open(.call(file))
         HomeNav.shared.followUp = file
@@ -2185,6 +2187,8 @@ struct FollowUpView: View {
                 HStack(spacing: 8) { PNSpinner(size: 16); Text(L("followup.writing")).font(t.homeText(14)).foregroundStyle(PN.C.text2) }
             }
             if !model.error.isEmpty { Text(model.error).font(t.homeText(14)).foregroundStyle(PN.C.recText).fixedSize(horizontal: false, vertical: true) }
+            if EngineGate.isSentence(model.error) { InstallComponentsButton() }      // PB-430
+            if AIGate.isSentence(model.error) { OpenAISettingsButton() }      // PB-430 (part 2)
             if !model.body.isEmpty || !model.subject.isEmpty {
                 if !to.isEmpty { dayLine(L("followup.to")) { Text(to).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }.help(copyTo) }
                 dayLine(L("followup.subject")) {
@@ -2229,6 +2233,8 @@ struct FollowUpView: View {
                 HStack(spacing: 8) { PNSpinner(size: 16); Text(L("followup.writing")).font(t.homeText(14)).foregroundStyle(PN.C.text2) }
             }
             if !model.error.isEmpty { Text(model.error).font(t.homeText(13)).foregroundStyle(PN.C.recText) }
+            if EngineGate.isSentence(model.error) { InstallComponentsButton() }      // PB-430
+            if AIGate.isSentence(model.error) { OpenAISettingsButton() }      // PB-430 (part 2)
             if !model.body.isEmpty || !model.subject.isEmpty {
                 Text(t.caps ? L("followup.subject").uppercased() : L("followup.subject"))
                     .font(t.homeMono(11, t.labelWeight)).tracking(t.style == .classic ? 0 : t.lblTrack * 11).foregroundStyle(PN.C.text3)
@@ -2265,6 +2271,8 @@ struct FollowUpView: View {
                 HStack(spacing: 8) { PNSpinner(size: 16); Text(L("followup.writing")).foregroundStyle(PN.C.text2) }
             }
             if !model.error.isEmpty { Text(model.error).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
+            if EngineGate.isSentence(model.error) { InstallComponentsButton() }      // PB-430
+            if AIGate.isSentence(model.error) { OpenAISettingsButton() }      // PB-430 (part 2)
             if lessons > 0 && model.body.isEmpty { Text(L("after.lessons", ["n": "\(lessons)"])).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
             if !model.body.isEmpty || !model.subject.isEmpty {
                 Text(L("followup.subject")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3)

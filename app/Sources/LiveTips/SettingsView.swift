@@ -1074,7 +1074,7 @@ struct SettingsView: View {
                 .settingsAnchor("mod.tracker")
             }
         }.formStyle(.grouped).toggleStyle(.pnSwitch)
-        case "usage": ScrollView { VStack(alignment: .leading, spacing: 16) { WeekSummaryView(); WeekStats(); AIUsageView() }.padding(20) }   // 0.9.3: AI through API keys
+        case "usage": ScrollView { VStack(alignment: .leading, spacing: 16) { WeekSummaryView(); WeekStats(); AIUsageView(); AppsReservationsCard() }.padding(20) }   // 0.9.3: AI through API keys
         case "help": ScrollView { VStack(alignment: .leading, spacing: 12) {
             AskAboutSection(model: model)      // PB-178
             Button(L("settings.how.title")) { model.tab = "how" }.buttonStyle(.pnSecondary)
@@ -1985,22 +1985,40 @@ final class SettingsWindow {
         }
     }
 
-    static func show(tab: String = "general") {
+    /// PB-439: the window as `show` opens it (the notice check opens the same one). The hosting controller does not size
+    /// it (see `HomeWindow.makeWindow`): a long notice grew the window from 692 to 2112 pt. The minimum is the view's own
+    /// `minWidth: 900, minHeight: 600`, which the controller used to hand to the window.
+    static func makeWindow() -> NSWindow {
+        let hc = NSHostingController(rootView: Localized { SettingsView(model: model).noticeBanner() })
+        hc.sizingOptions = []
+        let w = NSWindow(contentViewController: hc)
+        w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
+        w.title = title(for: model.tab)
+        w.setContentSize(NSSize(width: 960, height: 660))
+        w.contentMinSize = NSSize(width: 900, height: 600)
+        w.isReleasedWhenClosed = false
+        return w
+    }
+
+    /// PB-437: `anchor` scrolls the pane to that part and marks it for a moment (as a search result does), also when
+    /// the window is open on that tab already. Without it the pane opens at its top.
+    static func show(tab: String = "general", anchor: String? = nil) {
+        guard SignInGate.pass("settings", again: { show(tab: tab, anchor: anchor) }) else { return }      // PB-443
         model.integration = nil
         model.projectDetail = nil
         model.tab = tab                                   // 0.8.7 (F1): notion, keys, calendars open under Integrations
         window?.title = title(for: model.tab)
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { SettingsView(model: model).noticeBanner() }))
-            w.tabbingMode = .disallowed      // 0.8.7 (A1): never tabs
-            w.title = title(for: model.tab)
-            w.setContentSize(NSSize(width: 960, height: 660))
-            w.isReleasedWhenClosed = false
+            let w = makeWindow()
             window = w
             AskCenter.watch(w)
         }
         window?.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { window?.makeFirstResponder(nil) }   // 0.8.7 (F6): no field is focused on open
+        if let anchor {
+            model.highlight = nil
+            DispatchQueue.main.async { model.highlight = anchor }      // a change after the pane exists, so onChange scrolls
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 }

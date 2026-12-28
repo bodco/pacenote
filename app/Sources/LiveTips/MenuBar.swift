@@ -44,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false      // 0.8.7 (A1): "Prefer tabs" never glues the windows together
         _ = PNFonts.once                                    // redesign block 1: Barlow, Inter Tight, JetBrains Mono, IBM Plex Mono (Resources/Fonts)
         MainThreadWatch.start()                             // PB-99: a main-thread stall over 250 ms is a line in logs/app.log
+        if !SheetShots.active {                             // 0.36.2: the performance log outside a call too, and one line per call
+            PerfSampler.shared.setMainThread(pthread_mach_thread_np(pthread_self()))
+            PerfSampler.shared.runInBackground(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) },
+                                               calls: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.callsFileName) })
+        }
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
@@ -73,7 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
         CallEngine.shared.scheduleNightJudge()      // PB-257: the owner's capped calls, judged at night
         // PB-115 (SX1): the team calendar sync, after the accounts load
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start(); PhoneCalendarSync.shared.start() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start(); PhoneCalendarSync.shared.start(); PhonePrepSync.shared.start() } }
+        // PB-385 (PB-162 T15): Ask your Mac; with "Let apps use my AI routes" off (the default) it starts nothing and reads nothing
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { AppsLinkService.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)
@@ -139,7 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // 0.26.0 (block 2): questions inline where the PM clicked; the panel opens when that place is not on screen
             AskCenter.tipsVisible = { [weak self] in self?.tips?.window?.isVisible == true }
-            AskCenter.showPanel = { [weak self] in if self?.panel?.isOpen != true { self?.panel?.show() } }
+            AskCenter.showPanel = { [weak self] in
+                // PB-443: the panel shows Up next and the question's call or task: signed out it stays closed, and the
+                // question is answered as Cancel instead of waiting where nobody sees it
+                guard SignInGate.isOpen else { AskCenter.shared.cancel(); return }
+                if self?.panel?.isOpen != true { self?.panel?.show() }
+            }
             AskCenter.changed = { [weak self] in self?.tips?.pushAsk() }
         }
         refresh()
@@ -222,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 0.22.0 (D50): where the app is: still reading the Keychain, the sign-in screen, or in (onboarding or Home).
     @MainActor func routeSignIn() {
+        defer { SignInGate.settle() }      // PB-443: a window asked for while the session was read opens now, or is dropped
         let a = PacenoteAccount.shared
         let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
         // (the gate only tells onboarding from Home after sign-in; launchWindows decides whether onboarding opens)
@@ -230,9 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .loading, .afterCall:
             return      // after the call: CallEngine.callEnded routes again
         case .signIn, .twoFactorSetup:      // PB-12: a required two-factor setup holds the app on the sign-in window too
-            HomeWindow.window?.close()
-            SettingsWindow.window?.close()
-            OnboardingWindow.window?.close()
+            SignInGate.closeAll()      // PB-443: every window that went through the gate, not only Home, Settings, Onboarding
             SignInWindow.show()
         case .onboarding, .home:
             let fromSignIn = SignInWindow.isVisible
@@ -244,9 +255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 0.22.0 (D50): without a session every way into the app opens the sign-in screen (a live call excepted).
+    /// PB-443: the same decision as the windows' own gate (SignInGate); while the session is read the window's gate waits.
     @MainActor func gatedToSignIn() -> Bool {
-        let a = PacenoteAccount.shared
-        guard a.sessionKnown, !a.signedIn || a.twoFactorGate, !callIsLive else { return false }   // PB-12: or the required setup
+        guard SignInGate.decision == .signIn else { return false }   // PB-12: or the required setup
         SignInWindow.show()
         return true
     }
@@ -515,7 +526,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func statusItemClicked(_ sender: Any?) {
-        if MainActor.assumeIsolated({ gatedToSignIn() }) { return }
+        // PB-443: the panel lists calls: not before the session is known, not signed out
+        guard MainActor.assumeIsolated({ SignInGate.pass("menu bar panel", again: { [weak self] in self?.statusItemClicked(nil) }) }) else { return }
         refresh()
         MainActor.assumeIsolated { panel?.toggle() }
         armMenuTimer()                      // PB-274: the 2 s poll while the panel is open
@@ -670,13 +682,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openOnboarding() { MainActor.assumeIsolated { if gatedToSignIn() { return }; OnboardingWindow.show() } }
     @objc func openSettings() { MainActor.assumeIsolated { if gatedToSignIn() { return }; SettingsWindow.show() } }
     @objc func openHowItWorks() { MainActor.assumeIsolated { HowItWorksWindow.show() } }
-    @objc func openAbout() { MainActor.assumeIsolated { SettingsWindow.show(tab: "about") } }
+    /// PB-443: signed out (or before the session is known) the standard macOS About panel with the version, no Settings.
+    @objc func openAbout() {
+        MainActor.assumeIsolated {
+            guard SignInGate.isOpen else { NSApp.orderFrontStandardAboutPanel(nil); NSApp.activate(ignoringOtherApps: true); return }
+            SettingsWindow.show(tab: "about")
+        }
+    }
     /// 0.16.0 (D3): Pacenote > Check for Updates…: a version waiting installs (after the call during a call),
     /// otherwise a check whose answer shows in About > Updates.
     @objc func checkForUpdates() {
         let up = UpdateService.shared
         if up.newVersion != nil { up.install() } else { up.checkNow() }
-        MainActor.assumeIsolated { SettingsWindow.show(tab: "about") }
+        openAbout()      // PB-443: signed out the standard About panel, not Settings
     }
     @objc func openSettingsTab() { MainActor.assumeIsolated { SettingsWindow.show() } }
 
@@ -811,12 +829,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PerfSampler.shared.flush(end: "quit")          // a call cut by the quit still leaves its line in perf-calls.jsonl
         CallRecorder.shared.stopAndWait()              // 0.9.5: a recording is saved before the app quits
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { EvidenceService.shared.endForQuit() }   // PB-382: no memory pass outlives the app (an update installs on quit too)
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
         NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
+        MainActor.assumeIsolated { AppsLinkService.shared.shutdown() }   // PB-385: the link process stops on the stop line (or the closed pipe)
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
         BackgroundIO.flushSaves()                      // PB-164 (fix round 7): queued saves (history, Up next, caches) land
@@ -829,6 +849,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let live = AskRules.isLive(running: CallEngine.shared.isRunning, state: EngineStatus.load(path: CallEngine.shared.statusPath).state)
         guard live else { return .terminateNow }
         MainActor.assumeIsolated {
+            // PB-443: the sign-in gate reads the polled status; a fresh live one keeps it open, so a signed-out Quit
+            // during a call (an orphan recorder too) still shows its question instead of being cancelled
+            if !callIsLive { lastStatus = EngineStatus.load(path: CallEngine.shared.statusPath) }
             AskCenter.shared.ask(kind: "quit", origin: .panel, title: L("alert.quit.title"), info: L("alert.quit.body"),
                                  choices: [Ask.Choice(id: "quit", title: L("alert.quit.confirm"), role: .danger), .cancel()],
                                  cancelled: { NSApp.reply(toApplicationShouldTerminate: false) }) { _ in
@@ -877,7 +900,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showDemo() { UsageLog.log("demo_opened", ["kind": "call"]); openDemo("--prompter-demo") }
     @objc func showDemoPresentation() { UsageLog.log("demo_opened", ["kind": "presentation"]); openDemo("--prompter-demo-presentation") }
     @objc func openFeatures() { MainActor.assumeIsolated { FeaturesWindow.show() } }
-    @objc func openWhatsNew() { MainActor.assumeIsolated { SettingsWindow.show(tab: "help") } }
+    // PB-443: signed out (or before the session is known) the What's New window, not Settings
+    @objc func openWhatsNew() { MainActor.assumeIsolated { if !SignInGate.isOpen { WhatsNewWindow.show(); return }; SettingsWindow.show(tab: "help", anchor: SettingsSearch.whatsNewAnchor) } }
     func openDemo(_ flag: String) {
         MainActor.assumeIsolated {
             tips?.window?.close()
@@ -1326,7 +1350,7 @@ final class StartCallModel: ObservableObject {
             try? reg.save(to: url)
         }
         let sentTitle = title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title
-        return ["project_dir": root, "title": sentTitle,
+        var o: [String: Any] = ["project_dir": root, "title": sentTitle,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 // PB-250: the call type kept for this series in the tips window, else "auto" (the engine reads the calendar)
                 "call_kind": CallModeDefaults.request(slug: languageSlug, title: sentTitle, in: .standard),
@@ -1349,6 +1373,11 @@ final class StartCallModel: ObservableObject {
                     if !title.isEmpty { UserDefaults.standard.set(SalesMethod.forCall(enabled: salesEnabled, chosen: salesMethod) ?? "off", forKey: "sales." + EditLog.seriesKey(title)) }
                     return ["enabled": salesActive, "method": SalesMethod.forCall(enabled: true, chosen: salesMethod) ?? SalesMethod.defaultKey] }(),
                 "workspace_root": { let ws = workspace ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }; return (ws?.root == root) ? "" : (ws?.root ?? "") }()]
+        // PB-388: the calendar event this call starts from, as the phone calendar upload keys it (uid and start, read now:
+        // a later move or delete of the event never changes it); kept with the call's sync state when it ends
+        let ev = calEventID.flatMap { CalendarService.shared.event($0) }
+        for (k, v) in CallSync.eventMeta(uid: ev.map { $0.uid ?? $0.id }, start: ev?.start) { o[k] = v }
+        return o
     }
 
     var tipModelChoices: [String] {

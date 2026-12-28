@@ -42,7 +42,7 @@ export function moveWhy(t: (k: string, v?: Record<string, string | number>) => s
 }
 
 type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
-  plan?: Plan | null; answer?: { state?: string; reason?: string; code?: string; event?: string; pending?: number; flagged?: number } | null;
+  plan?: Plan | null; answer?: (MoveEnd & { state?: string; reason?: string; code?: string; event?: string; pending?: number; flagged?: number }) | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
   unsynced_calls?: number; calls_left?: { call: string; why: string }[]; org_mode?: Mode | null };
 type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
@@ -70,7 +70,7 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
 }
 
 /** The Mac's words that name the Mac have their own Windows keys (storageWin.*, "this PC"). */
-const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
+const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "migrate.then", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
   "toLocal.m", "toServer.m", "toServerFromCopy.m", "wait.line"]);
 /** PB-279: the Mac's pause texts (storage.migrate.paused.*), used until win/app/src/i18n/shared.json lists the keys. */
 type PausedWords = { call: string; battery: string; metered: string } & Record<string, string>;
@@ -93,6 +93,30 @@ export function callLeftText(t: T, c: { call: string; why: string }): string {
   return `${name}: ${LEFT.has(c.why) ? t(`storageWin.callLeft.${c.why}`) : c.why}`;
 }
 
+/** PB-438: the engine's end of a move (the final `state` event: `reason` and its counts). */
+export type MoveEnd = { reason?: string | null; code?: string; calls?: string[]; call_files?: number; fetch?: number; upload?: number; kept_here?: number };
+
+/** PB-438: why a move stopped, in words with counts and what to do. Never the bare code ("incomplete", "bad_op"). */
+export function moveStopWords(t: T, a: MoveEnd | null | undefined): string {
+  const why = a?.reason ?? "";
+  if (why === "folder_missing" || why === "folder_unreadable") return t(`storage.migrate.why.${why}`);
+  const parts: string[] = [];
+  const calls = a?.calls ?? [];
+  const list = calls.slice(0, 5).join(", ") + (calls.length > 5 ? ", ..." : "");
+  const named = list ? ` (${list})` : "";
+  if ((a?.call_files ?? 0) > 0 || calls.length > 0) parts.push(t("storage.migrate.why.calls", { n: calls.length || (a?.call_files ?? 0), calls: named }));
+  if ((a?.fetch ?? 0) > 0) parts.push(t("storage.migrate.why.fetch", { n: a?.fetch ?? 0 }));
+  if ((a?.upload ?? 0) > 0) parts.push(t("storage.migrate.why.upload", { n: a?.upload ?? 0 }));
+  return parts.length ? parts.join("; ") : t("storage.migrate.why.other");
+}
+
+/** The end of a move: the engine's counts first (PB-438), else its known reason (offline, quota) in the window's words. */
+export function moveEndWords(t: T, a: MoveEnd): string {
+  const counted = (a.calls?.length ?? 0) + (a.call_files ?? 0) + (a.fetch ?? 0) + (a.upload ?? 0) > 0;
+  const why = a.reason ?? a.code ?? "";
+  return !counted && why !== "incomplete" && MOVE_WHY.has(why) ? moveWhy(t, why) : moveStopWords(t, a);
+}
+
 export const pcWords = (t: T): T => (k, v) => t(k.startsWith("storage.") && PC.has(k.slice(8)) ? `storageWin.${k.slice(8)}` : k, v);
 
 function sx3<R = Answer>(op: string, slug: string, args: Record<string, unknown> = {}): Promise<R> {
@@ -101,7 +125,7 @@ function sx3<R = Answer>(op: string, slug: string, args: Record<string, unknown>
 
 type Stage = { at: "idle" } | { at: "checking"; to: Mode } | { at: "confirm"; to: Mode; kind: string; plan: Plan; unsynced: number }
   | { at: "refused"; text: string } | { at: "running"; to: Mode; kind: string; line: string; graph: string }
-  | { at: "result"; text: string; error: boolean; left?: string[] };
+  | { at: "result"; text: string; error: boolean; left?: string[]; moved?: boolean };
 
 /** The storage part of one project in Settings > Projects. `mode` is projects.json's `storage_mode`. */
 type Kept = { ok: boolean; error?: string; others?: number; calls?: Record<string, { id: string; kind: string }[]>; cut?: boolean };
@@ -195,14 +219,19 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     sx3(move ? "start" : "switch", slug, move ? { to: s.to } : { to: s.to, plan_id: s.plan.plan_id }).then((a) => {
       onChanged?.();
       if (a.ok) {
-        setStage({ at: "result", error: false, text: s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`) });
+        const kept = move ? a.answer?.kept_here ?? 0 : 0;
+        const done = s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`);
+        setStage({ at: "result", error: false, moved: move, text: kept > 0 ? `${done} ${t("storage.migrate.keptHere", { n: kept })}` : done });
       } else {
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         const left = move && a.calls_left?.length ? a.calls_left.map((c) => callLeftText(t, c)) : undefined;
+        // PB-438: a move that stopped says why in words; a missing answer keeps the sign-in or offline words
+        const words = a.answer ? moveEndWords(t, a.answer) : a.signed_in === false || a.offline ? problem(a) : t("storage.migrate.why.other");
+        // PB-438: the files kept here, then the button that is really here (choose the mode again, Move this project)
+        const kept = (a.answer?.kept_here ?? 0) > 0 ? ` ${t("storage.migrate.keptHere", { n: a.answer?.kept_here ?? 0 })}` : "";
+        const stopped = `${t("storage.migrate.failed", { reason: left ? t("storageWin.migrate.callsLeft", { n: left.length }) : words })}${kept} ${t("storage.migrate.then")}`;
         setStage({ at: "result", error: true, left, text: why === "checksum" ? t("storage.switch.checksumFailed")
-          : why && WHY[why] ? switchWhy(t, [why])
-          : left ? t("storage.migrate.failed", { reason: t("storageWin.migrate.callsLeft", { n: left.length }) })
-          : move ? t("storage.migrate.failed", { reason: moveWhy(t, why, a.answer) }) : t("storage.switch.interrupted") });
+          : why && WHY[why] ? switchWhy(t, [why]) : move ? stopped : t("storage.switch.interrupted") });
       }
     }, (e) => setStage({ at: "result", error: true, text: String(e) }));
   };
@@ -250,7 +279,14 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
         </div>
       )}
       {stage.at === "running" && <p role="status">{stage.line}{stage.graph ? <><br />{stage.graph}</> : null}</p>}
-      {stage.at === "result" && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
+      {stage.at === "result" && stage.moved && (
+        // PB-438: a move that ended says so with a check and the number of files
+        <div className="note" role="status" data-testid="storage-moved">
+          <h3><span aria-hidden="true">✓ </span>{t("storage.migrate.doneTitle")}</h3>
+          <p>{stage.text}</p>
+        </div>
+      )}
+      {stage.at === "result" && !stage.moved && <p className={stage.error ? "error" : "note"} role="status">{stage.text}</p>}
       {stage.at === "result" && stage.left && <ul>{stage.left.map((l) => <li key={l}>{l}</li>)}</ul>}
       {mode === "server_copy" && <CopyFiles t={mac} slug={slug} />}
       {mode !== "local" && <ServerKeeps t={t} slug={slug} />}

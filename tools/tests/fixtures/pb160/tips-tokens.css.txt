@@ -252,7 +252,7 @@
   --pn-font-display:'Inter Tight', -apple-system, sans-serif;
   --pn-font-text:'Inter Tight', -apple-system, sans-serif;
   --pn-font-mono:'IBM Plex Mono', ui-monospace, Menlo, monospace;
-  --pn-d-track:-0.04em;
+  --pn-d-track:-0.02em;
   --pn-l-track:0;
   --pn-ring:1.6s cubic-bezier(.3,0,.2,1);
   --pn-draw:1.6s cubic-bezier(.45,0,.2,1);
@@ -326,7 +326,7 @@
   --pn-font-display:'Inter Tight', -apple-system, sans-serif;
   --pn-font-text:'Inter Tight', -apple-system, sans-serif;
   --pn-font-mono:'IBM Plex Mono', ui-monospace, Menlo, monospace;
-  --pn-d-track:-0.04em;
+  --pn-d-track:-0.02em;
   --pn-l-track:0;
   --pn-ring:1.6s cubic-bezier(.3,0,.2,1);
   --pn-draw:1.6s cubic-bezier(.45,0,.2,1);

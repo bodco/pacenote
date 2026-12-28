@@ -53,6 +53,8 @@ final class HomeNav: ObservableObject {
     }
 
     func open(_ r: Route) {
+        // PB-443: never pushed signed out: the route would show the call after the next sign-in
+        guard SignInGate.pass("home", again: { HomeNav.shared.open(r) }) else { return }
         if let app = NSApp.delegate as? AppDelegate { HomeWindow.show(delegate: app) }
         if path.last == r { return }
         path.append(r)

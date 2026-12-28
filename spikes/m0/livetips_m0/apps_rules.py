@@ -19,7 +19,7 @@ RULES_DIR = Path(__file__).resolve().parents[3] / "rules"
 FILE = "apps.yaml"
 LIMIT_KEYS = ("rate_per_minute", "rate_per_day", "concurrency_per_route", "queue", "max_input_chars",
               "default_output_tokens", "ask_dedup_window_s", "ask_result_hold_s", "ask_clock_skew_s",
-              "relay_queued_s", "relay_unread_s")
+              "relay_queued_s", "relay_unread_s", "busy_retry_after_s")
 PLAN_ROUTES = ("code", "codex")          # 11.2: no gemini plan route
 PLAN_FIELDS = ("release", "person_default")
 PLAN_PLATFORM = "macos"                  # 11.2 and section 9: the person's own Mac only

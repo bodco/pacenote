@@ -120,6 +120,8 @@ public enum StorageSwitchRefusal: Equatable {
         case .otherMacPending(let mac) where !mac.isEmpty: return MigrationText("storage.switch.refused.otherMac", ["mac": mac])
         case .keptOnAnotherMac(let mac) where !mac.isEmpty: return MigrationText("storage.otherMac", ["mac": mac])
         case .pendingHere: return MigrationText("storage.switch.refused.pendingHere")
+        // PB-438: the engine refuses a move whose project folder is missing (an unmounted disk): it says so in words
+        case .engine(let w) where w == "folder_missing" || w == "folder_unreadable": return MigrationText("storage.switch.refused.folder")
         default: return MigrationText("storage.switch.refused")
         }
     }

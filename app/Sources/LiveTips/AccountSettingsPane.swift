@@ -126,6 +126,7 @@ struct AccountSettingsPane: View {
         if !twoFactorUp { TwoFactorSection() }   // PB-12: two-factor sign-in, Touch ID or the Mac password
         if acct.invites.isEmpty { AccountOrgsSection() }   // 0.17.0 (B6b): organizations, where new calls go, invites, Manage organization
         AccountUsageSection()      // 0.19.0: my own use (GET /v1/me/usage), also on Solo
+        AppsSettingsSection()      // PB-162 T16: apps that use my AI routes, off by default
         AccountCallViewsSection()  // 0.20.0 (B9, D47.7): who opened my calls, when a lead or C-level sees them
         }
 

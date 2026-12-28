@@ -30,6 +30,11 @@ public enum AskAbout {
         public var gap = false
         public var topic: String?
         public var qhash: String?          // the engine's hash of the question (16 hex), the same as in its local gaps file
+        /// PB-430: the components (the engine and its built-in help) are not installed, so nothing could answer.
+        public var componentsMissing = false
+        /// PB-430 (part 2): no AI is signed in (the engine's reason no_ai): the window says so with Settings > AI, under
+        /// the built-in card when one matched, instead of "not available right now".
+        public var noAI = false
 
         public init() {}
         /// A card from the built-in help (no AI answered).
@@ -77,6 +82,14 @@ public enum AskAbout {
         Answer()      // not answered and no gap: an engine that did not run says nothing about the docs
     }()
 
+    /// PB-430: the components are not installed. The built-in help cards come with them, so the window says the shared
+    /// components sentence with Install components, never "try again in a moment".
+    public static let componentsMissing: Answer = {
+        var a = Answer()
+        a.componentsMissing = true
+        return a
+    }()
+
     /// The last output line that starts with `{` (the tool may print other lines before it), parsed. Anything else:
     /// `unavailable`, never a crash and never raw text.
     public static func parse(output: String) -> Answer {
@@ -119,6 +132,7 @@ public enum AskAbout {
         a.gap = (o["gap"] as? Bool) ?? false
         if let t = o["topic"] as? String, !t.isEmpty { a.topic = t }
         if let h = o["qhash"] as? String, isHash(h) { a.qhash = h }
+        a.noAI = (o["reason"] as? String) == NoAIGate.code
         // the verdict; none on an old line: derived from answered and gap
         switch o["verdict"] as? String {
         case "full"?: a.verdict = .full

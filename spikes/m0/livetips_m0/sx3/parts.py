@@ -114,6 +114,7 @@ class JournalEntry:
     rev: int
     part_size: int
     parts_done: List[int] = field(default_factory=list)
+    single: bool = False            # PB-421: a single-PUT session (part_size is then the whole object)
 
     def __repr__(self) -> str:                      # never the key
         return "JournalEntry(object_id={}, bytes={}, parts_done={})".format(self.object_id, self.bytes,
@@ -143,7 +144,7 @@ def _entry_from_json(raw: object) -> Optional[JournalEntry]:
             or not isinstance(done, list) or not all(isinstance(n, int) and n >= 1 for n in done)):
         return None
     return JournalEntry(raw["object_id"], key, prefix, log2, total, cipher_hash, hmac_plain, rev, part_size,
-                        sorted(set(done)))
+                        sorted(set(done)), raw.get("single") is True)
 
 
 class Journal:
@@ -169,6 +170,8 @@ class Journal:
                "chunk_log2": entry.chunk_log2, "bytes": entry.bytes, "sha256_cipher": entry.sha256_cipher,
                "hmac_plain": entry.hmac_plain, "rev": entry.rev, "part_size": entry.part_size,
                "parts_done": sorted(set(entry.parts_done))}
+        if entry.single:                            # only then: a multipart journal stays byte for byte as before
+            doc["single"] = True
         self._write(key, json.dumps(doc, separators=(",", ":")).encode("utf-8"))
 
     def note_part(self, key: str, entry: JournalEntry, number: int) -> None:

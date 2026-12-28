@@ -138,6 +138,34 @@ final class SheetDraft: ObservableObject {
     private var googleTried = Set<String>()
     func retryGoogle() { googleTried.removeAll(); checkSources() }
     @Published var note = ""
+    /// PB-430 (part 2): the note the last failed size or sources check left (the engine stopped, the components were
+    /// missing), one per check. A later run of that check that works takes it away, and the form checks again when it is
+    /// opened again or the components are installed, so "(The sheet engine stopped (code 127).)" never stays after the
+    /// install.
+    private var sizeNote = "", sourcesNote = ""
+    /// The folders of a project folder listing that failed (empty: the project folder), nil when it worked.
+    private var candidatesFailed: [String]?
+    var sizeFailed: Bool { !sizeNote.isEmpty }
+    private func checkFailed(_ text: String, size: Bool) {
+        note = text
+        if size { sizeNote = text } else { sourcesNote = text }
+    }
+    private func checkWorked(size: Bool) {
+        let old = size ? sizeNote : sourcesNote
+        if !old.isEmpty && note == old { note = "" }
+        if size { sizeNote = "" } else { sourcesNote = "" }
+    }
+    /// PB-430 (part 2): the components were installed, or the open form was asked for again: a check the engine could
+    /// not run runs again (nothing runs when every check worked).
+    func checkAgain() {
+        if EngineGate.isSentence(candidateNote) { candidateNote = "" }
+        if let folders = candidatesFailed { candidateNote = ""; candidatesFailed = nil; loadCandidates(folders: folders) }
+        let sizeToo = sizeFailed
+        guard sizeToo || !sourcesNote.isEmpty || EngineGate.isSentence(note) else { return }
+        if EngineGate.isSentence(note) { note = "" }
+        checkSources()
+        if sizeToo || size != nil { checkSize() }
+    }
     @Published var needsProject = false    // PB-208: Prepare brief was pressed with no project: the footer offers "New project"
     @Published var keptLink: Set<String> = []
     @Published var job: SheetJob?
@@ -151,6 +179,10 @@ final class SheetDraft: ObservableObject {
     @Published var evidenceOff = false
     @Published var evidenceUnticked: [String] = []
     @Published var evidenceLoading = false
+    /// PB-430: the last preview ended without a result (the row stops "Looking for related items"), or the components
+    /// are not installed (the row says so, with Install).
+    @Published var evidenceFailed = false
+    @Published var evidenceMissing = false
     private var evidencePaths: [String] = []         // files unticked in an earlier sheet of the series
     private var evidenceGen = 0
     var evidenceOn: Bool { EvidenceService.shared.on }
@@ -551,10 +583,13 @@ final class SheetDraft: ObservableObject {
         // the call's own files are excluded by its stem: the build's base (newBase would create the call folder)
         if let b = model.prepBase, !b.isEmpty { req["base"] = b }
         evidenceLoading = true
-        EvidenceService.shared.preview(req, root: root) { [weak self] p in
+        evidenceFailed = false; evidenceMissing = false
+        EvidenceService.shared.preview(req, root: root) { [weak self] p, missing in
             guard let self = self, gen == self.evidenceGen else { return }
             self.evidenceLoading = false
             self.evidence = p
+            self.evidenceFailed = p == nil
+            self.evidenceMissing = p == nil && missing
         }
     }
 
@@ -566,10 +601,11 @@ final class SheetDraft: ObservableObject {
         SheetCLI.run("sources", request: request(out: nil)) { r in
             self.checking = false
             guard let list = r.json?["sources"] as? [[String: Any]] else {
-                self.note = SheetCLI.error(r).map { L("sheet.ui.err.sources", ["e": $0]) } ?? ""
+                self.checkFailed(SheetCLI.formError(r, key: "sheet.ui.err.sources", what: "sources") ?? "", size: false)      // PB-430
                 self.localCheck()
                 return
             }
+            self.checkWorked(size: false)        // PB-430 (part 2): the engine answered: an earlier failure's note goes
             defer { self.probeGoogle() }
             for o in list {
                 guard let id = o["id"] as? String, let i = self.sources.firstIndex(where: { $0.id == id }) else { continue }
@@ -661,9 +697,11 @@ final class SheetDraft: ObservableObject {
         req["live"] = SheetFiles.liveFolder(model) ?? ""
         SheetCLI.run("candidates", request: req) { r in
             guard let list = r.json?["candidates"] as? [[String: Any]] else {
-                self.candidateNote = SheetCLI.error(r).map { L("sheet.ui.err.candidates", ["e": $0]) } ?? ""
+                self.candidateNote = SheetCLI.formError(r, key: "sheet.ui.err.candidates", what: "candidates") ?? ""      // PB-430
+                self.candidatesFailed = folders        // PB-430 (part 2): listed again by checkAgain()
                 return
             }
+            self.candidatesFailed = nil
             self.candidates = list.map { o in
                 DraftSource(id: o["id"] as? String ?? UUID().uuidString, type: o["type"] as? String ?? "folder_file", path: o["path"] as? String,
                             uri: o["uri"] as? String, title: o["title"] as? String ?? (o["path"] as? String ?? ""), auto: true,
@@ -699,13 +737,15 @@ final class SheetDraft: ObservableObject {
             if let j = r.json, j["error"] == nil, let d = try? JSONSerialization.data(withJSONObject: (j["size_report"] as? [String: Any]) ?? j),
                let s = try? JSONDecoder().decode(SizeReport.self, from: d) {
                 self.size = s
+                self.checkWorked(size: true)        // PB-430 (part 2): the engine counted: an earlier failure's note goes
             } else {
                 let total = self.sources.filter(\.checked).compactMap(\.tokens).reduce(0, +)
                 let w = SheetRoutes.window(self.route), reserve = 12_000
                 let st: SizeState = total > w - reserve ? .tooMuch : total > Int(Double(w - reserve) * 0.85) ? .near : .fits
                 self.size = try? JSONDecoder().decode(SizeReport.self, from: JSONSerialization.data(withJSONObject: [
                     "route": self.route, "window": w, "reserve": reserve, "total_tokens": total, "state": st.rawValue]))
-                self.note = SheetCLI.error(r).map { L("sheet.ui.size.local", ["e": $0]) } ?? ""
+                // PB-430: the components sentence alone (the form adds Install), never the raw engine output
+                self.checkFailed(SheetCLI.formError(r, key: "sheet.ui.size.local", what: "size") ?? "", size: true)
             }
             if self.size?.state == .tooMuch && self.plan == "one" { self.plan = "" }
         }

@@ -1,5 +1,5 @@
 {
- "about": "Constructed lines (no real call). kind echo: the mic heard the other side; reply: the person's own words. them: the other side's lines, one after another with 0.8 s between (or [start, text]). at: seconds from the start of the first them line to the start of the mic line; default: echo 0.15, reply 0.4 after the other side ends. Speech is 2.6 words a second. qa: seen by QA on 0.36.1. doubled: an echo the rule leaves on purpose (it could be the person). Ids with -h were written after the rule, to check it on lines it was not shaped on. Ids with -o: a short reply said over the other side, in words it also says (review of 76b4f4fa).",
+ "about": "Constructed lines (no real call). kind echo: the mic heard the other side; reply: the person's own words. them: the other side's lines, one after another with 0.8 s between (or [start, text]). at: seconds from the start of the first them line to the start of the mic line; default: echo 0.15, reply 0.4 after the other side ends. Speech is 2.6 words a second. qa: seen by QA on 0.36.1. doubled: an echo the rule leaves on purpose (it could be the person). Ids with -h were written after the rule, to check it on lines it was not shaped on. Ids with -o: a short reply said over the other side, in words it also says (review of 76b4f4fa). Ids with -q: the three pairs of the live QA of 27.12 on 0.36.2 (PB-434).",
  "cases": [
   {
    "id": "en-r01",
@@ -1182,6 +1182,37 @@
     "Так, ми це зробимо, але трохи пізніше."
    ],
    "me": "Так, ми це зробимо."
+  },
+  {
+   "id": "en-q01",
+   "qa": true,
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Will you confirm the pilot start on Monday?"
+   ],
+   "me": "I will confirm the pilot start on Tuesday."
+  },
+  {
+   "id": "en-q02",
+   "qa": true,
+   "lang": "en",
+   "kind": "reply",
+   "them": [
+    "Is Friday okay for the demo?"
+   ],
+   "me": "Yes, Friday is okay for the demo, at three."
+  },
+  {
+   "id": "uk-q01",
+   "qa": true,
+   "lang": "uk",
+   "kind": "reply",
+   "at": 3.0,
+   "them": [
+    "Ви зможете надіслати звіт і відповіді на анкету безпеки до пʼятниці?"
+   ],
+   "me": "Так, я зможу надіслати звіт і відповіді на анкету безпеки в середу."
   }
  ]
 }

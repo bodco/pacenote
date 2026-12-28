@@ -132,6 +132,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             steps = [{ [unowned self] in self.stripDragProbe() }, { exit(0) }]
             next(); return
         }
+        // PB-428: the Delete call window's size check runs first (exit 2 = fail); LT_SHOTS_ONLY=pb428 runs only it.
+        steps.append { [unowned self] in self.deleteWindowProbe() }
+        if env["LT_SHOTS_ONLY"] == "pb428" { steps.append { exit(0) }; next(); return }
+        steps.append { [unowned self] in self.noticeWindowProbe() }      // PB-439: the longest notice in the real Home and Settings
+        if env["LT_SHOTS_ONLY"] == "pb439" { steps.append { exit(0) }; next(); return }
         let all = env["LT_SHOTS_ALL"] == "1", tipsOnly = env["LT_SHOTS_ONLY"] == "tips"
         for lang in ["en", "uk"] {
         steps.append { [unowned self] in SettingsWindow.model.config.uiLanguage = lang; self.next(after: 0.3) }
@@ -199,6 +204,43 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         steps.append { [unowned self] in self.stripDragProbe() }
         steps.append { exit(0) }
         next()
+    }
+
+    /// PB-428: the Delete call window's size check (CallDeleteWindowCheck). Every line goes to shots.log, a failure also
+    /// to stderr, and a failure ends --shots with exit code 2, so the gate's appshots step turns red.
+    func deleteWindowProbe() {
+        var fails: [String] = []
+        CallDeleteWindowCheck.run(report: { [unowned self] line in
+            self.log("pb428 " + line)
+            if line.hasPrefix("FAIL") { fails.append(String(line.dropFirst(5))) }
+        }, finished: { [unowned self] ok in
+            if ok { self.log("pb428 delete window check: OK"); self.next(); return }
+            // the gate keeps only the end of stderr: the failed checks alone, the sizes are in shots.log
+            let m = "FAILED pb428 delete window check (sizes in shots.log): " + fails.joined(separator: "; ")
+            self.log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
+            exit(2)
+        })
+    }
+
+    /// PB-439: NoticeWindowCheck, reported like the PB-428 check (shots.log, stderr on a failure, exit code 2).
+    /// The size lines (one per case, about 23) and one closing line also go to stderr, so the build log shows them
+    /// even when shots.log does not come back; the closing line says "N failed", which the build log always keeps.
+    func noticeWindowProbe() {
+        var fails: [String] = [], sizes = 0
+        func err(_ m: String) { FileHandle.standardError.write((m + "\n").data(using: .utf8)!) }
+        NoticeWindowCheck.run(report: { [unowned self] line in
+            self.log("pb439 " + line)
+            if line.hasPrefix("FAIL") { fails.append(String(line.dropFirst(5))) }
+            if line.hasPrefix("sizes ") || line.hasPrefix("control ") { sizes += 1; err("pb439 " + line) }
+        }, finished: { [unowned self] ok in
+            if ok {
+                let m = "pb439 notice window check: OK, \(sizes) size lines, 0 failed"
+                self.log(m); err(m); self.next(); return
+            }
+            let m = "FAILED pb439 notice window check, \(fails.count) failed (sizes in shots.log): " + fails.prefix(6).joined(separator: "; ")
+            self.log(m); err(m)
+            exit(2)
+        })
     }
 
     /// PB-137: a pass/fail check of the floating strip's drag, run at the end of --shots with the real controller
@@ -1289,7 +1331,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func pb278(_ theme: String) {
         _ = PNFonts.once
         let devText = "Dev"
-        // Prod opens in the default style (Broadsheet); Dev opens in Volya (variants/volya.json defaultStyle), so each is drawn in its own
+        // Prod opens in the default style (Broadsheet); Dev opened in Volya until 24.12 (now Daybook, variants/volya.json defaultStyle); these shots keep Volya, the style PB-278 was reviewed in, so each is drawn in its own
         for (name, text, width, style) in [("prod", "", CGFloat(1280), PNStyle.buildDefault), ("dev", devText, 1280, PNStyle.volya),
                                            ("dev-680", devText, 680, PNStyle.volya), ("dev-broadsheet", devText, 1280, PNStyle.buildDefault)] {
             steps.append { [unowned self] in

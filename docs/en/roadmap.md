@@ -18,7 +18,7 @@ Updated: 23 November 2026. Visual version: https://pacenote.bodco.pm/roadmap/
 - [x] 0.24-0.25: New screen layouts
 - [x] 0.26: Notion and call folders
 - [x] 0.27: Call language and HubSpot
-- [>] Now: Better briefs and tips
+- [>] Now: Better Meeting Sheets and tips
 - [ ] Next: Two-factor sign-in and emails
 - [ ] Later: Paid plans and mobile
 
@@ -28,14 +28,14 @@ Updated: 23 November 2026. Visual version: https://pacenote.bodco.pm/roadmap/
 
 ### Now
 
-- **Better briefs and tips.** Every call is reviewed after it ends: which tips helped, which were noise, what was missed. The prompts change from that.
+- **Better Meeting Sheets and tips.** Every call is reviewed after it ends: which tips helped, which were noise, what was missed. The prompts change from that.
 - **Call analysis against a standard.** Coming in 0.29: six standards by kind of work (Regular, Sales, Project and Product, Customer success, Recruiting, Support), an analysis of each call on your own AI, private to you by default. Where an organization turns it on, team leads see the scores in the Team tab, with each person's average.
 
 ### Next
 
 - **Two-factor sign-in.** A code from any authenticator app, backup codes, and an organization policy that makes it required. Touch ID or a passcode when you sign in.
 - **Service emails.** Emails for invites, a sign-in from a new device and getting back into two-factor sign-in.
-- **Prompts you can see.** The prompts behind your brief, preparation and notes in Settings, with your own additions, and which prompt wrote a note.
+- **Prompts you can see.** The prompts behind your Meeting Sheet, preparation and notes in Settings, with your own additions, and which prompt wrote a note.
 - **Delete a call everywhere.** Remove a call you did not mean to record from Pacenote, Notion, your Mac and HubSpot, and pick where it goes from.
 - **Security hardening.** Fixes from our own security review of the app and the update channel, before the team version grows.
 - **Signed and notarized by Apple.** No more "Open Anyway" on first launch and no Keychain prompt after an update.
@@ -49,7 +49,7 @@ Updated: 23 November 2026. Visual version: https://pacenote.bodco.pm/roadmap/
 
 ## What shipped
 
-- **23 Nov · 0.27. Call language and HubSpot.** Notes, Summary, the follow-up, the Meeting Sheet, the brief and Notion follow the language of the call, and a call in two or three languages can be regenerated in another one. A Transcript button and a call language chip in the tips window. Update HubSpot logs the call, its people, deal fields, the meeting notes and your follow-up email, each with Undo, and your HubSpot tasks show in the Tracker. Downloads you can cancel. Gemini now through an API key.
+- **23 Nov · 0.27. Call language and HubSpot.** Notes, Summary, the follow-up, the Meeting Sheet and Notion follow the language of the call, and a call in two or three languages can be regenerated in another one. A Transcript button and a call language chip in the tips window. Update HubSpot logs the call, its people, deal fields, the meeting notes and your follow-up email, each with Undo, and your HubSpot tasks show in the Tracker. Downloads you can cancel. Gemini now through an API key.
 - **20 Nov · 0.26.2-0.26.4. Calls in folders, speakers you can fix.** A folder for every call, and older calls move into theirs on their own. Fix who said what after the call, merge speakers and remember a voice, then Rewrite notes with the right names. Model lists come from your AI provider. Sign in to the web console with your email and password. Fixes from the beta.
 - **19 Nov · 0.26-0.26.1. Connect with Notion.** Connect Notion in one click and keep a local copy of it without Control Tower. Notices inside Pacenote instead of pop-up alerts, questions right where you clicked, and what happened at the top of the Summary.
 - **18-19 Nov · 0.24-0.25. New screen layouts.** Home, the call pages, the Meeting Sheet steps, Tracker, Past calls, Statistics and Settings laid out anew. Roadbook and Broadsheet redrawn, who decided next to each decision, tips as key, detail and source, a compact tip card under the camera. Setup with no Terminal or browser, and updates in one click.

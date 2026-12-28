@@ -171,10 +171,10 @@ public enum SampleProject {
     # Call: Sample kickoff
     - source: sample
 
-    [00:00:05] Mike: Thanks for joining. We want the new booking page live before spring.
-    [00:00:21] Emily: Most people ask for e-bikes, so they should be first on the page.
-    [00:01:02] Sarah: I can share the first design next Tuesday.
-    [00:01:40] Mike: Good. Let's keep the deposit at 20 euros for now.
+    [00:00:05] Mike (en): Thanks for joining. We want the new booking page live before spring.
+    [00:00:21] Emily (en): Most people ask for e-bikes, so they should be first on the page.
+    [00:01:02] Sarah (en): I can share the first design next Tuesday.
+    [00:01:40] Mike (en): Good. Let's keep the deposit at 20 euros for now.
 
     """
     public static let notes = """

@@ -44,11 +44,13 @@
       unverified: 'Not verified against documents',
       cardUpdated: 'updated', cardUpdatedTip: 'The answer card was replaced by a fuller answer',
       holdWait: 'Not the answer yet: the answer is coming',
-      next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'brief ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
+      next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'Meeting Sheet ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
+      // PB-430: no AI is signed in: the shared sentence (i18n ai.none) and the button to Settings > AI
+      noAI: { text: 'No AI is connected: sign in to one or add a key in Settings > AI.', open: 'Open Settings > AI' },
       card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window',
         askPh: 'Ask about the project', askBtn: 'Ask', asked: 'Asked, answer in the Questions tab', askedOpen: 'Open Questions', askedAgain: 'Ask another' },
-      tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Brief', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
+      tabs: { transcript: 'Transcript', onme: (n) => `On me · ${n}`, brief: 'Meeting Sheet', questions: (n) => n ? `Questions · ${n}` : 'Questions' },
       th: { status: { searching: 'Searching', found: 'Found', not_found: 'Not found', clarify: 'Needs a detail', limit: 'Spend limit', failed: 'Search failed' },
         prelim: 'Preliminary', prelimTip: 'A quick answer from the tips model; the search checks it', searching: 'Searching the project…',
         say: 'Say', details: 'Details', facts: 'Facts', sources: 'Sources', changed: 'Updated',
@@ -82,10 +84,10 @@
         kinds: { client_call: 'Client call', client_standup: 'Client stand-up', internal_daily: 'Internal daily',
           pm_standup: 'PM stand-up', one_on_one: '1:1', rehearsal: 'Rehearsal' },
         modes: { full: 'all tips', listener: 'only when you are asked', quiet: 'notes only' },
-        transcript: 'Transcript', brief: 'Brief', openSheet: 'Open Meeting Sheet in a window', settings: 'Call settings…', switchCall: 'Switch to next call…', clearSpeakers: 'Forget speaker names' },
+        transcript: 'Transcript', brief: 'Meeting Sheet', openSheet: 'Open Meeting Sheet in a window', settings: 'Call settings…', switchCall: 'Switch to next call…', clearSpeakers: 'Forget speaker names' },
       recap: 'Recap:',
       after: { window: 'Call ended', meta: (o) => [o.when, o.dur, o.people].filter(Boolean).join(' · ') + (o.notion ? ' · summary saved to Notion' : ''),
-        series: (o) => `Part of a series: ${o.name}, call ${o.n}. Calls in this project with the same title are linked. Open items and agenda points not raised go into the next brief${o.next ? ', ' + o.next : ''}.`,
+        series: (o) => `Part of a series: ${o.name}, call ${o.n}. Calls in this project with the same title are linked. Open items and agenda points not raised go into the next Meeting Sheet${o.next ? ', ' + o.next : ''}.`,
         showSeries: 'Show series', decisions: (o) => `Decisions · ${o.n}`, onYou: (o) => `On you · ${o.n} · open questions · ${o.k}`,
         draft: 'Follow-up draft', draftTo: (o) => `To ${o.people} · not sent`, write: 'Write draft', writing: 'Writing the draft…', instruct: 'What to change: "drop the pricing line", "shorter"',
         rewrite: 'Rewrite', copy: 'Copy', openMail: 'Open in Mail', edit: 'Edit', neverSends: 'Pacenote never sends it for you', openNotion: 'Open in Notion', openCall: 'Open call page', done: 'Done',
@@ -93,7 +95,7 @@
       meetEnd: { q: (o) => `The meeting has ended? Stopping the call in ${o.n} s`, stop: 'Stop now', keep: 'Keep recording' },
       langOffer: { q: (o) => `Sounds like ${o.name}.`, add: (o) => `Add ${o.name}`, sw: (o) => `Switch to ${o.name}`, later: 'Not now',
         info: 'The lines heard in it since then are transcribed again.' },
-      sys: { details: 'Details', hideDetails: 'Hide', notRecording: 'Not recording', noAudio: 'No audio is captured', noAudioWhy: 'No sound from the microphone or the call for a minute. Usually another app took the microphone, or macOS revoked access after an update.',
+      sys: { details: 'Details', hideDetails: 'Hide', notRecording: 'Not recording', noAudio: 'No audio is captured', noAudioWhy: 'No sound from the microphone or the call for a minute. Usually another app took the microphone, or the system revoked access after an update.',
         restart: 'End and restart', noAudioFoot: (o) => `Tips are off until audio comes back. What was said before ${o.t} is saved.`,
         noOther: "Can't hear the other side", noOtherTitle: 'No call audio is coming in', noOtherWhy: 'No call audio for 45 s while you were not speaking. Most often the call plays through another device, or Pacenote lost access to system audio.',
         check: 'Check audio', noOtherFoot: 'Your words are recorded. Tips about the other side are off until their audio comes back.', mic: 'Mic', call: 'Call' },
@@ -120,15 +122,15 @@
         autoTt: 'Slides turn by the schedule, with a beep', compTt: 'Hide the "can skip" paragraphs', swap: 'Swap the slides and tips sides',
         expand: 'Expand', collapse: 'One window', expandTt: 'Slides next to the tips: the window gets twice as wide', collapseTt: 'Back to one window: the slide on top, the tips below' },
       doneQ: 'Done?', markDone: 'Mark done', onThemKind: 'On them', closed: 'Closed',
-      day: { aria: 'In this call', tips: 'Tips', speech: 'Speech', tasks: 'Tasks', addTask: 'Add a task for me', newTip: 'new', noSpeech: 'No speech or agenda for this call.', home: 'Home', ai: 'AI status', hideSide: 'Hide the side panel', showSide: 'Show the side panel', splitLabel: 'Resize the tips and the side panel', splitTip: 'Drag to resize, or use the arrow keys. Double-click: default width' }, noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', tipsIn: 'Tips in', tipsHead: 'Tips language', tipsMore: 'More…', tipsMoreAria: 'Tips in: all languages', tipsFoot: 'Tips only. The call language stays.', back: 'Back', find: 'Find a language', all: 'All languages', main: 'main', makeMain: 'Make main', only: 'Only this', none: 'No such language.', max: (n) => `Up to ${n} languages at once.`, done: 'Done', pickOne: 'Tick at least one language.', pick: 'Language', now: (n) => `This call is in ${n}`, change: 'Change', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No brief for this call yet.',
-      readyStatus: 'Waiting', readyTitle: 'Waiting for the call', readySub: 'Recording starts when someone speaks', meAsk: 'You are speaking, start recording?', startListening: 'Start listening', openBrief: 'Open brief',
-      listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Transcribed on this Mac',
-      searched: (o) => `You searched: ${o.q}`, heardMeta: (o) => `Heard${o.who ? ' from ' + o.who : ''}, searching the project`, heardAnswer: (o) => `${o.who ? o.who + ' asked' : 'Asked'}: ${o.q}`, shorterMeta: 'Shorter', applied: 'Settings applied', prepReady: 'The brief is ready',
+      day: { aria: 'In this call', tips: 'Tips', speech: 'Speech', tasks: 'Tasks', addTask: 'Add a task for me', newTip: 'new', noSpeech: 'No speech or agenda for this call.', home: 'Home', ai: 'AI status', hideSide: 'Hide the side panel', showSide: 'Show the side panel', splitLabel: 'Resize the tips and the side panel', splitTip: 'Drag to resize, or use the arrow keys. Double-click: default width' }, noItems: 'Nothing on you yet', notMine: 'Not mine', trShow: 'Show transcript', trHide: 'Hide transcript', trAria: 'Transcript', trEmptyReady: 'The transcript appears when the call starts listening.', trEmptyLive: 'Nothing said yet.', langMarker: (n) => `Language: ${n}`, cl: { head: 'Call language', tipsIn: 'Tips in', tipsHead: 'Tips language', tipsMore: 'More…', tipsMoreAria: 'Tips in: all languages', tipsFoot: 'Tips only. The call language stays.', back: 'Back', find: 'Find a language', all: 'All languages', main: 'main', makeMain: 'Make main', only: 'Only this', none: 'No such language.', max: (n) => `Up to ${n} languages at once.`, done: 'Done', pickOne: 'Tick at least one language.', pick: 'Language', now: (n) => `This call is in ${n}`, change: 'Change', foot: 'Applies from the next phrase. This call only.', tip: (n) => `Call language: ${n}. Click to change`, tipMixed: (n) => `Call language: ${n}`, aria: (n) => `Call language: ${n}. Change`, resume: 'Applies when you resume.', off: 'Recorder is not running.', ok: (n, tips) => `${tips ? 'Call and tips language' : 'Call language'}: ${n}. Applies from the next phrase.`, fail: 'Could not change the language. Try again.', tipsFail: 'Call language changed, but the tips language did not. Try again.' }, close: 'Close', noBriefYet: 'No Meeting Sheet for this call yet.',
+      readyStatus: 'Waiting', readyTitle: 'Waiting for the call', readySub: 'Recording starts when someone speaks', meAsk: 'You are speaking, start recording?', startListening: 'Start listening', openBrief: 'Open Meeting Sheet',
+      listeningTitle: 'Listening', tipsOffTitle: 'Transcript only', tipsOffSub: 'Tips are off. The summary and the follow-up come after the call. Turn tips on in Call settings.', listeningSub: (k) => `Tips show up here when they matter. Stuck? Press ${k}.`, onDevice: 'Transcribed on this computer',
+      searched: (o) => `You searched: ${o.q}`, heardMeta: (o) => `Heard${o.who ? ' from ' + o.who : ''}, searching the project`, heardAnswer: (o) => `${o.who ? o.who + ' asked' : 'Asked'}: ${o.q}`, shorterMeta: 'Shorter', applied: 'Settings applied', prepReady: 'The Meeting Sheet is ready',
       translatedFrom: (o) => o.lang ? `translated from ${o.lang}` : 'translated', translatedTip: 'Spoken in another language and written in the call language', speakerN: (o) => `Speaker ${o.n}`, yourTurn: 'Your turn: give your update', me: 'Me', them: 'Unknown voice', lineWhoTip: 'The voice was not recognised. Click to say who said this line.', lineWhoSaved: 'Saved: the transcript shows it after the call',
-      briefReady: (o) => o.at ? `Brief ready · ${o.at}` : 'Brief ready', briefPreparing: 'Preparing the brief…', briefFailed: 'The brief could not be prepared', noBrief: 'No brief yet',
-      bbReady: (o) => o.made ? `Brief · made ${o.made}${o.before ? ', before the call' : ''}` : 'Brief', bbReadySub: 'Uses what was said so far, plus the project files',
-      bbFailed: 'The brief could not be prepared', bbRetry: 'Try again', bbAgain: 'Prepare again', bbNone: 'No brief · tips use only the call so far', bbNow: 'Prepare now', bbRunning: 'Preparing in the background…',
-      bbRunningSub: 'Recording and tips keep going. The new brief takes over when it is ready, about 1 min.', bbCancel: 'Cancel'
+      briefReady: (o) => o.at ? `Meeting Sheet ready · ${o.at}` : 'Meeting Sheet ready', briefPreparing: 'Preparing the Meeting Sheet…', briefFailed: 'The Meeting Sheet could not be prepared', noBrief: 'No Meeting Sheet yet',
+      bbReady: (o) => o.made ? `Meeting Sheet · made ${o.made}${o.before ? ', before the call' : ''}` : 'Meeting Sheet', bbReadySub: 'Uses what was said so far, plus the project files',
+      bbFailed: 'The Meeting Sheet could not be prepared', bbRetry: 'Try again', bbAgain: 'Prepare again', bbNone: 'No Meeting Sheet · tips use only the call so far', bbNow: 'Prepare now', bbRunning: 'Preparing in the background…',
+      bbRunningSub: 'Recording and tips keep going. The new Meeting Sheet takes over when it is ready, about 1 min.', bbCancel: 'Cancel'
     },
     uk: {
       listening: 'Слухаю', soundLevel: 'Рівень звуку', paused: 'Пауза', muted: 'Мікрофон вимкнено', ended: 'Дзвінок завершено', ending: 'Завершую дзвінок…', starting: 'Запускаю…', gettingReady: 'Готуюсь…',
@@ -160,11 +162,12 @@
       unverified: 'Не звірено з документами',
       cardUpdated: 'оновлено', cardUpdatedTip: 'Картку відповіді замінила повніша відповідь',
       holdWait: 'Це ще не відповідь: відповідь готується',
-      next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'бриф готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
+      next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'Meeting Sheet готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
+      noAI: { text: 'Жодного AI не підключено: увійдіть в акаунт або додайте ключ у Налаштування > AI.', open: 'Відкрити Налаштування > AI' },
       card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно',
         askPh: 'Запитай про проєкт', askBtn: 'Спитати', asked: 'Запитано, відповідь у вкладці «Питання»', askedOpen: 'Відкрити питання', askedAgain: 'Ще одне' },
-      tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Бриф', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
+      tabs: { transcript: 'Транскрипт', onme: (n) => `На мені · ${n}`, brief: 'Meeting Sheet', questions: (n) => n ? `Питання · ${n}` : 'Питання' },
       th: { status: { searching: 'Шукаю', found: 'Знайшов', not_found: 'Не знайшов', clarify: 'Треба уточнити', limit: 'Ліміт витрат', failed: 'Пошук не вдався' },
         prelim: 'Попередньо', prelimTip: 'Швидка відповідь моделі підказок; пошук її перевіряє', searching: 'Шукаю в проєкті…',
         say: 'Що сказати', details: 'Деталі', facts: 'Факти', sources: 'Джерела', changed: 'Уточнено',
@@ -197,11 +200,11 @@
         kinds: { client_call: 'Дзвінок з клієнтом', client_standup: 'Стендап з клієнтом', internal_daily: 'Внутрішній дейлі',
           pm_standup: 'Стендап ПМів', one_on_one: '1:1', rehearsal: 'Репетиція' },
         modes: { full: 'усі підказки', listener: 'лише коли питають вас', quiet: 'тільки нотатки' },
-        transcript: 'Транскрипт', brief: 'Бриф', openSheet: 'Відкрити Meeting Sheet у вікні', settings: 'Налаштування дзвінка…', switchCall: 'Перейти до наступного дзвінка…', clearSpeakers: 'Забути імена спікерів' },
+        transcript: 'Транскрипт', brief: 'Meeting Sheet', openSheet: 'Відкрити Meeting Sheet у вікні', settings: 'Налаштування дзвінка…', switchCall: 'Перейти до наступного дзвінка…', clearSpeakers: 'Забути імена спікерів' },
       recap: 'Підсумок:',
       doneQ: 'Зроблено?', markDone: 'Позначити зробленим', onThemKind: 'На них', closed: 'Закрито',
       after: { window: 'Дзвінок завершено', meta: (o) => [o.when, o.dur, o.people].filter(Boolean).join(' · ') + (o.notion ? ' · підсумок збережено в Notion' : ''),
-        series: (o) => `Частина серії: ${o.name}, дзвінок ${o.n}. Дзвінки цього проєкту з тією самою назвою звʼязані. Відкриті обіцянки і пункти, до яких не дійшли, переходять у бриф наступного${o.next ? ', ' + o.next : ''}.`,
+        series: (o) => `Частина серії: ${o.name}, дзвінок ${o.n}. Дзвінки цього проєкту з тією самою назвою звʼязані. Відкриті обіцянки і пункти, до яких не дійшли, переходять у Meeting Sheet наступного${o.next ? ', ' + o.next : ''}.`,
         showSeries: 'Показати серію', decisions: (o) => `Рішення · ${o.n}`, onYou: (o) => `На вас · ${o.n} · відкриті питання · ${o.k}`,
         draft: 'Чернетка листа-підсумку', draftTo: (o) => `Кому: ${o.people} · не надіслано`, write: 'Написати чернетку', writing: 'Пишу чернетку…', instruct: 'Що змінити: «прибери рядок про ціну», «коротше»',
         rewrite: 'Переписати', copy: 'Копіювати', openMail: 'Відкрити в Mail', edit: 'Редагувати', neverSends: 'Pacenote ніколи не надсилає його за вас', openNotion: 'Відкрити в Notion', openCall: 'Сторінка дзвінка', done: 'Готово',
@@ -209,7 +212,7 @@
       meetEnd: { q: (o) => `Мітинг закінчився? Зупиняю дзвінок за ${o.n} с`, stop: 'Зупинити зараз', keep: 'Не зупиняти' },
       langOffer: { q: (o) => `Схоже, звучить мова: ${o.name}.`, add: (o) => `Додати: ${o.name}`, sw: (o) => `Лише ${o.name}`, later: 'Не зараз',
         info: 'Рядки цією мовою відтоді буде розпізнано ще раз.' },
-      sys: { details: 'Деталі', hideDetails: 'Сховати', notRecording: 'Запис не йде', noAudio: 'Звук не записується', noAudioWhy: 'Хвилину немає звуку ні з мікрофона, ні з дзвінка. Найчастіше мікрофон зайняв інший застосунок або macOS забрав доступ після оновлення.',
+      sys: { details: 'Деталі', hideDetails: 'Сховати', notRecording: 'Запис не йде', noAudio: 'Звук не записується', noAudioWhy: 'Хвилину немає звуку ні з мікрофона, ні з дзвінка. Найчастіше мікрофон зайняв інший застосунок або система забрала доступ після оновлення.',
         restart: 'Завершити і почати знову', noAudioFoot: (o) => `Підказки вимкнені, поки звук не повернеться. Сказане до ${o.t} збережено.`,
         noOther: 'Не чую співрозмовника', noOtherTitle: 'Звук дзвінка не надходить', noOtherWhy: '45 с немає звуку дзвінка, поки ви мовчали. Найчастіше дзвінок іде через інший пристрій або Pacenote втратив доступ до системного звуку.',
         check: 'Перевірити звук', noOtherFoot: 'Ваші слова записуються. Підказки про співрозмовника вимкнені, поки звук не повернеться.', mic: 'Мікр.', call: 'Дзвінок' },
@@ -233,15 +236,15 @@
         slide: 'Слайд', title: 'Назва', plan: 'План', fact: 'Факт', diff: 'Різниця',
         autoTt: 'Слайди гортаються самі за розкладом, з сигналом', compTt: 'Сховати абзаци «можна пропустити»', swap: 'Поміняти місцями слайди і підказки',
         expand: 'Розгорнути', collapse: 'Одне вікно', expandTt: 'Слайди поруч із підказками: вікно стає вдвічі ширшим', collapseTt: 'Назад в одне вікно: слайд зверху, підказки внизу' },
-      day: { aria: 'У цьому дзвінку', tips: 'Підказки', speech: 'Виступ', tasks: 'Задачі', addTask: 'Додати задачу мені', newTip: 'нове', noSpeech: 'Для цього дзвінка немає виступу чи агенди.', home: 'Додому', ai: 'Стан ШІ', hideSide: 'Сховати бічну панель', showSide: 'Показати бічну панель', splitLabel: 'Змінити ширину підказок і бічної панелі', splitTip: 'Перетягніть або скористайтеся стрілками. Подвійний клац: ширина за замовчуванням' }, noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', tipsIn: 'Підказки', tipsHead: 'Мова підказок', tipsMore: 'Більше…', tipsMoreAria: 'Підказки: усі мови', tipsFoot: 'Лише підказки. Мова дзвінка не зміниться.', back: 'Назад', find: 'Знайти мову', all: 'Усі мови', main: 'основна', makeMain: 'Зробити основною', only: 'Лише ця', none: 'Такої мови немає.', max: (n) => `До ${n} мов одночасно.`, done: 'Готово', pickOne: 'Позначте хоча б одну мову.', pick: 'Мова', now: (n) => `Мова цього дзвінка: ${n}`, change: 'Змінити', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Брифу для цього дзвінка ще немає.',
-      readyStatus: 'Чекаю', readyTitle: 'Чекаю на дзвінок', readySub: 'Запис почнеться, коли хтось заговорить', meAsk: 'Ви говорите, почати запис?', startListening: 'Почати слухати', openBrief: 'Відкрити бриф',
-      listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Розпізнається на цьому Mac',
-      searched: (o) => `Ви шукали: ${o.q}`, heardMeta: (o) => `Почув${o.who ? ' від ' + o.who : ''}, шукаю в проєкті`, heardAnswer: (o) => `${o.who ? o.who + ' питав' : 'Питання'}: ${o.q}`, shorterMeta: 'Коротше', applied: 'Налаштування застосовано', prepReady: 'Бриф готовий',
+      day: { aria: 'У цьому дзвінку', tips: 'Підказки', speech: 'Виступ', tasks: 'Задачі', addTask: 'Додати задачу мені', newTip: 'нове', noSpeech: 'Для цього дзвінка немає виступу чи агенди.', home: 'Додому', ai: 'Стан ШІ', hideSide: 'Сховати бічну панель', showSide: 'Показати бічну панель', splitLabel: 'Змінити ширину підказок і бічної панелі', splitTip: 'Перетягніть або скористайтеся стрілками. Подвійний клац: ширина за замовчуванням' }, noItems: 'Поки нічого на тобі', notMine: 'Не моє', trShow: 'Показати транскрипт', trHide: 'Сховати транскрипт', trAria: 'Транскрипт', trEmptyReady: 'Транскрипт з’явиться, коли дзвінок почне слухати.', trEmptyLive: 'Поки ніхто нічого не сказав.', langMarker: (n) => `Мова: ${n}`, cl: { head: 'Мова дзвінка', tipsIn: 'Підказки', tipsHead: 'Мова підказок', tipsMore: 'Більше…', tipsMoreAria: 'Підказки: усі мови', tipsFoot: 'Лише підказки. Мова дзвінка не зміниться.', back: 'Назад', find: 'Знайти мову', all: 'Усі мови', main: 'основна', makeMain: 'Зробити основною', only: 'Лише ця', none: 'Такої мови немає.', max: (n) => `До ${n} мов одночасно.`, done: 'Готово', pickOne: 'Позначте хоча б одну мову.', pick: 'Мова', now: (n) => `Мова цього дзвінка: ${n}`, change: 'Змінити', foot: 'Діє з наступної фрази. Лише для цього дзвінка.', tip: (n) => `Мова дзвінка: ${n}. Клацніть, щоб змінити`, tipMixed: (n) => `Мова дзвінка: ${n}`, aria: (n) => `Мова дзвінка: ${n}. Змінити`, resume: 'Діє, коли ви продовжите.', off: 'Запис не йде.', ok: (n, tips) => `${tips ? 'Мова дзвінка і підказок' : 'Мова дзвінка'}: ${n}. Діє з наступної фрази.`, fail: 'Не вдалося змінити мову. Спробуйте ще раз.', tipsFail: 'Мову дзвінка змінено, а мову підказок ні. Спробуйте ще раз.' }, close: 'Закрити', noBriefYet: 'Meeting Sheet для цього дзвінка ще немає.',
+      readyStatus: 'Чекаю', readyTitle: 'Чекаю на дзвінок', readySub: 'Запис почнеться, коли хтось заговорить', meAsk: 'Ви говорите, почати запис?', startListening: 'Почати слухати', openBrief: 'Відкрити Meeting Sheet',
+      listeningTitle: 'Слухаю', tipsOffTitle: 'Лише транскрипт', tipsOffSub: 'Підказки вимкнено. Підсумок і фоллоу-ап будуть після дзвінка. Увімкнути підказки можна в налаштуваннях дзвінка.', listeningSub: (k) => `Підказки зʼявляться тут, коли будуть потрібні. Застряг? Натисни ${k}.`, onDevice: 'Розпізнається на цьому комп\'ютері',
+      searched: (o) => `Ви шукали: ${o.q}`, heardMeta: (o) => `Почув${o.who ? ' від ' + o.who : ''}, шукаю в проєкті`, heardAnswer: (o) => `${o.who ? o.who + ' питав' : 'Питання'}: ${o.q}`, shorterMeta: 'Коротше', applied: 'Налаштування застосовано', prepReady: 'Meeting Sheet готовий',
       translatedFrom: (o) => o.lang ? `перекладено з ${o.lang}` : 'перекладено', translatedTip: 'Сказано іншою мовою і записано мовою дзвінка', speakerN: (o) => `Спікер ${o.n}`, yourTurn: 'Твоя черга: розкажи свій апдейт', me: 'Я', them: 'Невідомий голос', lineWhoTip: 'Голос не розпізнано. Клацніть, щоб вказати, хто сказав цей рядок.', lineWhoSaved: 'Збережено: у транскрипті буде після дзвінка',
-      briefReady: (o) => o.at ? `Бриф готовий · ${o.at}` : 'Бриф готовий', briefPreparing: 'Готую бриф…', briefFailed: 'Бриф не вдалося підготувати', noBrief: 'Брифу ще немає',
-      bbReady: (o) => o.made ? `Бриф · зроблено ${o.made}${o.before ? ', до дзвінка' : ''}` : 'Бриф', bbReadySub: 'Враховує сказане досі і файли проєкту',
-      bbFailed: 'Бриф не вдалося підготувати', bbRetry: 'Спробувати ще раз', bbAgain: 'Підготувати ще раз', bbNone: 'Брифу немає · підказки лише з того, що сказано', bbNow: 'Підготувати зараз', bbRunning: 'Готую у фоні…',
-      bbRunningSub: 'Запис і підказки не зупиняються. Новий бриф підхопиться, щойно буде готовий, приблизно за 1 хв.', bbCancel: 'Скасувати'
+      briefReady: (o) => o.at ? `Meeting Sheet готовий · ${o.at}` : 'Meeting Sheet готовий', briefPreparing: 'Готую Meeting Sheet…', briefFailed: 'Meeting Sheet не вдалося підготувати', noBrief: 'Meeting Sheet ще немає',
+      bbReady: (o) => o.made ? `Meeting Sheet · зроблено ${o.made}${o.before ? ', до дзвінка' : ''}` : 'Meeting Sheet', bbReadySub: 'Враховує сказане досі і файли проєкту',
+      bbFailed: 'Meeting Sheet не вдалося підготувати', bbRetry: 'Спробувати ще раз', bbAgain: 'Підготувати ще раз', bbNone: 'Meeting Sheet немає · підказки лише з того, що сказано', bbNow: 'Підготувати зараз', bbRunning: 'Готую у фоні…',
+      bbRunningSub: 'Запис і підказки не зупиняються. Новий Meeting Sheet підхопиться, щойно буде готовий, приблизно за 1 хв.', bbCancel: 'Скасувати'
     }
   };
 
@@ -740,6 +743,9 @@
   const SPIN = '<span class="pn-spin" aria-hidden="true"></span>';
   const EXPAND = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 1.5h4v4M12.5 1.5 8 6M5.5 12.5h-4v-4M1.5 12.5 6 8"/></svg>';
   const hhmm = (at) => { const d = new Date(at); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  // PB-430: the button that opens Settings > AI (the Settings window on its AI tab).
+  function noAIButton(cls) { return `<button class="${cls}" type="button" data-act="menu" data-item="ai-settings">${esc(T().noAI.open)}</button>`; }
+
   function renderCard() {
     const el = $('tcard'); if (!el) return;
     const t = T(), c2 = t.card || STR.en.card;
@@ -790,7 +796,8 @@
       const len = String(keyText || '').length;
       body = `<div class="tc-tip${len > 150 ? ' xlong' : len > 90 ? ' long' : ''}" aria-live="polite">
         ${qLine ? `<div class="tc-q">${esc(qLine)}</div>` : ''}
-        ${keyText ? `<div class="tc-key">${esc(keyText)}</div>` : ''}
+        ${keyText ? `<div class="tc-key">${esc(c.noAI ? t.noAI.text : keyText)}</div>` : ''}
+        ${c.noAI ? noAIButton('tc-link') : ''}
         ${detail ? `<div class="tc-detail">${esc(detail)}</div>` : ''}
         <div class="tc-src"><span class="tc-chip">${esc(kindLabel(c))}</span>${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}${c.source ? `<span>${esc(t.from)} <b>${esc(c.source)}</b></span>` : ''}</div>
       </div>`;
@@ -895,7 +902,8 @@
       <div class="head"><span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.kind === 'finish' ? '' : `<span class="meta"${c.unverified ? ` title="${esc(t.unverified)}"` : ''}>${esc(meta)}</span>`}${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}${S.ui.heroOverride === c.id ? `<button class="ghost backauto" type="button" data-act="hero-auto" title="Esc">${esc(t.backAuto)}</button>` : ''}</div>
       ${qText ? `<div class="q">${esc(qText)}</div>` : ''}
       ${c.kind === 'finish' && (c.finishItems || []).length ? `<ul class="items fin">${c.finishItems.map((x) => `<li>${esc(x)}</li>`).join('')}${c.finishMore ? `<li class="more"><button class="ghost" type="button" data-act="agenda-toggle">${esc(c.finishMore)}</button></li>` : ''}</ul>` : ''}
-      ${keyText ? `<div class="say key"${editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(keyText)}</div>` : ''}
+      ${keyText ? `<div class="say key"${editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(c.noAI ? t.noAI.text : keyText)}</div>` : ''}
+      ${c.noAI ? `<div class="acts">${noAIButton('btn2')}</div>` : ''}
       ${c.why && !c.commit ? `<div class="why">${esc(c.why)}</div>` : ''}
       ${line ? `<div class="phrase"${!editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(line)}</div>` : ''}
       ${(c.items || []).length && c.kind !== 'finish' && !S.ui.heroMin[c.id] ? itemsHtml(c) : ''}
@@ -1832,7 +1840,7 @@
   }
   function draftNow() { const s = $('afSubject'), b = $('afBody'); return b ? { subject: s ? s.value : '', body: b.value } : {}; }
 
-  /** PB-102: the sheet's Verbatim blocks on top of the Brief tab, each folded; Show text opens it to read and scroll like
+  /** PB-102: the sheet's Verbatim blocks on top of the Meeting Sheet tab, each folded; Show text opens it to read and scroll like
    *  a teleprompter. A block that failed its copy check says why and shows no text. */
   function renderVerbatim() {
     const t = T(), list = S.verbatim || [];
@@ -1855,7 +1863,7 @@
     if (!b) return renderVerbatim() || `<p class="meta">${esc(t.noBriefYet)}</p>`;
     const sections = S.ui.briefFull ? b.sections : (b.sections || []).filter((s) => /live essentials|needs confirmation|увага|розбіжність|ключове|checklist|red lines|червон/i.test(s.title));
     const selected = sections.length ? sections : (b.sections || []).slice(0, 2);
-    const toggle = `<button class="link" type="button" data-act="brief-full">${S.lang === 'uk' ? (S.ui.briefFull ? 'Короткий бриф' : 'Повний бриф і джерела') : (S.ui.briefFull ? 'Live essentials' : 'Full brief and sources')}</button>`;
+    const toggle = `<button class="link" type="button" data-act="brief-full">${S.lang === 'uk' ? (S.ui.briefFull ? 'Короткий Meeting Sheet' : 'Повний Meeting Sheet і джерела') : (S.ui.briefFull ? 'Live essentials' : 'Full Meeting Sheet and sources')}</button>`;
     return renderVerbatim() + toggle + `<div class="brief">${b.goal ? `<p><b>${esc(b.goal)}</b></p>` : ''}${selected.map((s) => `<h3>${esc(s.title)}</h3><ul>${(S.ui.briefFull ? s.items : s.items.slice(0, 5)).map((i, k) => (s.fulls || [])[k]
       ? `<li class="pt"><details data-pt="${esc('brief:' + s.title + ':' + k)}"${S.ui.openPts['brief:' + s.title + ':' + k] ? ' open' : ''}><summary>${esc(i)}</summary><p>${esc(s.fulls[k])}</p></details></li>`
       : `<li>${esc(i)}</li>`).join('')}</ul>`).join('')}</div>
@@ -2057,7 +2065,9 @@
         if (a.facts.length) h += `<div class="facts"><div class="lbl">${esc(th.facts)}</div><ul>${a.facts.map((f) => `<li>${esc(f.text)}${f.date || f.owner ? ` <span class="meta">${esc([f.date, f.owner].filter(Boolean).join(' · '))}</span>` : ''}</li>`).join('')}</ul></div>`;
         if (a.sources.length) h += `<div class="sources"><div class="lbl">${esc(th.sources)}</div>${a.sources.map((x) => `<button class="src" type="button" data-act="open-source" data-ref="${esc(x.ref)}"><span class="ref">${esc(x.ref)}</span>${x.quote ? `<span class="quote">${esc(x.quote)}</span>` : ''}</button>`).join('')}</div>`;
         // review PB-179 r3 (B1): a broken search says so, never reads as "not found" (the error itself goes in the tooltip)
-        if (!a.answered && a.error) h += `<p class="meta th-error" role="status" title="${esc(a.error)}">${esc(a.error === 'server_sources_unavailable' ? th.serverNA : th.failed)}</p>`;
+        // PB-430: no AI signed in says so with Open Settings > AI (the raw text stays in the engine's log)
+        if (!a.answered && a.error === 'no_ai') h += `<p class="meta th-error" role="status">${esc(T().noAI.text)}</p>${noAIButton('btn2')}`;
+        else if (!a.answered && a.error) h += `<p class="meta th-error" role="status" title="${esc(a.error)}">${esc(a.error === 'server_sources_unavailable' ? th.serverNA : th.failed)}</p>`;
         if (a.modelFixed) h += `<p class="meta modelfixed">${esc(th.modelFixed)}</p>`;
       }
       return `<div class="th-step">${h}</div>`;
@@ -2914,7 +2924,7 @@
     if (q.get('day')) { S.ui.dayTab = q.get('day'); S.ui.agendaOpen = q.get('day') === 'speech'; }   // Daybook: the view that opens
     window.LiveTips.setState({
       lang: q.get('lang') || 'en', theme: q.get('theme') || 'auto',
-      call: { title: 'Orbit weekly with the client', state: q.get('state') === 'ready' ? 'ready' : q.get('state') === 'ended' ? 'ended' : 'live', briefLine: 'Brief ready · 09:40',
+      call: { title: 'Orbit weekly with the client', state: q.get('state') === 'ready' ? 'ready' : q.get('state') === 'ended' ? 'ended' : 'live', briefLine: 'Meeting Sheet ready · 09:40',
               startedAt: q.get('since') ? now - Number(q.get('since')) * 1000 : q.get('state') === 'empty' ? now - 42000 : now - 32 * min - 14000, minutesLeft: Number(q.get('left') || 13),
               mode: 'normal', recap: 'export on Tuesday, our QA tests week one, names from you by Friday.',
               presenting: q.get('mode') === 'presentation', presType: q.get('mode') === 'presentation' },

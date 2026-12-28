@@ -9,6 +9,7 @@ import LiveTipsCore
 @MainActor
 enum RehearsalWindow {
     static func show(base: String, title: String, call: StartCallModel? = nil) {
+        guard SignInGate.pass("rehearsal", again: { show(base: base, title: title, call: call) }) else { return }      // PB-443
         guard ModuleGate.allow("presentation") else { return }      // 0.18.0 (B3)
         let w = NSWindow(contentViewController: NSHostingController(rootView: Localized {
             RehearsalView(base: base, title: title, call: call).frame(minWidth: 620, minHeight: 600)

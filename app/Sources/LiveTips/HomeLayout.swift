@@ -60,7 +60,8 @@ extension PNTheme {
     /// Weight of mono labels (board lblW: Roadbook 600, Broadsheet 400).
     var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
-    var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic || style == .daybook ? -0.02 : 0 }
+    /// PB-397: Broadsheet was -0.075 and the letters of the Black face touched; it now uses the Classic value.
+    var numTrack: CGFloat { style == .broadsheet ? -0.02 : style == .classic || style == .daybook ? -0.02 : 0 }
     /// Size of a number set in the display face. PB-74 (Volya spec 4.2): no big highlighted numbers, so Volya caps
     /// every number at its bigNum (title size); the other styles keep the size the call site asks for.
     func numSize(_ size: CGFloat) -> CGFloat { style == .volya || style == .daybook ? min(size, bigNum) : size }
@@ -406,27 +407,55 @@ struct HomeBanner: View {
     let run: () -> Void
     @Environment(\.pnTheme) private var t
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            Text(icon).font(t.homeDisplay(16, .heavy)).foregroundStyle(iconInk)
-                .frame(width: 30, height: 30)
-                .background(iconFill, in: RoundedRectangle(cornerRadius: t.style == .daybook ? t.radiusTile : t.statusSquare || t.style != .classic ? 0 : 15))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)
-                if !sub.isEmpty { Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
-                if let p = problem { Text(p).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText) }
+    private var iconView: some View {
+        Text(icon).font(t.homeDisplay(16, .heavy)).foregroundStyle(iconInk)
+            .frame(width: 30, height: 30)
+            .background(iconFill, in: RoundedRectangle(cornerRadius: t.style == .daybook ? t.radiusTile : t.statusSquare || t.style != .classic ? 0 : 15))
+            .accessibilityHidden(true)
+    }
+
+    /// PB-435: the least width the words get beside the buttons (a few words a line); with less room the buttons go under the words.
+    static let wordsMinWidth: CGFloat = 200
+
+    /// The words; every line wraps by words.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true)
+            if !sub.isEmpty { Text(sub).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
+            if let p = problem { Text(p).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    @ViewBuilder private var actionItems: some View {
+        if let e = extra { HomeLink(e.0, size: 14, color: PN.C.text2, run: e.1) }
+        if let l = later { HomeLink(l.0, size: 14, color: PN.C.text2, run: l.1) }
+        Button(action: run) {
+            HStack(spacing: 8) {
+                if busy { PNSpinner(size: 14, line: PN.C.onAccent, track: PN.C.onAccent.opacity(0.3)) }
+                Text(go)
             }
-            Spacer(minLength: 8)
-            if let e = extra { HomeLink(e.0, size: 14, color: PN.C.text2, run: e.1) }
-            if let l = later { HomeLink(l.0, size: 14, color: PN.C.text2, run: l.1) }
-            Button(action: run) {
-                HStack(spacing: 8) {
-                    if busy { PNSpinner(size: 14, line: PN.C.onAccent, track: PN.C.onAccent.opacity(0.3)) }
-                    Text(go)
+        }
+        .buttonStyle(.pnPrimary).disabled(goDisabled).fixedSize()
+    }
+
+    /// PB-435: in a narrow window (the smallest is 648 pt, the form about 320) the words used to share the row with the links and the
+    /// button and shrank to a letter or two per line. Now the row stays one line only while the words keep `wordsMinWidth` (long titles
+    /// and subs wrap beside the buttons as before); otherwise the buttons go under the words.
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                iconView
+                words.frame(minWidth: Self.wordsMinWidth, idealWidth: Self.wordsMinWidth, maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 8)
+                HStack(spacing: 14) { actionItems }.fixedSize()
+            }
+            HStack(alignment: .top, spacing: 14) {
+                iconView
+                VStack(alignment: .leading, spacing: 10) {
+                    words
+                    FlowLayout(spacing: 14, lineSpacing: 8) { actionItems }
                 }
             }
-            .buttonStyle(.pnPrimary).disabled(goDisabled).fixedSize()
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)

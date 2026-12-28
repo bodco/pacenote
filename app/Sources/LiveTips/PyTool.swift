@@ -25,12 +25,9 @@ enum PyTool {
                                done: @escaping ([String: Any]) -> Void) {
         let notion = notionToken != nil
         let c = AppConfigStore.shared.config
-        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
-            done(["ok": false, "error": L("py.noEngine")]); return
-        }
+        // PB-430: no program path at all is the same as no components (the file itself is checked off the main thread below)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(EngineGate.output); return }
         let store = SecretStore(service: BuildVariant.appBundleID)
-        // 0.8.2: the "After the call" way from Settings > AI (the key or Claude Code, with auto-switch).
-        if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) { done(["ok": false, "error": L("prep.err.noKey")]); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         // PB-127 (review 3): every Notion page run (fill, Regenerate, a move) has the call page's own task lines
@@ -58,20 +55,34 @@ enum PyTool {
             let line = text.split(separator: "\n").last(where: { $0.hasPrefix("{") }).map(String.init) ?? ""
             let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
                 ?? ["ok": false, "error": L("py.failed")]
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(obj) } }
+            // PB-430 (part 2): no AI signed in is the shared sentence (the window adds Open Settings > AI); the tool
+            // wrote the raw text to its log (after-call.log)
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(NoAIGate.isNoAI(obj) ? AIGate.output : obj) } }
         }
         // PB-164 (fix round 8): the log is opened off the main thread (the app folder may wait on a synced disk); the
         // tool then starts on the main thread, as before
+        // PB-430: the shared components check runs here too (file access), before the AI check: without the components
+        // the window says so and offers their install, never the system's "The file python doesn't exist."
+        let engine = c.engine
         BackgroundIO.workQueue.async {
-            let log = FileHandle.forAppending(path: logPath)
+            let installed = EngineGate.installed(engine)
+            let log = installed ? FileHandle.forAppending(path: logPath) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    guard installed else { done(EngineGate.output); return }
+                    // 0.8.2: the "After the call" way from Settings > AI (the key or Claude Code, with auto-switch).
+                    // PB-430 (part 2): no AI way can run it: the shared no-AI sentence, not "No Claude API key"
+                    if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) { done(AIGate.output); return }
                     p.standardError = log
                     do {
                         if let launcher {
                             guard try launcher(p) else { done(["ok": false, "error": "", "stopped": true]); return }
                         } else { try p.run() }
-                    } catch { done(["ok": false, "error": error.localizedDescription]) }
+                    } catch {
+                        // the raw launch error goes to the log (domain and number), the window gets a sentence
+                        let text = EngineGate.launchFailed("tool " + module, error, fallback: L("py.failed"))
+                        done(EngineGate.isSentence(text) ? EngineGate.output : ["ok": false, "error": text])
+                    }
                 }
             }
         }
@@ -118,14 +129,10 @@ struct TranscriptLine: Identifiable, Hashable {
 
     static func read(_ file: String, me: String) -> [TranscriptLine] {
         guard let s = try? String(contentsOfFile: file, encoding: .utf8) else { return [] }
-        let rx = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\]\\s+(.+?)(?:\\s+\\[(S\\d+)\\])?\\s+\\((yue|haw|\\w{2})\\):\\s?(.*)$")
         var out: [TranscriptLine] = []
         for ln in s.split(separator: "\n", omittingEmptySubsequences: true) {
-            let l = String(ln)
-            guard let m = rx.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) else { continue }
-            func g(_ i: Int) -> String { Range(m.range(at: i), in: l).map { String(l[$0]) } ?? "" }
-            let label = g(2).trimmingCharacters(in: .whitespaces)
-            out.append(TranscriptLine(id: out.count, t: g(1), who: label + (g(3).isEmpty ? "" : " " + g(3)), text: g(5), me: label == me))
+            guard let p = TranscriptLineFormat.parse(String(ln)) else { continue }
+            out.append(TranscriptLine(id: out.count, t: p.time, who: p.label + (p.speaker.isEmpty ? "" : " " + p.speaker), text: p.text, me: p.label == me))
         }
         return out
     }

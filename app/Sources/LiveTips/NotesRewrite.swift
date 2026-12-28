@@ -67,6 +67,7 @@ struct NotesStaleBar: View {
             }
             if let f = job.failed {
                 Text(f).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true)
+                if AIGate.isSentence(f) { OpenAISettingsButton() }      // PB-430 (part 2): no AI signed in
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

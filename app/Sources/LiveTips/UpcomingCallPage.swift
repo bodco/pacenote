@@ -9,8 +9,10 @@ import SwiftUI
 enum UpcomingPages {
     static var models: [String: StartCallModel] = [:]
 
-    static func open(_ m: StartCallModel) {
+    /// `tab` names the tab the page opens on once (PB-391: View brief opens "sheet"); none = Setup.
+    static func open(_ m: StartCallModel, tab: String? = nil) {
         models[m.id.uuidString] = m
+        if let tab { UpcomingCallPage.openTab[m.id.uuidString] = tab }
         HomeNav.shared.open(.upcoming(m.id.uuidString))
     }
 }
@@ -209,6 +211,8 @@ struct UpcomingCallPage: View {
             HomeTagView(kind: kind, text: text, big: true, sub: "· " + sub)
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
             if SystemProbe.isHelperError(note) { CopyDiagnosticsButton() }     // PB-243: the helper error card
+            if EngineGate.isSentence(note) { InstallComponentsButton() }      // PB-430
+            ServerPrepNotice(event: ev, ownPreparedAt: doc?.sheet?.refreshedAt ?? doc?.sheet?.builtAt)     // PB-365: shown only, never imported
         }
     }
 
