@@ -135,6 +135,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         if let t = ShotDemo.frozen {
             uc.addUserScript(WKUserScript(source: ShotDemo.frozenDateJS(t), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        // PB-444: the demo page counts its script and load errors from the start, so a failure names its file and line by number
+        if args.demo { uc.addUserScript(WKUserScript(source: Self.demoErrorsJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
         let cfg = WKWebViewConfiguration()
         cfg.userContentController = uc
 
@@ -176,6 +178,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         let url = URL(fileURLWithPath: args.html)
         pageURL = url
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent().deletingLastPathComponent())   // Resources: tips/ and Fonts/ (@font-face)
+
+        if args.demo && ShotDemo.frozen == nil {      // PB-444: a page that never answers (not in the shot modes)
+            DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoLoadLimit) { [weak self] in
+                if let s = self, !s.pageReady, !s.windowClosed { s.pageFailed(NSError(domain: "PacenoteTipsWindow", code: 1)) }
+            }
+        }
 
         if cardMode {
             window.orderFrontRegardless()       // the card does not take the focus from the meeting app
@@ -523,6 +531,132 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         decisionHandler(.cancel)
     }
 
+    // PB-444: the demo window was an empty window when its page did not load: no line in app.log, nothing on screen.
+    // By the code, the demo reads nothing from the components (the page is in the app bundle, its sample data in the temp
+    // folder; not proved by a run yet), so the window does not ask to install them; it says the demo could not open, and
+    // app.log gets the reason once.
+    // Codes of domain PacenoteTipsWindow in app.log: 1 the page gave no answer in time, 2 its script did not start, 3 no
+    // visible text on two looks.
+    // The page's probe, numbers only, in this order: script started, sample text in the feed, visible text length, shell
+    // height in px, style sheets, style (1 classic, 2 roadbook, 3 broadsheet, 4 volya, 5 daybook, 0 none), theme (1 light,
+    // 2 dark, 0 none), sheet open, window errors since the page began, the first error's file (1 feed.js, 2 speakers.js,
+    // 3 tips.js, 4 tips.css, 5 tokens.css, 6 index.html, 0 other) and line, then the failed render parts (guard in tips.js)
+    // and the first one's index in demoParts. Every demo open outside the shot modes writes one "demo page probe" line
+    // a few seconds in, a working one too: the cause of the white window QA saw is not proved yet, and this line names it.
+    static let demoLoadLimit: TimeInterval = 8
+    static let demoDrawLimit: TimeInterval = 4
+    static let demoParts = ["window", "ai", "card", "cards", "critmap", "day", "dayTabs", "deckTick", "earlier", "empty", "hero",
+                            "langQueued", "pane", "pickHero", "presentation", "rec", "reportPresenting", "sheet"]
+    private var demoShowedFailure = false
+    private var pageFailureLogged = false
+    private var demoPartErrors = 0
+    private var demoFirstPart = 0
+    private var webReloads = 0
+    static let demoErrorsJS = """
+      window.__pnErr = {n: 0, f: 0, l: 0};
+      window.addEventListener('error', function (e) {
+        var x = window.__pnErr; x.n++; if (x.n > 1) return;
+        var s = String((e && e.filename) || (e && e.target && (e.target.src || e.target.href)) || '');
+        ['feed.js', 'speakers.js', 'tips.js', 'tips.css', 'tokens.css', 'index.html'].forEach(function (m, i) { if (!x.f && s.slice(-m.length) === m) x.f = i + 1; });
+        x.l = (e && e.lineno) | 0;
+      }, true);
+      """
+    static let demoProbeJS = """
+      (function () { var x = window.__pnErr || {n: -1, f: 0, l: 0};
+        var ok = typeof window.addItems === 'function' && typeof window.setStatus === 'function';
+        var drawn = ['stream', 'present', 'after'].some(function (id) { var e = document.getElementById(id); return !!e && e.textContent.trim().length > 0; });
+        var sh = document.getElementById('shell'), sheet = document.getElementById('sheet'), de = document.documentElement;
+        var vis = document.body ? document.body.innerText.trim().length : -1;
+        var style = ['classic', 'roadbook', 'broadsheet', 'volya', 'daybook'].indexOf(de.dataset.style || '') + 1;
+        var theme = ['light', 'dark'].indexOf(de.dataset.theme || '') + 1;
+        return [ok ? 1 : 0, drawn ? 1 : 0, vis, sh ? Math.round(sh.getBoundingClientRect().height) : -1, document.styleSheets.length,
+          style, theme, sheet && !sheet.hidden ? 1 : 0, x.n, x.f, x.l].join(' '); })()
+      """
+
+    /// The demo page's probe (demoProbeJS) with the failed render parts added: nil when it is fine at this stage, else the
+    /// failure's code (2 or 3), and the numbers. Fix round 4: after the first ticks (`late`) only a page with no visible
+    /// text at all is code 3; no sample line in the feed or a shell of no height is written to the probe line only, so a
+    /// working demo is never replaced by the explaining view.
+    func demoProbe(late: Bool, done: @escaping (Int?, String) -> Void) {
+        web.evaluateJavaScript(Self.demoProbeJS) { [weak self] r, _ in
+            guard let self else { return }
+            let s = ((r as? String) ?? "-1") + " \(self.demoPartErrors) \(self.demoFirstPart)"
+            let n = s.split(separator: " ").map { Int($0) ?? -1 }
+            if n.count < 13 || n[0] != 1 { done(2, s); return }
+            if late && n[2] <= 0 { done(3, s); return }
+            done(nil, s)
+        }
+    }
+
+    /// Fix round 4: the late probe. An empty page gets one more look one demoDrawLimit later (a slow first tick on a busy
+    /// Mac), and only an empty page on both looks fails the window. One probe line per window either way.
+    func demoLateProbe(retry: Bool) {
+        guard !demoShowedFailure, !windowClosed else { return }
+        demoProbe(late: true) { [weak self] code, s in
+            guard let self, !self.windowClosed else { return }
+            if code != nil && retry {
+                DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in self?.demoLateProbe(retry: false) }
+                return
+            }
+            AppLog.app("tips window: demo page probe \(Self.probeNumbers(s))")     // every demo open, a working one too
+            if let code { self.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
+        }
+    }
+
+    /// Numbers only, never page text: a probe that is anything else is not written.
+    static func probeNumbers(_ s: String) -> String { s.allSatisfy { $0.isNumber || $0 == " " || $0 == "-" } ? s : "" }
+
+    /// Fix round 3: only the first load of the page can fail the window. A link the policy refused (an https link opens in
+    /// the browser: WebKitErrorDomain 102), a load that was cancelled (NSURLErrorDomain -999) or any navigation after the
+    /// page loaded leaves a working window as it is.
+    static func navigationFailureCounts(_ error: Error, pageReady: Bool) -> Bool {
+        let ns = error as NSError
+        if pageReady { return false }
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return false }
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return false }
+        return true
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if Self.navigationFailureCounts(error, pageReady: pageReady) { pageFailed(error) }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if Self.navigationFailureCounts(error, pageReady: pageReady) { pageFailed(error) }
+    }
+    /// Fix round 3: WebKit may no longer reload a page whose web process ended once the delegate has this method, so a
+    /// call's tips window loads it again here, at most twice per window (a page that ends its process on every load does
+    /// not loop), and only the demo shows its explaining view. Fix round 4: the page is loaded with its file access again
+    /// (loadFileURL), not reload(), and the log says when there is no further reload.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if args.demo { pageFailed(NSError(domain: "WKErrorDomain", code: 2)); return }
+        webReloads += 1
+        guard webReloads <= 2, let url = pageURL else {
+            AppLog.app("tips window: web process ended (WKErrorDomain 2), no reload")
+            return
+        }
+        AppLog.app("tips window: web process ended (WKErrorDomain 2), reload \(webReloads)")
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent().deletingLastPathComponent())
+    }
+
+    /// The page did not load or did not start: app.log gets the error's domain and number only (no path, no title), and
+    /// for the demo the probe's numbers.
+    func pageFailed(_ error: Error, probe: String = "") {
+        guard !windowClosed, !pageFailureLogged else { return }      // one line per window, none after it closed
+        pageFailureLogged = true
+        let ns = error as NSError
+        let numbers = Self.probeNumbers(probe)
+        AppLog.app("tips window: page did not load (\(ns.domain) \(ns.code))" + (numbers.isEmpty ? "" : " probe \(numbers)"))
+        if args.demo { showDemoUnavailable() }
+    }
+
+    /// The demo window says it could not open instead of staying empty.
+    func showDemoUnavailable() {
+        guard args.demo, !demoShowedFailure, !windowClosed, window != nil else { return }
+        demoShowedFailure = true
+        ticker?.invalidate(); ticker = nil
+        MainActor.assumeIsolated { window.contentView = NSHostingView(rootView: Localized { DemoUnavailableView() }) }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
         lastAfterJS = ""       // PB-333: a (re)loaded page gets the after-call screen again
@@ -531,6 +665,15 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             web.evaluateJavaScript("window.LiveTips && LiveTips.setOpacity(\(o))", completionHandler: nil)
         }
         if args.demo {   // the demo window: a call in progress (or a presentation) without a recorder
+            // PB-444: the page's script must have started (feed.js, tips.js); otherwise the window explains instead of staying empty
+            demoProbe(late: false) { [weak self] code, s in
+                if let code { self?.pageFailed(NSError(domain: "PacenoteTipsWindow", code: code), probe: s) }
+            }
+            // the page started but nothing can be seen (the symptom seen by QA: a plain white window): after the first ticks
+            // the page has visible text; whether the feed holds the sample lines and the shell has a height goes to the probe line
+            if ShotDemo.frozen == nil { DispatchQueue.main.asyncAfter(deadline: .now() + PrompterController.demoDrawLimit) { [weak self] in
+                self?.demoLateProbe(retry: true)
+            } }
             let f = ISO8601DateFormatter()
             let st: [String: Any] = ["state": "recording", "title": args.title, "started_at": f.string(from: ShotDemo.now.addingTimeInterval(-32 * 60 - 14)),
                                      "call_type": args.demoPresentation ? "presentation" : "auto", "system_audio": "ok", "mic": "on", "minutes_left": 13]
@@ -1224,6 +1367,11 @@ extension PrompterController {
         let act = d["action"] as? String ?? ""
         switch act {
         case "jserror":
+            // PB-444: the demo's probe counts the parts that failed (window.log may not exist on a fresh profile)
+            if args.demo {
+                demoPartErrors += 1
+                if demoFirstPart == 0 { demoFirstPart = (Self.demoParts.firstIndex(of: d["where"] as? String ?? "") ?? -1) + 1 }
+            }
             // 2026-11-02: a part of the tips window failed; the rest keeps working. One line in <app>/logs/window.log.
             let line = "\(nowHMS()) \(d["where"] as? String ?? "?"): \(d["msg"] as? String ?? "") | \((d["stack"] as? String ?? "").replacingOccurrences(of: "\n", with: " <- "))\n"
             let root = MainActor.assumeIsolated { SettingsWindow.model.config.effectiveAppRoot(appSupport: AppPaths.support.path) }
