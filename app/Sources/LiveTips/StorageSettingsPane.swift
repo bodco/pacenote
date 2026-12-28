@@ -179,12 +179,16 @@ struct StorageSettingsPane: View {
         }
     }
 
-    /// PB-331: the line of one waiting project: the mode the server keeps it in, or where the last move stopped (the step
-    /// and the engine's code, never a file name).
+    /// PB-331: the line of one waiting project: the mode the server keeps it in, or where the last move stopped. PB-438: the
+    /// stop in words with its counts and what to fix, then the row's own button (Try again); never a code or a file name.
     static func waitText(_ r: StorageWaitRow) -> String {
         let mode = StorageModeText.name(r.target)
         guard let f = r.failure else { return L("storage.wait.line", ["project": r.name, "mode": mode]) }
-        return L("storage.failed.line", ["project": r.name, "mode": mode, "step": L(f.textKey), "code": f.reason])
+        let why = f.why.map { L($0.key, $0.args) }.joined(separator: "; ")
+        var parts = [L("storage.failed.line", ["project": r.name, "mode": mode, "step": why])]
+        if let k = StorageSwitchFailure.keptHere(f.report) { parts.append(L(k.key, k.args)) }
+        parts.append(L("storage.failed.then"))
+        return parts.joined(separator: " ")
     }
 
     /// PB-372: the move of all projects: its progress while it runs, Continue after a quit, then what moved and what did not.

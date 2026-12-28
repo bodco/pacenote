@@ -354,8 +354,11 @@ def test_a_migration_item_of_a_call_with_no_server_row_stays_pending_with_its_re
     fake, s = _session(tmp_path)
     root = tmp_path / "Orbit"
     _m1_project(root)                                                  # sync was off in M1: no call row
-    r = s.project(PID, root).migration().run()
+    m = s.project(PID, root).migration()
+    r = m.run()
     assert r.status == "incomplete"
+    rep = m.report(r)                                                  # PB-438: one call, named once, its recording too
+    assert rep["reason"] == "calls_not_synced" and rep["call_files"] == 4 and len(rep["calls"]) == 1, rep
     assert {TRANSCRIPT, NOTES, RECORDING, REC_META} <= set(r.pending)
     assert not {o["kind"] for o in fake.objects.values()} & H.CALL_KINDS   # never sent without its call
     man = json.loads((tmp_path / "support" / "sx3" / PID / "migration.json").read_text())

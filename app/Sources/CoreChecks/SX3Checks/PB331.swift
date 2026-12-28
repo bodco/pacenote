@@ -141,6 +141,15 @@ func pb331Failure() {
            && F.step(for: "mode_not_set") == "mode" && F.step(for: "exited") == "worker" && F.step(for: "offline") == "offline"
            && F.step(for: "graph_not_restored") == "memory" && F.step(for: "kept_files") == "files" && F.step(for: "not_verified") == "verify"
            && F.step(for: nil) == "other" && F.step(for: "something_new") == "other" && F.step(for: "local_file_missing") == "other", "PB-331: a failed end names its step")
+    expect(F.step(for: "calls_not_synced") == "calls" && F.step(for: "files_not_uploaded") == "upload" && F.step(for: "files_not_fetched") == "fetch"
+           && F.step(for: "folder_missing") == "folder" && F.step(for: "folder_unreadable") == "folder", "PB-438: the engine's new reasons name their step")
+    // PB-438: a move that ended has a done title and a done line with the count, never "Check before moving"
+    var moved = StorageMigrationScreen(project: "Orbit", target: .server, folder: .notSynced,
+                                       dryRun: MigrationDryRun(files: 12, bytes: 1_000, recordingBytes: 0, excluded: [], removeFiles: 0, removeBytes: 0))
+    expect(moved.title.key == "storage.migrate.dryRun.title" && moved.doneLine == nil, "PB-438: before the move the check title, no done line")
+    moved.phase = .done
+    expect(moved.title.key == "storage.migrate.doneTitle" && moved.doneLine == MigrationText("storage.migrate.done", ["n": "12"]),
+           "PB-438: the ended move says done with the number of files")
     let at = Date(timeIntervalSince1970: 1_766_400_000)
     let f = F(target: .serverCopy, kind: StorageSwitchKind.toCopy.rawValue, reason: "incomplete", at: at)
     expect(f.step == "upload" && f.textKey == "storage.failed.step.upload", "PB-331: the step and its text key")
@@ -154,13 +163,69 @@ func pb331Failure() {
         let file = repo.appendingPathComponent("app/Resources/i18n/\(lang).json")
         let o = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: file)) ?? Data())) as? [String: Any]) ?? [:]
         let keys = F.steps.map { "storage.failed.step.\($0)" } + ["storage.failed.line", "storage.failed.retry", "storage.wait.title", "storage.wait.line",
-                                                                   "storage.wait.review", "storage.org.setsForAll", "storage.org.keeps"]
+                                                                   "storage.wait.review", "storage.org.setsForAll", "storage.org.keeps",
+                                                                   "storage.migrate.doneTitle"]
         let missing = keys.filter { ((o[$0] as? String) ?? "").isEmpty }
         expect(missing.isEmpty, "PB-331: the texts are in \(lang).json (missing \(missing))")
-        expect(((o["storage.failed.line"] as? String) ?? "").contains("{code}") && ((o["storage.failed.line"] as? String) ?? "").contains("{step}"),
-               "PB-331: the failure line in \(lang) shows the step and the code")
+        // PB-438: the line names the step in words; the engine's code is never shown
+        expect(!((o["storage.failed.line"] as? String) ?? "").contains("{code}") && ((o["storage.failed.line"] as? String) ?? "").contains("{step}"),
+               "PB-438: the failure line in \(lang) shows the step in words, never the code")
         expect(!keys.contains { ((o[$0] as? String) ?? "").contains("\u{2014}") }, "PB-331: no em dash in \(lang)")
+        // PB-438: the stop's words with counts, and one sentence per place that names the button really there
+        let why = ["calls", "upload", "fetch", "folder_missing", "folder_unreadable", "other"].map { "storage.migrate.why.\($0)" }
+        let words = why + ["storage.migrate.keptHere", "storage.migrate.then", "storage.failed.then", "storage.switch.refused.folder"]
+        let s = { (k: String) in (o[k] as? String) ?? "" }
+        expect(words.allSatisfy { !s($0).isEmpty && !s($0).contains("\u{2014}") }, "PB-438: the stop's words are in \(lang).json")
+        expect(s("storage.migrate.why.calls").contains("{n}") && s("storage.migrate.why.calls").contains("{calls}")
+               && ["upload", "fetch"].allSatisfy { s("storage.migrate.why.\($0)").contains("{n}") } && s("storage.migrate.keptHere").contains("{n}"),
+               "PB-438: the stop's words in \(lang) carry their counts")
+        let cont = s("common.continue"), retry = s("storage.failed.retry")
+        expect(s("storage.migrate.then").contains(cont) && s("storage.failed.then").contains(retry) && !s("storage.migrate.then").contains(retry),
+               "PB-438: the window's sentence names Continue, the Settings line's names Try again (\(lang))")
+        expect((why + F.steps.map { "storage.failed.step.\($0)" }).allSatisfy { !s($0).contains(cont) && !s($0).contains(retry) },
+               "PB-438: the causes in \(lang) name no button, the place adds its own")
     }
+    pb438Words()
+}
+
+/// PB-438: a stopped move's counts reach the window and the Settings line: parsed from the engine's `state`, kept (counts
+/// only, never a call name) in the stored failure, and said in words for each cause; old rows still read.
+func pb438Words() {
+    typealias F = StorageSwitchFailure
+    let line = #"{"event":"state","id":"m1","state":"failed","reason":"calls_not_synced","calls":["Weekly sync","Kickoff"],"call_files":3,"upload":2,"fetch":1,"kept_here":4}"#
+    guard case .state(let st, let rs, let rep)? = SX3Engine.event(Data(line.utf8)), st == "failed", rs == "calls_not_synced" else {
+        expect(false, "PB-438: a stopped move's state line parses"); return
+    }
+    expect(rep.calls == ["Weekly sync", "Kickoff"] && rep.callCount == 2 && rep.callFiles == 3 && rep.upload == 2 && rep.fetch == 1 && rep.keptHere == 4,
+           "PB-438: the state line's counts are read")
+    expect(SX3Engine.event(Data(#"{"event":"state","state":"done"}"#.utf8)) == .state("done", reason: nil), "PB-438: a state line without counts is as before")
+    let w = F.why(reason: "calls_not_synced", report: rep)
+    expect(w == [MigrationText("storage.migrate.why.calls", ["n": "2", "calls": " (Weekly sync, Kickoff)"]),
+                 MigrationText("storage.migrate.why.fetch", ["n": "1"]), MigrationText("storage.migrate.why.upload", ["n": "2"])],
+           "PB-438: each cause with its count, the calls named: \(w)")
+    expect(F.why(reason: "folder_missing", report: rep) == [MigrationText("storage.migrate.why.folder_missing")]
+           && F.why(reason: "folder_unreadable", report: nil) == [MigrationText("storage.migrate.why.folder_unreadable")],
+           "PB-438: a missing or unreadable folder is said first and alone")
+    expect(F.why(reason: "exited", report: SX3Engine.StopReport()) == [MigrationText("storage.failed.step.worker")]
+           && F.why(reason: "incomplete", report: nil) == [MigrationText("storage.failed.step.upload")],
+           "PB-438: with no counts the step's words, never the code")
+    expect(F.keptHere(rep) == MigrationText("storage.migrate.keptHere", ["n": "4"]) && F.keptHere(SX3Engine.StopReport()) == nil,
+           "PB-438: the files kept here are counted, none is no line")
+    // stored: the Settings line says the same words as the window (the counts and the names), and only the names it shows
+    let f = F(target: .server, kind: StorageSwitchKind.toServer.rawValue, reason: "calls_not_synced", at: Date(timeIntervalSince1970: 1_766_400_000), report: rep)
+    let back = F.decode(F.setting([:], slug: "orbit", f))["orbit"]
+    expect(back?.why == w && F.keptHere(back?.report) == MigrationText("storage.migrate.keptHere", ["n": "4"]),
+           "PB-438: the Settings line reads back the window's words: \(back?.why ?? [])")
+    let many = SX3Engine.StopReport(calls: (1...9).map { "Call \($0)" }, callFiles: 9)
+    let kept = F(target: .server, kind: StorageSwitchKind.toServer.rawValue, reason: "calls_not_synced", at: Date(timeIntervalSince1970: 0), report: many)
+    expect(kept.report?.calls.count == 6 && kept.why.first == MigrationText("storage.migrate.why.calls", ["n": "9", "calls": " (Call 1, Call 2, Call 3, Call 4, Call 5, ...)"]),
+           "PB-438: a stored failure keeps the whole count and only the names it shows: \(kept.why)")
+    let old = #"{"target":"server","kind":"m1_to_m2","reason":"incomplete","step":"upload","at":0}"#
+    expect(F.decode(["orbit": old])["orbit"]?.report == nil && F.decode(["orbit": old])["orbit"]?.why == [MigrationText("storage.failed.step.upload")],
+           "PB-438: a row written before PB-438 still reads, with the step's words")
+    // an engine refusal for the folder says it in words, not the general refusal
+    expect(StorageSwitchRefusal.engine("folder_missing", facts: StorageSwitchFacts(current: .local, folder: .unknown)).text == MigrationText("storage.switch.refused.folder"),
+           "PB-438: a move refused for a missing folder says why")
 }
 
 func pb331Rows() {

@@ -49,6 +49,8 @@ final class StorageSwitchHost: ObservableObject {
     @Published private(set) var running = false
     /// PB-372: set once a started run has ended and its end screen is shown (the batch waits for it).
     @Published private(set) var runEnded = false
+    /// PB-438: "Files that stay on this computer: N" of the last run's end (unknown names in `.work`); nil when none.
+    @Published private(set) var keptHere: MigrationText?
     var onClose: () -> Void = {}
 
     private let shot: Bool
@@ -214,7 +216,7 @@ final class StorageSwitchHost: ObservableObject {
             guard let s = flow?.migrationScreen(dryRun: dry) else { refuse(.noPlan); return }
             stage = .migration(s, note: nil)
         default:
-            stage = .result(MigrationText("storage.migrate.failed", ["reason": Self.outcome(r).reason ?? "error"]), ok: false)
+            stage = .result(Self.stopText(reason: Self.outcome(r).reason ?? "error", report: Self.report(r)), ok: false)
         }
     }
 
@@ -276,6 +278,7 @@ final class StorageSwitchHost: ObservableObject {
     /// Sends the one real run of `kind`; called only after the flow confirmed or resumed it.
     private func launch(_ kind: StorageSwitchKind) {
         running = true
+        keptHere = nil
         let id = SX3Service.shared.newID()
         runID = id
         follow(kind)
@@ -296,8 +299,8 @@ final class StorageSwitchHost: ObservableObject {
             // PB-285: the worker learns which organization and evidence store the project's graph has, so the move uploads
             // the local graph and checks its counts before the mode is set (a project with no store is moved as before)
             if kind.usesMigration { await SX3Service.shared.configureGraph(for: p, serverID: sid) }
-            let r = Self.outcome(await Self.result(op))
-            await self.ended(kind, r)
+            let res = await Self.result(op)
+            await self.ended(kind, Self.outcome(res), report: Self.report(res))
         }
     }
 
@@ -342,7 +345,7 @@ final class StorageSwitchHost: ObservableObject {
         switch e {
         case .progress(let pr):
             last = pr
-        case .state(let s, let reason):
+        case .state(let s, let reason, _):
             if s == "paused" { pausedFor = reason ?? "call" } else if s == "running" { pausedFor = nil } else { return }
         case .mode(let p, _):
             guard p == serverID else { return }
@@ -396,8 +399,9 @@ final class StorageSwitchHost: ObservableObject {
     }
 
     /// The run ended: the mode is read back from projects.json (SX3Service's ack wrote it there), then the flow decides.
-    private func ended(_ kind: StorageSwitchKind, _ r: (status: String, reason: String?)) async {
+    private func ended(_ kind: StorageSwitchKind, _ r: (status: String, reason: String?), report: SX3Engine.StopReport?) async {
         stopFollowing()
+        keptHere = kind.usesMigration ? StorageSwitchFailure.keptHere(report) : nil
         let slug = project.slug
         let now = await StorageSwitchWindow.readMode(slug)
         guard var f = flow else { return }
@@ -418,8 +422,10 @@ final class StorageSwitchHost: ObservableObject {
         case .choosing:
             refuse(f.refusal ?? .noPlan)
         case .interrupted(let k, let why):
-            StorageSwitchWindow.setFailure(slug, StorageSwitchFailure(target: k.target, kind: k.rawValue, reason: why, at: Date()))
-            stage = .result(k.usesMigration ? MigrationText("storage.migrate.failed", ["reason": why]) : (f.message ?? MigrationText("storage.switch.interrupted")), ok: false)
+            StorageSwitchWindow.setFailure(slug, StorageSwitchFailure(target: k.target, kind: k.rawValue, reason: why, at: Date(), report: report))
+            // PB-438: the reason in words with its counts and what to fix, never the engine's code
+            stage = .result(k.usesMigration ? Self.stopText(reason: why, report: report)
+                                            : (f.message ?? MigrationText("storage.switch.interrupted")), ok: false)
         case .finishing:
             stage = .result(MigrationText("storage.migrate.finishing"), ok: false)
         case .confirming, .running:
@@ -511,7 +517,7 @@ final class StorageSwitchHost: ObservableObject {
     /// An answer as the flow's words: `done`, `failed` with the reason, `refused` or `busy` with the engine's code.
     nonisolated static func outcome(_ r: Result<SX3Engine.Event, Error>) -> (status: String, reason: String?) {
         switch r {
-        case .success(.state(let s, let reason)): return s == "done" ? ("done", nil) : ("failed", reason ?? s)
+        case .success(.state(let s, let reason, _)): return s == "done" ? ("done", nil) : ("failed", reason ?? s)
         case .success: return ("failed", "unexpected")
         case .failure(let e):
             if let code = refusedCode(r) { return (code == "busy" ? "busy" : "refused", code) }
@@ -525,6 +531,18 @@ final class StorageSwitchHost: ObservableObject {
     }
 
     /// The engine's refusal code when the worker answered the op with an `error` event.
+    /// PB-438: the counts of a move's end (calls not on the server yet, files that did not upload or arrive, files kept here).
+    nonisolated static func report(_ r: Result<SX3Engine.Event, Error>) -> SX3Engine.StopReport? {
+        guard case .success(.state(_, _, let rep)) = r else { return nil }
+        return rep
+    }
+
+    /// PB-438: "The move stopped: <each cause with its count and what to fix>." Never the bare code.
+    static func stopText(reason: String?, report: SX3Engine.StopReport?) -> MigrationText {
+        let why = StorageSwitchFailure.why(reason: reason, report: report).map { L($0.key, $0.args) }.joined(separator: "; ")
+        return MigrationText("storage.migrate.failed", ["reason": why])
+    }
+
     nonisolated static func refusedCode(_ r: Result<SX3Engine.Event, Error>) -> String? {
         guard case .failure(let e) = r, case .refused(let code, _)? = e as? SX3Hub.Failure else { return nil }
         return code
@@ -549,7 +567,7 @@ struct StorageSwitchView: View {
         case .refused(let t):
             frame { Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) } buttons: { closeButton }
         case .migration(let s, let note):
-            StorageMigrationView(screen: s, note: note.map(T), onStart: { host.startMove() }, onResume: { host.resumeWorker() }, onClose: { host.cancel() })
+            StorageMigrationView(screen: s, note: note.map(T), keptHere: s.phase == .done ? host.keptHere.map(T) : nil, onStart: { host.startMove() }, onResume: { host.resumeWorker() }, onClose: { host.cancel() })
         case .deleteOffer(let s, let o):
             StorageMigrationDeleteConfirm(screen: s, offer: o, onConfirm: { host.confirmDelete($0) }, onKeep: { host.keep() })
         case .confirmSwitch:
@@ -572,8 +590,27 @@ struct StorageSwitchView: View {
                 ProgressView(value: min(1, max(0, fraction))).progressViewStyle(.linear)
                 Text(T(t)).font(PN.Font.caption)
             } buttons: { closeButton }
-        case .result(let t, _):
-            frame { Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) } buttons: {
+        case .result(let t, let ok):
+            frame {
+                if ok && t.key == "storage.migrate.done" {
+                    // PB-438: the ended move (also after the local delete or Keep) says done with a check and the count
+                    Text(L("storage.migrate.doneTitle")).font(PN.sys(13, .semibold))
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").frame(width: 18).foregroundStyle(PN.C.accent)
+                        Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let k = host.keptHere { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                } else {
+                    Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                    if !ok && t.key == "storage.migrate.failed" {
+                        // PB-438: the files kept here, and the button that is really there
+                        if let k = host.keptHere { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                        if host.flow?.canContinue == true && !host.running {
+                            Text(L("storage.migrate.then")).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } buttons: {
                 closeButton
                 if host.flow?.canContinue == true && !host.running {
                     // PB-331: no default-key shortcut, so a held Enter never starts a stopped move again within seconds

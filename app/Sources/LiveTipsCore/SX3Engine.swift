@@ -278,6 +278,19 @@ public enum SX3Engine {
         public init() {}
     }
 
+    /// PB-438: the counts of a move's final `state` (`migrate.report`): why it stopped and what stays here.
+    /// `calls` are call names, shown to the person in the window and in Settings > Storage; never written to a log.
+    public struct StopReport: Equatable, Codable {
+        public var calls: [String] = []
+        public var callCount = 0, callFiles = 0, upload = 0, fetch = 0, keptHere = 0
+        public init(calls: [String] = [], callCount: Int? = nil, callFiles: Int = 0, upload: Int = 0, fetch: Int = 0, keptHere: Int = 0) {
+            self.calls = calls; self.callCount = callCount ?? calls.count; self.callFiles = callFiles
+            self.upload = upload; self.fetch = fetch; self.keptHere = keptHere
+        }
+        /// The calls not on the server yet: the named calls, else the count of their files.
+        public var callsWaiting: Int { max(callCount, calls.count) > 0 ? max(callCount, calls.count) : callFiles }
+    }
+
     /// PB-285: one graph pass (`graph`): counts and codes only, never a text of a call.
     public struct GraphReport: Equatable {
         public var id = "", project = "", phase = "", status = "", why: String?
@@ -297,7 +310,8 @@ public enum SX3Engine {
     public enum Event: Equatable {
         case ready(version: Int)
         case progress(Progress)
-        case state(String, reason: String?)
+        /// PB-438: `report` holds the counts of a move's end (empty for every other state line).
+        case state(String, reason: String?, report: StopReport = StopReport())
         case needToken
         case needsFetch(ref: String)
         case error(code: String, message: String)
@@ -409,7 +423,10 @@ public enum SX3Engine {
                                       bytesDone: int64(o["bytes_done"]), bytesTotal: int64(o["bytes_total"])))
         case "state":
             guard let s = o["state"] as? String, !s.isEmpty else { return nil }
-            return .state(s, reason: o["reason"] as? String)
+            let names = strings(o["calls"])
+            let rep = StopReport(calls: names, callCount: names.count, callFiles: count(o["call_files"]), upload: count(o["upload"]),
+                                 fetch: count(o["fetch"]), keptHere: count(o["kept_here"]))
+            return .state(s, reason: o["reason"] as? String, report: rep)
         case "need_token": return .needToken
         case "needs_fetch":
             guard let r = o["ref"] as? String, !r.isEmpty else { return nil }
@@ -448,7 +465,7 @@ public enum SX3Engine {
             switch e {
             case .ready: if phase == .idle || phase == .starting { phase = .running }
             case .progress(let p): progress = p
-            case .state(let s, let reason):
+            case .state(let s, let reason, _):
                 switch s {
                 case "running": phase = .running
                 case "paused": phase = .paused(reason.flatMap(PauseReason.init(rawValue:)) ?? .call)
@@ -610,7 +627,7 @@ public final class SX3Worker {
     /// The worker's own words (a failure reason, an error code) go to the UI redacted too.
     private func cleaned(_ e: SX3Engine.Event) -> SX3Engine.Event {
         switch e {
-        case .state(let s, let r): return .state(s, reason: r.map(redacted))
+        case .state(let s, let r, var rep): rep.calls = rep.calls.map(redacted); return .state(s, reason: r.map(redacted), report: rep)
         case .error(let c, let m): return .error(code: redacted(c), message: redacted(m))
         default: return e
         }
@@ -823,7 +840,7 @@ public final class SX3Hub: @unchecked Sendable {
         }
         if Self.streamed(e) { onUpdate(e) }
         // a worker that ends a move without the id: the one long op that waits is the one it ended
-        if id == nil, case .state(let s, _) = e, s == "done" || s == "failed" {
+        if id == nil, case .state(let s, _, _) = e, s == "done" || s == "failed" {
             lock.lock(); let only = long.count == 1 ? long.first : nil; lock.unlock()
             if let only { finish(only, .success(e)) }
             return
@@ -831,7 +848,7 @@ public final class SX3Hub: @unchecked Sendable {
         guard let id else { return }
         switch e {
         case .error(let code, let message): finish(id, .failure(Failure.refused(code: code, message: message)))
-        case .state(let s, _): if s == "done" || s == "failed" { finish(id, .success(e)) }
+        case .state(let s, _, _): if s == "done" || s == "failed" { finish(id, .success(e)) }
         case .progress, .log, .needToken, .needsFetch, .ready, .mode, .graphProgress: break
         case .dryRun, .deletePlan, .deleted, .switchPlan, .pending, .fetchedItems, .mirror, .graph: finish(id, .success(e))
         }

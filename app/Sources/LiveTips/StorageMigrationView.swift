@@ -13,6 +13,8 @@ struct StorageMigrationView: View {
     let screen: StorageMigrationScreen
     /// A line under the progress (done, failed, finishing on the server), already localized; nil = none.
     var note: String? = nil
+    /// PB-438: "Files that stay on this computer: N" once the move ended, already localized; nil = none.
+    var keptHere: String? = nil
     var onStart: () -> Void = {}
     var onResume: () -> Void = {}
     var onClose: () -> Void = {}
@@ -26,28 +28,20 @@ struct StorageMigrationView: View {
             if screen.phase == .dryRun {
                 Text(T(screen.subtitle)).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
-            line(screen.summary, icon: "shippingbox")
-            if let e = screen.excluded {
-                line(e, icon: "minus.circle")
-                ForEach(Array(screen.dryRun.excluded.enumerated()), id: \.offset) { _, r in
-                    Text("\(r.rule)  \(r.files) (\(StorageMigrationScreen.size(r.bytes)))")
-                        .font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).padding(.leading, 26)
+            if let d = screen.doneLine {
+                // PB-438: the ended move shows a check and the count, not the lines of the dry run
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").frame(width: 18).foregroundStyle(PN.C.accent)
+                    Text(T(d)).font(PN.sys(13, .medium)).fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            if let r = screen.removeAfter { line(r, icon: "trash") }
-            if let c = screen.cloudNotice { line(c, icon: "icloud") }
-            if !screen.dryRun.syncedFolders.isEmpty {
-                ForEach(screen.dryRun.syncedFolders, id: \.self) { f in
-                    Text(f).font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).padding(.leading, 26)
+                if let keptHere {
+                    Text(keptHere).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            if let c = screen.confirmation, screen.phase == .dryRun {
-                Text(T(c)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
-                    .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(PN.C.accent.opacity(0.08)))
-            }
-            progress
-            if let note {
-                Text(note).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                if let note, note != T(d) {
+                    Text(note).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                beforeTheEnd
             }
             Spacer(minLength: 0)
             HStack {
@@ -64,6 +58,33 @@ struct StorageMigrationView: View {
             }
         }
         .padding(20).frame(width: 520, height: 470)
+    }
+
+    /// The dry run's lines, the progress and the note: everything until the move ended.
+    @ViewBuilder private var beforeTheEnd: some View {
+        line(screen.summary, icon: "shippingbox")
+        if let e = screen.excluded {
+            line(e, icon: "minus.circle")
+            ForEach(Array(screen.dryRun.excluded.enumerated()), id: \.offset) { _, r in
+                Text("\(r.rule)  \(r.files) (\(StorageMigrationScreen.size(r.bytes)))")
+                    .font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).padding(.leading, 26)
+            }
+        }
+        if let r = screen.removeAfter { line(r, icon: "trash") }
+        if let c = screen.cloudNotice { line(c, icon: "icloud") }
+        if !screen.dryRun.syncedFolders.isEmpty {
+            ForEach(screen.dryRun.syncedFolders, id: \.self) { f in
+                Text(f).font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).padding(.leading, 26)
+            }
+        }
+        if let c = screen.confirmation, screen.phase == .dryRun {
+            Text(T(c)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(PN.C.accent.opacity(0.08)))
+        }
+        progress
+        if let note {
+            Text(note).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var progress: some View {

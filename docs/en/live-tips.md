@@ -1766,7 +1766,17 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   - **Moving a project from this Mac to the server:** the local store is added to the project's graph on the server
     and then removed (or replaced by the read-only file of the copy). The move first uploads the local graph (nodes,
     edges and your own edits), compares the counts with the server's answers and reads your edits back; the mode
-    changes only when everything matches (a call whose file is not confirmed yet waits). After the move Pacenote reads
+    changes only when everything matches (a call whose file is not confirmed yet waits). A move that stops says why,
+    with counts and what to do: calls that are not on the Pacenote server yet (by name; opening the call's page sends
+    it), files that did not upload, files from Google Drive that did not arrive, or a project folder that is not there
+    or cannot be read now (then nothing is changed). The same words stand in the stopped window, after Continue and in
+    the line of Settings > Storage. Once the cause is gone, press
+    Continue in the window or Try again in Settings > Storage on the Mac; on Windows choose where to keep the project
+    again and press Move this project. A file you removed before
+    it was uploaded no longer holds the move, and a file in a call's `.work` folder whose name Pacenote does not know
+    stays on this computer, is never sent and never removed, and the end of the move says how many such files stay.
+    A move that ended shows "Move done" with a check and the number of files on the server, in place of the check
+    before moving. After the move Pacenote reads
     your own calls of the last 90 days that have no local reading yet, once per project, newest first, within your daily
     limit, and uploads them; the move screen shows "N of M read". When the limit is used up the rest continues later and
     nothing is lost: every upload after a call starts it again until it is done, also for a project moved
