@@ -34,6 +34,7 @@ describe("texts in two languages", () => {
   it("names the recorder's states, even a new one", () => {
     const v = { state: "recording" } as CallView;
     expect(stateText(uk, v)).toBe("Запис");
+    expect(stateText(uk, { ...v, state: "stopped" })).toBe("Дзвінок завершено");   // QA live (0.36.1): "stopped" stood there
     expect(stateText(en, { ...v, state: "some_new_state" })).toBe("some new state");
     expect(stateText(en, { ...v, state: "" })).toBe("Starting");
   });

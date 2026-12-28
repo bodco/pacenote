@@ -13,7 +13,8 @@ const invoke = vi.fn(async (cmd: string, args?: unknown) => {
   return typeof a === "function" ? (a as (x: unknown) => unknown)(args) : a;
 });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+const emitted = vi.fn();
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {}, emit: (e: string, p?: unknown) => emitted(e, p) }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
@@ -277,6 +278,29 @@ describe("the call page", () => {
     await screen.findByRole("heading", { name: "Weekly sync with Mike" });
   };
 
+  it("owed notes (QA live, 0.36.1): a call without notes offers Make meeting notes in the Mac's words", async () => {
+    answers.pn_calls_list = [{ ...ROW, hasNotes: false }, OLD];
+    answers.pn_notes_owed = { ok: true, owed: true, tries: 1, last_error: "offline", stopped: false, waits: false };
+    await open();
+    const box = await screen.findByTestId("make-notes");
+    expect(box.textContent).toContain("This call has no notes yet.");
+    expect(box.textContent).toContain("The last try did not work: offline");
+    expect(screen.queryByTestId("notes-wait")).toBeNull();                       // not a call on the server alone
+    fireEvent.click(screen.getByRole("button", { name: "Make meeting notes" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_notes_make", { id: ROW.id }));
+  });
+
+  it("owed notes: a call on the server alone says why it stays here and can be sent without notes", async () => {
+    answers.pn_calls_list = [{ ...ROW, hasNotes: false }, OLD];
+    answers.pn_notes_owed = (a: unknown) => (a as { op: string }).op === "status"
+      ? { ok: true, owed: true, tries: 0, last_error: null, stopped: false, waits: true } : { ok: true, cleared: true };
+    await open();
+    expect((await screen.findByTestId("notes-wait")).textContent).toContain("stays on this PC until its notes are written");
+    fireEvent.click(screen.getByRole("button", { name: "Send without notes" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_notes_owed", { id: ROW.id, op: "declined" }));
+    expect(await screen.findByText(/goes to the Pacenote server without notes/)).toBeTruthy();
+  });
+
   it("opens on the summary: the numbers and the notes", async () => {
     await open();
     expect((await screen.findByTestId("quality")).textContent).toContain("34 min");
@@ -370,10 +394,11 @@ describe("the call page", () => {
     expect((await screen.findByTestId("analysis-outcome")).textContent).toBe("The analysis did not finish. Your AI said: overloaded.");
   });
 
-  it("a call without notes says they are not written yet, no error and no read", async () => {
+  it("a call without notes says so and offers to write them (the Mac's CallPage.noNotes), no error and no read", async () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText("Open the call Old call with Emily"));
-    expect(await screen.findByText("The notes of this call are not written yet.")).toBeTruthy();
+    expect(await screen.findByText("This call has no notes yet. Pacenote can write its full notes and the meeting notes from the transcript.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Make meeting notes" })).toBeTruthy();
     expect(screen.queryByTestId("notes-error")).toBeNull();
     expect(calls.some((c) => c.cmd === "pn_call_notes")).toBe(false);
   });
@@ -427,6 +452,40 @@ describe("the call page", () => {
     await open();
     fireEvent.click(screen.getByText("Open folder"));
     await waitFor(() => expect(calls.find((c) => c.cmd === "pn_open_call")?.args).toEqual({ what: "folder", id: ROW.id }));
+  });
+
+  it("G8 (M2): a call kept on the server alone brings its text back first, then opens; offline it opens nothing", async () => {
+    answers.pn_calls_list = [{ ...ROW, onServer: true }, OLD];
+    let ok = true;
+    answers.pn_m2_open = () => (ok ? { ok: true, down: false } : { ok: false, down: true });
+    await open();
+    expect((await screen.findByTestId("notes-body")).textContent).toContain("Mike sends the plan");
+    const order = calls.map((c) => c.cmd).filter((c) => c === "pn_m2_open" || c === "pn_call_page");
+    expect(order[0]).toBe("pn_m2_open");
+    expect(calls.find((c) => c.cmd === "pn_m2_open")?.args).toEqual({ id: ROW.id });
+    // read only there: the lists show without edits, no Delete, Change project or rewrite
+    expect(screen.getByTestId("m2-readonly").textContent).toContain("read it here");
+    // QA live (0.36.1): Delete is hidden here, so the note names the way to delete it
+    expect(screen.getByTestId("m2-readonly").textContent).toContain("Pacenote server and a copy on this PC");
+    expect(await screen.findByTestId("lists-readonly")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete call..." })).toBeNull();
+    expect(calls.some((c) => c.cmd === "pn_call_sync")).toBe(false);
+    cleanup();
+    calls.length = 0;
+    ok = false;
+    await open();
+    expect((await screen.findByTestId("m2-down")).textContent).toBe("Pacenote server unreachable");
+    expect(calls.some((c) => c.cmd === "pn_call_page" || c.cmd === "pn_call_notes")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByLabelText("Open the call Weekly sync with Mike");
+  });
+
+  it("a call on this PC opens without the server", async () => {
+    await open();
+    await screen.findByTestId("notes-body");
+    expect(calls.some((c) => c.cmd === "pn_m2_open")).toBe(false);
+    expect(screen.getByRole("button", { name: "Delete call..." })).toBeTruthy();
+    expect(screen.queryByTestId("m2-readonly")).toBeNull();
   });
 
   it("a call page the core cannot read gets a plain lead", async () => {
@@ -528,6 +587,24 @@ describe("the call page", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
   });
 
+  it("G8 (SX3Delete): in a project kept on the Pacenote server, Export first is the default and deletes nothing", async () => {
+    answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, mode: "server", state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    expect(await screen.findByText("Choose what to do. Nothing is deleted until you choose.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    const first = screen.getByRole("button", { name: "Export first (recommended)" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.click(first);
+    expect(emitted).toHaveBeenCalledWith("pn://goto", "settings");
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    fireEvent.click(screen.getByText("Delete call..."));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
+    // G8 (M2, sweep): a call still here in a project on the server alone takes the server's delete, never the plain one
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "copy_delete" }));
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+  });
+
   it("W15 (C11): a call on the Pacenote server loses its copy first, and a refused server step deletes nothing", async () => {
     answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
     answers.pn_call_sync = { status: { kind: "synced", at: 1 } };
@@ -544,6 +621,32 @@ describe("the call page", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
     expect(invoke).toHaveBeenCalledWith("pn_call_sync", { id: expect.any(String), op: "remove" });
     expect(serverCopy("waiting")).toBe(false);
+  });
+
+  it("G8 (M3): Delete everywhere in a copy on this PC runs the copy's delete, and a refusal says why and keeps the call", async () => {
+    let copy: unknown = { ok: false, error: "offline" };
+    answers.pn_call_delete = (a: unknown) => (a as { op: string }).op === "copy_delete" ? copy
+      : { key: "k", files: ["a"], folder: "", bytes: 1000, mode: "server_copy", state: "deleted" };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
+    expect(await screen.findByText(/nothing was deleted on this PC \(no connection to the Pacenote server\)/)).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+    copy = { ok: false, stage: "files", error: "cannot move to the Recycle Bin", objects: 3 };
+    fireEvent.click(screen.getByRole("button", { name: "Delete everywhere" }));
+    expect(await screen.findByText(/deleted on the Pacenote server, but some of its files on this PC .*\(cannot move to the Recycle Bin\)/)).toBeTruthy();
+    copy = { ok: true, state: "deleted", objects: 3 };
+    answers.pn_calls_list = [];
+    fireEvent.click(screen.getByRole("button", { name: "Delete everywhere" }));
+    await screen.findByRole("heading", { name: "Start a call" });
+    expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
+  });
+
+  it("G8 (M2): the refusal for a call whose files left this PC names the way to delete it", async () => {
+    answers.pn_call_delete = () => { throw "This call is kept on the Pacenote server: to delete or move it on Windows, first keep the project on Pacenote server and a copy on this PC, then choose Delete everywhere"; };
+    await open();
+    fireEvent.click(screen.getByText("Delete call..."));
+    expect(await screen.findByText(/To delete it, choose Pacenote server and a copy on this PC under Where this project is kept/)).toBeTruthy();
   });
 
   it("W15 (C11): the call's own Notion page goes to Notion's trash before the files, and a refusal deletes nothing", async () => {

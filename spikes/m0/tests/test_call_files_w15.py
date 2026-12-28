@@ -110,3 +110,27 @@ def test_the_real_recycle_bin_on_windows(tmp_path):
     f.write_text("x", encoding="utf-8")
     cf.recycle(str(f))
     assert not f.exists()
+
+
+def test_select_names_the_storage_mode_of_the_calls_project(tmp_path, monkeypatch):
+    """G8 (SX3Delete.needsChoice): the delete dialog asks Export first or Delete everywhere in M2 and M3 only."""
+    from livetips_m0 import projects
+    root = tmp_path / "nw"
+    root.mkdir()
+    md = project(root)
+    data = tmp_path / "data"
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(data))
+    assert cf.select(md)["mode"] == "local"                       # no project for the folder: as on this PC only
+    reg = projects.Registry(data)
+    p = reg.add("Northwind", str(root))
+    reg.save()
+    assert cf.select(md)["mode"] == "local"
+    for m in ("server", "server_copy"):
+        reg = projects.Registry(data)
+        reg.by_slug(p["slug"])["storage_mode"] = m
+        reg.save()
+        assert cf.select(md)["mode"] == m
+    reg = projects.Registry(data)
+    reg.by_slug(p["slug"])["storage_mode"] = "cloud"               # a name the app does not know reads as M1
+    reg.save()
+    assert cf.select(md)["mode"] == "local"

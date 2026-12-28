@@ -132,8 +132,10 @@ language (they follow the language of Windows).
    Controls that need something Windows does not have yet (the preparation strip, the project bar, the Meeting
    Sheet and switching calls from the menu) are not shown there.
    Without a Claude API key and without Claude Code, HELP NOW and a typed question show a line that tips need the key
-   (add it in the main window); if tips did not start or stopped for another reason, a line says so and where the reason is
-   (`logs\window.log`, `logs\tips-engine.log`). The window follows the interface language chosen for the call, and remembers its size and place between
+   (add it in the main window). If the tips engine stops during a call, Pacenote starts it again once by itself; the tips
+   you have stay and are not repeated, and what was said meanwhile gets no tip. If it stops again within five minutes, or
+   did not start at all, a notice says so with Try again, and a question gets a line with where the reason is
+   (`logs\window.log`, `logs\tips-engine.log`). The recording, the transcript and the notes go on all the time. The window follows the interface language chosen for the call, and remembers its size and place between
    calls (it comes back to the top right if that monitor is gone).
    Next to it a low call strip stays on top during the call, hidden from screen sharing too: Show tips, pause,
    HELP NOW, microphone and End call. A click on it never takes the focus from the meeting. Drag it by the bar at its
@@ -158,7 +160,9 @@ language (they follow the language of Windows).
    call's files in Explorer, as the tray's Open last call folder does.
    End call ends the call at once, also when the speech model is behind: what is still to transcribe is finished in
    the background ("Finishing transcript in the background. You can start the next call, nothing is lost."), and the
-   notes follow once it is done. If you quit meanwhile, Pacenote finishes it the next time it starts. A call whose
+   notes follow once it is done. If you quit meanwhile, Pacenote finishes it the next time it starts:
+   also when you moved the call to another project, and it waits while the project folder is not reachable (a drive
+   offline) or the transcript cannot be written; only a call you deleted loses that audio. A call whose
    recorder stopped by itself (for example while the speech model loaded) ends too and says why; with no lines it gets
    no notes.
 11. Hanging up ends the call. When the meeting app (Zoom, Teams, a browser with Meet) has held the microphone for 10 s
@@ -233,6 +237,11 @@ window fills and the Mac reads; rehearsals never show.
 
 Every call in the recent list opens its call page:
 
+- A call without notes has Make meeting notes, as on the Mac. When Pacenote was closed after Stop and before the
+  notes (or while they were written, or stopped by force), it writes them at the next start by itself: once, one call
+  at a time, never during a call and never for older calls that had no notes. After three failed starts it stops
+  trying and the button is the way. Notes written this way do not add the call's Notion page, tasks or analysis.
+
 - Summary: the call's numbers (length, lines, tips, HELP NOW), its Decisions and Risks and its notes, drawn inside the
   window. Decisions and Risks are edited row by row: change a line, remove it with x or type a new one and press Enter.
   An edit is kept with the call (its history stays) and wins over the notes for that list from then on. The Agenda
@@ -269,6 +278,16 @@ Every call in the recent list opens its call page:
   a Pacenote account signed in, the call's notes, decisions, tasks, risks, its Meeting Sheet and its numbers go to the
   server after the call, as on the Mac; never the audio, the transcript, the tips or the participants' emails. The
   call page's Server line says synced, waiting or why not, with Sync now; Don't sync this call keeps one call back.
+  An opened call page, an edited decision or risk and rewritten notes send what changed; after Pacenote starts, the
+  calls of the last 30 days that waited are sent too. A call stopped before anything was recorded is never sent.
+- Changes made on your phone: a task you tick, a task, decision or risk you edit and a note you add in the Pacenote
+  phone web app come to this computer, as on the Mac. Pacenote asks the server every 2 minutes while its window is in
+  front, every 10 minutes in the background, when you come back to the window and when you open the Tracker or a
+  Meeting Sheet; Refresh in the Tracker asks at once. The phone's note stands at the end of the call's notes under
+  "From your phone" with its time, and stays there when you rewrite the notes. If the same task, decision or risk was
+  changed in both places, the newer change on the server wins. A decision or risk whose text you changed here
+  meanwhile keeps your text. In a project kept on the server with a read-only copy here, a phone note and a phone change to a task
+  stay on the server; a decision or a risk comes over.
 - Change project... moves the call to another project of yours: the transcript, the notes, the tips, the recording and
   the call's tasks go to the same call folder in the new project, and the call leaves its series. A file with the same
   name already there stops the move before anything moves. Never during a call.
@@ -392,15 +411,83 @@ updates it every hour in the background and never during a call, and removes eve
 call, HELP NOW, typed questions and tips search the copy of the call's organization and say plainly when it holds
 nothing; nothing is read from the internet then.
 
-Settings > Projects > Where this project is kept moves a project between This PC only and Pacenote server and a copy on
-this PC (a project another computer put on Pacenote server alone can move to the copy or back to this PC). Pacenote
-first counts what would move and says it; nothing is uploaded or removed until you confirm. The move shows its progress,
+Settings > Projects > Where this project is kept moves a project between This PC only, Pacenote server alone and Pacenote
+server and a copy on this PC, as on the Mac; a new account is suggested Pacenote server alone. Pacenote
+first counts what would move and says it; nothing is uploaded or removed until you confirm. A move from This PC only to
+Pacenote server alone uploads the files and leaves those already on this PC where they are. A call of the project that
+is not on the Pacenote server yet is sent too when you confirm (its record with the summary, decisions, tasks, risks and
+Meeting Sheet), and the check says how many; Sync to Pacenote server stays off. A call removed from your list, marked
+not to sync, recorded with another account or that you may still continue is not sent: the move then names each such
+call and why, and its files stay on this PC. The move shows its progress,
 and then project memory reads your own calls of the last 90 days in the background, within your daily limit. The move
 waits during a call, while the battery is under 20% (20% and an unknown level go on) and on a metered network, says
 so in the window and goes on by itself when the pause ends. After each
-call of a project on the server, the copy is checked and the call's memory goes to the server. Export builds a zip of
-your calls and files of the project from the server, where you choose. Pacenote server alone, the first-run choice,
-Delete everywhere and opening a call from the server are not on Windows yet.
+call of a project on the server, the copy is checked, the call's files go to the server and so does the call's memory.
+With a copy on this PC a call is sent right after it ends and joins the read-only copy once it is finished: it is no longer
+offered to continue, and its notes and its rating are written. What could not be sent is tried again every 5 minutes and
+at the next start; the project's storage card says how many files wait. If Pacenote closes in the middle of a move, the next
+start says so, and the card offers Continue or Not now: the project stays in its old mode and nothing was deleted.
+A project that came back to this PC can go to the server again; a service file named "(from server)" that the way back left
+in a call's `.work` folder stays on this PC. Export builds a zip of
+your calls and files of the project from the server, where you choose.
+
+After you sign in, Home asks once where your projects should be kept (Pacenote server and a copy on this PC is
+suggested); until you choose, every project stays on this PC as before, and Not now brings the question back at the next
+start. With "Use this for all my projects" Pacenote names the projects that would move and moves them one by one only
+when you click Move now; a project whose organization keeps projects on the server stays as it is if you choose This PC
+only. Settings > Storage changes the default for new projects (it is kept on your Pacenote account, so another computer
+sees it; chosen without network, it is sent at the next start). A project the New project wizard makes in a new folder starts in that mode;
+a folder you already have stays on this PC until you move it. Under Waiting for you it lists a project whose mode was
+changed on the server, with one button, Review the move: nothing moves on this PC until you confirm the check. This list
+and the mode this PC agreed with the server are kept per Pacenote account, so a second account never asks about the
+first one's projects. When an organization keeps a project in its own mode, the project's card says so and offers only
+that mode (setting the organization's mode for everyone is on the Mac for now); while the server cannot say which mode
+that is, nothing moves. A project the server keeps on Pacenote server alone and whose folder
+on this PC is empty takes that mode at once, as on the Mac; otherwise it waits under Waiting for you. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
+and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
+on the Pacenote server and takes it out of the copy, so the copy does not bring it back; without network, or if the
+server refuses, nothing is deleted on this PC and you can try again. If a file of the call is in use, the call stays in
+the list with the reason; close what uses it and choose Delete everywhere again. Every version of the call's files goes,
+older ones too: Pacenote reads the server's whole list first and again at the end, and removes the files here only when
+nothing of the call is left there; when the list cannot be read, nothing is deleted. A colleague's files and the
+preparations of the meeting stay. To see what the server still keeps,
+choose What the server keeps under Where this project is kept (Settings > Projects): it lists every call that still has files on the server
+and counts the project's other files; a deleted call is not in the list. It only reads and changes nothing.
+
+A project kept on Pacenote server alone records its calls into a temporary folder in Pacenote's data
+folder. After the call Pacenote uploads the call's files, and the server checks each one by reading back what it stored.
+A file leaves this PC only after that check, and only if it has not changed since the upload; a call you may still
+continue stays (its files are uploaded at once, and it leaves when Continue call is no longer offered, at
+most 60 minutes after the call), and so does a call whose quality rating is not written yet, until the rating is uploaded too, and a call whose
+transcript a quit or a crash left unfinished, until Pacenote finishes it and uploads the rest. A call whose notes a quit left
+unwritten stays too, until its notes are written and uploaded: Pacenote writes them at the next start, and its page says
+why it waits and offers Make meeting notes and Send without notes (after 30 days it leaves without notes). While a call
+still waits here to be uploaded or is not finished yet (its notes or its rating are still to be written), the project cannot move to another mode: the check says so, and you can move it once
+the call is sent. A call left waiting by an earlier version is sent at the next start and then put into the project's
+folder. Without network, during a pause or when the server refuses, nothing is removed, and Pacenote tries
+again every 5 minutes. Such a call stays in the list after its files left: its page downloads the transcript and the
+notes from the server again, and without network it says the server cannot be reached. That page is read only on
+Windows, and deleting such a call, moving it to another project and changing it here are not on Windows yet. To delete
+it, choose Pacenote server and a copy on this PC under Where this project is kept: Pacenote brings the project's calls
+back to this PC, and then Delete everywhere on the call's page takes it off the server and this PC. A call of such a
+project that is still on this PC (for example right after the move) is deleted as in a copy: Delete everywhere takes
+every version of its files off the server first.
+
+Not uploaded, in the same place, lists the folders and files of the project that stay on this PC: they are never
+uploaded, never searched on the server and never seen by your team. It starts with Pacenote's defaults (`.git/`,
+`node_modules/`, logs, files over 200 MB and archives over 50 MB); you can add a pattern (for example `aws-logs/` or
+`*.csv`), add a folder of the project, change or switch off the two size limits and restore the defaults. Calls cannot
+be excluded here. The list applies to the move and to every later upload of your own files. Excluding more in a project
+already on the server keeps the files that are there: Pacenote removes nothing from the server here.
+
+For a project kept as Pacenote server and a copy on this PC, Pacenote watches the project folder while it runs (and
+looks once at every start). A copy file changed outside Pacenote is restored from the server, and your changed version
+is kept for 30 days in Replaced versions; a notice says so. A new file of your own is uploaded. A file of your own that
+you removed from the folder stays on the server and is listed under Removed from your folder, still on the server; Keep
+takes it off the list. The watcher waits during a call, on battery under 20% and on a metered network, as the upload
+does. Pacenote still updates its own service files of a call in the copy (the transcript with speaker names, the sync
+record, the quality rating, the Notion and Google Meet records). Rewrite notes is refused for a call in the copy, before
+any AI request: the copy's check would put the server's notes back.
 
 You do not need your own Claude API key: without one, live tips and the notes go through Claude Code on your own
 Claude account, as on the Mac, when Claude Code is installed and signed in (`claude` on the PATH). Settings says which
@@ -460,7 +547,11 @@ A team lead or C-level in a team organization gets a Team tab, as on the Mac: th
 chosen period (7, 30 or 90 days or this quarter), one person, several or everyone, a search of titles, summaries, decisions,
 tasks and risks, and an overview of numbers per person. A colleague's call opens read only (summary, decisions, tasks,
 risks, and the recording or transcript in the person's Google Drive when they shared it); a private call shows only
-that it happened and how long it was. Nothing of the team's calls is kept on the PC. Settings > Who viewed my calls
+that it happened and how long it was. The call's files on the Pacenote server are listed by name; opening one downloads
+it for this page only (the owner sees it in Who viewed my calls), a recording plays in Pacenote's own player and never in
+another app, a file that could run a program (a script, a shortcut, a program, a document with macros) is not
+opened at all, and closing the page removes the files from this PC. With the server unreachable the page says so and lists
+nothing. Nothing else of the team's calls is kept on the PC. Settings > Who viewed my calls
 shows who opened your calls in the last 90 days.
 
 People and days: the people are buttons; press one or several, and with none pressed you see everyone. Next to List are
@@ -542,7 +633,7 @@ as on the Mac. The window's menu opens Home, Settings and the Windows sound sett
 ## Notices and questions
 
 What Pacenote has to tell you comes as a notice in the main window, never a Windows alert: the AI way is missing, the
-tips engine stopped, the notes were not written (with Try again), a shortcut is taken, the microphone is muted while
+tips engine stopped (with Try again), the notes were not written (with Try again), a shortcut is taken, the microphone is muted while
 you speak. A notice with an action has its button, and the tray's tooltip says when one is waiting. A question (End
 the call? Quit during a call?) shows in the window you are in, one at a time; End call in the tips window and in the
 tray asks first.

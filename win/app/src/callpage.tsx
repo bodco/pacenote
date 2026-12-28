@@ -14,8 +14,9 @@ import { noAi } from "./account";
 import { NotesBody } from "./notes";
 import { ProblemText } from "./screens";
 import { lengthText, summaryText } from "./texts";
-import { DeletePanel, ExportPanel, ReviseBox, RewriteBar } from "./w15callpage";
+import { DeletePanel, ExportPanel, MakeNotes, ReviseBox, RewriteBar } from "./w15callpage";
 import { MovePanel } from "./callmove";
+import { usePulled } from "./pulled";
 import { ServerSyncRow, type OnServer } from "./callsync";
 import { OwnSharing } from "./callshare";
 import { ContinueButton } from "./continue";
@@ -145,16 +146,63 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
-export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void }) {
+type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void };
+
+/** G8 (M2): a call kept on the Pacenote server alone (its files left this PC after a verified upload) brings its text
+ * back from the server first (`pn_m2_open`, the Mac's RemoteOpen.openOwn); offline the page says the server cannot be
+ * reached and opens nothing. Every other call opens at once. */
+export function CallPage(props: PageProps) {
+  const { c, id, back } = props;
   const { t } = c;
+  const row = c.recent.find((r) => r.id === id);
+  const far = row?.onServer === true;
+  const [state, setState] = useState<"wait" | "ok" | "down" | "error">(far ? "wait" : "ok");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!far) {
+      setState("ok");
+      return;
+    }
+    let live = true;
+    setState("wait");
+    invoke<{ ok: boolean; down: boolean; error?: string | null }>("pn_m2_open", { id }).then(
+      (r) => { if (live) { if (r.ok) setState("ok"); else if (r.down) setState("down"); else { setErr(String(r.error ?? "")); setState("error"); } } },
+      (e) => { if (live) { setErr(e == null ? "" : String(e)); setState("error"); } },
+    );
+    return () => { live = false; };
+  }, [id, far]);
+  if (state === "ok") return <CallPageBody {...props} />;
+  return (
+    <main className="screen" aria-labelledby="h">
+      <h1 tabIndex={-1} id="h">{row?.title || t("notes.title")}</h1>
+      {state === "wait" && <p className="muted" aria-live="polite" data-testid="m2-opening">{t("transcript.fromServer")}</p>}
+      {state === "down" && <p className="muted" role="status" data-testid="m2-down">{t("storage.serverDown")}</p>}
+      {state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
+      <div className="row actions"><button onClick={back}>{t("notes.back")}</button></div>
+    </main>
+  );
+}
+
+function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
+  const { t } = c;
+  // G8 (M2): a call opened from the server is read only here: an edit would stay in a copy that is never uploaded
+  const readOnly = c.recent.find((r) => r.id === id)?.onServer === true;
   const row = c.recent.find((r) => r.id === id);
   const [tab, setTab] = useState<Tab>(first ?? "summary");
   const [page, setPage] = useState<Page | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "unavailable" | "error">("loading");
   const [err, setErr] = useState<string | null>(null);
+  const [made, setMade] = useState(false); // owed notes: Make meeting notes wrote them on this page
   const [server, setServer] = useState<OnServer>(null);
   const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
+  const [pulls, setPulls] = useState(0);      // C10: this call changed on the phone: its lists and notes are read again
+  usePulled(() => {
+    optional<unknown>("pn_call_page", { id }).then((r) => {
+      if (r.available) setPage(pageOf(r.value));
+      setPulls((n) => n + 1);
+    }, () => {});
+  }, id);
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
     const opened = performance.now();      // H14 (PB-164): the switch from the click until the page's data shows
@@ -183,24 +231,26 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
           </button>
         ))}
       </div>
-      {(tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
+      {readOnly && <p className="note" role="note" data-testid="m2-readonly">{t("callpageWin.m2ReadOnly")}</p>}
+      {!readOnly && (tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
       <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "summary" && (
           <>
             {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
             <CallRecording t={t} id={id} report={c.report} />
             <CallDrive c={c} id={id} />
-            <CallMeet c={c} id={id} title={row?.title || page?.title} />
-            <CallHubSpot c={c} id={id} />
-            <CallSales t={t} id={id} report={c.report} />
-            {page && <CallListsPanel t={t} id={id} lists={page.lists} report={c.report} />}
-            {page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
+            {!readOnly && <CallMeet c={c} id={id} title={row?.title || page?.title} />}
+            {!readOnly && <CallHubSpot c={c} id={id} />}
+            {!readOnly && <CallSales t={t} id={id} report={c.report} />}
+            {page && <CallListsPanel key={`lists${pulls}`} t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
+            {!readOnly && page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
               decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
             <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
-            <CallAnalysis t={t} id={id} report={c.report} />
-            <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
-              onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />
-            {row && !row.hasNotes ? <p className="muted">{t("notes.empty")}</p> : <NotesBody c={c} id={id} />}
+            {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
+            {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
+              onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
+            {row && !row.hasNotes && !made ? (readOnly ? <p className="muted">{t("notes.empty")}</p> : <MakeNotes c={c} id={id} made={() => setMade(true)} />)
+              : <NotesBody key={`notes${pulls}${made ? "m" : ""}`} c={c} id={id} />}
             {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
           </>
         )}
@@ -214,8 +264,8 @@ export function CallPage({ c, id, back, tab: first, openOther }: { c: Ctx; id: s
       <div className="row actions">
         <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
         <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
-        <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>
-        <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>
+        {!readOnly && <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>}
+        {!readOnly && <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>}
         <button onClick={back}>{t("notes.back")}</button>
       </div>
       {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}

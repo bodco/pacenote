@@ -3,6 +3,7 @@
 // (`pn_register`, livetips_m0.register_view): <project>\live\commitments.jsonl, the file the tips engine fills.
 import { useEffect, useState } from "react";
 import { optional } from "./optional";
+import { usePulled } from "./pulled";
 import type { T } from "./i18n";
 import { TaskRows } from "./tasksources";
 import { type TasksView } from "./taskrows";
@@ -48,6 +49,7 @@ export function OnYouCard({ t, open, report }: { t: T; open?: (call: string) => 
   const [line, setLine] = useState("");
   const run = (op: string, id?: string) => optional<View>("pn_register", { op, id: id ?? null }).then(take, (e) => report("problem.register", e));
   useEffect(() => { run("list"); }, []);
+  usePulled(() => { run("list"); });
   const all = v ? [...v.mine, ...v.theirs, ...v.done] : [];
   // E4 (tickLinked): an item linked to a Notion page or a HubSpot task, shown here because its task is not in the list,
   // is ticked through the core, which writes the task too where the Mac does

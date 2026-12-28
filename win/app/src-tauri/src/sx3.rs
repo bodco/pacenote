@@ -6,14 +6,31 @@
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::path::Path;
 
 use crate::session;
 
 pub const MODULE: &str = "livetips_m0.sx3_drive";
-pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export"];
+pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", "graph", "export",
+    // G8: the copy's pass (the folder watcher, m3watch.rs), the exclusion list and the copy's removed list and notices
+    "mirror", "exclusions", "copy", "own_keep", "notice_dismiss",
+    // G8 (M2): the crash scan and the start cleanup of the temporary workspace
+    "workspace_start",
+    // G8: What the server keeps of a project (read only)
+    "server_objects",
+    // PB-331: the organization's mode of a project (read only)
+    "org_mode",
+    // a move the app's exit cut (Continue, Not now) and the files that wait for the server
+    "status", "move_drop"];
+/// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere
+/// of a call in a copy on this PC, from `pn_call_delete`).
+pub const SHELL_OPS: &[&str] = &["delete_call"];
+/// Steps that ask the server nothing and run signed out too (the core's NO_SESSION_OPS): no session goes to them.
+pub const NO_SESSION_OPS: &[&str] = &["workspace_start"];
+
+pub fn needs_session(op: &str) -> bool {
+    !NO_SESSION_OPS.contains(&op)
+}
 
 pub fn key_target(identifier: &str) -> String {
     format!("{identifier}/sx3_dedup_key")
@@ -97,46 +114,25 @@ fn dedup_key(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, 
     }
 }
 
-/// PB-279: how often a paused upload is asked again (the Mac's 5 minute pass).
-pub const RETRY_EVERY: Duration = Duration::from_secs(300);
-/// A pause that never ends (a metered network for a week) is not asked for ever: about a day of tries.
-pub const RETRY_MAX: u32 = 288;
-
 /// The reason an after-call run was paused (`call`, `battery`, `metered`): its files stayed pending, nothing was wiped.
 pub fn paused_of(answer: &Value) -> Option<String> {
     answer["paused"].as_str().filter(|s| !s.is_empty()).map(String::from)
 }
 
-static RETRYING: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// One retry thread per project: asks again every `RETRY_EVERY` until the answer has no pause (or an error, or the
-/// limit). A retry lost to an app quit is not kept: the next call's after-call run uploads what is pending.
-pub fn retry_paused(python: PathBuf, core: PathBuf, data: PathBuf, version: String, slug: String, args: Value, mut on_event: impl FnMut(Value) + Send + 'static) {
-    {
-        let mut r = RETRYING.lock().unwrap_or_else(|e| e.into_inner());
-        if r.contains(&slug) {
-            return;
-        }
-        r.push(slug.clone());
-    }
-    std::thread::spawn(move || {
-        for _ in 0..RETRY_MAX {
-            std::thread::sleep(RETRY_EVERY);
-            match run(&python, &core, &data, &crate::line::current(), &version, "after_call", &slug, &args, &mut on_event) {
-                Ok(a) if paused_of(&a).is_some() => continue,
-                _ => break,
-            }
-        }
-        RETRYING.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| s != &slug);
-    });
-}
-
 pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, op: &str, slug: &str, args: &Value, mut on_event: impl FnMut(Value)) -> Result<Value, String> {
-    if !OPS.contains(&op) {
+    if !OPS.contains(&op) && !SHELL_OPS.contains(&op) {
         return Err("Unknown step".into());
     }
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked" }));
+    }
+    if !needs_session(op) {
+        // G8 (M2): the crash scan and the start cleanup are offline; signed out they still run, with the dedup key only
+        #[cfg(windows)]
+        let key = dedup_key(python, core, data, line, version)?;
+        #[cfg(not(windows))]
+        let key = String::new();
+        return spawn(python, core, data, line, version, &request(op, slug, args, None, &key), on_event);
     }
     let ctx = session::Ctx { python, core, data, line, version };
     let (mut step, Some(saved)) = session::begin(line)? else {
@@ -165,6 +161,37 @@ mod tests {
     }
 
     #[test]
+    fn every_step_of_the_core_passes_the_shell() {
+        // workspace_start was missing here: the start cleanup of a server-only project never ran ("Unknown step")
+        let core = include_str!("../../../../spikes/m0/livetips_m0/sx3_drive.py");
+        let list = core.split("\nOPS = (").nth(1).and_then(|s| s.split(')').next()).expect("OPS in sx3_drive.py");
+        let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert!(steps.len() > 10, "{steps:?}");
+        for s in steps {
+            assert!(OPS.contains(&s) || SHELL_OPS.contains(&s), "{s}");
+        }
+    }
+
+    #[test]
+    fn the_page_cannot_start_the_copy_delete() {
+        // G8 (M3): the delete names a file; only pn_call_delete starts it, with the transcript the shell found
+        assert!(!OPS.contains(&"delete_call") && SHELL_OPS.contains(&"delete_call") && needs_session("delete_call"));
+    }
+
+    #[test]
+    fn the_start_cleanup_runs_signed_out_and_gets_no_session() {
+        // it ran into "not signed in" while signed out, so the crash scan and the start cleanup never ran
+        assert!(!needs_session("workspace_start"));
+        assert!(needs_session("after_call") && needs_session("mirror") && needs_session("plan"));
+        let core = include_str!("../../../../spikes/m0/livetips_m0/sx3_drive.py");
+        let list = core.split("\nNO_SESSION_OPS = (").nth(1).and_then(|s| s.split(')').next()).expect("NO_SESSION_OPS");
+        let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert_eq!(steps, NO_SESSION_OPS);
+        let r = request("workspace_start", "", &json!({ "session": { "refresh_token": "x" } }), None, "K");
+        assert!(r.get("session").is_none() && r["args"] == json!({}));
+    }
+
+    #[test]
     fn the_page_never_sends_the_session_or_the_key() {
         let r = request("plan", "nw", &json!({ "to": "server", "session": { "refresh_token": "x" }, "dedup_key": "y" }), None, "K");
         assert_eq!(r, json!({ "op": "plan", "slug": "nw", "args": { "to": "server" }, "dedup_key": "K" }));
@@ -186,7 +213,6 @@ mod tests {
         assert_eq!(paused_of(&json!({ "ok": true })), None);
         assert_eq!(paused_of(&json!({ "ok": true, "paused": "" })), None);
         assert_eq!(paused_of(&json!({ "ok": false, "error": "locked" })), None);
-        assert!(RETRY_EVERY >= Duration::from_secs(60) && RETRY_EVERY <= Duration::from_secs(600));
     }
 
     #[test]

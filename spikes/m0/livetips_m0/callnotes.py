@@ -1367,6 +1367,8 @@ def main(argv=None) -> int:
                     help="PB-55 G5: the project memory block the app passes with the flag evidence_store on")
     ap.add_argument("--agreements", action="store_true",
                     help="PB-153: Settings > AI > Tips > Agreement check is on: record each action item's terms")
+    ap.add_argument("--phone-notes", default="", choices=("", "en", "uk"),
+                    help="Windows: the notes taken from the phone go back in this language after the file is written")
     a = ap.parse_args(argv)
     with one_writer(a.md) as mine:
         if mine:
@@ -1378,12 +1380,21 @@ def main(argv=None) -> int:
 
 def _run(a, t_main: float) -> int:
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
+    if os.name == "nt" and notes_file.exists() and not os.access(notes_file, os.W_OK):
+        # G8: the read-only copy of a project on the server (M3); a new text would be put back from the server by its
+        # check, so nothing is asked of the AI and nothing is written
+        print(json.dumps({"ok": False, "path": None, "coverage": None, "cost_usd": None, "error": "read_only_copy"}))
+        return 1
     fn = make_meeting_only if a.meeting and not a.rewrite and notes_file.exists() else make_notes
     kw = {"rewrite": True} if a.rewrite else {}
     if a.evidence:
         kw["evidence"] = a.evidence
     if a.agreements:
         kw["agreements"] = True
+    kept = None
+    if getattr(a, "phone_notes", ""):
+        from . import phone_notes
+        kept = phone_notes.Kept(a.md.replace(".named.md", ".md"))
     global _RUN_STARTED
     _RUN_STARTED = t_main
     try:
@@ -1394,6 +1405,9 @@ def _run(a, t_main: float) -> int:
         # PB-430: the app's notice says no AI is signed in (with Settings > AI), not "could not be written"
         if prepfail.no_ai(str(e), os.environ.get("LT_AI_ROUTE", "")):
             res["code"] = prepfail.NO_AI_CODE
+    if kept is not None:
+        with contextlib.suppress(OSError):
+            kept.put_back(a.phone_notes)
     print(json.dumps(res, ensure_ascii=False))
     return 0 if res["ok"] else 1
 

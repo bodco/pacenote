@@ -15,7 +15,7 @@ Stable API (other SX3 tasks import it; keep the names and signatures):
     .mark_pending(rel, call=None, now=None)       call BEFORE the bytes are written (recorder, brief save)
     .write_bytes(rel, data, hmac_plain=None)      atomic write of a pending file; records its hmac_plain
     .stamp(rel, hmac_plain, size=None, mtime_ns=None)  record the hmac_plain of a pending file written by someone else
-    .confirm(rel, hmac_plain, object_id) -> bool  pending -> confirmed only if hmac_plain is still the current one
+    .confirm(rel, hmac_plain, object_id, verified_at=None) -> bool  pending -> confirmed only if hmac_plain is still the current one
     .add_downloaded(rel, data_or_path, hmac_plain, object_id, call=None, now=None) -> bool
     .note_upload(rel, kind, call_id, reason, retry_at, tries) -> bool   PB-332: why a pending file did not go (UPLOAD_NOTE)
     .wipe_call(call) / .wipe_expired(now) / .wipe_app_start(now, needed_calls)  -> report dict
@@ -239,9 +239,16 @@ def _atomic_write(path: Path, data: bytes, tmp_dir: Path | None = None) -> None:
 
 
 class Workspace:
-    def __init__(self, root, workspace_max_days: float = 7.0):
+    def __init__(self, root, workspace_max_days: float = 7.0, verify=None, hold=None):
         self.root = Path(root)
         self.workspace_max_days = float(workspace_max_days)
+        # G8: `verify(path, entry) -> bool` hashes a confirmed file again right before it is removed and says whether
+        # it still matches the confirmed `hmac_plain` (the worker passes its keyed hash). False or an error keeps the
+        # file and makes it pending: an edit that kept the size and mtime is never removed. None: size and mtime only.
+        self.verify = verify
+        # G8: `hold(call) -> bool` keeps a whole call although every file is confirmed (Windows: a call that may still
+        # be continued, or whose quality judge has not written its verdict yet). None: nothing is held.
+        self.hold = hold
 
     # ---- paths -----------------------------------------------------------------------------------------------
 
@@ -403,9 +410,10 @@ class Workspace:
             e["mtime_ns"] = cur_mtime if mtime_ns is None else int(mtime_ns)
             self._save(doc)
 
-    def confirm(self, rel: str, hmac_plain: str, object_id: str) -> bool:
+    def confirm(self, rel: str, hmac_plain: str, object_id: str, verified_at: str | None = None) -> bool:
         """The server confirmed the checksum of `hmac_plain`. True only when the entry is pending, the file is there
-        and `hmac_plain` is still the current one (a file edited during the upload stays pending)."""
+        and `hmac_plain` is still the current one (a file edited during the upload stays pending). G8: `verified_at`
+        is when the server read the stored bytes back; with `verify` set, a confirmed file without it is never removed."""
         path = self._abs(rel)
         if not hmac_plain:
             return False
@@ -416,7 +424,8 @@ class Workspace:
             size, mtime = self._stat(path)
             if size is None or (e.get("size") is not None and e["size"] != size) or                     (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime):
                 return False                                # the bytes changed since the hash was recorded
-            e.update(state=CONFIRMED, object_id=object_id, size=size, mtime_ns=mtime, updated_at=time.time())
+            e.update(state=CONFIRMED, object_id=object_id, size=size, mtime_ns=mtime, updated_at=time.time(),
+                     verified_at=verified_at or None)
             e.pop(UPLOAD_NOTE, None)
             self._save(doc)
             return True
@@ -619,6 +628,9 @@ class Workspace:
                     report["dropped"].append(rel)
                     self._prune_dirs(path.parent, ents)       # a killed download leaves its call folder behind
                     continue
+                if self._unverified(e):
+                    report["blocked"].append(rel)          # G8: the server has not read it back yet
+                    continue
                 if self._changed_on_disk(path, e):
                     # changed behind the manifest: it may be the only copy of an edit, so it becomes pending
                     self._reclaim(e)
@@ -638,12 +650,23 @@ class Workspace:
             if changed:
                 self._save(doc)
 
+    def _unverified(self, e: dict) -> bool:
+        """G8, strict mode (`verify` set): a confirmed file the server has not read back (`verified_at`) stays."""
+        return self.verify is not None and e.get("state") == CONFIRMED and not e.get("verified_at")
+
     def _changed_on_disk(self, path: Path, e: dict) -> bool:
         """The file at an existing `path` is not what the manifest recorded (a link, not a file, other size or mtime)."""
         size, mtime = self._stat(path)
-        return os.path.islink(path) or not path.is_file() or \
-            (e.get("size") is not None and e["size"] != size) or \
-            (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime)
+        if os.path.islink(path) or not path.is_file() or \
+                (e.get("size") is not None and e["size"] != size) or \
+                (e.get("mtime_ns") is not None and e["mtime_ns"] != mtime):
+            return True
+        if self.verify is None or e.get("state") != CONFIRMED:
+            return False                                        # a downloaded copy is the server's: never hashed
+        try:
+            return not (e.get("hmac_plain") and self.verify(path, e))
+        except Exception:
+            return True                                         # unreadable now: keep it, it goes up again
 
     @staticmethod
     def _reclaim(e: dict) -> None:
@@ -716,7 +739,9 @@ class Workspace:
         report = _empty_report()
         with self._txn() as doc:
             mine = {r: e for r, e in doc["entries"].items() if isinstance(e, dict) and e.get("call") == call}
-            blocked = sorted(r for r, e in mine.items() if e.get("state") not in WIPEABLE)
+            blocked = sorted(r for r, e in mine.items() if e.get("state") not in WIPEABLE or self._unverified(e))
+            if not blocked and mine and self.hold is not None and self.hold(call):
+                blocked = sorted(mine)
             if blocked:
                 report["blocked"] = blocked
                 return report

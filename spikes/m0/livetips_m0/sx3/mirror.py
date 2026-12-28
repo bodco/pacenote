@@ -60,7 +60,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from .. import call_layout as CL
 from .. import filelock
 from .classify import CLASS_UPLOAD, sidecar_class
-from .migrate import MAC_ONLY, MigrationManifest, SPLIT_SUFFIX, WORK_DIR, _attr, _safe_rel, is_voice_print
+from .migrate import MAC_ONLY, MigrationManifest, SPLIT_SUFFIX, WORK_DIR, _attr, _safe_rel, is_voice_print, is_work_lock
 from .switch import (M3, PH_DONE, WORK_ARCHIVE, _make_read_only, _make_writable, _move_in, _stamp, _truthy_list)
 from .workspace import TMP_DIR
 
@@ -104,11 +104,15 @@ class Mirror:
         self.keep_days = overwritten_keep_days
         self._events = events
         self._now = now
+        self.hold: Optional[Callable[[str], bool]] = None        # Windows: a file of a call that goes on (asked live)
         self._frag = (Path(tmp_dir) / ("mirror-" + project_id)) if tmp_dir is not None else self.root / TMP_DIR
         self._objs: Optional[Dict[Any, Any]] = None              # the server's listing, read once per pass
         self._unpacked: Dict[Any, Optional[Dict[str, bytes]]] = {}   # archive object id -> members, once per pass
 
     # ---- small helpers -------------------------------------------------------------------------------------------
+
+    def _held(self, rel: str) -> bool:
+        return self.hold is not None and self.hold(rel)
 
     def _event(self, name: str, **fields: Any) -> None:
         if self._events is None:
@@ -211,7 +215,7 @@ class Mirror:
         changed: List[Tuple[str, str, Optional[Tuple[int, int]]]] = []
         for rel, e in entries.items():
             p = self._target(rel)
-            if p is None:
+            if p is None or self._held(rel):
                 continue
             if not os.path.lexists(p):
                 missing.append(rel)
@@ -227,7 +231,8 @@ class Mirror:
                 continue                                            # the app's own newer bytes, already taken
             elif h == e.get("hmac_plain"):
                 with contextlib.suppress(OSError):
-                    _make_read_only(p)                              # a watcher event may only be a permission change
+                    if not self._held(rel):
+                        _make_read_only(p)                          # a watcher event may only be a permission change
             elif self._app_written(rel):
                 self._adopt_app_write(rel, p, h, before)
             else:
@@ -385,6 +390,8 @@ class Mirror:
             if not ok:
                 res.failed[rel] = why                                  # the file stays exactly as it is
                 return False
+            if self._held(rel):                                        # Continue call during the download
+                return False
             if edited_hash is not None:
                 a = self._save_aside(rel, p, edited_hash)
                 if a is None:
@@ -426,7 +433,7 @@ class Mirror:
         goes up; a file of a Pacenote kind that the copy manifest does not know (changed since its upload, a stripped
         kind such as a sheet with Verbatim text) is Pacenote's, held back and reported, and so is the graph file."""
         r = _safe_rel(rel)
-        if r is None or is_voice_print(r) or r.lower().endswith(SPLIT_SUFFIX):
+        if r is None or is_voice_print(r) or is_work_lock(r) or r.lower().endswith(SPLIT_SUFFIX):
             return ""
         parts = r.split("/")
         if WORK_DIR in parts or parts[0] == TMP_DIR or r.startswith(GRAPH_DIR):
@@ -479,6 +486,7 @@ class Mirror:
                 res.own_failed[rel] = "upload_failed" if not ok else "changed_during_upload"
         res.own_still_on_server = sorted(r for r, v in own.items()
                                          if isinstance(v, dict) and v.get("uploaded") and r not in seen
+                                         and not is_work_lock(r)
                                          and not os.path.lexists(self.root / r))
 
     def _own_record(self, rel: str, h: str, st: Tuple[int, int]) -> None:

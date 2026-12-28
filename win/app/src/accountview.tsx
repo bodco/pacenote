@@ -38,7 +38,7 @@ function ConsoleButton({ t, runs }: { t: T; runs: boolean }) {
   };
   return (
     <div data-testid="console">
-      <p className="muted">{t(runs ? "console.note" : "console.note.me")}</p>
+      <p className="muted">{t(runs ? "accountWin.consoleNote" : "accountWin.consoleNoteMe")}</p>
       <button type="button" disabled={busy} onClick={open}>{busy ? t("console.opening") : t("console.tab")}</button>
       {why && <p className="error" role="alert" data-testid="console-error">{why}</p>}
     </div>

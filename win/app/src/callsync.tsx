@@ -35,8 +35,8 @@ export function ServerSyncRow({ t, lang, id, report, onServer }: { t: T; lang: s
   const [syncs, setSyncs] = useState(false);
   const [s, setS] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const run = (op: string) => {
-    if (op !== "status") { setBusy(true); setS({ kind: "syncing" }); }
+  const run = (op: string, quiet = false) => {
+    if (op !== "status" && !quiet) { setBusy(true); setS({ kind: "syncing" }); }
     return optional<SyncView>("pn_call_sync", { id, op }).then(
       (r) => {
         setBusy(false);
@@ -48,12 +48,14 @@ export function ServerSyncRow({ t, lang, id, report, onServer }: { t: T; lang: s
         }
         const st = r.value.status ?? { kind: "waiting" };
         setS(r.value.error === "not_signed_in" ? { kind: "failed", error: "not_signed_in" } : st);
+        return { syncs: r.value.syncs === true, kind: st.kind };
       },
       (e) => { setBusy(false); setS({ kind: "failed", error: String(e) }); report("problem.sync", e); },
     );
   };
   useEffect(() => {
-    run("status");
+    // as on the Mac, an opened call page sends what changed since the last time (only the changed parts)
+    run("status").then((x) => { if (x?.syncs && ["synced", "waiting", "failed"].includes(x.kind)) run("sync", true); });
     const off = listen("pn://call-sync", () => run("status"));
     return () => { off.then((f) => f()); };
   }, [id]);

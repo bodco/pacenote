@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Ctx } from "./ctx";
 import { Markdown } from "./markdown";
+import { askPull } from "./pulled";
 import { SheetExport } from "./sheetexport";
 import { OrgCardChangedLine } from "./orgctx";
 import { setPrepared, type Prepared } from "./prep";
@@ -31,6 +32,7 @@ export function SheetView({ c, prepared, refresh, busy, joins = true }: { c: Ctx
       if (v.brief != null && v.brief !== prepared.brief) setPrepared({ ...prepared, brief: v.brief, readiness: v.sheet.readiness ?? null });
     }, (e) => c.report("problem.sheet", e));
   };
+  useEffect(() => askPull(), []);
   useEffect(load, [prepared.sheet]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!prepared.base) return;

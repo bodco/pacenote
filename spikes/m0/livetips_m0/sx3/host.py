@@ -70,6 +70,7 @@ NOT_PROVEN = "voice_store_not_proven"
 # the call row must be this person's in this project. The id comes from the call's sync record; a call that has none
 # (not synced yet, removed, or deleted on another device) keeps its files pending with this reason, with no request.
 CALL_KINDS = frozenset(("transcript", "transcript_app", "notes", "notes_app", "recording", "recording_meta"))
+READ_BACK_WAIT = "awaiting_read_back"          # G8: an object the server has and has not read back yet
 _SAFE_UID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")        # evidence.store.UID_RX
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 _VIDEO_STEM = re.compile(r"^(\d{4}-\d{2}-\d{2}-\d{4}-[^./]+)\.recording(?:-\d+)?\.(?:mp4|m4a|json)$")
@@ -133,9 +134,35 @@ def server_call_id(root, rel: str) -> Optional[str]:
     return None
 
 
+_CALL_FILE = re.compile(r"\d{4}-\d{2}-\d{2}-\d{4}-[^/]+$")
+
+
+def call_file(rel: str) -> bool:
+    """A file of a recorded call by its name and place (`live/`, `video/`); a preparation (`prep-...`) is not one."""
+    return rel.split("/", 1)[0] in ("live", "video") and _CALL_FILE.match(rel.rsplit("/", 1)[-1]) is not None
+
+
 def engine_mode(wire: Any) -> Optional[str]:
     """`m2` -> `M2`; None for anything else (the caller refuses)."""
     return ENGINE.get(str(wire or "").lower())
+
+
+def store_mode(support, project_id: str, wire: str) -> None:
+    """`<support>/sx3/<project id>/mode.json`: the mode the ops of the project run in."""
+    if _SAFE_ID.match(project_id) and wire in ENGINE:
+        d = Path(support) / "sx3" / project_id
+        d.mkdir(parents=True, exist_ok=True)
+        _atomic_write(d / "mode.json", json.dumps({"mode": wire, "at": time.time()}).encode("utf-8"))
+
+
+def stored_mode(support, project_id: str) -> Optional[str]:
+    """The wire mode of `store_mode`, None when there is none."""
+    try:
+        d = json.loads((Path(support) / "sx3" / project_id / "mode.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    m = d.get("mode") if isinstance(d, dict) else None
+    return m if m in ENGINE else None
 
 
 def wire_mode(engine: str) -> str:
@@ -244,10 +271,7 @@ class Session:
 
     def save_mode(self, project_id: str, wire: str) -> None:
         """D4: the mode the app acked (and read back from projects.json) is the mode the next ops run in."""
-        if _SAFE_ID.match(project_id) and wire in ENGINE:
-            d = self.support / "sx3" / project_id
-            d.mkdir(parents=True, exist_ok=True)
-            _atomic_write(d / "mode.json", json.dumps({"mode": wire, "at": time.time()}).encode("utf-8"))
+        store_mode(self.support, project_id, wire)
 
 
 class ServerPort:
@@ -548,6 +572,36 @@ class ProjectHost:
                          uploader=self.migration_uploader(man, after_upload), build_archives=self.build_archives,
                          conditions=conditions, events=events)
 
+    def copy_calls(self, *, conditions=None) -> Migration:
+        """M3: the uploader of the calls recorded into the project folder after the project came to the server (Windows
+        records them there; QA live, 53ddc1eb: none of their files ever went up). The move's own loop over `copy_inventory`,
+        with a manifest of its own, so the move's record stays what the move sent."""
+        man = self.manifest("copy-calls.json")
+        return Migration(self.project_id, self._need_root(), man, inventory=self.copy_inventory,
+                         uploader=self.migration_uploader(man), build_archives=self.build_archives, conditions=conditions)
+
+    def copy_inventory(self, root) -> list:
+        """The call files the copy manifest does not know yet: a visible file by its path (a known one is the server's, and
+        an edit of it is restored, never sent), a `.work/` folder whole when one of its call files is unknown, as its
+        archive is built from the whole folder. A folder with a known file missing waits for the mirror to bring it back,
+        so a smaller archive never replaces the complete one. Own files, preparations and the graph are not call files."""
+        known = self.manifest("switch.json").entries()
+        gone = {work_unit(r) for r in known if work_unit(r) is not None and not os.path.lexists(self.root / r)}
+        out, units = [], {}
+        for it in self.inventory(root):
+            rel = it.rel if hasattr(it, "rel") else it["rel"]
+            if never_sent(rel) or rel.startswith("live/graph/"):
+                continue
+            unit = work_unit(rel)
+            if unit is not None:
+                units.setdefault(unit, []).append((rel, it))
+            elif call_file(rel) and getattr(it, "origin", None) == "pacenote" and rel not in known:
+                out.append(it)
+        for unit, items in units.items():
+            if unit not in gone and any(call_file(r) and r not in known for r, _ in items):
+                out += [it for _, it in items]
+        return out
+
     def local_delete(self, mode: str = "M2", events=None) -> LocalDelete:
         return LocalDelete(self.migration(events=events), status=self.status, mode=mode,
                            is_cloud_synced=self.is_cloud_synced, voice_store_has=self.voice_store_has, events=events)
@@ -576,9 +630,10 @@ class ProjectHost:
     def retire_migration(self) -> None:
         """After a switch back to M1 finished: the migration manifest names server objects that no longer exist. It
         is moved aside (never deleted), so a later move to the server starts a fresh migration."""
-        p = self.base / "migration.json"
-        if p.exists():
-            os.replace(p, self.base / "migration.{}.retired.json".format(int(time.time())))
+        for name in ("migration", "copy-calls"):
+            p = self.base / (name + ".json")
+            if p.exists():
+                os.replace(p, self.base / "{}.{}.retired.json".format(name, int(time.time())))
 
     # ---- the workspace (D6, D8) ----------------------------------------------------------------------------------
 
@@ -590,7 +645,9 @@ class ProjectHost:
                 or os.path.normcase(os.path.abspath(d.parent)) != os.path.normcase(
                     os.path.abspath(self.session.workspace_root)):
             raise ValueError("workspace must be a folder in the support folder's workspace/")
-        return Workspace(d.parent), d.name
+        # G8: a confirmed file is hashed again with the same keyed hash right before it is removed
+        return Workspace(d.parent, verify=lambda path, e: self.hmac_file(path) == e.get("hmac_plain"),
+                         hold=getattr(self, "workspace_hold", None)), d.name
 
     def pending_here(self) -> Optional[List[str]]:
         """This Mac's pending workspace files of the project. Without a known workspace folder: [] when nothing in the
@@ -722,6 +779,10 @@ class ProjectHost:
                      kind=describe(rel, prel)[0])
             elif out.state == "flagged" or out.reason == "flagged":
                 note(rel, "flagged", kind=describe(rel, prel)[0])
+            elif out.reason == "verification_pending" and getattr(ws, "verify", None) is not None:
+                # G8 strict mode (Windows M2): the server has the bytes and has not read them back yet. That is a wait,
+                # not a failure: it is not held or backed off, so the pass after the read-back wipes the call
+                note(rel, None)
             else:
                 kind, cid = describe(rel, prel)
                 note(rel, out.reason or "not_confirmed", backoff=True, kind=kind, call_id=cid)
@@ -733,6 +794,10 @@ class ProjectHost:
                 confirmed_now += got
                 if paused:
                     break
+                if why == READ_BACK_WAIT:
+                    for rel in rels:
+                        note(rel, None)                        # G8: waits for the server's read-back, not held
+                    continue
                 if why is not None:
                     stopped = why
                     break
@@ -825,7 +890,7 @@ class ProjectHost:
             out = tr.check_verification(rel)
             if out.state == CONFIRMED:
                 h = (side.get(rel) or {}).get("hmac_plain")
-                if not (h and ws.confirm(rel, h, out.object_id)):
+                if not (h and ws.confirm(rel, h, out.object_id, verified_at=self._verified(side, rel))):
                     return UploadOutcome(PENDING, "changed_since_upload", out.object_id)
             return out
         c = C.classify(prel, names)
@@ -848,12 +913,18 @@ class ProjectHost:
                           dedup_key=self.session.dedup_key, rel_path=prel, origin=c.origin, replaces=replaces,
                           call_id=call_id)
         out = self._upload(tr, side, spec, h)
+        if out.state == CONFIRMED and self._verified(side, rel) is None:
+            # G8: confirmed but not read back by the server yet: wait for it as for a 202 (the next pass asks)
+            side.update(rel, awaiting_object_id=out.object_id)
+            return UploadOutcome(PENDING, "verification_pending", out.object_id)
         if out.state == CONFIRMED and e.get("last_reason"):
             side.update(rel, last_reason=None)
-        if out.state == CONFIRMED and not ws.confirm(rel, h, out.object_id):
+        if out.state == CONFIRMED and not ws.confirm(rel, h, out.object_id, verified_at=self._verified(side, rel)):
             return UploadOutcome(PENDING, "changed_since_upload", out.object_id)   # the next pass sends it again
         return out
 
+    # G8 strict mode: the call's archive is on the server and waits for its read-back (a wait, not a failure: PB-332's
+    # back-off would hold the members as not synced and delay the wipe after the read-back by up to an hour)
     def _upload_ws_unit(self, ws: Workspace, tr: Transfer, side, prefix: str, wsdir: Path, unit: str,
                         rels: List[str], halt=None) -> tuple:
         """The `.work` files of one call folder: stamped first, then the call's archive (and its researched pages)
@@ -865,6 +936,7 @@ class ProjectHost:
                 hashes[rel] = h
         objs = self.build_archives(wsdir, unit)
         covered: Dict[str, str] = {}
+        vat: Dict[str, Optional[str]] = {}
         for o in objs:
             if halt is not None and halt():
                 return [], None                                # a pause: no member is confirmed, the next pass redoes it
@@ -886,18 +958,30 @@ class ProjectHost:
             finally:
                 with contextlib.suppress(OSError):
                     os.unlink(src)
+            if out.state == CONFIRMED and self._verified(side, key) is None:
+                side.update(key, awaiting_object_id=out.object_id)     # G8: not read back yet, as a 202
+                return [], READ_BACK_WAIT
             if out.state != CONFIRMED:
+                if out.reason == "verification_pending" and getattr(ws, "verify", None) is not None:
+                    return [], READ_BACK_WAIT
                 return [], out.reason if out.reason in STOP_REASONS else None
             for m in o.members:
                 covered[prefix + "/" + m] = out.object_id
+                vat[prefix + "/" + m] = self._verified(side, key)
         kept = self._keep_vectors(objs)
         done = []
         for rel, h in sorted(hashes.items()):
             if rel.lower().endswith(SPLIT_SUFFIX) and rel.rsplit("/", 1)[-1] not in kept:
                 continue                                       # its vectors are not saved: never confirmed, never wiped
-            if rel in covered and ws.confirm(rel, h, covered[rel]):
+            if rel in covered and ws.confirm(rel, h, covered[rel], verified_at=vat.get(rel)):
                 done.append(rel)
         return done, None
+
+    @staticmethod
+    def _verified(side, key: str) -> Optional[str]:
+        """G8: when the server read the object of `key` back (the upload record's `verified_at`), else None."""
+        v = (side.get(key) or {}).get("verified_at")
+        return v if isinstance(v, str) and v else None
 
     def _same_confirmed(self, e: dict, src: Path) -> Optional[UploadOutcome]:
         """PB-122-int-F: a built object whose bytes are what this Mac last confirmed for its path, and which the server

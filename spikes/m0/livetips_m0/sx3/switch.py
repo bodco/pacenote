@@ -427,6 +427,10 @@ class Switcher:
                     if h != e.get("hmac_plain"):
                         p.changed.append(rel)
             return p
+        if to == M3 and self.mode == M2:
+            why = self._pending_block()
+            if why:
+                p.blockers.append(why)               # QA live (0.36.1): a call still waiting here would be stranded
         objs = self._mine()
         if objs is None:
             p.blockers.append("server_unreadable")
@@ -462,6 +466,11 @@ class Switcher:
             return SwitchResult("done")
         if self.mode != M2:
             return SwitchResult("refused", "not_m2")
+        why = self._pending_block()
+        if why:
+            # QA live (0.36.1): a call whose files still wait in the workspace (a quit before its upload) has no server
+            # copy to bring into the folder, and after the flip no M2 pass would send it: it would be stranded
+            return SwitchResult("refused", why)
         objs = self._mine()
         if objs is None:
             return SwitchResult("blocked", "server_unreadable", blockers=["server_unreadable"])
@@ -474,20 +483,7 @@ class Switcher:
                 continue
             wanted.append(o)
         self._set_sw(**{"from": M2, "to": M3, "phase": PH_DOWNLOAD})
-        landed = self._land_all(wanted, keep_both=False, res=res)
-        for rel, oid, h in landed:
-            p = self.root / rel
-            try:
-                if self._hash(p) != h:
-                    res.failed[rel] = "verify_failed"
-                    continue
-                _make_read_only(p)
-                st = os.stat(p)
-                self.state.update(rel, hmac_plain=h, object_id=oid, size=st.st_size, mtime_ns=st.st_mtime_ns,
-                                  origin="pacenote", member=rel in self._member_rels, written_at=time.time())
-                res.written.append(rel)
-            except OSError:
-                res.failed[rel] = "read_only_failed"
+        self._record_landed(self._land_all(wanted, keep_both=False, res=res), res)
         if res.failed or res.conflicts:
             res.status = "blocked" if res.conflicts and not res.failed else "incomplete"
             res.reason = "conflict" if res.conflicts and not res.failed else "download_failed"
@@ -500,11 +496,82 @@ class Switcher:
         res.status = "done"
         return res
 
-    def adopt_copy(self, migration) -> List[str]:
+    def _record_landed(self, landed, res: SwitchResult, hold: Optional[Callable[[str], bool]] = None) -> None:
+        """Each landed file hash-checked, made read-only and recorded in the copy manifest (origin pacenote)."""
+        for rel, oid, h in landed:
+            if hold is not None and hold(rel):
+                continue
+            p = self.root / rel
+            try:
+                if self._hash(p) != h:
+                    res.failed[rel] = "verify_failed"
+                    continue
+                _make_read_only(p)
+                st = os.stat(p)
+                self.state.update(rel, hmac_plain=h, object_id=oid, size=st.st_size, mtime_ns=st.st_mtime_ns,
+                                  origin="pacenote", member=rel in self._member_rels, written_at=time.time())
+                res.written.append(rel)
+            except OSError:
+                res.failed[rel] = "read_only_failed"
+
+    def give_back(self, is_open: Callable[[str], bool]) -> List[str]:
+        """The copy's files of a call that is not done on this PC: writable again and out of the copy manifest. Their
+        bytes are not touched. A busy copy gives back on the next pass."""
+        with self._run_lock() as got:
+            out = [r for r, e in self.state.entries().items() if isinstance(e, dict) and e.get("origin") == "pacenote"
+                   and is_open(r)] if got else []
+            for rel in out:
+                p = self._target(rel)
+                if p is not None and os.path.isfile(p):
+                    _make_writable(p)
+                self._forget(rel)
+            return out
+
+    def catch_up(self, hold: Optional[Callable[[str], bool]] = None) -> SwitchResult:
+        """M3: Pacenote's own server files that the copy does not hold yet land in the folder, as `to_copy` lands them
+        (QA live, 0.36.1: a call a quit left waiting in the M2 workspace was sent only after the project moved to M3,
+        so the switch never brought it into the folder). A path the copy manifest knows is never touched; a file of the
+        person at that path is a conflict and stays. No flip; nothing is deleted. `hold(rel)`: a file of a call in the
+        folder that is not done on this PC is neither brought nor made read-only."""
+        with self._run_lock() as got:
+            if not got:
+                return SwitchResult("busy")
+            self._clean_tmp()
+            try:
+                if self.mode != M3:
+                    return SwitchResult("refused", "not_m3")
+                res = SwitchResult("incomplete")
+                objs = self._mine()
+                if objs is None:
+                    return SwitchResult("blocked", "server_unreadable", blockers=["server_unreadable"])
+                ents = self.state.entries()
+                # by object id: a call's .work archive is recorded under its members' paths with the archive's id
+                known = {e.get("object_id") for e in ents.values() if isinstance(e, dict)} | set(ents)
+                wanted = []
+                for o in objs:
+                    exp = self._expected(o)
+                    if _attr(o, "origin") != "pacenote" or _attr(o, "expired") is True or exp is None:
+                        continue
+                    if exp[0] not in known and str(_attr(o, "rel")) not in known \
+                            and not (hold is not None and hold(str(_attr(o, "rel")))):
+                        wanted.append(o)
+                self._record_landed(self._land_all(wanted, keep_both=False, res=res), res, hold)
+                if res.failed or res.conflicts:
+                    res.status = "blocked" if res.conflicts and not res.failed else "incomplete"
+                    res.reason = "conflict" if res.conflicts and not res.failed else "download_failed"
+                    return res
+                res.status = "done"
+                return res
+            finally:
+                self._clean_tmp()
+
+    def adopt_copy(self, migration, hold: Optional[Callable[[str], bool]] = None) -> List[str]:
         """After M1 > M3 (nothing removed): record every confirmed Pacenote file that is still the file that was
         uploaded in the copy manifest and mark it read-only. Own files and archives are not copy files. A `.work`
-        member records the hash of the file on disk."""
+        member records the hash of the file on disk. `hold(rel)`: a file of a call that is not done on this PC stays
+        writable and out of the copy; a file the copy already has from the same object is left as it is."""
         done = []
+        known = self.state.entries()
         for rel, e in sorted(migration.manifest.entries().items()):
             if not isinstance(e, dict) or e.get("state") != CONFIRMED or e.get("source") == SOURCE_ARCHIVE \
                     or e.get("origin") != "pacenote" or is_voice_print(rel):
@@ -519,6 +586,8 @@ class Switcher:
             if not oid:
                 for a in e.get("archive") or ():
                     oid = (migration.manifest.get(a) or {}).get("object_id") or oid
+            if oid and (known.get(rel) or {}).get("object_id") == oid or hold is not None and hold(rel):
+                continue
             h = self._hash(p)
             if not oid or h is None:
                 continue
@@ -721,6 +790,17 @@ class Switcher:
             finally:
                 self._clean_tmp()
 
+    def _pending_block(self) -> Optional[str]:
+        """`pending_here` while files of this project wait here for the server, `pending_unknown` when that cannot be
+        told, else None (the switches away from M2 and to M1)."""
+        try:
+            here = _truthy_list(self.pending_here()) if self.pending_here is not None else None
+        except Exception:
+            here = None
+        if here is None:
+            return "pending_unknown"
+        return "pending_here" if here else None
+
     def _refusal(self) -> Optional[str]:
         try:
             forbids = self.server.org_forbids_m1()
@@ -736,15 +816,7 @@ class Switcher:
             return "pending_unknown"
         if elsewhere:
             return "other_mac_pending"
-        try:
-            here = _truthy_list(self.pending_here()) if self.pending_here is not None else None
-        except Exception:
-            here = None
-        if here is None:
-            return "pending_unknown"
-        if here:
-            return "pending_here"
-        return None
+        return self._pending_block()
 
     def _to_local(self) -> SwitchResult:
         sw = self._sw()

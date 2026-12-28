@@ -113,7 +113,8 @@ pub fn remember_setup(data: &Path, req: &Value) -> Result<(), String> {
 
 /// The series' project of a call: the project folder's name (Windows has one project per line for now).
 pub fn project_of(req: &Value) -> String {
-    req.get("project_dir")
+    // G8 (M2): a call in the temporary workspace keeps its project's own folder as the series' project
+    req.get("project_root").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())).or_else(|| req.get("project_dir"))
         .and_then(|v| v.as_str())
         .and_then(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_default()
@@ -122,6 +123,14 @@ pub fn project_of(req: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_in_the_workspace_keeps_its_projects_series() {
+        let ws = serde_json::json!({ "project_dir": "C:\\d\\workspace\\orbit-uid", "project_root": "C:\\Work\\Orbit" });
+        assert_eq!(project_of(&ws), "Orbit");
+        assert_eq!(project_of(&serde_json::json!({ "project_dir": "C:\\Work\\Orbit" })), "Orbit");
+        assert_eq!(project_of(&serde_json::json!({ "project_dir": "C:\\Work\\Orbit", "project_root": "" })), "Orbit");
+    }
 
     #[test]
     fn a_picked_type_is_kept_for_the_series_and_the_reset_forgets_it() {

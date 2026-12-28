@@ -37,7 +37,9 @@ pub fn command(python: &Path, core: &Path, data: &Path, op: &str, md: Option<&Pa
 /// What the core reads on stdin: the saved session (sync and remove only) and this computer's name. PB-388: `event`,
 /// the calendar event the call was started from (`call::event_ref`), goes with the sync after the call only.
 pub fn request(op: &str, session: Option<&Value>, device_name: &str, event: Option<&Value>) -> Value {
-    let mut r = json!({ "device_name": device_name });
+    // G8: a project kept on the server (M2, M3) always syncs its calls, as on the Mac (its `sx3` flag is on by
+    // default): the call's server record is what its files are uploaded under
+    let mut r = json!({ "device_name": device_name, "sx3": true });
     if op == "sync" || op == "remove" {
         if let Some(s) = session {
             r["session"] = s.clone();
@@ -143,6 +145,14 @@ mod tests {
         assert!(request("sync", None, "MIKE-PC", None).get("event").is_none());
         assert!(request("remove", None, "MIKE-PC", Some(e)).get("event").is_none());
         assert!(request("status", None, "MIKE-PC", Some(e)).get("event").is_none());
+    }
+
+    #[test]
+    fn a_project_kept_on_the_server_always_syncs_its_calls() {
+        // G8: without `sx3` the core never saw M2 or M3, so an M2 call had no server record and its files waited
+        for op in ["sync", "status", "skip", "remove"] {
+            assert_eq!(request(op, None, "MIKE-PC", None)["sx3"], true);
+        }
     }
 
     #[test]

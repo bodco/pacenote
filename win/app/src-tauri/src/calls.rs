@@ -27,6 +27,9 @@ pub struct CallRow {
     /// From <stem>.quality.json (`local.tips_shown`): the cards shown in the call (statistics on Home).
     pub tips: Option<u64>,
     pub has_notes: bool,
+    /// G8 (M2): the call's files left this PC after a verified upload; its page brings the text back first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub on_server: bool,
 }
 
 fn is_date(s: &str) -> bool {
@@ -119,17 +122,54 @@ fn row(md: &Path) -> Option<CallRow> {
         minutes,
         tips,
         has_notes: crate::tips::find_notes(&md).is_some(),
+        on_server: false,
     })
+}
+
+/// G8 (M2): the row of an own call kept on the server alone, from the index (no file to read). None for a name that
+/// is not a call's transcript. `notes` as the index knows it (QA live, 0.36.1); a row from before it says nothing,
+/// so it keeps the old answer until the call is opened.
+pub fn server_row(id: &str, title: &str, notes: Option<bool>) -> Option<CallRow> {
+    if !plain_id(id) || !is_transcript(id) {
+        return None;
+    }
+    let (date, time, slug) = parse_name(id)?;
+    let title = title.trim();
+    Some(CallRow { id: id.to_string(), title: if title.is_empty() { slug.replace('-', " ") } else { title.to_string() }, date, time,
+                   minutes: None, tips: None, has_notes: notes.unwrap_or(true), on_server: true })
+}
+
+/// The data folder, for the calls of the temporary workspace (G8, M2): set at start, after a data folder move.
+static DATA: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+pub fn set_data(data: &Path) {
+    if let Ok(mut d) = DATA.write() {
+        *d = Some(data.to_path_buf());
+    }
+}
+
+fn data() -> Option<PathBuf> {
+    DATA.read().ok().and_then(|d| d.clone())
 }
 
 /// The recent calls of a project folder, newest first. A missing folder is an empty list, not an error.
 pub fn list(project: &Path) -> Vec<CallRow> {
-    let Ok(rd) = fs::read_dir(project.join("live")) else { return vec![] };
-    let mut rows: Vec<CallRow> = rd
-        .filter_map(|e| e.ok())
-        .flat_map(|e| transcripts_in(&e.path()))
-        .filter_map(|md| row(&md))
-        .collect();
+    merged(rows_in(&project.join("live")), vec![])
+}
+
+/// The call rows of one `live` folder, unsorted.
+pub fn rows_in(live: &Path) -> Vec<CallRow> {
+    let Ok(rd) = fs::read_dir(live) else { return vec![] };
+    rd.filter_map(|e| e.ok()).flat_map(|e| transcripts_in(&e.path())).filter_map(|md| row(&md)).collect()
+}
+
+/// The rows on this PC first, then those kept on the server alone that are not here, newest first, at most MAX_CALLS.
+pub fn merged(mut rows: Vec<CallRow>, server: Vec<CallRow>) -> Vec<CallRow> {
+    for r in server {
+        if !rows.iter().any(|x| x.id == r.id) {
+            rows.push(r);
+        }
+    }
     rows.sort_by(|a, b| (&b.date, &b.time, &b.id).cmp(&(&a.date, &a.time, &a.id)));
     rows.truncate(MAX_CALLS);
     rows
@@ -145,7 +185,54 @@ pub fn transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
     if !plain_id(id) || !is_transcript(id) {
         return Err("Unknown call".into());
     }
-    find_transcript(&project.join("live"), id).ok_or_else(|| "Unknown call".into())
+    find_transcript(&project.join("live"), id)
+        .or_else(|| data().and_then(|d| crate::m2::lookup_folders(&d).iter().find_map(|l| find_transcript(l, id))))
+        .ok_or_else(|| "Unknown call".into())
+}
+
+/// G8 (M2): what may change a call's files (Delete, Change project): only a call in the project's own folder. A call
+/// waiting in the temporary workspace or opened from the server is refused with a sentence, so its only copy, or the
+/// server's, is never touched by a step written for the project folder.
+/// The window shows its own words for it (`storageWin.keptOnServer`, `refusalText` in storage.tsx), with the way out:
+/// Pacenote server and a copy on this PC, then Delete everywhere (spikes/m0/tests/test_g8_m2_delete_way.py).
+pub const KEPT_ON_SERVER: &str = "This call is kept on the Pacenote server: to delete or move it on Windows, first keep the project on Pacenote server and a copy on this PC, then choose Delete everywhere";
+
+pub fn local_transcript(project: &Path, id: &str) -> Result<PathBuf, String> {
+    if !plain_id(id) || !is_transcript(id) {
+        return Err("Unknown call".into());
+    }
+    match find_transcript(&project.join("live"), id) {
+        Some(p) => Ok(p),
+        None if transcript(project, id).is_ok() => Err(KEPT_ON_SERVER.into()),
+        None => Err("Unknown call".into()),
+    }
+}
+
+/// G8 (M2): a call opened from the Pacenote server (`<data>\workspace\.open`) is read only on Windows. An edit there
+/// would stay in a copy that is never uploaded (the Mac has the same gap), so a step that changes the call's files
+/// (`change`) is refused with this sentence; reading it works as for any call.
+pub const OPENED_COPY: &str = "This call is opened from the Pacenote server and is read only on this PC";
+
+pub fn for_change(project: &Path, id: &str, change: bool) -> Result<PathBuf, String> {
+    let md = transcript(project, id)?;
+    if change && opened_copy(&md) {
+        return Err(OPENED_COPY.into());
+    }
+    Ok(md)
+}
+
+/// G8 (M3): the notes of a call in the read-only copy of a project on the server. Rewriting them is refused before any
+/// AI request: the copy's check would put the server's text back and the new notes would be lost.
+pub const READ_ONLY_NOTES: &str =
+    "The notes of this call are part of the read-only copy of the Pacenote server, so they cannot be rewritten on this PC";
+
+pub fn notes_read_only(md: &Path) -> bool {
+    crate::tips::find_notes(md).and_then(|p| fs::metadata(p).ok()).is_some_and(|m| m.permissions().readonly())
+}
+
+/// A transcript opened from the server: under `<data>\workspace\.open`.
+pub fn opened_copy(md: &Path) -> bool {
+    data().is_some_and(|d| md.starts_with(d.join("workspace").join(".open")))
 }
 
 /// The notes text of the call `id` (from `list`). Errors are sentences the window can show.
@@ -245,6 +332,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_call_kept_on_the_server_alone_lists_once_and_its_transcript_is_found_in_the_workspace() {
+        let d = std::env::temp_dir().join(format!("pn-calls-m2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (proj, data) = (d.join("proj"), d.join("data"));
+        let waiting = data.join("workspace").join("u1").join("live").join("2026-12-23-weekly");
+        let opened = data.join("workspace").join(".open").join("call-7");
+        fs::create_dir_all(proj.join("live")).unwrap();
+        fs::create_dir_all(&waiting).unwrap();
+        fs::create_dir_all(&opened).unwrap();
+        fs::write(waiting.join("2026-12-23-1000-weekly.app.md"), "# Live transcript: Weekly\n").unwrap();
+        fs::write(opened.join("2026-12-20-0900-demo.app.md"), "# Live transcript: Demo\n").unwrap();
+        let here = rows_in(&waiting.parent().unwrap());
+        let server = vec![server_row("2026-12-20-0900-demo.app.md", "Demo", None).unwrap(), server_row("2026-12-23-1000-weekly.app.md", "", None).unwrap()];
+        let rows = merged(here, server);
+        assert_eq!(rows.iter().map(|r| (r.id.as_str(), r.on_server)).collect::<Vec<_>>(),
+                   [("2026-12-23-1000-weekly.app.md", false), ("2026-12-20-0900-demo.app.md", true)]);
+        assert!(server_row("../x.md", "", None).is_none() && server_row("a.notes.md", "", None).is_none());
+        // QA live (0.36.1): Home's tag follows what the index knows of the notes; a row from before says nothing
+        assert!(!server_row("2026-12-24-1000-release.app.md", "", Some(false)).unwrap().has_notes);
+        assert!(server_row("2026-12-24-1000-release.app.md", "", Some(true)).unwrap().has_notes);
+        assert!(server_row("2026-12-24-1000-release.app.md", "", None).unwrap().has_notes);
+        assert!(serde_json::to_value(&rows[0]).unwrap().get("onServer").is_none());
+        assert_eq!(serde_json::to_value(&rows[1]).unwrap()["onServer"], true);
+        set_data(&data);
+        assert_eq!(transcript(&proj, "2026-12-23-1000-weekly.app.md").unwrap(), waiting.join("2026-12-23-1000-weekly.app.md"));
+        assert_eq!(transcript(&proj, "2026-12-20-0900-demo.app.md").unwrap(), opened.join("2026-12-20-0900-demo.app.md"));
+        assert!(transcript(&proj, "2026-12-01-0900-none.app.md").is_err());
+        assert_eq!(local_transcript(&proj, "2026-12-23-1000-weekly.app.md").unwrap_err(), KEPT_ON_SERVER);
+        assert_eq!(local_transcript(&proj, "2026-12-20-0900-demo.app.md").unwrap_err(), KEPT_ON_SERVER);
+        fs::write(proj.join("live").join("2026-12-19-0900-here.app.md"), "# Live transcript: Here\n").unwrap();
+        assert!(local_transcript(&proj, "2026-12-19-0900-here.app.md").is_ok());
+        assert_eq!(local_transcript(&proj, "2026-12-01-0900-none.app.md").unwrap_err(), "Unknown call");
+        assert_eq!(for_change(&proj, "2026-12-20-0900-demo.app.md", true).unwrap_err(), OPENED_COPY);
+        assert!(for_change(&proj, "2026-12-20-0900-demo.app.md", false).is_ok());          // reading works
+        assert!(for_change(&proj, "2026-12-23-1000-weekly.app.md", true).is_ok());         // a waiting call is not a copy
+        assert!(for_change(&proj, "2026-12-19-0900-here.app.md", true).is_ok());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_notes_of_the_read_only_copy_are_not_rewritten() {
+        let d = std::env::temp_dir().join(format!("pn-ro-notes-{}", std::process::id()));
+        let dir = d.join("live").join("2026-12-23-weekly");
+        fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("2026-12-23-1000-weekly.app.md");
+        fs::write(&md, "# Call\n").unwrap();
+        assert!(!notes_read_only(&md));                                         // no notes yet: the first ones are written
+        let notes = dir.join("2026-12-23-1000-weekly.app.notes.md");
+        fs::write(&notes, "## Meeting notes\n").unwrap();
+        assert!(!notes_read_only(&md));
+        let mut p = fs::metadata(&notes).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&notes, p.clone()).unwrap();
+        assert!(notes_read_only(&md));
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        fs::set_permissions(&notes, p).unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn hidden_calls_leave_home() {
         let d = std::env::temp_dir().join(format!("pn-hidden-{}", std::process::id()));
         fs::create_dir_all(d.join("state")).unwrap();
@@ -253,7 +401,7 @@ mod tests {
                   r#"{"calls": [{"file": "C:\\p\\live\\2026-12-01-1000-weekly.md"}, {"file": "/p/live/2026-12-02-1000-intro.md"}]}"#).unwrap();
         let h = hidden_ids(&d);
         assert!(h.contains("2026-12-01-1000-weekly.md") && h.contains("2026-12-02-1000-intro.md"));
-        let row = |id: &str| CallRow { id: id.into(), title: String::new(), date: String::new(), time: None, minutes: None, tips: None, has_notes: false };
+        let row = |id: &str| CallRow { id: id.into(), title: String::new(), date: String::new(), time: None, minutes: None, tips: None, has_notes: false, on_server: false };
         let v = visible(vec![row("2026-12-01-1000-weekly.md"), row("2026-12-03-1000-demo.md")], &h);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].id, "2026-12-03-1000-demo.md");

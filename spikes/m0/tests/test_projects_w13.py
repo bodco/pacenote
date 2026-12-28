@@ -111,3 +111,23 @@ def test_the_call_languages_of_a_project(tmp_path, capsys):
     assert next(x for x in view["projects"] if x["slug"] == "old")["callLanguages"] == "es+en"
     req.write_text(json.dumps({"slug": "gone", "language": "es"}), encoding="utf-8")
     assert P.main(["language", "--support", str(support), "--request", str(req)]) == 1
+
+
+@pytest.mark.parametrize("prefs, want", [
+    ({"default": "server_copy", "confirmed": True}, "server_copy"),
+    ({"default": "server", "confirmed": True}, "server"),
+    ({"default": "server_copy"}, None),                                 # not confirmed here nor sent by the server
+    ({}, None),
+])
+def test_a_new_project_starts_in_the_default_storage_mode(tmp_path, prefs, want):
+    # QA live (0.36.1): Settings says "New projects start in ..."; the Mac's wizard sets it for a folder it made
+    support, home = tmp_path / "support", tmp_path / "home"
+    home.mkdir()
+    (support / "state").mkdir(parents=True)
+    (support / "state" / "storage-prefs.json").write_text(json.dumps(prefs), encoding="utf-8")
+    P.create(support, {"name": "Acme"}, str(home))
+    (home / "old").mkdir()
+    P.create(support, {"name": "Old", "folderMode": "existing", "existing": str(home / "old")}, str(home))
+    raw = {p["slug"]: p for p in json.loads((support / "projects.json").read_text(encoding="utf-8"))["projects"]}
+    assert raw["acme"].get("storage_mode") == want
+    assert raw["old"].get("storage_mode") is None                       # an existing folder needs the move first

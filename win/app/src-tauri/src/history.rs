@@ -34,10 +34,14 @@ pub fn page_cmd(python: &Path, core: &Path, data: &Path, md: &Path) -> Command {
     c
 }
 
-/// `python -m livetips_m0.call_history search --root <project> --q <words>`: no key, nothing sent.
-pub fn search_cmd(python: &Path, core: &Path, data: &Path, project: &Path, q: &str) -> Command {
+/// `python -m livetips_m0.call_history search --root <project> --q <words>`: no key, nothing sent. `also` adds the
+/// project's folder in the temporary workspace (G8, M2), where its calls wait for the upload.
+pub fn search_cmd(python: &Path, core: &Path, data: &Path, project: &Path, q: &str, also: &[std::path::PathBuf]) -> Command {
     let mut c = one_shot(python, core, data, "livetips_m0.call_history");
     c.args(["search", "--root"]).arg(project).args(["--q", q, "--k", "20"]).env_remove("CLAUDE_API").env_remove("ANTHROPIC_API_KEY");
+    for a in also {
+        c.arg("--also").arg(a);
+    }
     c
 }
 
@@ -145,9 +149,12 @@ mod tests {
         assert_eq!(env(&page, "CLAUDE_API"), Some(None), "removed, not passed");
         let args: Vec<_> = page.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["-m", "livetips_m0.call_history", "page", "--md", "C:\\p\\a.md"]);
-        let s = search_cmd(py, core, data, Path::new("C:\\p"), "budget");
+        let s = search_cmd(py, core, data, Path::new("C:\\p"), "budget", &[]);
         let args: Vec<_> = s.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["-m", "livetips_m0.call_history", "search", "--root", "C:\\p", "--q", "budget", "--k", "20"]);
+        let s = search_cmd(py, core, data, Path::new("C:\\p"), "budget", &[std::path::PathBuf::from("C:\\d\\workspace\\u1")]);
+        let args: Vec<_> = s.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(&args[args.len() - 2..], ["--also", "C:\\d\\workspace\\u1"]);
         let f = followup_cmd(py, core, data, md, Some("k"));
         assert_eq!(env(&f, "CLAUDE_API"), Some(Some("k".into())));
         assert_eq!(env(&f, "LT_AI_ROUTE"), Some(Some("api".into())));

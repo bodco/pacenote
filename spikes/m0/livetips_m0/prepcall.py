@@ -123,15 +123,16 @@ def _inside(child: Path, parent: Path) -> bool:
         return False
 
 
-def adopt(base, transcript) -> list:
+def adopt(base, transcript, root=None) -> list:
     """Copies each file of the preparation `base` next to the call's transcript (CallEngine.adoptPrep, a prep chosen
     in Start call). Only a prep-* base in the same project's live folder as the call; an existing file of the call
-    is never replaced. Returns the suffixes copied."""
+    is never replaced. Returns the suffixes copied. G8 (M2): a call recorded in the temporary workspace takes a
+    preparation of its project's own folder too, when the shell names that folder (`root`)."""
     base, md = Path(str(base)), Path(str(transcript))
     if not base.name.startswith("prep-") or not md.name.endswith(".md"):
         return []
     live = call_layout.live_folder(md)
-    if not _inside(base.parent, live):
+    if not _inside(base.parent, live) and not (root and _inside(base.parent, Path(str(root)) / "live")):
         return []
     stem = str(md)[:-3]
     done = []
@@ -165,9 +166,10 @@ def main(argv=None) -> int:
     a = sub.add_parser("adopt")
     a.add_argument("--base", required=True)
     a.add_argument("--transcript", required=True)
+    a.add_argument("--root", default="")
     args = ap.parse_args(argv)
     if args.cmd == "adopt":
-        print(json.dumps({"adopted": adopt(args.base, args.transcript)}), flush=True)
+        print(json.dumps({"adopted": adopt(args.base, args.transcript, root=args.root or None)}), flush=True)
         return 0
     if not args.title.strip():
         print(json.dumps({"prepared": False, "error": "Give the call a title"}), flush=True)

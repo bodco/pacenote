@@ -5,6 +5,7 @@
 // `pn_task_item` (its linked task too, in the list or not), on a colleague's item to the organization, and a row of the
 // Notion copy opens in Notion.
 import { useEffect, useMemo, useState } from "react";
+import { askPull, usePulled } from "./pulled";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 import { choices, groups, isMine, kindOf, list, loadFilters, orgRow, saveFilters, sorted, type Filters, type OrgItem,
@@ -75,7 +76,8 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
   const [line, setLine] = useState("");
   const load = () => optional<View>("pn_tracker").then((r) => { if (r.available && r.value.ok) setV(r.value); },
     (e) => c.report("problem.tasks", e));
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(); askPull(); }, []);
+  usePulled(() => { void load(); });
   const org = useOrgRows(c, v?.projects ?? []);
   const set = (p: Partial<Filters>) => setF((x) => { const n = { ...x, ...p }; saveFilters(n); return n; });
 
@@ -129,7 +131,7 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
           <p className="muted" data-testid="tracker-sub">{sub}</p>
           <h1>{t("home.nav.tracker")}</h1>
         </div>
-        <button type="button" onClick={() => void load().then(() => org.reload())}>{t("tracker.refresh")}</button>
+        <button type="button" onClick={() => { askPull(true); void load().then(() => org.reload()); }}>{t("tracker.refresh")}</button>
         {f.tab === "tasks" && <button type="button" className="primary" onClick={() => setNewOpen((x) => !x)}>{t("tracker.newTask")}</button>}
       </header>
       {v && !v.notionOn && <p className="note" data-testid="tracker-local">{t("tracker.localBannerWin")}</p>}

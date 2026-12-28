@@ -4,14 +4,22 @@
 // The core does the work; the page names the call by its id only.
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import type { Followup } from "./history";
 import { optional } from "./optional";
+import { refusalText } from "./storage";
 import "./w15.css";
 
 export type Draft = { title: string; sections: string[]; text: string; notes: boolean };
-export type Selection = { key: string; files: string[]; folder: string | null; bytes: number };
+export type Selection = { key: string; files: string[]; folder: string | null; bytes: number; mode?: string };
+
+const COPY_WHY = new Set(["offline", "server", "busy", "copy_unreadable", "not_signed_in", "locked", "list_failed", "server_left"]);
+
+/** G8 (SX3Delete.needsChoice): the server holds the only copy (M2) or the copy here follows it (M3). */
+export function needsChoice(mode: string | undefined): boolean {
+  return mode === "server" || mode === "server_copy";
+}
 
 /** "2 files, 1.4 MB" */
 export function sizeText(bytes: number): string {
@@ -146,14 +154,33 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
       (r) => r.available && r.value && (r.value.call || (r.value.extras ?? []).length > 0) && setHs(r.value),
       () => {},
     );
-    optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(String(e)));
+    optional<Selection>("pn_call_delete", { id, op: "select" }).then((r) => r.available && setSel(r.value), (e) => setMsg(refusalText(t, e)));
     optional<{ status?: { kind?: string } }>("pn_call_sync", { id, op: "status" }).then(
       (r) => { if (r.available && serverCopy(r.value?.status?.kind)) setServer(true); },
       () => {},
     );
   }, [id]);
-  const local = () => invoke<{ state: string }>("pn_call_delete", { id, op: "delete" }).then(
-    () => deleted(),
+  // G8 (M3): in a copy on this PC the core deletes the call's objects on the server and its entries in the copy first,
+  // or the copy brings the files back from the server; a refusal keeps every file here. G8 (M2): a call of a project on
+  // the server alone that is still in the project folder takes the same step, so its objects without a call id (the
+  // .work archive) never stay behind under the Delete everywhere button
+  const copy = needsChoice(sel?.mode);
+  const local = () => invoke<{ state?: string; ok?: boolean; error?: string; stage?: string }>("pn_call_delete", { id, op: copy ? "copy_delete" : "delete" }).then(
+    (r) => {
+      if (copy && r?.ok !== true && r?.stage === "files") {
+        setMsg(t("storageWin.delete.filesFailed", { why: r?.error ?? "" }));
+        setBusy(false);
+        return;
+      }
+      if (copy && r?.ok !== true) {
+        const e = r?.error === "not signed in" ? "not_signed_in" : r?.error;
+        const why = e && COPY_WHY.has(e) ? t(`storageWin.delete.why.${e}`) : (e ?? "");
+        setMsg(t("storageWin.delete.copyFailed", { why }));
+        setBusy(false);
+        return;
+      }
+      deleted();
+    },
     (e) => { setMsg(String(e)); setBusy(false); },
   );
   const withPage = () => {
@@ -238,10 +265,22 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
           {!extrasOn && <p className="muted">{t("call.delete.extras.kept", { system: "Notion" })}</p>}
         </div>
       )}
-      <div className="row">
-        <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
-        <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
-      </div>
+      {needsChoice(sel?.mode) ? (
+        // G8 (spec 4.5): Export first is the default and deletes nothing; Delete everywhere runs the ticks
+        <>
+          <p className="muted">{t("storage.delete.choose")}</p>
+          <div className="row">
+            <button onClick={close}>{t("w15.common.cancel")}</button>
+            <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("storage.delete.everywhere")}</button>
+            <button className="primary" autoFocus onClick={() => { close(); void emit("pn://goto", "settings"); }}>{t("storage.delete.exportFirst")}</button>
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("w15.delete.confirm")}</button>
+          <button onClick={close} autoFocus>{t("w15.common.cancel")}</button>
+        </div>
+      )}
       {msg && <p aria-live="polite">{msg}</p>}
     </section>
   );
@@ -259,7 +298,8 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
     // W15 (A14): a speakers change on this page makes the notes out of date at once
     const changed = (e: Event) => { if ((e as CustomEvent).detail === id) check(); };
     window.addEventListener("pn:speakers-changed", changed);
-    const sub = listen<{ ok: boolean; error: string | null }>("pn://call-notes", (e) => {
+    const sub = listen<{ ok: boolean; error: string | null; id?: string }>("pn://call-notes", (e) => {
+      if (e.payload.id !== id) return; // the notes of another call (the start writes owed notes one by one)
       if (e.payload.ok) { setRunning(false); setStale(false); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
     });
     return () => { sub.then((f) => f()); window.removeEventListener("pn:speakers-changed", changed); };
@@ -275,6 +315,46 @@ export function RewriteBar({ c, id }: { c: Ctx; id: string }) {
       <p>{t(running ? "w15.rewrite.running" : "w15.rewrite.stale")}</p>
       {!running && <button onClick={start}>{t(err ? "w15.rewrite.again" : "w15.rewrite.go")}</button>}
       {err && <p className="err">{err}</p>}
+    </div>
+  );
+}
+
+type Owed = { owed?: boolean; tries?: number; last_error?: string | null; stopped?: boolean; waits?: boolean };
+
+/** Owed notes (QA live, 0.36.1; the Mac's CallPage.noNotes): a call without notes whose files are here offers Make
+ * meeting notes (the Mac's words). A call of a project on the server alone that stays on this PC for its notes says
+ * so, and the person can send it without notes. `made` when the notes are there. */
+export function MakeNotes({ c, id, made }: { c: Ctx; id: string; made: () => void }) {
+  const { t } = c;
+  const [owed, setOwed] = useState<Owed | null>(null);
+  const [running, setRunning] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    optional<Owed>("pn_notes_owed", { id, op: "status" }).then((r) => r.available && setOwed(r.value), () => {});
+    const sub = listen<{ ok: boolean; error: string | null; id?: string }>("pn://call-notes", (e) => {
+      if (e.payload.id !== id) return; // the notes of another call (the start writes owed notes one by one)
+      if (e.payload.ok) { setRunning(false); made(); } else if (e.payload.error) { setRunning(false); setErr(e.payload.error); }
+    });
+    return () => { sub.then((f) => f()); };
+  }, [id]);
+  const start = () => {
+    setRunning(true);
+    setErr(null);
+    invoke("pn_notes_make", { id }).catch((e) => { setRunning(false); setErr(String(e)); });
+  };
+  const decline = () => {
+    invoke("pn_notes_owed", { id, op: "declined" }).then(() => { setSent(true); setOwed(null); }, (e) => setErr(String(e)));
+  };
+  return (
+    <div className="note" data-testid="make-notes" aria-live="polite">
+      <p>{t(running ? "page.mn.making" : "page.mn.noneNoNotes")}</p>
+      {owed?.waits && !sent && <p data-testid="notes-wait">{t("notesWin.waits")}</p>}
+      {sent && <p className="muted">{t("notesWin.sent")}</p>}
+      {!running && <><button className="primary" onClick={start}>{t("page.mn.make")}</button>{" "}
+        {owed?.waits && !sent && <button onClick={decline}>{t("notesWin.sendWithout")}</button>}</>}
+      {!running && <p className="muted">{t("page.mn.costFull")}</p>}
+      {(err || owed?.last_error) && <p className="err">{err ?? t("notesWin.lastTry", { why: owed?.last_error ?? "" })}</p>}
     </div>
   );
 }

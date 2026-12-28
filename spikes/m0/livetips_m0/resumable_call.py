@@ -98,7 +98,27 @@ def start_request(data: Path, now: dt.datetime) -> dict:
         raise ValueError("nothing to continue")
     req = dict(load(data)["request"])
     req["resume_file"] = o["file"]
+    writable_again(Path(o["file"]))
     return req
+
+
+def writable_again(md: Path) -> None:
+    """The call goes on: its files are written again. In a project kept on the server with a copy they may be read-only
+    (an older version marked them); the next pass takes them out of the copy until the call is done
+    (`sx3_drive.CopyHold`)."""
+    import stat
+    from . import call_layout as CL
+    m = CL.parse(md.name)
+    if not m:
+        return
+    for d in (md.parent, md.parent / CL.WORK_DIR):
+        for f in d.iterdir() if d.is_dir() else ():
+            n = CL.parse(f.name)
+            try:
+                if n and not n["prep"] and n["key"] == m["key"] and f.is_file() and not f.is_symlink() and not os.access(f, os.W_OK):
+                    os.chmod(f, f.stat().st_mode | stat.S_IWUSR)
+            except OSError:
+                pass
 
 
 def main(argv=None) -> int:

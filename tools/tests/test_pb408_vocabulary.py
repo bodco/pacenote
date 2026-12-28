@@ -18,7 +18,10 @@ BRIEF_UK = re.compile("бриф", re.I)
 # What a Windows user must never read (criterion 3): the Mac by name, in either language.
 MAC_WORDS = re.compile(r"\bMacs?\b|macOS|\bМак(?:а|у|ом|и|ів)?\b|\bМаці\b|\bМаку\b|\bМаком\b")
 # A Windows-visible text may name the Mac only here, with the reason.
-MAC_ALLOWED: dict[str, str] = {}
+MAC_ALLOWED: dict[str, str] = {
+    **{f"{lang}.json:storageWin.orgModeLater": "says the organization's mode is set on the Mac until Windows has it (PB-455)"
+       for lang in ("en", "uk")},
+}
 
 
 def load(path: Path) -> dict:

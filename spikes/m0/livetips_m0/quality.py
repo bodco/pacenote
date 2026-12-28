@@ -457,7 +457,7 @@ def write(path: Path, sections: dict) -> Path:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(old, f, ensure_ascii=False, indent=2, sort_keys=True)
             f.write("\n")
-        os.replace(tmp, path)
+        call_layout.replace_service(tmp, path)          # G8: the M3 copy's file is read-only on Windows
     except BaseException:
         try:
             os.unlink(tmp)

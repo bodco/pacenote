@@ -18,6 +18,12 @@ pub const MODULES: &[(&str, &[&str])] = &[
         "move", "card_local", "state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index",
         "index_search", "index_remove", "history", "restore"]),
     ("livetips_m0.company_sync", &["sync", "status"]),
+    // G8 and A20a: a colleague's call opened from the Pacenote server into `<data>\workspace\.open`
+    ("livetips_m0.remote_open", &["list", "open", "close", "sweep"]),
+    // G8 (M2): an own call kept on the server alone: the list rebuilt from the server, its text brought back
+    ("livetips_m0.m2_calls", &["rebuild", "open"]),
+    // G8: the first-run choice, the account default and the server's mode per project
+    ("livetips_m0.storage_prefs", &["status", "confirm", "set_default", "reconcile", "dismiss"]),
 ];
 
 /// G5 and H20: the team and phone calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change
@@ -174,6 +180,47 @@ mod tests {
         assert!(!allowed("livetips_m0.team_calls", "delete"));
         assert!(allowed("livetips_m0.team_calls", "comments") && allowed("livetips_m0.team_calls", "access_set"));
         assert!(!allowed("livetips_m0.pn_account", "login"));
+    }
+
+    /// The shapes the shell really sends to the core, one per channel, shared with the core's tests through
+    /// `spikes/m0/tests/fixtures/shell_requests.json` (tests/test_shell_request_shape.py drives the modules with it).
+    /// QA of 7736983c: the core read `args` where this file sends the fields flat. The file is compared here, so the
+    /// two cannot drift apart; `PN_WRITE_SHELL_FIXTURE=1 cargo test shell_requests` writes it again after a change.
+    #[test]
+    fn shell_requests_match_the_cores_fixture() {
+        let account = json!({ "email": "mike@example.com", "device_id": "d", "access": "shell" });
+        let modules: serde_json::Map<String, Value> = MODULES.iter().map(|(m, ops)| (m.to_string(), json!(ops))).collect();
+        let doc = json!({
+            "server": {
+                "modules": Value::Object(modules),
+                "example": request("open", &json!({ "slug": "orbit", "id": "2026-12-23-1000-weekly-sync.app.md", "page": "own",
+                                                    "session": "dropped", "op": "dropped" }), Some(&account)),
+            },
+            "sx3": crate::sx3::request("after_call", "orbit", &json!({ "workspace": "C:/w", "session": "dropped" }), Some(&account), "KEY"),
+            "sync": crate::sync::request("sync", Some(&account), "PC-1", None),
+            "account": crate::account::request(&json!({ "op": "rights", "session": "dropped" }), Some(&account), "PC-1").unwrap(),
+            "analytics": crate::analytics::flush_request(Some(&account)),
+            "pull": crate::pull::request(&account, "en", true),
+        });
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spikes/m0/tests/fixtures/shell_requests.json");
+        let text = serde_json::to_string_pretty(&doc).unwrap() + "\n";
+        if std::env::var("PN_WRITE_SHELL_FIXTURE").is_ok() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the shared fixture")).unwrap();
+        assert_eq!(saved, doc, "the shell's request shapes changed: write the fixture again and run the core's test");
+        // a field of ours never travels under a name the shell drops or replaces
+        assert_eq!(doc["server"]["example"]["op"], "open");
+        assert_eq!(doc["server"]["example"]["session"], account);
+        assert_eq!(doc["server"]["example"]["page"], "own");
+    }
+
+    #[test]
+    fn the_name_of_an_open_copy_travels_as_page_and_never_as_the_session() {
+        // QA of 7736983c: `session` is the account's here, so a page's open copy is named by `page` (remote_open, m2_calls)
+        let r = request("open", &json!({ "page": "own", "slug": "orbit", "id": "x.app.md" }), Some(&json!({ "email": "mike@example.com" })));
+        assert_eq!((r["page"].as_str(), r["slug"].as_str(), r["op"].as_str()), (Some("own"), Some("orbit"), Some("open")));
+        assert_eq!(r["session"], json!({ "email": "mike@example.com" }));
     }
 
     #[test]

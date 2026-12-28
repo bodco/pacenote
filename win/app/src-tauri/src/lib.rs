@@ -6,6 +6,7 @@ pub mod agent;
 pub mod ai;
 pub mod aijobs;
 pub mod analysis;
+pub mod notesowed;
 pub mod audio;
 pub mod browser;
 pub mod datafolder;
@@ -43,6 +44,7 @@ pub mod rec;
 pub mod setup;
 pub mod sheet;
 pub mod sync;
+pub mod pull;
 pub mod slice7;
 pub mod tips;
 pub mod secret;
@@ -57,7 +59,10 @@ pub mod strip;
 pub mod speakers;
 pub mod stall;
 pub mod judge;
+mod keeper;
 pub mod winact;
+pub mod m2;
+pub mod m3watch;
 
 use serde::Serialize;
 use std::io::{BufRead, BufReader};
@@ -84,6 +89,13 @@ struct TipsPage {
     pending: Mutex<Vec<String>>,
     /// The call's tips engine (`tips::Engine` as u8): without a running one HELP NOW and questions answer with a line.
     engine: std::sync::atomic::AtomicU8,
+    /// Try again on the "tips stopped" notice, taken by the call's loop.
+    retry: AtomicBool,
+}
+
+/// Try again: the call's loop starts the engine (nothing to do when tips run or no call does).
+fn retry_tips(app: &AppHandle) {
+    app.state::<TipsPage>().retry.store(true, Ordering::SeqCst);
 }
 
 impl TipsPage {
@@ -187,8 +199,59 @@ fn finish_left_tails(bundled: Option<PathBuf>) {
     }
 }
 
+/// Owed notes (QA live, 0.36.1): at start, after the tails, the notes a stopped run owes (`notes_owed due`), oldest
+/// first, one at a time, never during a call; a call whose Continue offer is open is looked at again once it ends. A
+/// failed try is noted (`tried`; after three starts the page's button is the way). Then, as Rewrite notes does, the
+/// call's server copy, and for a project on the server alone the pass that uploads the notes and removes the call.
+/// Not resumed here: the Notion page, the tasks, the call analysis and the Meet record of that call.
+fn write_left_notes(app: &AppHandle, bundled: Option<PathBuf>) {
+    let Ok(core) = sidecar::probe_here(bundled) else { return };
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    let python = setup::venv_python(&data);
+    if !python.exists() {
+        return;
+    }
+    let ident = line::current().credential_target.clone();
+    let version = app.package_info().version.to_string();
+    let running = || app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true);
+    for _ in 0..2 {
+        // review of 0e8b0833: the call first, then due, so a running call's mark is never judged
+        if running() {
+            return;
+        }
+        let due = match notesowed::run(&python, &core.root, &data, "due", None, &[]) {
+            Ok(v) => v,
+            Err(e) => {
+                tips::log_window(&data, &format!("owed notes: {e}"));
+                return;
+            }
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let (write, wait) = notesowed::plan(&due, running(), now);
+        for md in write {
+            if running() {
+                return;
+            }
+            tips::log_window(&data, &format!("launch: writing the notes a stopped run owes: {}", md.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            if !notes_expected(&ident) {
+                let _ = notesowed::run(&python, &core.root, &data, "tried", Some(&md), &[("error", "no_ai")]);
+                continue;
+            }
+            if write_notes(app, &python, &core.root, &data, &ident, md.clone()) {
+                after_owed(app, &core, &data, &md, &version);
+            } else {
+                let _ = notesowed::run(&python, &core.root, &data, "tried", Some(&md), &[("error", "notes_failed")]);
+            }
+        }
+        match wait {
+            Some(d) => std::thread::sleep(d),
+            None => return,
+        }
+    }
+}
+
 fn window_lang() -> String {
-    UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()).unwrap_or_else(ui_lang)
+    ui_lang()
 }
 
 /// A Windows toast (tauri-plugin-notification). The installed app has its AUMID from the NSIS install; a click on the
@@ -708,7 +771,21 @@ fn pn_call_start(
     } else {
         // another start ends the offer to continue the last call (ResumableCall.mayRemove(.otherStart))
         let _ = std::fs::remove_file(data.join("state").join("resumable-call.json"));
-        let mut req = call::start_request(&args, &project)?;
+        // G8 (M2): a project kept on the server alone records into its temporary workspace folder; its own folder
+        // stays the project root for the tips, the series and the preparation (project_root)
+        let slug = sheet::current_slug(&data);
+        let place = match &slug {
+            Some(s) if m2::needs_place(&data, s) => m2::place(&core.python, &core.root, &data, s)?,
+            Some(_) => None,
+            None => None,
+        };
+        let mut req = call::start_request(&args, place.as_deref().unwrap_or(&project))?;
+        if place.is_some() {
+            // QA live (0.36.1): the transcript's header names the project, not its workspace folder (the project's id),
+            // as the Mac's request does with its slug
+            req["slug"] = serde_json::json!(slug.clone().unwrap_or_default());
+            req["project_root"] = serde_json::json!(project.display().to_string());
+        }
         // PB-121: Tip frequency off starts the call with the Tips switch off (CallEngine.start)
         if settings::tip_frequency(&settings::read(&data)) == "off" {
             req["tip_frequency"] = serde_json::json!("off");
@@ -760,6 +837,7 @@ fn pn_call_start(
     let core_root = core.root.clone();
     let identifier = l.credential_target.clone();
     let identifier2 = l.credential_target.clone();
+    let notes_expected = notes_expected(&l.credential_target); // owed notes: only when the call gets notes at all
     let sync_version = app.package_info().version.to_string();
     let call_began = std::time::Instant::now();
     std::thread::spawn(move || {
@@ -772,6 +850,7 @@ fn pn_call_start(
         live.event_end_ms = args.event_end_ms;
         live.event = call::event_ref(&args);
         let mut tick = 0u64;
+        let mut marked = false;
         // W15 (A22, PB-262): the recorder saved the call and finishes its tail in the background; the call ends for the
         // window now and the slot is free for the next call, the after-call work waits for the recorder's exit
         let mut tail: Option<Child> = None;
@@ -782,6 +861,17 @@ fn pn_call_start(
             if let Some(s) = status {
                 let v = call::view(&s);
                 if last.as_ref() != Some(&v) {
+                    // owed notes (QA live, 0.36.1): marked as soon as the transcript is known, so a quit after Stop, in
+                    // the tail or during the notes, or a killed process, still gets its notes at the next start
+                    if notes_expected && !marked && !v.file.is_empty() {
+                        marked = true;
+                        let (py, root, d, f) = (python.clone(), core_root.clone(), data.clone(), PathBuf::from(&v.file));
+                        std::thread::spawn(move || {
+                            if let Err(e) = notesowed::run(&py, &root, &d, "mark", Some(&f), &[]) {
+                                tips::log_window(&d, &format!("owed notes: not marked: {e}"));
+                            }
+                        });
+                    }
                     let _ = app.emit("pn://call-status", v.clone());
                     last = Some(v);
                 }
@@ -829,24 +919,25 @@ fn pn_call_start(
         }
         strip::hide(&app);
         live.end();
-        if let Err(e) = evidence::run(&python, &core_root, &data, "call_end", &serde_json::json!({}), None, |_| {}) {
-            tips::log_window(&data, &format!("project memory: {e}"));
-        }
+        notices::tips_back(&app); // Try again belongs to the call
+        let end = call::read_status(&data).map(|s| call::view(&s));
+        let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
+        let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
+        // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
+        let part = (ok && !file.is_empty()).then(|| serde_json::json!({"file": file, "request": part_req, "started": part_started}));
+        close_call(
+            part.as_ref(),
+            |part| resumable(&python, &core_root, &data, &["ended"], Some(part)).map(|_| ()),
+            || evidence::run(&python, &core_root, &data, "call_end", &serde_json::json!({}), None, |_| {}).map(|_| ()),
+            |line| tips::log_window(&data, line),
+        );
         expand_card(&app, false); // B11: the after-call screen needs the full window, without taking the focus
         notices::call_ended(&app);
         set_call_menu(&app, false);
         set_call_keys(&app, &data, false);
-        let end = call::read_status(&data).map(|s| call::view(&s));
-        let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
-        let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
         let error = (!ok).then(|| recorder_tail(&data));
         let _ = app.emit("pn://call-done", CallDone { ok, file: file.clone(), error, finishing: tail.is_some() });
         if ok && !file.is_empty() {
-            // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
-            let part = serde_json::json!({"file": file, "request": part_req, "started": part_started});
-            if let Err(e) = resumable(&python, &core_root, &data, &["ended"], Some(&part)) {
-                tips::log_window(&data, &format!("continue: state not saved: {e}"));
-            }
             let _ = app.emit("pn://continue-offer", ());
             let had_tail = tail.is_some();
             let minutes = call_began.elapsed().as_secs() / 60; // the call's own length, not the tail's
@@ -862,6 +953,11 @@ fn pn_call_start(
                 // PB-172 (DeadCall.skipsNotes): nothing was recorded, no notes, no Notion page, no quality
                 tips::log_window(&data, "call: no lines, the notes after the call are skipped");
             } else {
+                // G8 (M2): the call's files are pending before anything else runs (the crash scan finds them too)
+                let reg = m2::register(&python, &core_root, &data, std::path::Path::new(&file));
+                if reg["ok"].as_bool() == Some(false) {
+                    tips::log_window(&data, &format!("storage: the call's files were not registered: {}", reg["error"]));
+                }
                 write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
                 let md = PathBuf::from(&file);
                 let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
@@ -881,12 +977,14 @@ fn pn_call_start(
                 tasksrc::after_call(&app, &data, &md);
                 // W15 (C10): the call's copy on the Pacenote server, once its notes are there (nothing is sent unless
                 // the project syncs and the PM is signed in: the core checks both first)
-                let slug = sheet::current_slug(&data);
+                // G8: the call's own project (a call in a workspace folder belongs to its project, not the current one)
+                let slug = m2::slug_of(&python, &core_root, &data, &md).or_else(|| sheet::current_slug(&data));
                 // PB-388: the calendar event the call started from (its uid and start, taken at the start) stays with
                 // the call's state; only its key goes to the server
                 let event = call::event_ref(&args);
-                if let Err(e) = sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref(), event.as_ref()) {
-                    tips::log_window(&data, &format!("sync: {e}"));
+                match sync::run(&python, &core_root, &data, &line::current(), &sync_version, "sync", std::path::Path::new(&file), slug.as_deref(), event.as_ref()) {
+                    Ok(v) => pull::tell(&app, &v, std::path::Path::new(&file)),
+                    Err(e) => tips::log_window(&data, &format!("sync: {e}")),
                 }
                 let _ = app.emit("pn://call-sync", ());
                 // C13 (A7): the call's analysis after it ends, when the person's switch is on (the core checks it,
@@ -911,17 +1009,19 @@ fn pn_call_start(
                 // G8, G9: a project kept on the server: its copy's check (M3), then the graph of this call and the backfill
                 if let Some(s) = slug.as_deref().filter(|s| sx3::on_server(&data, s)) {
                     let a = &app;
-                    match sx3::run(&python, &core_root, &data, &line::current(), &sync_version, "after_call", s, &serde_json::json!({}),
-                        |ev| { let _ = a.emit("pn://sx3", serde_json::json!({ "slug": s, "event": ev })); }) {
-                        Err(e) => { tips::log_window(&data, &format!("storage: {e}")); }
-                        // PB-279: paused (a call began, battery under 20%, a metered network): the files stay pending, asked again by itself
-                        Ok(ans) if sx3::paused_of(&ans).is_some() => {
+                    let ans = sx3::run(&python, &core_root, &data, &line::current(), &sync_version, "after_call", s, &serde_json::json!({}),
+                        |ev| { let _ = a.emit("pn://sx3", serde_json::json!({ "slug": s, "event": ev })); });
+                    match ans {
+                        // PB-279: paused (a call began, battery under 20%, a metered network); G8: files still wait (offline, a
+                        // refusal, not read back yet) or a call is not done on this PC: a pass every 5 minutes, each logged
+                        ans if m2::again(&ans) => {
+                            m2::log_waits(&data, s, &ans);
                             let (app2, slug2) = (app.clone(), s.to_string());
                             let slug3 = slug2.clone();
-                            sx3::retry_paused(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2, serde_json::json!({}),
+                            m2::keep_uploading(python.clone(), core_root.clone(), data.clone(), sync_version.clone(), slug2,
                                 move |ev| { let _ = app2.emit("pn://sx3", serde_json::json!({ "slug": slug3, "event": ev })); });
                         }
-                        Ok(_) => {}
+                        _ => {}
                     }
                 }
             }
@@ -942,7 +1042,7 @@ struct Live {
     req: serde_json::Value,
     identifier: String,
     started: bool,
-    engine: Option<Child>,
+    engine: keeper::Keeper,
     tips: Option<tips::Tail>,
     transcript: Option<tips::Tail>,
     /// W12: the call's `<stem>.speakers.json` (names by voice), pushed to the page on every change
@@ -967,11 +1067,91 @@ struct Live {
     onyou_busy: Arc<AtomicBool>,
 }
 
+/// What a start of the tips engine needs, on its own so a restart runs off the call's loop.
+struct EngineStart {
+    app: AppHandle,
+    data: PathBuf,
+    req: serde_json::Value,
+    identifier: String,
+    python: PathBuf,
+    core: PathBuf,
+    file: String,
+    tips_file: String,
+    inbox: String,
+}
+
+impl EngineStart {
+    /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
+    /// `join`: the call runs already (a restart).
+    fn run(&self, join: bool) -> Result<Child, tips::Engine> {
+        // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
+        let key = match secret::get(&secret::target(&self.identifier)) {
+            Ok(Some(k)) => Some(k),
+            Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
+            Ok(None) => {
+                tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
+                let t = notices::texts(&ui_lang());
+                notices::post(&self.app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
+                return Err(tips::Engine::NoKey);
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                return Err(tips::Engine::Failed);
+            }
+        };
+        let state = self.data.join("state");
+        let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        tips::carry_over_spend(&self.data, &chrono_now().chars().take(7).collect::<String>());
+        let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, self.req.get("ui_lang").and_then(|v| v.as_str()).unwrap_or("en")));
+        // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
+        match settings::run(&self.python, &self.core, &self.data, "sidecar", None) {
+            Ok(v) => settings::merge_sidecar(&mut cfg, &v["sidecar"]),
+            Err(e) => tips::log_window(&self.data, &format!("settings for the tips engine: {e} (defaults used)")),
+        }
+        // B16: the call's project memory (EvidenceLive.sidecarBlock), when it is on and the call is in a project
+        match evidence::run(&self.python, &self.core, &self.data, "live", &serde_json::json!({"file": self.file}), None, |_| {}) {
+            Ok(v) => evidence::merge_live(&mut cfg, &v["block"]),
+            Err(e) => tips::log_window(&self.data, &format!("project memory for the tips engine: {e}")),
+        }
+        // G4: the Company playbook's copy of the call's organization (CompanyPlaybook.sidecarBlock), searched here only
+        if let Some(pb) = company::block(&self.data, self.req.get("project_dir").and_then(|v| v.as_str()).unwrap_or("")) {
+            cfg["company_playbook"] = pb;
+        }
+        // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
+        if let Some(p) = ai::read_plan(&self.data) {
+            ai::merge_sidecar(&mut cfg, &p);
+        }
+        let cfg_path = state.join("sidecar-config.json");
+        if let Err(e) = std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()) {
+            tips::log_window(&self.data, &format!("tips engine not started: sidecar-config.json: {e}"));
+            return Err(tips::Engine::Failed);
+        }
+        let md = PathBuf::from(&self.file);
+        let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        let out = self.data.join("runs").join(stem);
+        let status = state.join("status.json");
+        let (tips_out, inbox_p) = (PathBuf::from(&self.tips_file), PathBuf::from(&self.inbox));
+        let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
+        match tips::engine(&self.python, &self.core, &self.data, &files, key.as_deref(), join).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+            Ok(child) => {
+                let _ = job::adopt(&child);
+                tips::log_window(&self.data, &format!("tips engine started (AI: {})", tips::ai_route(key.as_deref())));
+                Ok(child)
+            }
+            Err(e) => {
+                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
+                Err(tips::Engine::Failed)
+            }
+        }
+    }
+}
+
 impl Live {
     fn new(app: &AppHandle, data: &std::path::Path, req: serde_json::Value, identifier: String) -> Self {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: None, tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, event: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
+        app.state::<TipsPage>().retry.store(false, Ordering::SeqCst);
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: keeper::Keeper::new(keeper::CALM), tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, event: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -1005,23 +1185,25 @@ impl Live {
             }
             self.speakers = Some(speakers::Watch::new(file));
             self.threads = winact::threads_file(tips_file).map(tips::Tail::new);
-            let state = match self.start_engine(app, python, core, file, tips_file, s, &ui) {
+            let state = match self.engine_start(app, python, core, s).run(false) {
                 Ok(c) => {
-                    self.engine = Some(c);
+                    self.engine.first(c);
                     tips::Engine::Running
                 }
-                Err(e) => e,
+                Err(e) => {
+                    if e == tips::Engine::Failed {
+                        notices::tips_stopped(app, notices::texts(&ui_lang()).engine_failed);
+                    }
+                    e
+                }
             };
             page.engine.store(state as u8, Ordering::SeqCst);
             slice7::call_started(app, &self.data, &self.req, s, python, core); // W14: talk, recording, consent, PowerPoint
         }
-        // an engine that stopped during the call: questions get a line instead of going to an inbox nobody reads
+        // an engine that stopped during the call starts again once, in the background; then the person decides
         let ending = matches!(s.get("state").and_then(|v| v.as_str()), Some("stopping" | "stopped"));
-        if let Some(c) = self.engine.as_mut().filter(|_| !ending) {
-            if page.engine.load(Ordering::SeqCst) == tips::Engine::Running as u8 && matches!(c.try_wait(), Ok(Some(_))) {
-                page.engine.store(tips::Engine::Failed as u8, Ordering::SeqCst);
-                tips::log_window(&self.data, "tips engine stopped during the call (logs/tips-engine.log)");
-            }
+        if !ending {
+            self.keep_engine(app, python, core, s, file);
         }
         let raw = with_minutes_left(s, self.event_end_ms, now_ms()).to_string();
         if raw != self.last_status {
@@ -1101,75 +1283,50 @@ impl Live {
         });
     }
 
-    /// The engine of the call, or why there is none (no key and no Claude Code, or another failure in logs/window.log).
-    fn start_engine(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, file: &str, tips_file: &str, s: &serde_json::Value, ui: &str) -> Result<Child, tips::Engine> {
-        // W12: no key of its own: Claude Code on the person's Claude account (route "code"), when it is installed
-        let key = match secret::get(&secret::target(&self.identifier)) {
-            Ok(Some(k)) => Some(k),
-            Ok(None) if tips::find_claude_cli(std::env::var_os("PATH")).is_some() => None,
-            Ok(None) => {
-                tips::log_window(&self.data, "tips engine not started: no Claude key and no Claude Code (Settings in the main window)");
-                let t = notices::texts(&ui_lang());
-                notices::post(app, t.no_ai, notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
-                return Err(tips::Engine::NoKey);
-            }
-            Err(e) => {
-                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                return Err(tips::Engine::Failed);
-            }
+    fn engine_start(&self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, s: &serde_json::Value) -> EngineStart {
+        let of = |k: &str| s.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        EngineStart {
+            app: app.clone(), data: self.data.clone(), req: self.req.clone(), identifier: self.identifier.clone(),
+            python: python.to_path_buf(), core: core.to_path_buf(), file: of("file"), tips_file: of("tips_file"), inbox: of("inbox_file"),
+        }
+    }
+
+    /// keeper.rs: the engine that died is started again once; if that one dies too, the window says so with Try again.
+    fn keep_engine(&mut self, app: &AppHandle, python: &std::path::Path, core: &std::path::Path, s: &serde_json::Value, file: &str) {
+        let page = app.state::<TipsPage>();
+        let retry = page.retry.swap(false, Ordering::SeqCst);
+        let start = self.engine_start(app, python, core, s);
+        let (data, state) = (self.data.clone(), self.data.join("state"));
+        // the engine reads the status itself and may end with the call before this loop saw it: ask the file as it is now
+        let going = || {
+            call::read_status(&data).is_some_and(|n| {
+                n.get("file").and_then(|v| v.as_str()) == Some(file) && !matches!(n.get("state").and_then(|v| v.as_str()), Some("stopping" | "stopped"))
+            })
         };
-        let state = self.data.join("state");
-        let core_cfg: serde_json::Value = std::fs::read(self.data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        tips::carry_over_spend(&self.data, &chrono_now().chars().take(7).collect::<String>());
-        let mut cfg = tips::sidecar_config(&self.req, &core_cfg, &self.data, &tips::tips_lang(&self.req, ui));
-        // W15 (B13, H2): Settings > Tips and the call agent, as CallEngine.startSidecar reads them from AppConfig
-        match settings::run(python, core, &self.data, "sidecar", None) {
-            Ok(v) => settings::merge_sidecar(&mut cfg, &v["sidecar"]),
-            Err(e) => tips::log_window(&self.data, &format!("settings for the tips engine: {e} (defaults used)")),
-        }
-        // B16: the call's project memory (EvidenceLive.sidecarBlock), when it is on and the call is in a project
-        match evidence::run(python, core, &self.data, "live", &serde_json::json!({"file": file}), None, |_| {}) {
-            Ok(v) => evidence::merge_live(&mut cfg, &v["block"]),
-            Err(e) => tips::log_window(&self.data, &format!("project memory for the tips engine: {e}")),
-        }
-        // G4: the Company playbook's copy of the call's organization (CompanyPlaybook.sidecarBlock), searched here only
-        if let Some(pb) = company::block(&self.data, self.req.get("project_dir").and_then(|v| v.as_str()).unwrap_or("")) {
-            cfg["company_playbook"] = pb;
-        }
-        // B2, B3: Settings > AI (routes, switch, chain, models) as the core planned them
-        if let Some(p) = ai::read_plan(&self.data) {
-            ai::merge_sidecar(&mut cfg, &p);
-        }
-        let cfg_path = state.join("sidecar-config.json");
-        if let Err(e) = std::fs::write(&cfg_path, serde_json::to_vec_pretty(&cfg).unwrap_or_default()) {
-            tips::log_window(&self.data, &format!("tips engine not started: sidecar-config.json: {e}"));
-            return Err(tips::Engine::Failed);
-        }
-        let inbox = s.get("inbox_file").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let md = PathBuf::from(file);
-        let stem = md.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-        let out = self.data.join("runs").join(stem);
-        let status = state.join("status.json");
-        let (tips_out, inbox_p) = (PathBuf::from(tips_file), PathBuf::from(&inbox));
-        let files = tips::EngineFiles { config: &cfg_path, md: &md, status: &status, tips_out: &tips_out, inbox: &inbox_p, out: &out, state: &state };
-        match tips::engine(python, core, &self.data, &files, key.as_deref()).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
-            Ok(child) => {
-                let _ = job::adopt(&child);
-                tips::log_window(&self.data, &format!("tips engine started (AI: {})", tips::ai_route(key.as_deref())));
-                Ok(child)
+        let Some(e) = self.engine.step(retry, going, |since| keeper::listens(&state, since), || Box::new(move || start.run(true))) else { return };
+        page.engine.store(e as u8, Ordering::SeqCst);
+        match e {
+            tips::Engine::Restarting => {
+                tips::log_window(&self.data, if retry { "tips engine: starting again (Try again)" } else { "tips engine stopped during the call, starting it again once (logs/tips-engine.log)" });
+                notices::tips_back(app);
+                if retry {
+                    page.push(app, tips::toast_js(tips::engine_restarting_line(&ui_lang())));
+                }
             }
-            Err(e) => {
-                tips::log_window(&self.data, &format!("tips engine not started: {e}"));
-                notices::post(app, notices::texts(&ui_lang()).engine_failed, notices::Level::Error, None);
-                Err(tips::Engine::Failed)
+            tips::Engine::Running => tips::log_window(&self.data, "tips engine: running again"),
+            tips::Engine::Failed => {
+                tips::log_window(&self.data, "tips engine: stopped again, tips are off until Try again (logs/tips-engine.log)");
+                notices::tips_stopped(app, notices::texts(&ui_lang()).tips_stopped);
             }
+            _ => {}
         }
     }
 
     /// The chosen preparation's files next to the transcript before the tips engine starts (the core copies them).
     fn adopt_prep(&self, python: &std::path::Path, core: &std::path::Path, file: &str) {
         let Some(base) = self.prep_base.as_deref() else { return };
-        let mut c = prep::adopt_command(python, core, &self.data, base, std::path::Path::new(file));
+        let root = self.req.get("project_root").and_then(|v| v.as_str());
+        let mut c = prep::adopt_command(python, core, &self.data, base, std::path::Path::new(file), root);
         match c.spawn() {
             Ok(mut child) => {
                 let _ = job::adopt(&child);
@@ -1530,6 +1687,12 @@ struct NotesDone {
     ok: bool,
     path: Option<String>,
     error: Option<String>,
+    /// The call's id (its transcript's file name): a page acts only on its own call (review of 0e8b0833).
+    id: String,
+}
+
+fn call_id(md: &std::path::Path) -> String {
+    md.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// After a call: its local numbers (livetips_m0.quality, <stem>.quality.json). `pn://call-quality` with the summary.
@@ -1609,12 +1772,16 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         _ => return tips::find_notes(&md).is_some(),
     };
     if !rewrite && tips::find_notes(&md).is_some() {
+        clear_owed(python, core, data, &md);
         return true;
     }
-    let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None }); // started
+    // owed notes: one writer per call (the after-call step, the start, Try again and the page's button never write twice)
+    let Some(_writing) = Writing::begin(&md) else { return tips::find_notes(&md).is_some() };
+    let _ = app.emit("pn://call-notes", NotesDone { ok: false, path: None, error: None, id: call_id(&md) }); // started
+    let _work = pull::NotesWork::begin(&md);
     let ev = evidence::notes_args(python, core, data, &md); // B16: the notes compare with the project memory
     let r = tips::notes(python, core, data, &md, key.as_deref()).and_then(|mut c| {
-        c.args(&ev);
+        c.args(&ev).args(["--phone-notes", &ui_lang()]); // C10: the phone's notes stay in a file written again
         if rewrite {
             c.arg("--rewrite");
         }
@@ -1636,8 +1803,44 @@ fn write_notes_as(app: &AppHandle, python: &std::path::Path, core: &std::path::P
         let t = notices::texts(&ui_lang());
         notices::post(app, t.notes_failed, notices::Level::Error, Some((notices::Act::RetryNotes(md.display().to_string()), t.try_again.into())));
     }
-    let _ = app.emit("pn://call-notes", NotesDone { ok, path, error });
+    if ok {
+        clear_owed(python, core, data, &md);
+    }
+    let _ = app.emit("pn://call-notes", NotesDone { ok, path, error, id: call_id(&md) });
     ok
+}
+
+/// A Claude key or Claude Code: the notes step can run (write_notes_as asks the same).
+fn notes_expected(identifier: &str) -> bool {
+    matches!(secret::get(&secret::target(identifier)), Ok(Some(_))) || tips::find_claude_cli(std::env::var_os("PATH")).is_some()
+}
+
+fn clear_owed(python: &std::path::Path, core: &std::path::Path, data: &std::path::Path, md: &std::path::Path) {
+    if let Err(e) = notesowed::run(python, core, data, "clear", Some(md), &[("why", "notes")]) {
+        tips::log_window(data, &format!("owed notes: mark not cleared: {e}"));
+    }
+}
+
+static WRITING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The notes of this call are being written; a second writer gets None.
+struct Writing(PathBuf);
+
+impl Writing {
+    fn begin(md: &std::path::Path) -> Option<Self> {
+        let mut w = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        if w.iter().any(|p| p == md) {
+            return None;
+        }
+        w.push(md.to_path_buf());
+        Some(Writing(md.to_path_buf()))
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        WRITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p != &self.0);
+    }
 }
 
 /// The tips panel: on top, out of the taskbar, hidden from screen capture (WDA_EXCLUDEFROMCAPTURE, as the Mac panel's
@@ -1759,13 +1962,46 @@ pub(crate) fn show_quietly(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
-/// The interface language of the main window's last call request (the tips page follows it).
+/// The interface language: what the window said in this run, else what it said last time (QA live, 0.36.1: a notice at
+/// the start came in English in a Ukrainian window, as the only place looked at was the last call's request).
 pub(crate) fn ui_lang() -> String {
-    let data = line::data_dir(&line::current(), line::appdata()).ok();
-    let req = data.and_then(|d| std::fs::read(d.join("control").join("start.json")).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-    match req.as_ref().and_then(|r| r.get("ui_lang")).and_then(|v| v.as_str()) {
+    if let Some(l) = UI_LANG.lock().map(|l| l.clone()).ok().filter(|l| !l.is_empty()) {
+        return l;
+    }
+    line::data_dir(&line::current(), line::appdata()).map(|d| saved_lang(&d)).unwrap_or_else(|_| "en".into())
+}
+
+/// The language kept in the data folder (`state/ui-lang`), else the one of the last call's request, else English.
+fn saved_lang(data: &std::path::Path) -> String {
+    let kept = std::fs::read_to_string(data.join("state").join("ui-lang")).ok().map(|s| s.trim().to_string());
+    let last = || {
+        let b = std::fs::read(data.join("control").join("start.json")).ok()?;
+        serde_json::from_slice::<serde_json::Value>(&b).ok()?.get("ui_lang")?.as_str().map(String::from)
+    };
+    match kept.filter(|l| l == "uk" || l == "en").or_else(last).as_deref() {
         Some("uk") => "uk".into(),
         _ => "en".into(),
+    }
+}
+
+fn keep_lang(data: &std::path::Path, lang: &str) {
+    let f = data.join("state").join("ui-lang");
+    if std::fs::read_to_string(&f).map(|s| s.trim() == lang).unwrap_or(false) {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(data.join("state")).and_then(|_| std::fs::write(&f, lang)) {
+        tips::log_window(data, &format!("the window's language was not kept: {e}"));
+    }
+}
+
+/// A notice at the start waits (at most 10 s) for the window to say its language: the first start of a build that
+/// keeps it has nothing kept yet.
+fn wait_for_lang() {
+    for _ in 0..100 {
+        if UI_LANG.lock().map(|l| !l.is_empty()).unwrap_or(true) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 
@@ -1878,6 +2114,9 @@ fn pn_tips_action(app: AppHandle, msg: serde_json::Value, call: State<'_, Call>,
     // PB-294: no engine to answer (no key, or it failed): a line in the window instead of an inbox nobody reads
     if let Some(js) = tips::no_engine_reply(&act, tips::Engine::from_u8(page.engine.load(Ordering::SeqCst)), &ui_lang()) {
         page.push(&app, js);
+        if page.engine.load(Ordering::SeqCst) == tips::Engine::Failed as u8 {
+            notices::tips_stopped(&app, notices::texts(&ui_lang()).tips_stopped); // its Try again, if it was closed
+        }
         return Ok(());
     }
     match act {
@@ -2138,8 +2377,8 @@ fn analytics_loop(app: AppHandle) {
     std::thread::sleep(std::time::Duration::from_secs(60));
     loop {
         if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
-            for (_, root) in sheet::registry(&data).0 {
-                let live = root.join("live");
+            let roots = sheet::registry(&data).0.into_iter().map(|(_, root)| root.join("live"));
+            for live in roots.chain(m2::live_folders(&data)) {
                 if live.is_dir() {
                     analytics_step(&app, &["call".into(), "--live".into(), live.to_string_lossy().into_owned()]);
                 }
@@ -2417,11 +2656,45 @@ fn project_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(call::default_project_dir(&docs, &line::current().product_name))
 }
 
+/// The current project's calls: its folder's, those waiting in the temporary workspace and, for a project kept on the
+/// Pacenote server alone, those whose files left this PC after a verified upload (G8, M2), newest first.
+fn project_calls(app: &AppHandle) -> Result<Vec<calls::CallRow>, String> {
+    let root = project_dir(app)?;
+    let mut rows = calls::rows_in(&root.join("live"));
+    let mut server = vec![];
+    if let Ok(data) = line::data_dir(&line::current(), line::appdata()) {
+        if let Some(slug) = sheet::current_slug(&data) {
+            if let Some(f) = m2::folder_of(&data, &slug) {
+                rows.extend(calls::rows_in(&f.join("live")));
+            }
+            server = m2::removed_rows(&data, &slug);
+        }
+    }
+    Ok(calls::merged(rows, server))
+}
+
 /// Recent calls for Home (read only, newest first).
 #[tauri::command]
 fn pn_calls_list(app: AppHandle) -> Result<Vec<calls::CallRow>, String> {
     let data = line::data_dir(&line::current(), line::appdata())?;
-    Ok(calls::visible(calls::list(&project_dir(&app)?), &calls::hidden_ids(&data)))
+    Ok(calls::visible(project_calls(&app)?, &calls::hidden_ids(&data)))
+}
+
+/// G8 (M2): the page of an own call kept on the server alone brings its text back first (`m2_calls open`, purpose
+/// `open`, into `<data>\workspace\.open`); `{ok, down}` as the core answers it, never a path or a token.
+#[tauri::command]
+async fn pn_m2_open(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<serde_json::Value, String> {
+    let (core, data) = core_and_data(&bundled)?;
+    let slug = sheet::current_slug(&data).ok_or("No project")?;
+    let version = app.package_info().version.to_string();
+    off_main(move || {
+        let a = server::run(&core.python, &core.root, &data, &line::current(), &version, "livetips_m0.m2_calls", "open", &serde_json::json!({ "slug": slug, "id": id, "page": "own" }))?;
+        if let Some(c) = m2::refusal(&a) {
+            tips::log_window(&data, &format!("storage: open {}: {c}", if a["down"] == true || a["offline"] == true { "(down)" } else { "" }));
+        }
+        Ok(serde_json::json!({ "ok": a["ok"] == true, "down": a["down"] == true || a["offline"] == true, "error": a["error"] }))
+    })
+    .await
 }
 
 /// The notes text of a call named by an id from `pn_calls_list` (the page renders it itself, offline).
@@ -2530,12 +2803,16 @@ async fn pn_call_lists_edit(app: AppHandle, bundled: State<'_, Bundled>, id: Str
     if list != "decisions" && list != "risks" && list != "agenda" {
         return Err("Unknown list".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_page_edit");
         c.arg("--md").arg(&md);
-        winact::run_text(c, &serde_json::json!({ "list": list, "items": items }).to_string())
+        let r = winact::run_text(c, &serde_json::json!({ "list": list, "items": items }).to_string());
+        if list != "agenda" && r.is_ok() {
+            pull::send_later(&app, &core, &data, &md, call_slug(&core, &data, &md)); // C10: the edit goes to the server too
+        }
+        r
     })
     .await
 }
@@ -2592,7 +2869,7 @@ async fn pn_call_analysis(app: AppHandle, bundled: State<'_, Bundled>, id: Strin
     if op == "auto" || !analysis::OPS.contains(&op.as_str()) {
         return Err("Unknown analysis action".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, op == "run")?; // G8 (M2): an opened copy is read only
     let preset = analysis::preset(preset);
     let (core, data) = core_and_data(&bundled)?;
     let target = line::current().credential_target;
@@ -2677,7 +2954,8 @@ async fn pn_calls_search(app: AppHandle, bundled: State<'_, Bundled>, q: String)
     let Some(q) = history::query(&q) else { return Ok(serde_json::json!({ "ok": true, "hits": [] })) };
     let project = project_dir(&app)?;
     let (core, data) = core_and_data(&bundled)?;
-    off_main(move || one_shot(history::search_cmd(&core.python, &core.root, &data, &project, &q))).await
+    let also: Vec<PathBuf> = sheet::current_slug(&data).and_then(|s| m2::folder_of(&data, &s)).into_iter().collect();
+    off_main(move || one_shot(history::search_cmd(&core.python, &core.root, &data, &project, &q, &also))).await
 }
 
 /// W10: a follow-up email draft of the call (livetips_m0.followup, Claude with the line's key). Nothing is sent.
@@ -2693,7 +2971,8 @@ async fn pn_call_followup(
     written: Option<serde_json::Value>,
     op: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    // G8 (M2): the draft of an opened copy works (the Mac's followup.wiped), its hand edits are a change
+    let md = calls::for_change(&project_dir(&app)?, &id, op.as_deref() == Some("edits"))?;
     let edits_only = op.as_deref() == Some("edits");
     // W15: the key, or Claude Code on the person's account without one (as the notes do); the edits ask no AI
     let key = if edits_only { None } else { aijobs::key_or_code(&line::current().credential_target)? };
@@ -2736,15 +3015,22 @@ async fn pn_call_followup(
 /// the call's items out of its register (`livetips_m0.call_files`); never while a call runs.
 #[tauri::command]
 async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
-    if !["select", "delete", "notion_plan", "notion", "notion_extras", "hubspot_plan", "hubspot", "hubspot_extras"].contains(&op.as_str()) {
+    if !["select", "delete", "copy_delete", "notion_plan", "notion", "notion_extras", "hubspot_plan", "hubspot", "hubspot_extras"].contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
     if (op == "delete" || !op.ends_with("_plan") && op != "select") && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: delete it after the call".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::local_transcript(&project_dir(&app)?, &id)?; // G8 (M2): never a workspace copy
     let (core, data) = core_and_data(&bundled)?;
+    let version = app.package_info().version.to_string();
     off_main(move || match op.as_str() {
+        // G8 (M3): the call's objects on the server, its entries in the copy and its files, under the copy's lock
+        "copy_delete" => {
+            let slug = sheet::current_slug(&data).ok_or("No project")?;
+            sx3::run(&core.python, &core.root, &data, &line::current(), &version, "delete_call", &slug,
+                &serde_json::json!({ "file": md.to_string_lossy() }), |_| {})
+        }
         // W15 (C11): the Notion step, before the files (its record goes to the Recycle Bin with them)
         "notion_plan" => one_shot(notion::delete_cmd(&core.python, &core.root, &data, "plan", &md)),
         "notion" => one_shot(notion::delete_now(&core.python, &core.root, &data, "delete", &md)),
@@ -2763,18 +3049,28 @@ async fn pn_call_delete(app: AppHandle, bundled: State<'_, Bundled>, id: String,
     .await
 }
 
+/// G8 (M2): the project of a call's file: a call in a workspace folder belongs to its own project, not the current one.
+fn call_slug(core: &sidecar::Core, data: &std::path::Path, md: &std::path::Path) -> Option<String> {
+    m2::slug_of(&core.python, &core.root, data, md).or_else(|| sheet::current_slug(data))
+}
+
 /// W15 (C10): the call page's server line and its steps (status, sync, skip, allow, remove) through the core's
-/// `livetips_m0.call_sync` (`sync.rs`); the call's project is the current one, by its slug.
+/// `livetips_m0.call_sync` (`sync.rs`); the call's project is its own (`call_slug`).
 #[tauri::command]
 async fn pn_call_sync(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
     if !sync::OPS.contains(&op.as_str()) {
         return Err("Unknown step".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, op != "status")?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     let version = app.package_info().version.to_string();
-    let slug = sheet::current_slug(&data);
-    off_main(move || sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref(), None)).await
+    off_main(move || {
+        let slug = call_slug(&core, &data, &md);
+        let v = sync::run(&core.python, &core.root, &data, &line::current(), &version, &op, &md, slug.as_deref(), None)?;
+        pull::tell(&app, &v, &md);
+        Ok(v)
+    })
+    .await
 }
 
 /// E7, G4, G5, H20: one step of a core module against the Pacenote server (`server.rs` lists the modules and steps);
@@ -2893,7 +3189,7 @@ async fn pn_call_move(app: AppHandle, bundled: State<'_, Bundled>, id: String, s
     if app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: move it after the call".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::local_transcript(&project_dir(&app)?, &id)?; // G8 (M2): never a workspace copy
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_move");
@@ -2980,7 +3276,7 @@ async fn pn_call_speakers(app: AppHandle, bundled: State<'_, Bundled>, id: Strin
     if op == "edit" && app.state::<Call>().0.lock().map(|g| g.is_some()).unwrap_or(true) {
         return Err("A call is running: change the speakers after the call".into());
     }
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, op == "edit")?; // G8 (M2): an opened copy is read only
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
         let cfg: serde_json::Value = std::fs::read(data.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -3060,6 +3356,17 @@ fn judge_pump(app: AppHandle) {
             m.args(["--md", &job.file, "--mark", &w]);
             let _ = one_shot(m);
         }
+        // G8 (M2): a call kept on the server alone waited on this PC for the verdict (workspace_m2.judge_pending): the
+        // rating is uploaded now, and only then may the call leave
+        if m2::in_workspace(&data, std::path::Path::new(&job.file)) {
+            if let Some(slug) = m2::slug_of(&core.python, &core.root, &data, std::path::Path::new(&job.file)) {
+                let v = app.package_info().version.to_string();
+                let a = sx3::run(&core.python, &core.root, &data, &line::current(), &v, "after_call", &slug, &serde_json::json!({}), |_| {});
+                if m2::again(&a) {
+                    m2::keep_uploading(core.python.clone(), core.root.clone(), data.clone(), v, slug, |_| {});
+                }
+            }
+        }
         judge_pump(app);
     });
 }
@@ -3085,7 +3392,9 @@ fn judge_leftovers(app: AppHandle) {
         let Ok((core, data)) = core_and_data(&app.state::<Bundled>()) else { return };
         let Ok(root) = project_dir(&app) else { return };
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.quality_judge");
-        c.arg("--leftover").arg(root.join("live")).arg("--state-dir").arg(data.join("state"));
+        c.arg("--leftover").arg(root.join("live"));
+        c.args(m2::live_folders(&data)); // G8 (M2): the calls of the temporary workspace too
+        c.arg("--state-dir").arg(data.join("state"));
         let Ok(child) = c.spawn() else { return };
         let _ = job::adopt(&child);
         let Ok(o) = child.wait_with_output() else { return };
@@ -3176,12 +3485,73 @@ fn notes_stale(md: &std::path::Path) -> bool {
 /// W15 (A14): Rewrite notes; the end comes as `pn://call-notes`, like the notes after a call.
 #[tauri::command]
 fn pn_notes_rewrite(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<(), String> {
-    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
+    if calls::notes_read_only(&md) {
+        return Err(calls::READ_ONLY_NOTES.into()); // G8 (M3): the copy's notes, before any AI request
+    }
     let (core, data) = core_and_data(&bundled)?;
     let ident = line::current().credential_target;
     aijobs::key_or_code(&ident)?;
-    std::thread::spawn(move || write_notes_as(&app, &core.python, &core.root, &data, &ident, md, true));
+    std::thread::spawn(move || {
+        if write_notes_as(&app, &core.python, &core.root, &data, &ident, md.clone(), true) {
+            pull::send_later(&app, &core, &data, &md, call_slug(&core, &data, &md));
+        }
+    });
     Ok(())
+}
+
+/// Owed notes (QA live, 0.36.1; the Mac's CallPage makeMeetingNotes): Make meeting notes for a call without notes
+/// whose files are here; the end comes as `pn://call-notes`. Then the call's server copy, and for a project on the
+/// server alone the pass that uploads the notes and lets the call leave.
+#[tauri::command]
+fn pn_notes_make(app: AppHandle, bundled: State<'_, Bundled>, id: String) -> Result<(), String> {
+    let md = calls::for_change(&project_dir(&app)?, &id, true)?; // G8 (M2): an opened copy is read only
+    if calls::notes_read_only(&md) {
+        return Err(calls::READ_ONLY_NOTES.into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    let ident = line::current().credential_target;
+    aijobs::key_or_code(&ident)?;
+    let version = app.package_info().version.to_string();
+    std::thread::spawn(move || {
+        if write_notes(&app, &core.python, &core.root, &data, &ident, md.clone()) {
+            after_owed(&app, &core, &data, &md, &version);
+        }
+    });
+    Ok(())
+}
+
+/// Owed notes: `status` for the call page (owed, tries, last error, and `waits`: a call of a project on the server
+/// alone that stays on this PC for them), `declined`: Send without notes (the mark goes and the call may leave).
+#[tauri::command]
+async fn pn_notes_owed(app: AppHandle, bundled: State<'_, Bundled>, id: String, op: String) -> Result<serde_json::Value, String> {
+    if op != "status" && op != "declined" {
+        return Err("Unknown step".into());
+    }
+    let md = calls::transcript(&project_dir(&app)?, &id)?;
+    let (core, data) = core_and_data(&bundled)?;
+    let version = app.package_info().version.to_string();
+    off_main(move || {
+        if op == "declined" {
+            let v = notesowed::run(&core.python, &core.root, &data, "clear", Some(&md), &[("why", "declined")])?;
+            after_owed(&app, &core, &data, &md, &version);
+            return Ok(v);
+        }
+        let mut v = notesowed::run(&core.python, &core.root, &data, "status", Some(&md), &[])?;
+        v["waits"] = serde_json::json!(m2::in_workspace(&data, &md) && v["owed"] == true);
+        Ok(v)
+    })
+    .await
+}
+
+/// After owed notes were written or declined: the call's server copy, and for a workspace call its project's pass.
+fn after_owed(app: &AppHandle, core: &sidecar::Core, data: &std::path::Path, md: &std::path::Path, version: &str) {
+    pull::send_later(app, core, data, md, call_slug(core, data, md));
+    if m2::in_workspace(data, md) {
+        if let Some(slug) = m2::slug_of(&core.python, &core.root, data, md) {
+            m2::keep_uploading(core.python.clone(), core.root.clone(), data.to_path_buf(), version.to_string(), slug, |_| {});
+        }
+    }
 }
 
 /// W10: opens a new email in the default mail app with the draft (a mailto link the shell builds). Returns whether
@@ -3237,6 +3607,23 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, mut patch:
         app.state::<TipsPage>().push(&app, tips::look_js(&look));
     }
     Ok(v)
+}
+
+/// The end of a call for the core: first the Continue offer (`part`, only for a call that was saved), then call_end. In
+/// between, the storage passes would see a call that is over and that nobody may continue, and could put the server's
+/// older transcript back over a continued one. call_end runs whatever happens to the offer.
+fn close_call(
+    part: Option<&serde_json::Value>,
+    offer: impl FnOnce(&serde_json::Value) -> Result<(), String>,
+    call_end: impl FnOnce() -> Result<(), String>,
+    log: impl Fn(&str),
+) {
+    if let Some(Err(e)) = part.map(offer) {
+        log(&format!("continue: state not saved: {e}"));
+    }
+    if let Err(e) = call_end() {
+        log(&format!("project memory: {e}"));
+    }
 }
 
 /// W15 (A16, PB-130): one step of the core's `livetips_m0.resumable_call` (ended, offer, start).
@@ -3380,7 +3767,8 @@ async fn pn_stats(
     let project = project_dir(&app)?;
     let (core, data) = core_and_data(&bundled)?;
     off_main(move || {
-        let rows: Vec<serde_json::Value> = calls::list(&project)
+        let rows: Vec<serde_json::Value> = project_calls(&app)
+            .unwrap_or_else(|_| calls::list(&project))
             .into_iter()
             .map(|r| serde_json::json!({"id": r.id, "date": r.date, "time": r.time, "title": r.title, "minutes": r.minutes}))
             .collect();
@@ -3669,7 +4057,7 @@ fn open_link(app: &AppHandle, url: &str) {
     let t = notices::texts(&ui_lang());
     let ev = match &l {
         links::Link::Call(key) => {
-            let ids: Vec<String> = project_dir(app).map(|p| calls::list(&p).into_iter().map(|r| r.id).collect()).unwrap_or_default();
+            let ids: Vec<String> = project_calls(app).map(|rows| rows.into_iter().map(|r| r.id).collect()).unwrap_or_default();
             match links::resolve(key, ids.iter().map(String::as_str)) {
                 Some(id) => serde_json::json!({"kind": "call", "id": id}),
                 None => {
@@ -3711,8 +4099,12 @@ fn pn_take_link(app: AppHandle) -> Option<serde_json::Value> {
 
 #[tauri::command]
 fn pn_set_lang(app: AppHandle, lang: String) -> Result<(), String> {
+    let known = if lang == "uk" { "uk" } else { "en" };
     if let Ok(mut l) = UI_LANG.lock() {
-        *l = if lang == "uk" { "uk".into() } else { "en".into() };
+        *l = known.into();
+    }
+    if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
+        keep_lang(&d, known);
     }
     let m = app.try_state::<CallMenu>().ok_or("The tray is not ready")?;
     let t = calls::tray_texts(&lang, &line::current().product_name);
@@ -3842,11 +4234,11 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,
-            slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales,
+            slice7::pn_sales_methods, slice7::pn_cards, slice7::pn_call_sales, slice7::pn_play_opened, slice7::pn_open_opened,
             audio::pn_mic_check, audio::pn_open_privacy_settings]))
         .register_uri_scheme_protocol("pnrec", |_ctx, req| slice7::protocol(&req))
         .setup(move |app| {
@@ -3888,7 +4280,11 @@ pub fn run() {
             // W15 (G7): app_launch now, then this week's calls and a send after 60 s and every hour (AnalyticsTracker)
             std::thread::spawn(move || analytics_loop(ahandle));
             // W15 (A22, A25): a dead call's status closed, a quit's tail finished (CallEngine.finishLeftTails)
-            std::thread::spawn(move || finish_left_tails(tails_core));
+            let lhandle = app.handle().clone();
+            std::thread::spawn(move || {
+                finish_left_tails(tails_core.clone());
+                write_left_notes(&lhandle, tails_core); // QA live (0.36.1): notes a quit left unwritten (G8, M2)
+            });
             // W15 (C4): the quality judge's leftovers from before
             judge_leftovers(app.handle().clone());
             // PB-257: the owner's night pass from 01:05
@@ -3903,12 +4299,74 @@ pub fn run() {
                 stall::watch(data, move |f| h.run_on_main_thread(f).is_ok());
             }
             notices::start_timer(app.handle().clone());
+            pull::start_worker(app.handle().clone()); // C10: changes made on the phone
             notionmirror::start_timer(app.handle().clone());
             // B16: project memory's background moments (every 10 minutes: folder changes, idle and on power hourly)
             if let Ok(c) = sidecar::probe_here(app.state::<Bundled>().0.clone()) {
                 if let Ok(d) = line::data_dir(&line::current(), line::appdata()) {
                     let target = secret::target(&line::current().credential_target);
                     server::start_calendar_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                    calls::set_data(&d); // G8 (M2): a call's page finds its transcript in the temporary workspace too
+                    // G8: the folder watcher of every project kept as the server and a copy on this PC
+                    {
+                        let (py, root, dd, v, h) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string(), app.handle().clone());
+                        m3watch::start(d.clone(), move |slug, trigger| {
+                            sx3::run(&py, &root, &dd, &line::current(), &v, "mirror", slug, &serde_json::json!({ "trigger": trigger }), |_| {})
+                        }, move |slug, a| {
+                            let _ = h.emit("pn://sx3-copy", m3watch::event(slug, a));
+                            let (files, days) = m3watch::new_restores(a);
+                            if let Some(t) = m3watch::restored_text(&files, days, ui_lang() == "uk") {
+                                notices::post(&h, &t, notices::Level::Info, None);
+                            }
+                        });
+                    }
+                    // G8 (M2): the crash scan and the start cleanup of the temporary workspace, then a pass for every
+                    // project kept on the server alone (each asks again every 5 minutes while files wait)
+                    {
+                        let h = app.handle().clone();
+                        m2::on_changed(move || { let _ = h.emit("pn://m2-calls", ()); });
+                        let (py, root, dd, v) = (c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
+                        let hn = app.handle().clone();
+                        std::thread::spawn(move || {
+                            let cut = m2::cut_moves(&dd);
+                            if !cut.is_empty() {
+                                wait_for_lang();
+                            }
+                            for name in cut {
+                                let t = notices::texts(&ui_lang());
+                                notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::Settings, t.settings.into())));
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(20));
+                            match sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {
+                                Err(e) => tips::log_window(&dd, &format!("storage: start: {e}")),
+                                Ok(a) => {
+                                    if let Some(c) = m2::refusal(&a) {
+                                        tips::log_window(&dd, &format!("storage: start: {c}"));
+                                    }
+                                }
+                            }
+                            m2::changed();
+                            for slug in m2::waiting_projects(&dd) {
+                                // the list of calls kept on the server alone is a cache: rebuilt from the server's
+                                // (one that left M2 lists its calls from its own folder: only rows left from then are checked)
+                                let r = if !m2::needs_place(&dd, &slug) && m2::removed_rows(&dd, &slug).is_empty() { Ok(serde_json::json!({ "ok": true })) } else { server::run(&py, &root, &dd, &line::current(), &v, "livetips_m0.m2_calls", "rebuild", &serde_json::json!({ "slug": slug })) };
+                                match &r {
+                                    Err(e) => tips::log_window(&dd, &format!("storage: calls of {slug}: {e}")),
+                                    Ok(a) => {
+                                        if let Some(c) = m2::refusal(a) {
+                                            tips::log_window(&dd, &format!("storage: calls of {slug}: {c}"));
+                                        }
+                                    }
+                                }
+                                let a = sx3::run(&py, &root, &dd, &line::current(), &v, "after_call", &slug, &serde_json::json!({}), |_| {});
+                                m2::changed();
+                                m2::log_waits(&dd, &slug, &a);
+                                if m2::again(&a) {
+                                    m2::keep_uploading(py.clone(), root.clone(), dd.clone(), v.clone(), slug, |_| {});
+                                }
+                            }
+                        });
+                    }
                     company::start_worker(c.python.clone(), c.root.clone(), d.clone(), app.package_info().version.to_string());
                     evidence::start_worker(c.python, c.root, d, move || secret::get(&target).ok().flatten());
                 }
@@ -3983,6 +4441,9 @@ pub fn run() {
                 api.prevent_close();
                 let _ = w.hide();
             }
+            if matches!(e, tauri::WindowEvent::Focused(true)) && w.label() == "main" {
+                pull::ask(w.app_handle(), false);
+            }
         })
         .build(tauri::generate_context!())
         .expect("build the Pacenote shell")
@@ -3996,6 +4457,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod w15_tests {
+    /// Review of the storage fix (0.36.1): the offer to continue is saved while the call still counts as running.
+    #[test]
+    fn the_offer_is_saved_before_the_call_ends_and_the_end_always_runs() {
+        let part = serde_json::json!({"file": "a.app.md"});
+        for (part, saved, want) in [
+            (Some(&part), Ok(()), vec!["offer", "call_end"]),
+            (Some(&part), Err("disk full".to_string()), vec!["offer", "continue: state not saved: disk full", "call_end"]),
+            (None, Ok(()), vec!["call_end"]), // the recorder died, or there is no file
+        ] {
+            let seen = std::cell::RefCell::new(Vec::<String>::new());
+            let see = |s: &str| seen.borrow_mut().push(s.to_string());
+            super::close_call(
+                part,
+                |_| {
+                    see("offer");
+                    saved
+                },
+                || {
+                    see("call_end");
+                    Ok(())
+                },
+                see,
+            );
+            assert_eq!(*seen.borrow(), want);
+        }
+    }
+
     #[test]
     fn an_export_is_named_after_the_call_without_what_windows_refuses() {
         assert_eq!(super::export_name("Weekly sync: Mike / Emily?"), "Weekly sync Mike Emily");
@@ -4040,5 +4528,20 @@ mod tests {
         assert_eq!(with_minutes_left(&s, None, 0), s);
         assert_eq!(with_minutes_left(&s, Some(10 * 60_000 + 1), 0)["minutes_left"], 11);
         assert_eq!(with_minutes_left(&s, Some(0), 60_000)["minutes_left"], 0);
+    }
+
+    #[test]
+    fn a_notice_before_the_window_speaks_the_language_it_had_last_time() {
+        let d = std::env::temp_dir().join(format!("pn-lang-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("control")).unwrap();
+        assert_eq!(saved_lang(&d), "en");
+        std::fs::write(d.join("control").join("start.json"), r#"{"ui_lang":"uk"}"#).unwrap();
+        assert_eq!(saved_lang(&d), "uk");                     // a build that kept nothing yet: the last call's
+        keep_lang(&d, "en");
+        assert_eq!(saved_lang(&d), "en");                     // the window's own word wins over an old call's
+        std::fs::remove_file(d.join("control").join("start.json")).unwrap();
+        keep_lang(&d, "uk");
+        assert_eq!(saved_lang(&d), "uk");                     // no call runs: QA's case
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

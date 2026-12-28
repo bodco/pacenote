@@ -138,6 +138,11 @@ describe("Prepare with projects", () => {
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Acme" } });
     fireEvent.click(screen.getByText("Next"));
     await waitFor(() => expect(screen.getByTestId("project-wizard").textContent).toContain("C:\\Users\\Mike\\work\\My workspace\\Acme"));
+    // QA live (0.36.1): each folder choice is a line of its own, and the path example has single backslashes
+    expect(screen.getAllByRole("radio").map((r) => r.closest("label")?.className)).toEqual(["option", "option"]);
+    fireEvent.click(screen.getByText("Use a folder I already have"));
+    expect(screen.getByLabelText("Folder path").getAttribute("placeholder")).toBe("C:\\Users\\Mike\\Documents\\Acme");
+    fireEvent.click(screen.getAllByRole("radio")[0]!);
     fireEvent.click(screen.getByText("Next"));
     fireEvent.click(screen.getByText("Next"));
     fireEvent.click(screen.getByText("Create project"));
