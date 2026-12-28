@@ -9,6 +9,16 @@ mod win {
         CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     };
 
+    /// PB-454 r5: one Credential Manager call at a time in this process. With calls from several threads at once,
+    /// CredReadW sometimes says ERROR_NOT_FOUND for an entry CredWriteW has just saved (about 1 in 500 with four
+    /// threads), so a saved session or a key looked absent: a step signed out, a request key or the executor lost.
+    /// Every get, set and delete of the app holds this lock; a call takes milliseconds and waits on nothing else.
+    static ONE_CALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn one_call() -> std::sync::MutexGuard<'static, ()> {
+        ONE_CALL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -16,6 +26,7 @@ mod win {
     pub fn get(target: &str) -> Result<Option<String>, String> {
         let t = wide(target);
         let mut p: *mut CREDENTIALW = std::ptr::null_mut();
+        let _one = one_call();
         unsafe {
             if CredReadW(t.as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) == 0 {
                 let e = GetLastError();
@@ -38,7 +49,10 @@ mod win {
         c.CredentialBlobSize = blob.len() as u32;
         c.CredentialBlob = blob.as_mut_ptr();
         c.Persist = CRED_PERSIST_LOCAL_MACHINE;
-        let ok = unsafe { CredWriteW(&c, 0) };
+        let ok = {
+            let _one = one_call();
+            unsafe { CredWriteW(&c, 0) }
+        };
         blob.iter_mut().for_each(|b| *b = 0);
         if ok == 0 {
             return Err(format!("Credential Manager: error {}", unsafe { GetLastError() }));
@@ -48,6 +62,7 @@ mod win {
 
     pub fn delete(target: &str) -> Result<(), String> {
         let t = wide(target);
+        let _one = one_call();
         unsafe {
             if CredDeleteW(t.as_ptr(), CRED_TYPE_GENERIC, 0) == 0 {
                 let e = GetLastError();
@@ -104,5 +119,35 @@ mod tests {
         delete(&t).unwrap();
         delete(&t).unwrap();
         assert_eq!(get(&t).unwrap(), None);
+    }
+
+    /// PB-454 r5: entries written, read and deleted from several threads at once are all read back (the saved
+    /// session, a request key and the executor's keys are saved while other steps read and write theirs). Without the
+    /// one-call lock about 1 in 500 reads said absent right after the write.
+    #[test]
+    fn entries_written_side_by_side_are_all_read_back() {
+        let base = format!("io.github.bodco.pacenote.test-{}/side-by-side", std::process::id());
+        let lost: usize = std::thread::scope(|s| {
+            let all: Vec<_> = (0..4)
+                .map(|n| {
+                    let base = &base;
+                    s.spawn(move || {
+                        let mut lost = 0;
+                        for i in 0..50 {
+                            let t = format!("{base}/{n}/{i}");
+                            assert_eq!(get(&format!("{base}/missing/{n}")).unwrap(), None);
+                            set(&t, "Pacenote test", "v").unwrap();
+                            if get(&t).unwrap().as_deref() != Some("v") {
+                                lost += 1;
+                            }
+                            delete(&t).unwrap();
+                        }
+                        lost
+                    })
+                })
+                .collect();
+            all.into_iter().map(|h| h.join().unwrap()).sum()
+        });
+        assert_eq!(lost, 0, "{lost} entries read as absent right after they were saved");
     }
 }

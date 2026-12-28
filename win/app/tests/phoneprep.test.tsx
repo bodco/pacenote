@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, f: () => void) => { heard[name] = f; return () => { delete heard[name]; }; },
 }));
 
-import { UpNext } from "../src/UpNext";
+import { DayBoard, type Actions } from "../src/dayhome";
 import { CallPhonePrep } from "../src/phoneprep";
 import { translator } from "../src/i18n";
 import type { Ctx } from "../src/ctx";
@@ -30,36 +30,42 @@ const row = (key: string, title: string): UpEvent => ({
   key, id: key, uid: `uid-${key}`, account: "mike@example.com", title, start: "2026-12-23T09:00:00Z", end: "2026-12-23T10:00:00Z",
   link: null, place: "up_next", people: [],
 });
-const ctx = () => ({ t, lang: "en", now: Date.parse("2026-12-23T08:00:00Z"), startCall: vi.fn(), report: vi.fn() }) as unknown as Ctx;
+const ctx = () => ({ t, lang: "en", now: Date.parse("2026-12-23T08:00:00Z"), recent: [], langs: ["en"], setLangs: vi.fn(), startCall: vi.fn(), report: vi.fn() }) as unknown as Ctx;
+const acts = { canStart: true, openNotes: vi.fn(), prepare: vi.fn(), newCall: vi.fn(), planCall: vi.fn(), transcribe: vi.fn(), goSettings: vi.fn() } as Actions;
+// PB-403: the core opens the day on k1 (day_plan.day_op)
+const DAY = { ok: true, day: "2026-12-23", strip: [], hours: [9, 17], dots: {}, opening: "k1", rows: [
+  { id: "k1", kind: "event", start: "2026-12-23T09:00:00Z", end: "2026-12-23T10:00:00Z", lane: [0, 1], project: null, slot: null, over: false, standing: ["alone"] }] };
 
 beforeEach(() => { calls.length = 0; answers = {}; });
 afterEach(cleanup);
 
 describe("a preparation the server made from the phone", () => {
-  it("shows on the Up next row it belongs to, and Open goes to the phone app's page only", async () => {
+  it("shows on the next call it belongs to, and Open goes to the phone app's page only", async () => {
     answers = {
       pn_upnext: { enabled: true, accounts: [], events: [row("k1", "Pricing with Emily"), row("k2", "Weekly sync")], empty: null },
       pn_phone_prep_notices: { k1: OPEN },
       pn_phone_prep_open: null,
+      pn_day_plan: DAY,
     };
-    render(<UpNext c={ctx()} canStart goSettings={() => {}} />);
+    render(<DayBoard c={ctx()} a={acts} />);
     const line = await screen.findByTestId("phoneprep-line");
     expect(line.textContent).toContain("A preparation from the phone exists.");
     expect(screen.getAllByTestId("phoneprep-line")).toHaveLength(1);
-    expect(line.closest("li")?.textContent).toContain("Pricing with Emily");
+    expect(line.closest("[data-testid=next-call]")?.textContent).toContain("Pricing with Emily");
     const asked = calls.find((x) => x.cmd === "pn_phone_prep_notices")?.args as { items: { id: string; uid: string }[] };
     expect(asked.items.map((i) => [i.id, i.uid])).toEqual([["k1", "uid-k1"], ["k2", "uid-k2"]]);
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     await waitFor(() => expect(calls.find((x) => x.cmd === "pn_phone_prep_open")?.args).toEqual({ url: OPEN }));
     // never imported: Open asks for nothing else (no sheet, no preparation); pn_power is Up next's page timer reading
-    // battery mode (pagetimer.ts), not part of the notice
-    expect(calls.map((x) => x.cmd).filter((c) => !["pn_upnext", "pn_phone_prep_notices", "pn_phone_prep_open", "plugin:event|listen", "pn_power"].includes(c))).toEqual([]);
+    // battery mode (pagetimer.ts), not part of the notice; PB-403: pn_day_plan lays out the day and pn_sheet find reads
+    // whether this PC prepared the call (the state on the card), neither imports anything
+    expect(calls.map((x) => x.cmd).filter((c) => !["pn_upnext", "pn_phone_prep_notices", "pn_phone_prep_open", "plugin:event|listen", "pn_power", "pn_day_plan", "pn_sheet"].includes(c))).toEqual([]);
   });
 
   it("shows nothing while the shell has no notices or this build has none", async () => {
-    answers = { pn_upnext: { enabled: true, accounts: [], events: [row("k1", "Pricing")], empty: null } };
-    render(<UpNext c={ctx()} canStart goSettings={() => {}} />);
-    await screen.findAllByTestId("upnext-row");
+    answers = { pn_upnext: { enabled: true, accounts: [], events: [row("k1", "Pricing")], empty: null }, pn_day_plan: DAY };
+    render(<DayBoard c={ctx()} a={acts} />);
+    await screen.findByRole("heading", { name: "Pricing" });
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_phone_prep_notices")).toBe(true));
     expect(screen.queryByTestId("phoneprep-line")).toBeNull();
   });

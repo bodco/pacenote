@@ -37,6 +37,8 @@ beforeEach(() => {
   answers = { pn_overview: overview, pn_key_status: false, pn_call_state: null, pn_calls_list: [], pn_speech_model: { model: "Systran/faster-whisper-small", source: "default", wanted: null } };
 });
 afterEach(cleanup);
+// PB-403: the call form opens from Home by one button (Start a call now)
+const openForm = async () => fireEvent.click(await screen.findByTestId("start-form"));
 
 describe("first run", () => {
   it("opens the guide on a new install and walks to Home, skipping what this build lacks", async () => {
@@ -119,7 +121,7 @@ describe("Home and Settings", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
-  it("finds a setting by its words and hides the other cards (H3 search)", async () => {
+  it("finds a setting by its words, opens its page and marks it (H3 search, PB-404)", async () => {
     answers.pn_ai_way = { key: false, claudeCode: false, route: "none" };
     render(<App />);
     fireEvent.click(within(await screen.findByTestId("ready-transcript")).getByRole("button", { name: "Connect AI" }));
@@ -127,14 +129,16 @@ describe("Home and Settings", () => {
     const box = screen.getByRole("searchbox", { name: "Search" });
     fireEvent.change(box, { target: { value: "UPDATES" } });
     await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toMatch(/^Found: [1-9]/));
-    const upd = screen.getByRole("heading", { name: "Updates" }).closest("section")!;
-    expect(upd.hidden).toBe(false);
-    expect(screen.getByRole("heading", { name: "About", hidden: true }).closest("section")!.hidden).toBe(true);
-    fireEvent.change(box, { target: { value: "zebra quantum" } });
+    fireEvent.click(within(screen.getByTestId("settings-results")).getByRole("button", { name: "Updates" }));
+    const upd = document.getElementById("h-upd")!.closest("section")!;
+    await waitFor(() => expect(upd.classList.contains("setting-mark")).toBe(true));
+    expect(upd.closest(".settings-page")!.hasAttribute("hidden")).toBe(false);
+    expect(upd.closest(".settings-page")!.getAttribute("data-pane")).toBe("about");
+    expect((screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "zebra quantum" } });
     await waitFor(() => expect(screen.getByTestId("settings-search-count").textContent).toContain("Nothing found"));
-    fireEvent.keyDown(box, { key: "Escape" });
-    await waitFor(() => expect(upd.hidden).toBe(false));
-    expect(screen.getByRole("heading", { name: "About" }).closest("section")!.hidden).toBe(false);
+    fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("settings-results")).toBeNull());
   });
 
   it("shows no transcript-only card when the AI way is there", async () => {
@@ -170,6 +174,7 @@ describe("Home and Settings", () => {
   it("starts a call with the chosen interface language", async () => {
     localStorage.setItem("pn.lang", "uk");
     render(<App />);
+    await openForm();
     const input = await screen.findByLabelText("Назва дзвінка");
     fireEvent.change(input, { target: { value: "Weekly sync with Mike" } });
     answers.pn_call_start = null;
@@ -189,6 +194,7 @@ describe("Home and Settings", () => {
       all_plans_free: true, required_plan: { live_tips: "solo" }, can_request_plan: false, quotas: {}, quota_module: {} } };
     answers.pn_analytics = { ok: true };
     render(<App />);
+    await openForm();
     const input = await screen.findByLabelText("Call title");
     fireEvent.change(input, { target: { value: "Weekly sync with Emily" } });
     answers.pn_call_start = null;
@@ -216,6 +222,7 @@ describe("Home and Settings", () => {
   it("settings: engine controls say 'Not available in this build' when the commands are missing, no error", async () => {
     render(<App />);
     fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Components" }));
     expect((await screen.findByTestId("engine-unavailable")).textContent).toBe("Not available in this build");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("C:\\data")).toBeTruthy();
@@ -226,6 +233,7 @@ describe("Home and Settings", () => {
     answers.pn_engine_remove = null;
     render(<App />);
     fireEvent.click(await screen.findByText("Settings", { selector: "nav button" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Components" }));
     expect(await screen.findByText(/Installed\. Version 1\.2\. 640 MB on disk\./)).toBeTruthy();
     expect(document.querySelector(".danger")).toBeNull(); // no red for actions: the opener
     fireEvent.click(screen.getByText("Remove the speech engine"));
@@ -291,6 +299,7 @@ describe("D9 and D10: meetings", () => {
     emit("pn://meeting-suggest", { app: null });
     await waitFor(() => expect(screen.queryByTestId("meeting-offer")).toBeNull());
     emit("pn://meeting-suggest", { app: "Zoom" });
+    await openForm();
     fireEvent.change(screen.getByLabelText("Назва дзвінка"), { target: { value: "Weekly sync with Emily" } });
     answers.pn_call_start = null;
     fireEvent.click(within(await screen.findByTestId("meeting-offer")).getByText("Почати підказки"));
@@ -335,6 +344,7 @@ describe("problems speak the window's language, raw text only under Details", ()
     localStorage.setItem("pn.lang", "uk");
     answers.pn_call_start = new Error("recorder: spawn failed (os error 2)");
     render(<App />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText("Назва дзвінка"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.click(screen.getByText("Почати дзвінок", { selector: "button" }));
     const alert = await screen.findByRole("alert");
@@ -394,6 +404,7 @@ describe("problems speak the window's language, raw text only under Details", ()
 
   it("starts right away when the person picks it, and says the transcript is finished in the background (A15, A22)", async () => {
     render(<App />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.change(screen.getByTestId("standby"), { target: { value: "now" } });
     expect(localStorage.getItem("pn.standby")).toBe("0");
@@ -453,6 +464,42 @@ describe("the frame (PB-449)", () => {
     expect(within(nav).getByRole("button", { name: "Day" }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(within(nav).getByRole("button", { name: "Tasks" }));
     await waitFor(() => expect(within(nav).getByRole("button", { name: "Tasks" }).getAttribute("aria-current")).toBe("page"));
+  });
+
+  it("PB-403: Home holds the next call, the day and the recent calls; the rest moved and nothing is lost", async () => {
+    answers.pn_calls_list = [{ id: "c1", title: "Weekly with Mike", date: "2026-12-20", time: "10:00", minutes: 30, hasNotes: true }];
+    answers.pn_register = { ok: true, mine: [], theirs: [], done: [] };
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    const home = screen.getByRole("main");
+    expect(within(home).getByTestId("next-call")).toBeTruthy();
+    expect(within(home).getByRole("button", { name: "Open the call Weekly with Mike" })).toBeTruthy();
+    // tasks are in Tasks, the numbers in Statistics (from Calls), the search in the header, Transcribe in New
+    for (const id of ["week", "transcribe", "prepare", "home-form"]) expect(within(home).queryByTestId(id)).toBeNull();
+    expect(within(home).queryByRole("searchbox")).toBeNull();
+    expect(within(home).queryByLabelText("Call title")).toBeNull();
+    expect(screen.getByTestId("head-search")).toBeTruthy();
+    // a call by hand: one button opens the form, the languages are a button before Start, Close goes back to the day
+    fireEvent.click(within(home).getByTestId("start-form"));
+    const form = await screen.findByTestId("home-form");
+    const buttons = within(form).getAllByRole("button").map((b) => b.getAttribute("data-testid") ?? b.textContent);
+    expect(buttons.indexOf("call-lang")).toBeLessThan(buttons.indexOf("Start call"));
+    expect(within(home).queryByTestId("next-call")).toBeNull();
+    fireEvent.click(within(form).getByTestId("form-close"));
+    expect(await screen.findByTestId("next-call")).toBeTruthy();
+    // New > Transcribe a recording and New > Plan a call open their forms on Home
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    fireEvent.click(within(nav).getByRole("button", { name: "New call" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Transcribe a recording" }));
+    expect(await screen.findByTestId("transcribe")).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "New call" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Plan a call" }));
+    expect(await screen.findByTestId("prepare")).toBeTruthy();
+    expect(screen.getByLabelText("Call title")).toBeTruthy();
+    // On you is on Tasks
+    fireEvent.click(within(nav).getByRole("button", { name: "Tasks" }));
+    await waitFor(() => expect(calls.some((x) => x.cmd === "pn_register")).toBe(true));
+    expect(screen.getByTestId("tracker")).toBeTruthy();
   });
 
   it("the first run and a call keep the window to themselves: no side menu", async () => {
