@@ -74,14 +74,14 @@ func demoWithoutComponentsPB444() {
            && !prompter.contains("n[1] != 1 ||") && !prompter.contains("|| n[3] <= 0"),
            "PB-444: only a page with no visible text counts as drawn nothing, never a missing sample line or a shell of no height")
     let late = prompter.components(separatedBy: "func demoLateProbe(retry: Bool)").dropFirst().first?.components(separatedBy: "\n    }\n").first ?? ""
-    expect(late.contains("if code != nil && retry {") && late.contains("self?.demoLateProbe(retry: false)")
+    expect(late.contains("if code != nil && code != 4 && retry {") && late.contains("self?.demoLateProbe(retry: false)")
            && prompter.contains("self?.demoLateProbe(retry: true)"),
            "PB-444: an empty demo page gets a second look before the window says it could not open")
     expect(prompter.contains("if args.demo {\n                demoPartErrors += 1") && prompter.contains("\\(self.demoPartErrors) \\(self.demoFirstPart)"),
            "PB-444: render parts that failed (guard in tips.js, window.log) are counted in the demo's probe")
     expect(prompter.contains("AppLog.app(\"tips window: demo page probe \\(Self.probeNumbers(s))\")"),
            "PB-444: every demo open writes its probe numbers once, a working one too, so a harness run names the cause")
-    expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && ShotDemo.frozen == nil"),
+    expect(prompter.contains("asyncAfter(deadline: .now() + PrompterController.demoLoadLimit)") && prompter.contains("args.demo && (ShotDemo.frozen == nil || Self.probeInShots)"),
            "PB-444: a page that never answers is caught by a time limit (not in the shot modes)")
     // fix round 3: a refused link (WebKitErrorDomain 102), a cancelled load (-999) or a navigation after the page loaded
     // never replaces a working demo; a call's tips window reloads a page whose web process ended (WebKit stops doing it
@@ -102,6 +102,35 @@ func demoWithoutComponentsPB444() {
            "PB-444: the demo window says it could not open, offers Copy diagnostics and never asks to install the components, which its files do not read")
     expect(menu.contains("PrompterController(args: prompterArgs([\"LiveTips\", flag]))") && menu.contains("openDemo(\"--prompter-demo\")")
            && menu.contains("openDemo(\"--prompter-demo-presentation\")"), "PB-444: both demos (call, presentation) open through the one entry")
+    // PB-446: the named shot check opens both demos through the menu's entry, components absent and present, with the probe
+    // allowed; it runs alone with LT_SHOTS_ONLY=pb446 (harness step shots-pb446) and ends --shots with exit code 2 on a failure
+    let check = src("Sources/LiveTips/DemoWindowCheck.swift"), shots = src("Sources/LiveTips/ShotMode.swift")
+    expect(check.contains("delegate.openDemo(c.flag)") && check.contains("\"--prompter-demo\"") && check.contains("\"--prompter-demo-presentation\"")
+           && check.contains("PrompterController.probeInShots = true") && check.contains("EngineGate.installed(model.config.engine)")
+           && check.contains("[false, true]") && check.contains("view \\(view)"),
+           "PB-446: DemoWindowCheck opens both demos through openDemo, components absent then present, with the probe allowed")
+    expect(shots.contains("env[\"LT_SHOTS_ONLY\"] == \"pb446\"") && check.contains("DemoWindowCheck.run(") && check.contains("exit(2)"),
+           "PB-446: ShotMode runs the demo window check alone with pb446 and exits 2 on a failure")
+    // PB-446 fix round 2: a page that loaded and then never answers again had no time limit (the load limit ends at
+    // didFinish, the probe waited for evaluateJavaScript forever): the probe has a reply limit, code 4, never asked again
+    let probe = prompter.components(separatedBy: "func demoProbe(late: Bool").dropFirst().first?.components(separatedBy: "\n    }\n").first ?? ""
+    expect(prompter.contains("static let demoReplyLimit: TimeInterval = 8") && probe.contains("asyncAfter(deadline: .now() + PrompterController.demoReplyLimit)")
+           && probe.contains("done(4, \"-1\" + tail)") && probe.contains("guard let self, !answered else { return }")
+           && probe.contains("if ShotDemo.frozen == nil || Self.probeInShots {"),
+           "PB-446: a demo page that stops answering after it loaded gets the fallback view (code 4), not a white window")
+    expect(check.contains("(\"--prompter-demo\", \"call\", true, \"blank\")") && check.contains("(\"--prompter-demo\", \"call\", true, \"stall\")")
+           && check.contains("for (;;) {}") && check.contains("document.body.innerHTML = ''") && check.contains("check(fallback,")
+           && check.contains("check(paint != 1,"),
+           "PB-446: the shot check has two control windows (an emptied page, a page that never answers) that must end in the fallback view")
+    // every entry of the two demos goes through showDemo / showDemoPresentation, and those through openDemo
+    let features = src("Sources/LiveTips/Features.swift"), panel = src("Sources/LiveTips/MenuBarPanel.swift"), onboarding = src("Sources/LiveTips/Onboarding.swift")
+    expect(menu.contains("@objc func showDemo() { UsageLog.log(\"demo_opened\", [\"kind\": \"call\"]); openDemo(\"--prompter-demo\") }")
+           && menu.contains("@objc func showDemoPresentation() { UsageLog.log(\"demo_opened\", [\"kind\": \"presentation\"]); openDemo(\"--prompter-demo-presentation\") }")
+           && menu.contains("action: #selector(showDemo)") && menu.contains("action: #selector(showDemoPresentation)")
+           && features.contains("app?.showDemo()") && features.contains("app?.showDemoPresentation()")
+           && panel.contains("model.run { $0.showDemo() }") && panel.contains("model.run { $0.showDemoPresentation() }")
+           && onboarding.contains("(NSApp.delegate as? AppDelegate)?.showDemo()"),
+           "PB-446: Help menu, Features, the menu bar panel and onboarding open the demos through the one entry the shot check runs")
     for l in ["en", "uk"] {
         let o = (try? Data(contentsOf: res.appendingPathComponent("i18n/\(l).json"))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: String] } ?? [:]
         expect(!(o["demo.unavailable"] ?? "").isEmpty, "PB-444: \(l) has the demo sentence")
