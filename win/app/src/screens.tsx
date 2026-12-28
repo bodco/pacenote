@@ -27,7 +27,7 @@ import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
-import { PrepareCard } from "./prepare";
+import { PrepareEntry } from "./prepare";
 import { CallSearch, WeekStats } from "./search";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
@@ -257,7 +257,7 @@ export function startOffer(c: Ctx, t: Ctx["t"]) {
   c.startCall(undefined, e.title || t("upnext.untitled"), eventOf(e));
 }
 
-export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void }) {
+export function Home({ c, openNotes, goSettings, goStats, openSheet }: { c: Ctx; openNotes: (id: string) => void; goSettings: () => void; goStats?: () => void; openSheet?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const team = useTeamHome();
@@ -304,7 +304,7 @@ export function Home({ c, openNotes, goSettings, goStats }: { c: Ctx; openNotes:
       <LaunchPanel t={t} />
       <UpNext c={c} canStart={!!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy} goSettings={goSettings} />
       {c.ov?.core && <StorageFirstRun t={c.t} />}
-      <PrepareCard c={c} />
+      {openSheet && <PrepareEntry c={c} open={openSheet} />}
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) openNotes(call); }} />
       <TeamCalendarLine t={t} goSettings={goSettings} />
       <h2>{t("home.recentCalls")}</h2>

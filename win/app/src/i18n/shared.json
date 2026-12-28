@@ -1007,5 +1007,8 @@
   "proj.colour.mustard",
   "proj.colour.brown",
   "set.appearance.daybook",
-  "set.appearance.daybookDesc"
+  "set.appearance.daybookDesc",
+  "page.tab.earlier",
+  "page.earlier.none",
+  "day.page.more"
 ]

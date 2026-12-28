@@ -27,6 +27,24 @@ export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mod
   return args;
 }
 
+/** PB-400: Home's entry to the call's own page, where the Meeting Sheet is prepared and opened (MeetingPage). It says
+ * when a sheet is ready for this title; the id h-prep stays, so Plan a call in the side menu still lands here. */
+export function PrepareEntry({ c, open }: { c: Ctx; open: () => void }) {
+  const { t } = c;
+  const prepared = usePrepared();
+  const ready = !!prepBaseFor(c.title, prepared);
+  return (
+    <section className="card" aria-labelledby="h-prep" data-testid="prepare-entry">
+      <h2 id="h-prep">{t("prep.title")}</h2>
+      <p className="muted">{ready && prepared ? t("prepWin.ready", { title: prepared.title }) : t("prepWin.body")}</p>
+      <div className="row">
+        <button type="button" className={ready ? "primary" : ""} disabled={!c.title.trim()} onClick={open}>{t("prepWin.open")}</button>
+        {!c.title.trim() && <span className="muted">{t("prepWin.needsTitle")}</span>}
+      </div>
+    </section>
+  );
+}
+
 export function PrepareCard({ c }: { c: Ctx }) {
   const { t } = c;
   const prepared = usePrepared();

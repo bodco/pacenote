@@ -42,6 +42,19 @@
 .menu-list [role="menuitem"].hot, .menu-list [role="menuitem"]:focus-visible { background: var(--surface-2); outline-offset: -2px; }
 .menu-list [role="menuitem"][aria-disabled="true"] { color: var(--text-3); cursor: default; }
 .menu-list [role="separator"] { height: 1px; margin: 4px 0; background: var(--separator); }
+.menu-list [role="menuitem"].danger { color: var(--danger-text, #b3261e); }
+
+/* a page of one call (PB-400, the Mac's DayCallPage): Back at the top left, the head with its buttons and the three
+   dots, the tabs, then the main column with what matters first and the side column beside it */
+.pagebar { display: flex; align-items: center; margin: 0 0 var(--space-2); }
+.pagebar .back { border: 0; background: transparent; color: var(--text-2); padding: 6px 8px 6px 0; font-weight: 600; }
+.pagebar .back::before { content: "\2039"; margin-right: 6px; }
+.callhead { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+.callhead h1 { margin: 0; }
+.callhead .head-actions { display: flex; align-items: center; gap: var(--space-2); }
+.callhead .menu-list { left: auto; right: 0; }
+.callhead .more { min-width: 36px; font-weight: 700; }
+.callpage .col-main > .card:first-child { margin-top: 0; }
 
 /* a chip: a small label, with a project's colour as a dot */
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--pn-radius-chip, 8px);

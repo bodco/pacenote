@@ -25,7 +25,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 
 import { App } from "../src/App";
-import { prepBaseFor, setPrepared, stepText } from "../src/prep";
+import { earlierCalls, prepBaseFor, setPrepared, stepText } from "../src/prep";
 import { translator } from "../src/i18n";
 
 const overview = {
@@ -51,6 +51,7 @@ describe("Prepare in Start call", () => {
     answers.pn_prepare = () => new Promise((r) => { release = r; });
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
     fireEvent.change(screen.getByLabelText("Sources"), { target: { value: "https://acme.com\nC:\\Users\\Mike\\Documents\\Acme\\notes.md" } });
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
@@ -66,6 +67,8 @@ describe("Prepare in Start call", () => {
     expect((window as unknown as { __p?: number }).__p).toBeUndefined();
     expect(screen.getByTestId("prep-joins").textContent).toContain("It joins the call");
     expect(screen.getByTestId("prep-joins").textContent).toContain("$0.21");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("prepare-entry").textContent).toContain("A Meeting Sheet is ready for Weekly sync with Mike.");
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
@@ -76,8 +79,11 @@ describe("Prepare in Start call", () => {
     setPrepared(PREPARED);
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Pricing review with Emily" } });
+    expect(screen.getByTestId("prepare-entry").textContent).not.toContain("is ready");
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     expect(screen.getByTestId("prep-joins").textContent).toContain("This Meeting Sheet is for Weekly sync with Mike");
     expect(screen.getByText("Prepare again")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
@@ -87,23 +93,75 @@ describe("Prepare in Start call", () => {
   it("needs the key and a title, and a failed preparation shows a problem", async () => {
     answers.pn_key_status = false;
     const first = render(<App />);
+    // PB-400: the page opens only for a titled call
+    expect((await screen.findByText("Open the Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     expect((screen.getByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Preparing needs a Claude key (Settings) or Claude Code signed in on this computer.")).toBeTruthy();
     first.unmount();
     answers.pn_key_status = true;
     answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
-    expect((await screen.findByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Sync" } });
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("prep-problem")).textContent).toBe("Claude Code is not signed in. Run claude in a terminal and sign in.");
     cleanup();
     answers.pn_prepare = new Error("the core stopped");
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("prep-problem")).textContent).toContain("Could not prepare the call.");
+  });
+});
+
+describe("PB-400: the call's own page before the call", () => {
+  it("Home holds only the entry; the sheet opens on the call's page with Back at the top left", async () => {
+    setPrepared(PREPARED);
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
+    // nothing of the sheet in the middle of Home
+    expect(screen.queryByTestId("sheet-view")).toBeNull();
+    expect(screen.queryByTestId("prepare")).toBeNull();
+    expect(screen.getByTestId("prepare-entry").textContent).toContain("A Meeting Sheet is ready for Weekly sync with Mike.");
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
+    const page = await screen.findByTestId("meeting-page");
+    expect(page.querySelector("button")?.textContent).toBe("Back");
+    expect(screen.getByRole("heading", { name: "Weekly sync with Mike", level: 1 })).toBeTruthy();
+    expect(screen.getAllByRole("tab").slice(0, 3).map((x) => x.textContent)).toEqual(["Preparation", "Tasks", "Earlier calls"]);
+    expect(page.contains(screen.getByTestId("sheet-view"))).toBe(true);
+    expect(page.contains(screen.getByTestId("prepare"))).toBe(true);
+    expect(screen.queryByLabelText("Call title")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByLabelText("Call title")).toBeTruthy();
+    expect(screen.queryByTestId("meeting-page")).toBeNull();
+  });
+
+  it("Earlier calls lists the calls with the same title, newest first; one opens and Back returns to the page", async () => {
+    answers.pn_calls_list = [
+      { id: "2026-12-01-0900-weekly.app.md", title: "Weekly sync with Mike", date: "2026-12-01", time: "09:00", minutes: 30, hasNotes: true },
+      { id: "2026-12-08-0900-weekly.app.md", title: "weekly  sync with Mike", date: "2026-12-08", time: "09:00", minutes: 30, hasNotes: false },
+      { id: "2026-12-09-0900-other.app.md", title: "Pricing review with Emily", date: "2026-12-09", time: "09:00", minutes: 30, hasNotes: true },
+    ];
+    answers.pn_call_page = { ok: true, title: "Weekly sync with Mike", start: "", cut: false, lines: [], tips: [], quality: null };
+    answers.pn_call_notes = "# Notes";
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Earlier calls (2)" }));
+    const box = screen.getByTestId("earlier-calls");
+    expect([...box.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Open the call weekly  sync with Mike", "Open the call Weekly sync with Mike"]);
+    fireEvent.click(box.querySelectorAll("button")[1]!);
+    expect(await screen.findByRole("tab", { name: "Summary" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByTestId("meeting-page")).toBeTruthy();
+  });
+
+  it("an earlier-calls list is empty for a new meeting", () => {
+    expect(earlierCalls([{ id: "a", title: "Sync", date: "2026-12-01", time: null }], "")).toEqual([]);
+    expect(earlierCalls([{ id: "a", title: "Sync", date: "2026-12-01", time: null }], "Pricing")).toEqual([]);
   });
 });
 
