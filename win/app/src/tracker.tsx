@@ -9,8 +9,10 @@ import { askPull, usePulled } from "./pulled";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
 import { OnYouCard } from "./onyou";
-import { choices, groups, isMine, kindOf, list, loadFilters, orgRow, saveFilters, sorted, type Filters, type OrgItem,
-  type TRow } from "./trackerrows";
+import { colourVars } from "./palette";
+import { useProjectColours } from "./projectcolour";
+import { choices, filterName, groups, isMine, kindOf, list, loadFilters, orgRow, saveFilters, sorted, type Filters, type Group,
+  type OrgItem, type TRow } from "./trackerrows";
 
 type View = { ok: boolean; items: TRow[]; notionOn: boolean; mirrorAt: number; aliases: string[];
   projects: { slug: string; name: string; workspace: string }[]; error?: string };
@@ -80,6 +82,7 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
   useEffect(() => { void load(); askPull(); }, []);
   usePulled(() => { void load(); });
   const org = useOrgRows(c, v?.projects ?? []);
+  const { colours } = useProjectColours(c.report, v?.projects.length ?? 0);
   const set = (p: Partial<Filters>) => setF((x) => { const n = { ...x, ...p }; saveFilters(n); return n; });
 
   const all = useMemo(() => [...(v?.items ?? []), ...org.rows], [v, org.rows]);
@@ -113,8 +116,6 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
   const copy = (s: string) => { void navigator.clipboard?.writeText(s); };
   const sub = !v ? "" : !v.notionOn ? t("tracker.kept")
     : t("tracker.synced", { ago: v.mirrorAt ? new Date(v.mirrorAt * 1000).toLocaleString() : "-" });
-  const head = f.tab === "decisions" ? ["tracker.h.decision", "tracker.h.date", "tracker.h.status"]
-    : f.tab === "risks" ? ["tracker.h.risk", "tracker.h.impact", "tracker.h.status"] : ["tracker.h.task", "tracker.h.owner", "tracker.h.due"];
   const foot = !v?.notionOn ? "tracker.foot.local" : f.tab === "decisions" ? "tracker.foot.dec" : f.tab === "risks" ? "tracker.foot.risk" : "tracker.foot.tasks";
 
   const facts = (r: TRow) => {
@@ -124,39 +125,69 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
     return { third, fourth, note };
   };
 
+  // the project's colour of a row: the registry's slug of its name, the colour of the Mac's file (PB-373)
+  const slugOf = (name: string) => (v?.projects ?? []).find((p) => p.name === name)?.slug;
+  const slotOf = (r: TRow): number | null => {
+    const slug = r.org ? r.org.slug : slugOf(r.project);
+    return slug ? colours?.colours["project:" + slug] ?? null : null;
+  };
+  const locale = c.lang === "uk" ? "uk-UA" : "en-US";
+  const shortDay = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString(locale, { day: "numeric", month: "short" });
+  const weekday = (day: string) => {
+    const s = new Date(`${day}T12:00:00`).toLocaleDateString(locale, { weekday: "long" });
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  };
+  /** The one fact on the right: the day a task was done, the day it is due (not under Today), the date of a decision,
+   * the impact of a risk. */
+  const state = (r: TRow, g: Group) => {
+    if (r.kind !== "task") return r.kind === "decision" ? facts(r).fourth : facts(r).third;
+    if (r.done) return r.doneDay ? shortDay(r.doneDay) : "";
+    if (g.key === "day.tasks.g.today" || !r.due) return "";
+    if (g.key === "day.tasks.g.week" && r.dueDay) return weekday(r.dueDay);
+    return r.dueDay ? shortDay(r.dueDay) : r.due;
+  };
+  const total = list(all, f, kindOf(f.tab), aliases).length;
+  const filtered = !!(f.ws || f.project || f.call);
+  const canAdd = f.tab === "tasks";
+
   return (
-    <section className="screen tracker" data-testid="tracker">
+    <section className="screen tracker day-sheet" data-testid="tracker">
       <p><button type="button" className="link" onClick={back}>{t("nav.home")}</button></p>
       <header className="row">
         <div>
           <p className="muted" data-testid="tracker-sub">{sub}</p>
           <h1>{t("home.nav.tracker")}</h1>
         </div>
-        <button type="button" onClick={() => { askPull(true); void load().then(() => org.reload()); }}>{t("tracker.refresh")}</button>
-        {f.tab === "tasks" && <button type="button" className="primary" onClick={() => setNewOpen((x) => !x)}>{t("tracker.newTask")}</button>}
+        <button type="button" title={t("tracker.refresh")} onClick={() => { askPull(true); void load().then(() => org.reload()); }}>{t("tracker.refresh")}</button>
+        {canAdd && <button type="button" className="primary" onClick={() => setNewOpen((o) => !o)}>{t("tracker.newTask")}</button>}
       </header>
       {v && !v.notionOn && <p className="note" data-testid="tracker-local">{t("tracker.localBannerWin")}</p>}
       {/* PB-403: On you moved here from Home (tasks are in Tasks) */}
       <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) open(call); }} />
-      <div role="tablist" className="tabs">
-        {(["tasks", "decisions", "risks"] as const).map((k) => (
-          <button key={k} role="tab" type="button" aria-selected={f.tab === k} onClick={() => set({ tab: k })}>
-            {t(`page.tab.${k}`)} <span className="count">{counts[k]}</span>
-          </button>
-        ))}
+      <div className="day-bar">
+        <div role="tablist" className="tabs day-segments">
+          {(["tasks", "decisions", "risks"] as const).map((k) => (
+            <button key={k} role="tab" type="button" aria-selected={f.tab === k} onClick={() => set({ tab: k })}>
+              {t(`page.tab.${k}`)} <span className="count">{counts[k]}</span>
+            </button>
+          ))}
+        </div>
+        <input type="search" className="day-find" placeholder={t("tracker.find")} aria-label={t("tracker.find")} value={f.find} onChange={(e) => setF({ ...f, find: e.target.value })} />
+        <details className="day-filter" data-testid="tracker-filters">
+          <summary title={t("day.tasks.filter")} aria-label={`${t("day.tasks.filter")}: ${filterName(f, t)}`}>{filterName(f, t)}</summary>
+          <div className="filters">
+            {ch.workspaces.length > 0 && <Select label={t("tracker.f.workspace")} value={f.ws} set={(w) => set({ ws: w })} all={t("tracker.all")}
+              options={ch.workspaces.map((w) => [w, w])} />}
+            <Select label={t("call.project")} value={f.project} set={(p) => set({ project: p })} all={t("tracker.all")} options={ch.projects.map((p) => [p, p])} />
+            <Select label={t("tracker.f.call")} value={f.call} set={(cl) => set({ call: cl })} all={t("tracker.all")} options={ch.calls.map((cl) => [cl, cl.slice(0, 28)])} />
+            {f.tab === "tasks" && <Select label={t("tracker.f.owner")} value={f.owner} set={(o) => set({ owner: o as Filters["owner"] })}
+              options={[["me", t("day.tasks.mine")], ["anyone", t("day.tasks.all")], ["others", t("day.tasks.others")]]} />}
+            <Select label={t("tracker.f.status")} value={f.status} set={(st) => set({ status: st as Filters["status"] })}
+              options={[["open", t("tracker.open")], ["done", t("page.tasks.done")], ["all", t("tracker.all")]]} />
+          </div>
+        </details>
       </div>
-      <div className="filters" data-testid="tracker-filters">
-        {ch.workspaces.length > 0 && <Select label={t("tracker.f.workspace")} value={f.ws} set={(x) => set({ ws: x })} all={t("tracker.all")}
-          options={ch.workspaces.map((w) => [w, w])} />}
-        <Select label={t("call.project")} value={f.project} set={(x) => set({ project: x })} all={t("tracker.all")} options={ch.projects.map((p) => [p, p])} />
-        <Select label={t("tracker.f.call")} value={f.call} set={(x) => set({ call: x })} all={t("tracker.all")} options={ch.calls.map((x) => [x, x.slice(0, 28)])} />
-        {f.tab === "tasks" && <Select label={t("tracker.f.owner")} value={f.owner} set={(x) => set({ owner: x as Filters["owner"] })}
-          options={[["me", t("series.me")], ["anyone", t("tracker.anyone")], ["others", t("tracker.others")]]} />}
-        <Select label={t("tracker.f.status")} value={f.status} set={(x) => set({ status: x as Filters["status"] })}
-          options={[["open", t("tracker.open")], ["done", t("page.tasks.done")], ["all", t("tracker.all")]]} />
-        <input type="search" placeholder={t("tracker.find")} aria-label={t("tracker.find")} value={f.find} onChange={(e) => setF({ ...f, find: e.target.value })} />
-      </div>
-      {newOpen && f.tab === "tasks" && (
+      {newOpen && canAdd && (
         <div className="row" data-testid="tracker-new">
           <input value={text} placeholder={t("page.tasks.addPh")} aria-label={t("page.tasks.addPh")} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") add(); }} />
@@ -167,36 +198,41 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
           <button type="button" className="primary" disabled={!text.trim() || !proj} onClick={add}>{t("page.tasks.add")}</button>
         </div>
       )}
+      {filtered && <p><button type="button" className="link" onClick={() => set({ ws: "", project: "", call: "" })}>{t("past.clear")}</button></p>}
       {(org.note || line) && <p className="muted">{line || org.note}</p>}
-      <table className="tracker-table">
-        <thead><tr><th /><th>{t(head[0]!)}</th><th>{t("call.project")}</th><th>{t("tracker.f.call")}</th><th>{t(head[1]!)}</th><th>{t(head[2]!)}</th><th /></tr></thead>
-        {gs.filter((g) => g.rows.length > 0).map((g) => (
-          <tbody key={g.key} data-testid={`group-${g.key}`}>
-            <tr className={`group ${g.kind}`}><th colSpan={7}>{t(g.key)} <span className="count">{g.rows.length}</span></th></tr>
+      {gs.filter((g) => g.rows.length > 0).map((g) => (
+        <section key={g.key} className={`day-group ${g.kind}`} data-testid={`group-${g.key}`} aria-labelledby={`h-${g.key}`}>
+          <h2 id={`h-${g.key}`}>{t(g.key)} <span className="count">{g.rows.length}</span></h2>
+          <ul className="day-rows">
             {sorted(g.rows).map((r) => {
-              const x = facts(r);
+              const fx = facts(r);
+              const slot = slotOf(r);
               return (
-                <tr key={r.id} data-testid={`row-${r.id}`} className={r.done ? "done" : ""}>
-                  <td>{r.kind === "task" ? <input type="checkbox" checked={r.done} disabled={!!r.org && !r.org.can_edit}
-                    aria-label={t("reg.markDoneA11y", { text: r.title })} onChange={(e) => tick(r, e.target.checked)} /> : null}</td>
-                  <td>{r.title}{x.note && <div className="muted">{x.note}</div>}</td>
-                  <td>{r.project}</td>
-                  <td>{r.callFile ? <button type="button" className="link" onClick={() => open(callId(r.callFile))}>{r.callTitle || t("tracker.call")}</button>
-                    : r.org ? "" : r.callTitle}</td>
-                  <td>{x.third}</td>
-                  <td className={g.kind === "danger" && r.kind === "task" ? "late" : ""}>{x.fourth}</td>
-                  <td>
+                <li key={r.id} data-testid={`row-${r.id}`} className={"day-task" + (r.done ? " done" : "")}
+                  title={[r.title, r.project, r.callTitle, fx.third, fx.fourth].filter(Boolean).join("\n")}>
+                  {r.kind === "task" ? <input type="checkbox" checked={r.done} disabled={!!r.org && !r.org.can_edit}
+                    aria-label={t("reg.markDoneA11y", { text: r.title })} onChange={(e) => tick(r, e.target.checked)} /> : <span className="day-tickgap" />}
+                  <span className="day-sq" data-proj={slot !== null ? "" : undefined} style={colourVars(slot)} title={r.project} aria-hidden="true" />
+                  <span className="day-name">{r.title}{fx.note && <span className="muted"> {fx.note}</span>}</span>
+                  <span className="day-source">{r.callFile ? <button type="button" className="link" onClick={() => open(callId(r.callFile))}>{r.callTitle || t("tracker.call")}</button>
+                    : r.org ? "" : r.callTitle}</span>
+                  {r.kind === "task" && f.owner !== "me" && <span className="day-who">{fx.third}</span>}
+                  <span className={"day-state" + (g.kind === "danger" && r.kind === "task" ? " late" : "")}>{state(r, g)}</span>
+                  <span className="day-acts">
                     {r.url && <button type="button" className="link" onClick={() => void optional("pn_task_open", { url: r.url })}>
                       {t(r.crmTask ? "htask.open" : "ntask.openNotion")}</button>}{" "}
                     <button type="button" className="link" onClick={() => copy(r.title)}>{t("reg.copy")}</button>
-                  </td>
-                </tr>
+                  </span>
+                </li>
               );
             })}
-          </tbody>
-        ))}
-      </table>
-      {list(all, f, kindOf(f.tab), aliases).length === 0 && <p className="muted">{t("page.tasks.none")}</p>}
+          </ul>
+        </section>
+      ))}
+      {total === 0 && (
+        <p className="muted">{t(!v?.notionOn && f.tab !== "tasks" ? "tracker.foot.local" : f.find ? "day.tasks.noMatch"
+          : f.tab !== "tasks" ? "page.tasks.none" : f.status === "done" ? "day.tasks.noneDone" : f.status === "all" ? "day.tasks.noneAll" : "day.tasks.none")}</p>
+      )}
       <p className="muted">{t(foot)}</p>
     </section>
   );

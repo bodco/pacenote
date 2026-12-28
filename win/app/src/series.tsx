@@ -22,7 +22,8 @@ export function seriesOf(v: unknown): SeriesView | null {
     members: rows(o.members), suggested: rows(o.suggested), earlier: rows(o.earlier) };
 }
 
-export function SeriesPanel({ t, id, open, report }: { t: T; id: string; open: (id: string) => void; report: (what: string, e: unknown) => void }) {
+/** `openPage` (PB-450) opens the page of the series (seriespage.tsx), the Mac's Series button of the call page. */
+export function SeriesPanel({ t, id, open, report, openPage }: { t: T; id: string; open: (id: string) => void; report: (what: string, e: unknown) => void; openPage?: () => void }) {
   const [s, setS] = useState<SeriesView | null>(null);
   const [picking, setPicking] = useState(false);
   const [q, setQ] = useState("");
@@ -57,6 +58,7 @@ export function SeriesPanel({ t, id, open, report }: { t: T; id: string; open: (
           ))}
         </ul>
       )}
+      {openPage && <button type="button" data-testid="series-open" onClick={openPage}>{t("series.open")}</button>}{" "}
       {!picking && <button type="button" title={t("page.seriesPick.help")} onClick={() => setPicking(true)}>{t("page.seriesPick")}</button>}
       {picking && (
         <div className="card" data-testid="series-picker">

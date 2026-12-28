@@ -126,7 +126,7 @@ describe("Home and the screens its cards moved to (PB-403)", () => {
     await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ day: "2026-12-15" }));
     fireEvent.click(within(st).getByRole("button", { name: "Last 30 days" }));
     await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ period: "30", day: null }));
-    fireEvent.click(within(st).getByRole("button", { name: "Weekly sync with Mike" }));
+    fireEvent.click(within(st).getByRole("button", { name: /Weekly sync with Mike/ }));      // its row: the time and the name
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });
 
@@ -223,7 +223,7 @@ describe("Home and the screens its cards moved to (PB-403)", () => {
     answers.pn_calls_ask = { ok: true, found: false };
     render(<App />);
     await openSearch();
-    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "who sends the invoice?" } });
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Words to find in the calls" }), { target: { value: "who sends the invoice?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_analytics" && JSON.stringify(x.args).includes("module_locked"))).toBe(true));
     expect(calls.some((x) => x.cmd === "pn_calls_ask")).toBe(false);

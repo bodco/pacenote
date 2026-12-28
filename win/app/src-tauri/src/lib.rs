@@ -2910,7 +2910,7 @@ async fn pn_call_analysis(app: AppHandle, bundled: State<'_, Bundled>, id: Strin
 /// always within this project's calls.
 #[tauri::command]
 async fn pn_series(app: AppHandle, bundled: State<'_, Bundled>, op: String, id: String, call: Option<String>, name: Option<String>, q: Option<String>) -> Result<serde_json::Value, String> {
-    if !["view", "add", "take_out", "rename"].contains(&op.as_str()) {
+    if !["view", "page", "add", "take_out", "rename"].contains(&op.as_str()) {
         return Err("Unknown series action".into());
     }
     let project = project_dir(&app)?;
@@ -2920,6 +2920,11 @@ async fn pn_series(app: AppHandle, bundled: State<'_, Bundled>, op: String, id: 
     off_main(move || {
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.call_series");
         c.arg(&op).arg("--root").arg(&project);
+        if op == "page" {
+            // PB-450: the page of the series (the Mac's DaySeries), read only
+            c.args(["--file", &file]);
+            return one_shot(c);
+        }
         if op == "view" {
             c.args(["--file", &file, "--q", &q.unwrap_or_default().chars().take(80).collect::<String>()]);
             return one_shot(c);
@@ -3783,6 +3788,7 @@ async fn pn_stats(
     to: Option<String>,
     day: Option<String>,
     sales: Option<bool>,
+    scope: Option<String>,
 ) -> Result<serde_json::Value, String> {
     if !["week", "lastweek", "month", "30", "today", "custom"].contains(&period.as_str()) {
         return Err("Unknown period".into());
@@ -3790,6 +3796,11 @@ async fn pn_stats(
     let is_day = |d: &Option<String>| d.as_deref().is_none_or(|d| d.len() == 10 && d.chars().all(|c| c.is_ascii_digit() || c == '-'));
     if !(is_day(&from) && is_day(&to) && is_day(&day)) {
         return Err("Unknown day".into());
+    }
+    // PB-450: the scope menu's choice, "p:<slug>" or "w:<workspace name>" (no control characters, a bounded length)
+    let scope = scope.unwrap_or_default();
+    if scope.chars().count() > 120 || scope.chars().any(|c| c.is_control()) || (!scope.is_empty() && !scope.starts_with("p:") && !scope.starts_with("w:")) {
+        return Err("Unknown scope".into());
     }
     let project = project_dir(&app)?;
     let (core, data) = core_and_data(&bundled)?;
@@ -3811,6 +3822,12 @@ async fn pn_stats(
         }
         if sales.unwrap_or(false) {
             c.arg("--sales");
+        }
+        if !scope.is_empty() {
+            c.args(["--scope", &scope]);
+        }
+        if let Some(slug) = sheet::current_slug(&data) {
+            c.args(["--project", &slug]);      // PB-450: a call whose title names no project is the window's own
         }
         winact::run_text(c, &serde_json::json!({"calls": rows, "root": project}).to_string())
     })
@@ -3855,8 +3872,14 @@ async fn pn_project_colours(bundled: State<'_, Bundled>, op: String, key: Option
 /// the recorded calls as the page has them.
 #[tauri::command]
 async fn pn_day_plan(bundled: State<'_, Bundled>, op: String, body: serde_json::Value) -> Result<serde_json::Value, String> {
-    let body = day_plan_body(&op, body)?;
+    let mut body = day_plan_body(&op, body)?;
     let (core, data) = core_and_data(&bundled)?;
+    if op == "calls" {
+        // PB-450: a call whose title names no project belongs to the window's own project (its colour)
+        if let Some(slug) = sheet::current_slug(&data) {
+            body["default_project"] = serde_json::json!(slug);
+        }
+    }
     off_main(move || {
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.day_plan");
         c.arg("day");
@@ -3865,9 +3888,9 @@ async fn pn_day_plan(bundled: State<'_, Bundled>, op: String, body: serde_json::
     .await
 }
 
-/// The request of `pn_day_plan`: only "day" and "join", an object body, the op inside it.
+/// The request of `pn_day_plan`: only "day", "join" and "calls" (PB-450), an object body, the op inside it.
 fn day_plan_body(op: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
-    if op != "day" && op != "join" {
+    if op != "day" && op != "join" && op != "calls" {
         return Err("Unknown day action".into());
     }
     let mut body = match body {
@@ -3883,10 +3906,11 @@ mod day_plan_tests {
     use super::day_plan_body;
 
     #[test]
-    fn only_day_and_join_with_an_object_body() {
+    fn only_day_join_and_calls_with_an_object_body() {
         let b = day_plan_body("join", serde_json::json!({ "id": "a", "op": "colours" })).unwrap();
         assert_eq!(b["op"], "join");
         assert_eq!(b["id"], "a");
+        assert_eq!(day_plan_body("calls", serde_json::json!({ "q": "x", "op": "day" })).unwrap()["op"], "calls");
         assert!(day_plan_body("colours", serde_json::json!({})).is_err());
         assert!(day_plan_body("day", serde_json::json!([1])).is_err());
     }

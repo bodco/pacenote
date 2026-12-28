@@ -575,12 +575,14 @@ def day_op(op: str, body: dict) -> dict:
     the hours, every call of the day with its lane, its project's colour and how it stands against the calls at the
     same time, the call the screen opens on). join: the PM joins one of the calls at the same time (also Swap); the
     choice is kept in the Mac's `<support>/day-choices.json`. Nothing is guessed: two open calls at one time ask."""
-    if op not in ("day", "join"):
+    if op not in ("day", "join", "calls"):
         return {"ok": False, "error": f"unknown op {op}"}
     body = body if isinstance(body, dict) else {}
     now = _when(body.get("now"))
     if now is None:
         return {"ok": False, "error": "now"}
+    if op == "calls":
+        return calls_view(body, now)
     events = _items(body.get("events"), "event")
     recs = _items(body.get("recordings"), "recording")
     # a recording joins its call (DayPlan.recordings): that call is over, and the recording is not a second block
@@ -633,6 +635,47 @@ def day_op(op: str, body: dict) -> dict:
     open_row = row(pick, lanes(on(pick.start, every))) if pick is not None else None
     return {"ok": True, "day": fmt(bounds(shown)[0]), "strip": [fmt(d) for d in days], "hours": list(hours(shown, every)),
             "rows": rows, "dots": dots, "opening": first, "opening_row": open_row}
+
+
+def calls_view(body: dict, now: datetime) -> dict:
+    """calls (PB-450, DayCalls.swift): the PM's recorded calls by day, the newest first, each in its project's colour,
+    narrowed by a project and a search. A call's project is the one its title names, else the window's own
+    (`default_project`, a slug). `days[].kind` is today, yesterday or date (the window words them); `projects` is the
+    filter's list (CallFilter.projects: the projects that have calls); `total` counts the calls before the filter so
+    the window can tell "no calls yet" from "no call matches"."""
+    try:
+        r = reg_projects()
+        col = colours_op("get", {})["colours"]
+    except Exception:  # noqa: BLE001 - no registry: every call is grey
+        r, col = [], {}
+    names = {slug: name or slug for slug, name, _ in r}
+    own = "project:" + str(body.get("default_project")) if body.get("default_project") else None
+    only = str(body.get("project") or "")
+    q = str(body.get("q") or "").strip().lower()
+    today = _local(now, None).date()
+    rows = []
+    for c in body.get("calls") or []:
+        if not isinstance(c, dict) or not c.get("id"):
+            continue
+        try:
+            day = date.fromisoformat(str(c.get("date") or ""))
+        except ValueError:
+            continue
+        key = _title_project(str(c.get("title") or ""), r) or own
+        rows.append({**{k: c.get(k) for k in ("id", "title", "time", "minutes", "hasNotes", "onServer") if k in c},
+                     "date": day.isoformat(), "project": key, "slot": col.get(key) if key else None,
+                     "projectName": names.get(key[8:], "") if key else ""})
+    total = len(rows)
+    seen = {x["project"]: x["projectName"] for x in rows if x["project"]}
+    projects = sorted(({"key": k, "name": n} for k, n in seen.items()), key=lambda p: p["name"].lower())
+    rows = [x for x in rows if (not only or x["project"] == only)
+            and (not q or q in (x.get("title") or "").lower() or q in x["projectName"].lower() or q in x["date"])]
+    days: dict = {}
+    for x in sorted(rows, key=lambda x: (x["date"], x.get("time") or ""), reverse=True):
+        days.setdefault(x["date"], []).append(x)
+    out = [{"day": d, "kind": "today" if d == today.isoformat() else "yesterday" if d == (today - timedelta(days=1)).isoformat() else "date",
+            "calls": cs} for d, cs in days.items()]
+    return {"ok": True, "days": out, "projects": projects, "total": total, "shown": len(rows)}
 
 
 def reg_projects() -> list[tuple[str, str, str]]:

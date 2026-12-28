@@ -53,8 +53,8 @@ describe("the Tracker's rows", () => {
 
   it("groups tasks as the Mac does: overdue, this week, later, mine by default", () => {
     const g = groups(rows, DEFAULT_FILTERS, [], today);
-    expect(g.map((x) => [x.key, x.rows.map((r) => r.id)])).toEqual([
-      ["tracker.g.overdue", ["c:1"]], ["tracker.g.week", ["c:2"]], ["tracker.g.later", ["c:3"]]]);
+    expect(g.filter((x) => x.rows.length).map((x) => [x.key, x.rows.map((r) => r.id)])).toEqual([
+      ["day.tasks.g.overdue", ["c:1"]], ["day.tasks.g.week", ["c:2"]], ["day.tasks.g.none", ["c:3"]]]);
     expect(list(rows, { ...DEFAULT_FILTERS, owner: "others" }, "task", []).map((r) => r.id)).toEqual(["c:4", "c:5"]);
     expect(list(rows, { ...DEFAULT_FILTERS, status: "done" }, "task", []).map((r) => r.id)).toEqual(["c:6"]);
     expect(isMine("Emily Stone", ["emily"])).toBe(true);

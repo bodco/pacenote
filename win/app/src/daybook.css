@@ -117,3 +117,63 @@
 .setting-mark { outline: 2px solid var(--accent-fill, var(--brand)); outline-offset: 2px; border-radius: var(--pn-radius-field, var(--radius-m));
   background: color-mix(in srgb, var(--accent-fill, var(--brand)) 10%, transparent); transition: background 0.4s; }
 @media (max-width: 720px) { .settings-frame { grid-template-columns: 1fr; } .settings-side { position: static; } }
+
+/* Calls, Tasks, Statistics and the page of a series (PB-450, DayCalls, DayTasks, DayStats, DaySeries): lists by day, each
+   row the project's square, the time and the name; the same layout in every look */
+.day-sq, .seg, .legend-item { --proj-line: var(--proj-light, var(--text-3)); }
+:root[data-theme="dark"] .day-sq, :root[data-theme="dark"] .seg, :root[data-theme="dark"] .legend-item { --proj-line: var(--proj-dark, var(--text-3)); }
+.day-sq { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--proj-line, var(--text-3)); }
+.day-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.day-bar h2 { margin: 0; }
+.day-search { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 220px; }
+.day-search input, .day-find { flex: 1 1 auto; min-width: 0; }
+.day-group h2 { margin: var(--space-3) 0 var(--space-1); font-size: 16px; }
+.day-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.day-row { display: flex; align-items: center; gap: var(--space-2); }
+.day-main { display: flex; align-items: center; gap: 12px; flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 14px; border: 0; text-align: left;
+  background: transparent; color: var(--text); border-radius: var(--pn-radius-field, var(--radius-m)); }
+button.day-main:hover { background: var(--surface-2); }
+.day-time { flex: none; min-width: 44px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.day-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.day-name.struck { text-decoration: line-through; color: var(--text-2); }
+.day-note, .day-who, .day-state, .day-source { flex: none; color: var(--text-2); font-size: 13px; }
+.day-state { min-width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
+.day-state.late { color: var(--danger, var(--text)); }
+.day-more { margin-top: var(--space-3); }
+.day-more > summary { cursor: pointer; color: var(--text-2); font-weight: 600; padding: var(--space-1) 0; }
+.day-task { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 14px; border-radius: var(--pn-radius-field, var(--radius-m)); }
+.day-task:hover { background: var(--surface-2); }
+.day-task.done .day-name { color: var(--text-3); }
+.day-task .day-source { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-tickgap { flex: none; width: 13px; }
+.day-acts { flex: none; opacity: 0.0001; }
+.day-task:hover .day-acts, .day-task:focus-within .day-acts { opacity: 1; }
+.day-segments { display: inline-flex; gap: 2px; padding: 4px; background: var(--surface-2); border-radius: var(--pn-radius-field, var(--radius-m)); }
+.day-segments [role="tab"][aria-selected="true"] { background: var(--bg); font-weight: 600; }
+.day-filter { position: relative; }
+.day-filter > summary { cursor: pointer; min-height: 36px; display: inline-flex; align-items: center; padding: 0 14px; background: var(--surface-2);
+  border-radius: var(--pn-radius-field, var(--radius-m)); }
+.day-filter .filters { display: grid; gap: var(--space-2); padding: var(--space-2); margin-top: 4px; background: var(--bg); border-radius: var(--pn-radius-card, var(--radius-m));
+  box-shadow: var(--pn-pop-shadow, 0 18px 40px rgba(0, 0, 0, .18)); position: absolute; z-index: 20; min-width: 260px; }
+.day-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
+.day-number { padding: 12px 16px; background: var(--surface-2); border-radius: var(--pn-radius-field, var(--radius-m)); }
+.day-number dd { margin: 0; }
+.day-number dt { color: var(--text-2); }
+.day-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 330px); gap: var(--space-4); align-items: start; }
+.series-page .day-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 860px) { .day-two, .series-page .day-two { grid-template-columns: minmax(0, 1fr); } }
+.day-facts { margin: 0; }
+.day-fact { display: flex; justify-content: space-between; gap: var(--space-3); min-height: 36px; align-items: baseline; padding-left: 14px; }
+.day-fact dt { color: var(--text-2); }
+.day-fact dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.stats-screen .bars { align-items: flex-end; gap: 10px; }
+.stats-screen .bars.many { gap: 3px; }
+.stats-screen .daybar { justify-content: flex-end; gap: 6px; align-items: center; }
+.stats-screen .daybar .stack { display: flex; flex-direction: column-reverse; gap: 2px; width: 100%; max-width: 56px; }
+.stats-screen .daybar .seg { display: block; border-radius: 4px; background: var(--proj-line, var(--text-3)); }
+.stats-screen .daybar .num { font-size: 13px; color: var(--text-2); }
+.stats-screen .daybar.on .lbl { font-weight: 600; }
+.day-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: var(--space-2) 0; }
+.legend-item { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-2); }
+.series-page .day-hero { padding: var(--space-3); background: var(--surface-2); border-radius: var(--pn-radius-card, var(--radius-m)); margin-bottom: var(--space-3); }
+.series-page .day-hero h1 { margin: 0 0 var(--space-1); }

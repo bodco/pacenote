@@ -147,7 +147,7 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
-type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void };
+type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void; openSeries?: (id: string) => void };
 
 /** G8 (M2): a call kept on the Pacenote server alone (its files left this PC after a verified upload) brings its text
  * back from the server first (`pn_m2_open`, the Mac's RemoteOpen.openOwn); offline the page says the server cannot be
@@ -184,7 +184,7 @@ export function CallPage(props: PageProps) {
   );
 }
 
-function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
+function CallPageBody({ c, id, back, tab: first, openOther, openSeries }: PageProps) {
   const { t } = c;
   // G8 (M2): a call opened from the server is read only here: an edit would stay in a copy that is never uploaded
   const readOnly = c.recent.find((r) => r.id === id)?.onServer === true;
@@ -246,7 +246,7 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
             {page && <CallListsPanel key={`lists${pulls}`} t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
             {!readOnly && page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
               decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
-            <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
+            <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} openPage={openSeries ? () => openSeries(id) : undefined} />
             {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
             {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
               onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}

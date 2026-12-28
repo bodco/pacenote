@@ -796,14 +796,19 @@ def tracker(data, notion_on: bool = False, lang: str = "en") -> dict:
                          "callTitle": call_title(c) if c else "", "crmTask": t["id"], "local": False,
                          "item": c["id"] if c else "", "live": c.get("live", "") if c else ""})
     for i in items:
-        if i.get("status") != "open" or i.get("notion_page") or i.get("crm_task") in shown:
+        st = i.get("status")
+        # PB-450: a ticked item kept here stays (Done and All); a ticked HubSpot-linked one stays with the HubSpot rows (PB-431)
+        if st not in ("open", "done") or i.get("notion_page") or i.get("crm_task") in shown or (st == "done" and i.get("crm_task")):
             continue
         p = names.get(i.get("project") or "") or {}
         md = transcript(i)
+        done = st == "done"
         rows.append({"id": "c:" + i["id"], "kind": "task", "title": i.get("text", ""), "project": p.get("name", i.get("project", "")),
                      "workspace": p.get("workspace", ""), "owner": "me" if _mine(i) else i.get("owner", ""), "due": i.get("due", ""),
                      "dueDay": (item_due(i) or "") and item_due(i).isoformat(),
-                     "status": "Open", "done": False, "url": "", "callFile": str(md) if md else "", "callTitle": call_title(i),
+                     "status": "done" if done else "Open", "done": done, "doneDay": _iso(i.get("done_at", "")) if done else "",
+                     "doneSource": (i.get("done_source") or "") if done else "", "url": "",
+                     "callFile": str(md) if md else "", "callTitle": call_title(i),
                      "crmTask": "", "local": True, "item": i["id"], "live": i.get("live", "")})
     mirror_at = 0.0
     if notion_on:
