@@ -2,7 +2,7 @@
 // Gemini keys in Credential Manager, the Claude and ChatGPT accounts through their CLIs, the local model), the health
 // icon with its alerts (key rejected, no credit, a limit, signed out, a job with no AI) and the model lists. The rules
 // are the core's (livetips_m0.ai_setup); the shell only passes the request on (pn_ai) and keeps the keys.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { optional } from "./optional";
 import type { T } from "./i18n";
@@ -53,7 +53,13 @@ export function moved(chain: AiSettings["chain"], i: number, by: -1 | 1): AiSett
   return out;
 }
 
-export function AiCard({ t, lang }: { t: T; lang: string }) {
+const ADV_KEY = "pn.settings.advanced.ai";
+
+/** PB-404: Settings > AI is one page. On top what is connected (health and the ways); `keyCard` (the Claude key) follows it;
+ *  under Advanced: the AI of each job, the switch and its order, the models, and `extra` (the call agent, the spending
+ *  limits, Local AI). Advanced stays mounted when it is closed, so the search and the links reach what is in it. */
+export function AiCard({ t, lang, keyCard, extra }: { t: T; lang: string; keyCard?: ReactNode; extra?: ReactNode }) {
+  const [adv, setAdv] = useState(() => { try { return localStorage.getItem(ADV_KEY) === "1"; } catch { return false; } });
   const [st, setSt] = useState<AiStatus | null | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -69,7 +75,14 @@ export function AiCard({ t, lang }: { t: T; lang: string }) {
   };
   useEffect(() => { run({ op: "status" }); }, []);
   useEffect(() => { if (st) catalog(false); }, [st === undefined || st === null]);
-  if (st === null && !err) return null;
+  const advanced = (inner: ReactNode) => (
+    <details className="advanced" id="ai-advanced" open={adv} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; setAdv(o); try { localStorage.setItem(ADV_KEY, o ? "1" : "0"); } catch { /* not saved */ } }}>
+      <summary>{t("set.advanced")}</summary>
+      {inner}
+    </details>
+  );
+  // a build without the switch (no pn_ai): the page still has the Claude key and what sits under Advanced
+  if (st === null && !err) return <>{keyCard}{extra && advanced(extra)}</>;
   const set = (patch: Partial<AiSettings>) => run({ op: "set", patch });
   const name = (r: Route) => t(`winai.route.${r}`);
   const conn = new Set(st?.connected ?? []);
@@ -89,6 +102,7 @@ export function AiCard({ t, lang }: { t: T; lang: string }) {
   const signin = (kind: "code" | "codex") => invoke("pn_ai_signin", { kind }).then(() => setNote(t("winai.account.signinHelp")), (e) => setErr(String(e)));
   const s = st?.settings;
   return (
+    <>
     <section className="card" aria-labelledby="h-ai" data-testid="ai-card">
       <h2 id="h-ai">
         {st && <span className={`dot dot-${st.health.level}`} role="img" aria-label={t(`winai.health.${st.health.level}`)} data-testid="ai-health" />}{" "}
@@ -105,6 +119,42 @@ export function AiCard({ t, lang }: { t: T; lang: string }) {
               {st.health.items.map((i, n) => <li key={n} className={i.used ? "error" : "muted"}>{itemText(t, i, lang)}</li>)}
             </ul>
           )}
+          <h3>{t("winai.ways")}</h3>
+          {st.ways.map((w) => (
+            <div key={w.route} className="way" data-testid={`ai-way-${w.route}`}>
+              <p className="row"><strong>{name(w.route)}</strong> <span className="muted">{w.connected ? t("winai.connected") : t("winai.off")}</span>
+                {w.connected && <button type="button" onClick={() => ping(w.route)}>{t("winai.check")}</button>}
+              </p>
+              {w.route === "api" && <p className="muted">{t("winai.key.claude")}</p>}
+              {(w.route === "openai" || w.route === "gemini") && (
+                w.has_key ? (
+                  <p className="row"><span className="muted">{t("winai.key.saved")}</span> <button type="button" onClick={() => key(w.route, false)}>{t("winai.key.remove")}</button></p>
+                ) : (
+                  <p className="row">
+                    <input type="password" autoComplete="off" aria-label={t("winai.key.paste", { name: name(w.route) })} placeholder={t("winai.key.paste", { name: name(w.route) })}
+                      value={paste[w.route] ?? ""} onChange={(e) => setPaste((x) => ({ ...x, [w.route]: e.target.value }))} />
+                    <button type="button" disabled={!(paste[w.route] ?? "").trim()} onClick={() => key(w.route, true)}>{t("winai.key.save")}</button>
+                  </p>
+                )
+              )}
+              {w.kind === "account" && (
+                <p className="row">
+                  <span className="muted">{!w.installed ? t("winai.account.missing") : w.signed_in ? t("winai.account.signedIn") : t("winai.account.signedOut")}</span>
+                  {w.installed && !w.signed_in && <button type="button" onClick={() => signin(w.route as "code" | "codex")}>{t("winai.account.signin")}</button>}
+                </p>
+              )}
+              {w.usage?.windows?.map((u) => <p key={u.name} className="muted">{t("winai.account.usage", { name: u.name.replace("_", " "), pct: u.used_percent })}</p>)}
+              {w.kind === "local" && <p className="muted">{w.models?.length ? t("winai.local.models", { models: w.models.join(", ") }) : t("winai.local.none")}</p>}
+            </div>
+          ))}
+          {note && <p aria-live="polite" data-testid="ai-note">{note}</p>}
+        </>
+      )}
+    </section>
+    {keyCard}
+    {advanced(<>
+      {st && (
+        <section className="card" id="h-ai-advanced" aria-label={t("winai.jobs")} data-testid="ai-advanced">
           <h3>{t("winai.jobs")}</h3>
           {JOBS.map((j) => (
             <p className="row" key={j}>
@@ -136,35 +186,6 @@ export function AiCard({ t, lang }: { t: T; lang: string }) {
               </ol>
             </>
           )}
-          <h3>{t("winai.ways")}</h3>
-          {st.ways.map((w) => (
-            <div key={w.route} className="way" data-testid={`ai-way-${w.route}`}>
-              <p className="row"><strong>{name(w.route)}</strong> <span className="muted">{w.connected ? t("winai.connected") : t("winai.off")}</span>
-                {w.connected && <button type="button" onClick={() => ping(w.route)}>{t("winai.check")}</button>}
-              </p>
-              {w.route === "api" && <p className="muted">{t("winai.key.claude")}</p>}
-              {(w.route === "openai" || w.route === "gemini") && (
-                w.has_key ? (
-                  <p className="row"><span className="muted">{t("winai.key.saved")}</span> <button type="button" onClick={() => key(w.route, false)}>{t("winai.key.remove")}</button></p>
-                ) : (
-                  <p className="row">
-                    <input type="password" autoComplete="off" aria-label={t("winai.key.paste", { name: name(w.route) })} placeholder={t("winai.key.paste", { name: name(w.route) })}
-                      value={paste[w.route] ?? ""} onChange={(e) => setPaste((x) => ({ ...x, [w.route]: e.target.value }))} />
-                    <button type="button" disabled={!(paste[w.route] ?? "").trim()} onClick={() => key(w.route, true)}>{t("winai.key.save")}</button>
-                  </p>
-                )
-              )}
-              {w.kind === "account" && (
-                <p className="row">
-                  <span className="muted">{!w.installed ? t("winai.account.missing") : w.signed_in ? t("winai.account.signedIn") : t("winai.account.signedOut")}</span>
-                  {w.installed && !w.signed_in && <button type="button" onClick={() => signin(w.route as "code" | "codex")}>{t("winai.account.signin")}</button>}
-                </p>
-              )}
-              {w.usage?.windows?.map((u) => <p key={u.name} className="muted">{t("winai.account.usage", { name: u.name.replace("_", " "), pct: u.used_percent })}</p>)}
-              {w.kind === "local" && <p className="muted">{w.models?.length ? t("winai.local.models", { models: w.models.join(", ") }) : t("winai.local.none")}</p>}
-            </div>
-          ))}
-          {note && <p aria-live="polite" data-testid="ai-note">{note}</p>}
           <h3>{t("winai.models")}</h3>
           {(["openai", "gemini"] as const).map((p) => (
             <div key={p}>
@@ -187,8 +208,10 @@ export function AiCard({ t, lang }: { t: T; lang: string }) {
             </div>
           ))}
           <button type="button" onClick={() => catalog(true)}>{t("winai.models.refresh")}</button>
-        </>
+        </section>
       )}
-    </section>
+      {extra}
+    </>)}
+    </>
   );
 }

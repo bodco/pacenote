@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { askPull, usePulled } from "./pulled";
 import type { Ctx } from "./ctx";
 import { optional } from "./optional";
+import { OnYouCard } from "./onyou";
 import { choices, groups, isMine, kindOf, list, loadFilters, orgRow, saveFilters, sorted, type Filters, type OrgItem,
   type TRow } from "./trackerrows";
 
@@ -135,6 +136,8 @@ export function TrackerScreen({ c, back, open }: { c: Ctx; back: () => void; ope
         {f.tab === "tasks" && <button type="button" className="primary" onClick={() => setNewOpen((x) => !x)}>{t("tracker.newTask")}</button>}
       </header>
       {v && !v.notionOn && <p className="note" data-testid="tracker-local">{t("tracker.localBannerWin")}</p>}
+      {/* PB-403: On you moved here from Home (tasks are in Tasks) */}
+      <OnYouCard t={t} report={c.report} open={(call) => { if (c.recent.some((r) => r.id === call)) open(call); }} />
       <div role="tablist" className="tabs">
         {(["tasks", "decisions", "risks"] as const).map((k) => (
           <button key={k} role="tab" type="button" aria-selected={f.tab === k} onClick={() => set({ tab: k })}>

@@ -272,7 +272,7 @@ export function DeletePanel({ c, id, close, deleted }: { c: Ctx; id: string; clo
           <div className="row">
             <button onClick={close}>{t("w15.common.cancel")}</button>
             <button className="danger" disabled={busy || !sel || !sel.files.length} onClick={run}>{busy ? t("w15.delete.deleting") : t("storage.delete.everywhere")}</button>
-            <button className="primary" autoFocus onClick={() => { close(); void emit("pn://goto", "settings"); }}>{t("storage.delete.exportFirst")}</button>
+            <button className="primary" autoFocus onClick={() => { close(); void emit("pn://goto", "settings:storage.where"); }}>{t("storage.delete.exportFirst")}</button>
           </div>
         </>
       ) : (

@@ -1043,6 +1043,27 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .row.threadref .t{font-size:13px;color:var(--text-2)}
 .thread .modelfixed{font-size:12px}
 
+/* PB-405 (Windows only, tips.js sets data-platform from LT_PREFS; the Mac never has it): one thing at a time. The head keeps
+   On me, pause, End call and the three dots (and the state: the timer, the status word, a recording mark); the microphone,
+   proactive tips, the call language, the transcript, Home, the Deal chip and the call recording's buttons are in the
+   three dots (tips.js winMenuItems; the AI status joins them when something is wrong); the level bars are gone from the head. The rules hold in every look: a look changes colours, type and corners only.
+   This block stands above the Volya and Daybook blocks (their tests keep them style-only): each rule here either wins by
+   specificity there (#onmeBtn, the status word), sets the same value (display:none of the moved buttons) or sets properties
+   those blocks do not set on the same elements (flex, max-height, overflow, the tip's fade, the menu's height). */
+[data-platform="windows"] .bar :is(#trBtn,#micBtn,#bulbBtn,#langBtn,#homeBtn,#dealBtn,.lvl),[data-platform="windows"] .bar .aist.ok:not(.open){display:none}
+[data-platform="windows"][data-style="daybook"] .dayhead .bar #onmeBtn:not([hidden]){display:flex;height:32px;padding:0 10px;border:0;border-radius:var(--pn-radius-button);background:#fff;color:#15161C;font-family:inherit;font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;flex:none;margin-left:4px}
+[data-platform="windows"][data-style="daybook"] .dayhead .bar #onmeBtn .n{background:var(--pn-accent);color:var(--pn-on-accent);border-radius:9px;font-family:inherit;font-size:12px}
+/* the status word (Listening, Paused, Mic off) is the state the removed buttons used to show: always readable */
+[data-platform="windows"][data-style="daybook"] .dayhead .bar .status:is(.st-live,.st-paused,.st-mic,.st-pres):not(.st-ending){position:static;width:auto;height:auto;overflow:hidden;clip:auto;font-size:13px;font-weight:600}
+/* the call recording is a state with its own mark and words (Screen recording 12:35), not a button */
+[data-platform="windows"] .recc .recmark{flex:none}
+[data-platform="windows"] .recc .pill{cursor:default}
+/* the current tip: as tall as its text, up to the window; longer, it scrolls inside its card with a fade and an arrow */
+[data-platform="windows"] .stream .hero{flex:0 1 auto;max-height:100%;overflow-y:auto;overscroll-behavior:contain;--hero-fade:var(--surface)}
+[data-platform="windows"][data-style] .stream .hero{--hero-fade:var(--pn-focus)}
+[data-platform="windows"] .stream .hero[data-more="1"]::after{content:"\25BE";display:flex;align-items:flex-end;justify-content:center;flex:none;position:sticky;bottom:0;height:28px;margin-top:-28px;font-size:14px;line-height:1;color:var(--text-3);background:linear-gradient(to bottom,transparent,var(--hero-fade) 85%);pointer-events:none}
+[data-platform="windows"] .menu{max-height:calc(100vh - 56px);overflow-y:auto}
+
 /* ================= PB-76 (Volya theme 3/4): tips window, compact card, after the call =================
    Boards TipsLive, TipsReady, TipsPaused, TipsPresent, TipsColleague, TipsLight, CompactCard, AfterCall. Every rule starts with
    [data-style="volya"], so Classic, Roadbook and Broadsheet do not change. Rounded shapes, 2 pt frames, white chips, the accent
@@ -1304,21 +1325,3 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"] .app.day.two .dayR>.agenda{flex:0 1 auto}
 [data-style="daybook"] .app.day.two[data-daytab="speech"] .ask{margin-top:0}
 [data-style="daybook"] .app.day :is(.panebody,.stream,.dayspeech){overflow-anchor:none}   /* the page restores the scroll places itself; the browser's anchoring must not move them while the window is resized across 768 px */
-
-/* PB-405 (Windows only, tips.js sets data-platform from LT_PREFS; the Mac never has it): one thing at a time. The head keeps
-   On me, pause, End call and the three dots (and the state: the timer, the status word, a recording mark); the microphone,
-   proactive tips, the call language, the transcript, Home, the Deal chip and the call recording's buttons are in the
-   three dots (tips.js winMenuItems; the AI status joins them when something is wrong); the level bars are gone from the head. The rules hold in every look: a look changes colours, type and corners only. */
-[data-platform="windows"] .bar :is(#trBtn,#micBtn,#bulbBtn,#langBtn,#homeBtn,#dealBtn,.lvl),[data-platform="windows"] .bar .aist.ok:not(.open){display:none}
-[data-platform="windows"][data-style="daybook"] .dayhead .bar #onmeBtn:not([hidden]){display:flex;height:32px;padding:0 10px;border:0;border-radius:var(--pn-radius-button);background:#fff;color:#15161C;font-family:inherit;font-size:13px;font-weight:600;text-transform:none;letter-spacing:0;flex:none;margin-left:4px}
-[data-platform="windows"][data-style="daybook"] .dayhead .bar #onmeBtn .n{background:var(--pn-accent);color:var(--pn-on-accent);border-radius:9px;font-family:inherit;font-size:12px}
-/* the status word (Listening, Paused, Mic off) is the state the removed buttons used to show: always readable */
-[data-platform="windows"][data-style="daybook"] .dayhead .bar .status:is(.st-live,.st-paused,.st-mic,.st-pres):not(.st-ending){position:static;width:auto;height:auto;overflow:hidden;clip:auto;font-size:13px;font-weight:600}
-/* the call recording is a state with its own mark and words (Screen recording 12:35), not a button */
-[data-platform="windows"] .recc .recmark{flex:none}
-[data-platform="windows"] .recc .pill{cursor:default}
-/* the current tip: as tall as its text, up to the window; longer, it scrolls inside its card with a fade and an arrow */
-[data-platform="windows"] .stream .hero{flex:0 1 auto;max-height:100%;overflow-y:auto;overscroll-behavior:contain;--hero-fade:var(--surface)}
-[data-platform="windows"][data-style] .stream .hero{--hero-fade:var(--pn-focus)}
-[data-platform="windows"] .stream .hero[data-more="1"]::after{content:"\25BE";display:flex;align-items:flex-end;justify-content:center;flex:none;position:sticky;bottom:0;height:28px;margin-top:-28px;font-size:14px;line-height:1;color:var(--text-3);background:linear-gradient(to bottom,transparent,var(--hero-fade) 85%);pointer-events:none}
-[data-platform="windows"] .menu{max-height:calc(100vh - 56px);overflow-y:auto}

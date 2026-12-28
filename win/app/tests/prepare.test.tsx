@@ -44,12 +44,15 @@ beforeEach(() => {
   answers = { pn_overview: overview, pn_key_status: true, pn_call_state: null, pn_calls_list: [], pn_speech_model: { model: "m", source: "default", wanted: null } };
 });
 afterEach(cleanup);
+// PB-403: Plan a call opens the call form with the preparation under it (the day has no call in these tests)
+const openPlan = async () => fireEvent.click(await screen.findByRole("button", { name: "Plan a call" }));
 
 describe("Prepare in Start call", () => {
   it("prepares the titled call, shows the brief as safe text and starts the call with its base", async () => {
     let release: (v: unknown) => void = () => {};
     answers.pn_prepare = () => new Promise((r) => { release = r; });
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
     fireEvent.change(screen.getByLabelText("Sources"), { target: { value: "https://acme.com\nC:\\Users\\Mike\\Documents\\Acme\\notes.md" } });
@@ -75,6 +78,7 @@ describe("Prepare in Start call", () => {
   it("never hands another call's brief to the call", async () => {
     setPrepared(PREPARED);
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Pricing review with Emily" } });
     expect(screen.getByTestId("prep-joins").textContent).toContain("This Meeting Sheet is for Weekly sync with Mike");
     expect(screen.getByText("Prepare again")).toBeTruthy();
@@ -87,6 +91,7 @@ describe("Prepare in Start call", () => {
   it("needs the key and a title, and a failed preparation shows a problem", async () => {
     answers.pn_key_status = false;
     const first = render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
     expect((screen.getByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Preparing needs a Claude key (Settings) or Claude Code signed in on this computer.")).toBeTruthy();
@@ -94,6 +99,7 @@ describe("Prepare in Start call", () => {
     answers.pn_key_status = true;
     answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
+    await openPlan();
     expect((await screen.findByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Sync" } });
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
@@ -101,6 +107,7 @@ describe("Prepare in Start call", () => {
     cleanup();
     answers.pn_prepare = new Error("the core stopped");
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("prep-problem")).textContent).toContain("Could not prepare the call.");

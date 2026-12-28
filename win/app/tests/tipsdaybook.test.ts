@@ -41,7 +41,15 @@ describe("PB-405 tips window: one thing at a time (Windows only)", () => {
   const css = read("app/Resources/tips/tips.css");
 
   it("keys every new rule on the platform, so the Mac page is unchanged", () => {
-    const block = css.slice(css.indexOf("/* PB-405 (Windows only"));
+    // the block stands above the Volya and Daybook blocks: every rule after their markers belongs to that style only
+    // (tools/tests/test_theme_volya_tips.py, test_theme_daybook.py)
+    const start = css.indexOf("/* PB-405 (Windows only");
+    const volya = css.indexOf("/* ================= PB-76 (Volya theme 3/4)");
+    const daybook = css.indexOf("/* ================= Daybook");
+    expect(start).toBeGreaterThan(0);
+    expect(start).toBeLessThan(volya);
+    expect(volya).toBeLessThan(daybook);
+    const block = css.slice(start, volya);
     expect(block.length).toBeGreaterThan(200);
     const rules = block.split("\n").filter((l) => /\{.*\}\s*$/.test(l));
     expect(rules.length).toBeGreaterThan(5);

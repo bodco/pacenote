@@ -74,9 +74,32 @@ Settings. The header has the search of the calls too. Every item is a button tha
 menu the arrow keys, Home and End move, Enter chooses and Escape closes it. The first run, a call and the screen after
 it keep the whole window, without the side menu.
 
+Home is your day, as the Mac's Day screen. On top is the next call: its name, its time ("in 10 min" when it is close),
+whether its Meeting Sheet is ready, and one main button: Prepare before the call is prepared, Start call once it is
+(the other one stays next to it, with the call's languages). Beside it, This week shows Monday to Friday (a weekend day
+joins when you are on it or a call is on it) with a dot per call, and the open day as a time line in your projects'
+colours (a call is coloured when its title names one of your projects); a recorded call is quieter, a call that was not
+recorded has no fill. Click a call to open it on top, or a day to see that day. When two calls are at the same time,
+Pacenote never picks one: it asks "Which one are you joining?", and after your choice the other call stays as a line
+with Swap (the choice is kept in `day-choices.json`, the Mac's file). Under the next call are Start a call now (the
+form of a call by hand), what still needs you (the speech engine, the AI way, Continue call) and your recent calls with
+All past calls. Tasks and On you are in Tasks, the numbers in Calls > Insights, the search in the header, and Plan a call
+and Transcribe a recording in New in the side menu.
+
+Settings has its own menu of groups on the left and one page on the right, with the Mac's names and order: Account, Team
+(only for someone who may set a team's standard), General; Projects, Storage, Call recording, Transcription; Integrations, AI; Components, Usage,
+Help, About. The Mac's pages Meeting Sheet and Modules have nothing on Windows yet, so they are not listed. General holds
+the look, tips, answer cards, meetings, the window language, call shortcuts, views, the data folder and Privacy; Projects
+the project list, the Company playbook and Project memory; Transcription the dictionary, names, the speed test and Load
+mode; Integrations Google Calendar, Outlook, Notion, HubSpot and Google Drive; Components the speech engine; Usage opens
+Insights. AI is one page: what is connected and the Claude key on top, and under Advanced the AI of each job, the order the
+switch tries, the models, the call agent, the spending limits and Local AI. The search on top lists the settings it
+finds; a click opens the page (and Advanced when the setting is in it) and marks the setting for a moment. Ctrl+F
+focuses the search, Escape clears it.
+
 ## A call
 
-1. On Home, type the call's title, check the call language next to Start call and press Start call (the tray menu has Start call and End
+1. On Home, press Start a call now (or New > New call), type the call's title, check the call language next to Start call and press Start call (the tray menu has Start call and End
    call too, under two lines that say whether a call is running and this month's Claude spend against your limit). Home lists your recent calls from `Documents\Pacenote` with their title, date and length; a call opens
    its call page (see Earlier calls). Settings holds the key, the speech engine (with Remove), the speed test,
    updates, the interface language (English or Ukrainian, kept for this line only, so Prod and Dev can differ; the
@@ -144,7 +167,7 @@ it keep the whole window, without the side menu.
    once; Windows makes no new preparation after it.
    The call type you pick in the tips window's menu (client call, stand-up, daily, 1:1, rehearsal) is kept for that
    meeting (the same title) and the next call of it starts with it; Reset lets Pacenote decide again.
-   With Settings > Live tips during a call > Compact card, the call opens as a small card at the top centre of the
+   With Settings > General > Tips > Compact card, the call opens as a small card at the top centre of the
    screen, under the camera, with one tip at a time; Expand (or the end of the call) turns it into the full window.
    Controls that need something Windows does not have yet (the preparation strip, the project bar, the Meeting
    Sheet and switching calls from the menu) are not shown there.
@@ -159,7 +182,7 @@ it keep the whole window, without the side menu.
    left end; it keeps that place for the next call and comes back onto the screen when a display is unplugged.
 8. While a call runs, three shortcuts work from any app: Ctrl+Alt+H for HELP NOW, Ctrl+Alt+P to pause or resume the
    tips and the transcript, Ctrl+Alt+M to turn your microphone off or on (the Mac's Control-Option-H, P and M). Change
-   them in Settings > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote
+   them in Settings > General > Call shortcuts: press Change and the new keys (with Ctrl, Alt or Win), or Default. Pacenote
    refuses keys that another action or another app already uses and says so; a change during a call works at once,
    and the tips window and the strip name the new keys. They are free again after the call. If another app takes one
    later, the call goes on without it and a notice says which.
@@ -186,10 +209,10 @@ it keep the whole window, without the side menu.
    and then lets go, and the computer's sound has also been quiet for 20 seconds (a webinar you only watch holds no
    microphone), the tips window asks "The meeting has ended? Stopping the call in 5 s" with Keep recording and Stop
    now, and a notification says the same. The microphone or the sound coming back hides the question. A call with no
-   meeting app (in person) is never stopped this way. Settings > Meetings > Stop the call when the meeting ends (on).
+   meeting app (in person) is never stopped this way. Settings > General > Meetings > Stop the call when the meeting ends (on).
 12. With no call running, Zoom or Microsoft Teams taking the microphone shows a notification and a banner on Home:
    "Zoom is using the microphone" with Start tips (an untitled call is named "Zoom meeting") and Not now, once per
-   meeting. Pacenote never starts recording by itself. Settings > Meetings > Suggest starting tips when a meeting app
+   meeting. Pacenote never starts recording by itself. Settings > General > Meetings > Suggest starting tips when a meeting app
    takes the microphone (on). With a Google or Outlook calendar connected, a calendar call that begins now (from 5 minutes
    before its start to 5 minutes after) is offered by its title while another app, a browser with Google Meet too, uses
    the microphone: "Start tips for Weekly sync?". Start tips starts the call for that event; the meeting is not opened
@@ -217,7 +240,7 @@ During a call the call screen shows one of these warnings (in a Ukrainian window
 
 ## Transcribing a recording
 
-Transcribe a recording on Home turns an audio or video file (m4a, mp3, wav, aac, flac, ogg, opus, wma, mp4, mov, mkv,
+Transcribe a recording (New in the side menu, or a call that was not recorded on Home) turns an audio or video file (m4a, mp3, wav, aac, flac, ogg, opus, wma, mp4, mov, mkv,
 webm, avi, wmv) into a transcript like a call's, with the same speech model and voices. Choose file, check the title,
 the languages spoken (the same list; the call languages by default, Ukrainian and English until you choose others) and how many people
 speak (or let it find out), then Transcribe. It shows the step, the time done and the last lines, and Stop ends it.
@@ -244,7 +267,7 @@ one whose transcript is still being finished in the background asks you to try a
 
 ## On you
 
-On you on Home lists what you promised on recent calls, newest first, with its due day, and under Promised to you
+On you, on top of Tasks, lists what you promised on recent calls, newest first, with its due day, and under Promised to you
 what others promised you. Tick an item when it is done (Closed keeps the last ten, untick to reopen), Not a
 commitment removes one, Open the call opens its call page, and a "we will try" waits for your OK until you agree it.
 The list is the project's commitments register (`Documents\Pacenote\live\commitments.jsonl`), the same file the tips
@@ -390,7 +413,7 @@ switch stays in this PC's Credential Manager and is never sent.
 
 ## Privacy
 
-Settings > Privacy > Help improve Pacenote is the Mac's switch, on by default as there: it sends which features you
+Settings > General > Privacy > Help improve Pacenote is the Mac's switch, on by default as there: it sends which features you
 use, errors by code, how fast things are and, per call, how many tips came and how they were rated (numbers only),
 never the words of a call, names, titles or files. Show what is sent writes the batches waiting to
 `usage\next-batch.json` in the app's folder and shows the file in Explorer. With the switch off nothing is kept or
@@ -439,7 +462,7 @@ History with Restore for the card, the state and the sources. After a call with 
 the call page offers "Update the state of Northwind?" with the changes shown; nothing goes before Send. Like the Mac,
 the preparation does not read the shared card or context yet.
 
-Settings > Company playbook: for each team organization, how many files of its playbook are on this PC and when they
+Settings > Projects > Company playbook: for each team organization, how many files of its playbook are on this PC and when they
 were updated; owners and admins open it in the console. Pacenote keeps a text copy in the data folder (`company`),
 updates it every hour in the background and never during a call, and removes every copy when you sign out. During a
 call, HELP NOW, typed questions and tips search the copy of the call's organization and say plainly when it holds
@@ -625,7 +648,7 @@ carries them; a private call never shows its analysis. The overview adds Average
 standard and people in name order; you can order by one standard's score, and nothing marks a top or bottom person. A
 call made on Windows does not send its own analysis to your lead yet.
 
-Team calendar: in Settings > Google Calendar > Team (Settings > Outlook calendar when only Outlook is connected) you
+Team calendar: in Settings > Integrations > Google Calendar > Team (Settings > Integrations > Outlook calendar when only Outlook is connected) you
 choose, calendar by calendar, Outlook calendars too, what your team lead sees. A ticked calendar shows all its events, an unticked one nothing, and every calendar starts unticked. Your lead sees only
 the title, time, number of people and call link of each event (the link without its password or account part).
 Pacenote sends the set when it changes, at most every 5 minutes, and removes it when you switch sharing off, untick
@@ -633,7 +656,7 @@ everything or sign out; a calendar that could not be read sends nothing. Home te
 Home has Whose calls (My calls, Team, All): the team's recent calls with a Team tag and the Team calendar of the next 36
 hours with Join.
 
-Phone: in Settings > Google Calendar > Phone (or the same part of Settings > Outlook calendar) you can show your calls in the Pacenote phone web app. It is off until you
+Phone: in Settings > Integrations > Google Calendar > Phone (or the same part of Settings > Integrations > Outlook calendar) you can show your calls in the Pacenote phone web app. It is off until you
 turn it on. Ticked calendars send each event's title, time, number of other people, call link and project to your
 Pacenote account, for your phone only; when a call you prepared in the current project is coming up, its Meeting Sheet
 goes too (never the Verbatim text, researched pages or the Meeting Sheet), only for a project that syncs to the server and is
@@ -819,7 +842,7 @@ ran over, and Apply to the talk takes the shorter texts and better answers into 
 
 ## Google Calendar and Up next
 
-Settings > Google Calendar > Connect Google Calendar opens Google's sign-in page in your default browser. Choose the
+Settings > Integrations > Google Calendar > Connect Google Calendar opens Google's sign-in page in your default browser. Choose the
 account, allow the two calendar boxes (see your calendars, see the events) and go back to Pacenote. The access is read
 only: Pacenote never changes your calendar, and nothing goes to the Pacenote server. The access stays in Windows
 Credential Manager on this PC; Pacenote never sees your Google password. You can add more accounts the same way.
@@ -828,15 +851,17 @@ Under each account, tick the calendars Up next reads: the main calendar is on, t
 Remove forgets the account here and ends its access at Google. When Google ends the access (a changed password, access
 removed in your Google account), the account says Sign in again.
 
-Home shows Up next: the calls of those calendars from 3 hours ago to 36 hours ahead, refreshed every 5 minutes and with
-Refresh. A call that has started says "now". Start begins the call with the event's title. A call that ended without a
-recording stays as "missed" for 2 hours after its end; Start also opens the event's Meet, Teams or Zoom link in the
+Home's day shows the calls of those calendars from 3 hours ago to the end of this week, refreshed every 5 minutes and
+with Refresh; the next one is on top. A call that has started says "has begun". Start begins the call with the event's
+title. A call that ended without a recording stays on the time line, grey, for 2 hours after its end, and opened on top
+it offers Transcribe a recording; Start also opens the event's Meet, Teams or Zoom link in the
 place this meeting series used before (a Chrome profile, the Meet app, the Teams or Zoom app, or the default browser).
 The first time, Pacenote asks where; "Opened in ..." with Wrong place lets you pick another place, and Pacenote keeps
 your pick for the series. The call keeps the event: a meeting another Pacenote window records is not recorded twice,
-and the tips window's time advice counts down to the event's end. A call you started from Up next leaves the list 30 minutes after
-its start, and its recording is in Recent calls. All-day events, cancelled ones and the ones you declined are not
-shown, and one meeting in two of your accounts shows once. When Up next is empty, it says why (no account, the
+and the tips window's time advice counts down to the event's end. A call you started from Home leaves the calendar's
+list 30 minutes after its start, and its recording is in Recent calls and on the time line. All-day events, cancelled
+ones and the ones you declined are not shown, and one meeting in two of your accounts shows once. When the calendar has
+no calls, Home says why (no account, the
 calendar boxes not allowed, Sign in again, every calendar off) and opens Settings.
 
 ## Outlook calendar
@@ -1003,7 +1028,7 @@ local build without a key says so. The installer itself is on the download page,
 
 The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing for 0.36.3) compared the Mac of 0.36.3 with this client by reading the code. What Windows still lacks, with its card and size (S under a day, M a few days, L a feature):
 
-- **M02** Home as the day: the next call on top, the week and the day as a time line, two calls at one time ask which one you join, and a button that opens the ready Meeting Sheet from a running call. (PB-403, L)
+- **M02** Home as the day is in (PB-403); still to come: a button that opens the ready Meeting Sheet from a running call, the previous and next week, and a call's project from its series or calendar (today only a project named in the title colours it). (PB-403 follow-ups, M)
 - **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
 - **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
