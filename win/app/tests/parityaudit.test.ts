@@ -266,7 +266,7 @@ describe("rows the audit corrected", () => {
 
   it("holds no em dash in the three documents", () => {
     for (const f of [PARITY, read("docs", "en", "windows.md"), read("docs", "uk", "windows.md"), CHANGELOG]) {
-      expect(f.includes("—")).toBe(false);
+      expect(f.includes("\u2014")).toBe(false);
     }
   });
 });
