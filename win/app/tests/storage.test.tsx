@@ -11,10 +11,11 @@ const invoke = vi.fn(async (cmd: string, a?: unknown) => (cmd === "pn_sx3" ? ans
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (c: string, a?: unknown) => invoke(c, a) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async (_n: string, f: (m: { payload: unknown }) => void) => { push = (p) => f({ payload: p }); return () => {}; } }));
 
-import { ProjectStorage, moveStopWords, planText, size } from "../src/storage";
+import { ProjectStorage, callLeftText, moveStopWords, planText, size } from "../src/storage";
 import { translator, type Lang } from "../src/i18n";
 
 const t = translator("en");
+const tUk = translator("uk");
 const calls = (op: string) => invoke.mock.calls.map((c) => c[1] as Args).filter((a) => a.op === op);
 afterEach(() => { cleanup(); invoke.mockClear(); answer = () => ({ ok: true }); push = null; });
 
@@ -63,9 +64,31 @@ describe("where a project is kept", () => {
     }
     expect(moveStopWords(t, { reason: "files_not_fetched", fetch: 3 })).toContain("files from Google Drive that did not arrive: 3");
     expect(moveStopWords(t, { reason: "calls_not_synced", calls: ["a", "b"], call_files: 5, upload: 1 }))
-      .toBe("calls not on the Pacenote server yet: 2 (a, b); open the page of each call once, that sends it; files that did not upload: 1; check the connection");
+      .toBe("calls Pacenote could not send to the server yet: 2 (a, b); check the connection and that you are signed in; files that did not upload: 1; check the connection");
     expect(moveStopWords(t, { calls: ["a", "b", "c", "d", "e", "f"], call_files: 6 })).toContain("(a, b, c, d, e, ...)");
-    expect(moveStopWords(t, { reason: "calls_not_synced", call_files: 3 })).toContain("yet: 3; open");      // no names: no empty brackets
+    expect(moveStopWords(t, { reason: "calls_not_synced", call_files: 3 })).toContain("yet: 3; check");      // no names: no empty brackets
+  });
+
+  it("PB-438: the move says the calls go first, shows their progress, and names the calls kept off the server", async () => {
+    for (const lang of ["en", "uk"] as Lang[]) {
+      const tl = translator(lang);
+      let finish: (v: unknown) => void = () => {};
+      answer = (a) => (a.op === "plan" ? { ok: true, mode: "local", kind: "m1_to_m3", plan: { event: "dry_run", files: 3, bytes: 900 } }
+        : new Promise((r) => { finish = r; }));
+      render(<ProjectStorage t={tl} slug="nw" mode="local" lang={lang} />);
+      fireEvent.click(screen.getAllByRole("radio")[2]!);
+      expect(await screen.findByText(tl("storage.migrate.callsFirst"))).toBeTruthy();
+      expect(tl("storage.migrate.callsFirst")).not.toContain("storage.migrate");
+      fireEvent.click(screen.getByText(tl("storage.migrate.start")));
+      await waitFor(() => expect(push).not.toBeNull());
+      act(() => push!({ slug: "nw", event: { event: "register_progress", done: 1, total: 4 } }));
+      expect(await screen.findByText(tl("storage.migrate.registering", { done: 1, n: 4 }))).toBeTruthy();
+      await act(async () => finish({ ok: true, mode: "server_copy", answer: { state: "done", kept_calls: ["2026-11-10-orbit-private"] } }));
+      const moved = (await screen.findByTestId("storage-moved")).textContent ?? "";
+      expect(moved).toContain("2026-11-10-orbit-private");
+      expect(moved).not.toContain("storage.migrate");
+      cleanup();
+    }
   });
 
   it("PB-438: a stopped move names the button that is here (Move this project), never Continue, and the files kept here", async () => {
@@ -149,8 +172,22 @@ describe("where a project is kept", () => {
     expect(screen.getByText(/Sync to Pacenote server stays off/)).toBeTruthy();
     fireEvent.click(screen.getByText("Move this project"));
     expect(await screen.findByText(/2026-12-21-1015-orbit-kickoff: marked not to sync/)).toBeTruthy();
-    expect(screen.getByText(/2026-12-22-0930-orbit-review: offline/)).toBeTruthy();
+    // PB-438 review: every reason in words with what to do, never the bare code
+    expect(screen.getByText(/2026-12-22-0930-orbit-review: the server could not be reached, check the connection and press Continue/)).toBeTruthy();
     expect(screen.getAllByRole("status").map((e) => e.textContent).join(" ")).toContain("Nothing was removed from this PC");
+  });
+
+  it("names a refused, a too large and an unknown call reason with what to do, in English and Ukrainian", () => {
+    for (const tl of [t, tUk]) {
+      for (const why of ["refused", "too_large", "quota", "call", "state_unreadable", "update_required", "not_registered", "some_new_code"]) {
+        const text = callLeftText(tl, { call: "2026-12-21-1015-orbit-kickoff.app.md", why });
+        expect(text.startsWith("2026-12-21-1015-orbit-kickoff: ")).toBe(true);
+        expect(text).not.toContain("storageWin.");
+        expect(text).not.toBe(`2026-12-21-1015-orbit-kickoff: ${why}`);
+      }
+    }
+    expect(callLeftText(t, { call: "a.app.md", why: "refused" })).toContain("Don't sync");
+    expect(callLeftText(t, { call: "a.app.md", why: "too_large" })).toContain("Don't sync");
   });
 
   it("says nothing about calls when every call is on the server already", async () => {

@@ -101,7 +101,8 @@ def test_a_move_that_could_not_send_a_call_says_which_and_removes_nothing(tmp_pa
     monkeypatch.setattr(D, "drive", lambda *a, **k: [{"state": "incomplete"}])
     monkeypatch.setattr(CS, "sync_call", Syncs({t[0].name: "offline"}))
     out = D.step(None, {"op": "start", "slug": "orbit", "args": {"to": "server"}}, API, data)
-    assert not out["ok"] and out["calls_left"] == [{"call": t[0].name, "why": "offline"}]
+    # PB-438: offline holds for every call, so the pass stops there and names each call that waits, in order
+    assert not out["ok"] and out["calls_left"] == [{"call": x.name, "why": "offline"} for x in t]
     assert all(x.exists() for x in t) and CL.sidecar(str(t[0])[:-len(".app.md")], ".notes.md").exists()
 
 

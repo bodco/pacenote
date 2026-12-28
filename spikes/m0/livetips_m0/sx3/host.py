@@ -568,9 +568,13 @@ class ProjectHost:
     def migration(self, *, conditions=None, events=None, after_upload=None) -> Migration:
         root = self._need_root()
         man = self.manifest("migration.json")
+        from .move_calls import KeptHere                           # PB-438: a call kept here (Don't sync) is never sent
+        from ..task_flow import hidden_call                        # nor one removed from the list of calls
+        sup = self.session.support
         return Migration(self.project_id, root, man, inventory=self.inventory,
                          uploader=self.migration_uploader(man, after_upload), build_archives=self.build_archives,
-                         conditions=conditions, events=events)
+                         conditions=conditions, events=events,
+                         call_kept_here=KeptHere(root, hidden=lambda t: hidden_call(sup, t)))
 
     def copy_calls(self, *, conditions=None) -> Migration:
         """M3: the uploader of the calls recorded into the project folder after the project came to the server (Windows

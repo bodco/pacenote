@@ -126,6 +126,10 @@ struct StorageMoveListView: View {
             if t.warned > 0 {
                 Text(L("storage.moveList.warned", ["n": "\(t.warned)"])).font(PN.Font.caption)
             }
+            if let to = model.target, to != .local {
+                // PB-438: each move to the server sends the project's calls first (CallSyncService.registerForMove)
+                Text(L("storage.moveList.callsFirst")).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+            }
             if t.removeFiles > 0 {
                 Text(L("storage.moveList.removeNote", ["n": "\(t.removeFiles)", "size": size(t.removeBytes)]))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
