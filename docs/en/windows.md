@@ -120,7 +120,13 @@ focuses the search, Escape clears it.
    and changes these languages under Languages; Remove takes a project off the list and leaves its folder
    and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
    they stay in `Documents\Pacenote`.
-3. Meeting Sheet before the call: under Start call, Quick takes what you know about the call and its
+3. Meeting Sheet before the call: Start a call now, Plan a call and the Prepare button beside every call of the week's
+   time line open the same form (only the main button differs: Start call for a call by hand, Prepare for a planned
+   one), so the name of a planned call is never typed again. It opens as Quick on the call's page; choosing Expert gives
+   the form the whole window (no week beside it) and keeps what you typed, and Quick brings the week back. Prepare
+   stands in the head of the form and again at its very end, after every field and the last Meeting Sheet, with the
+   same action; the message of a failed preparation or a failed start is shown just above that last button, and the
+   form stays as you typed it. Quick takes what you know about the call and its
    sources (one per line: a file or folder, a link, a note) and Prepare Meeting Sheet builds the Meeting Sheet from the
    project's files, your earlier calls and the sources: the blocks of facts, the readiness, and the Meeting Sheet, cards and
    facts the call uses. Expert also picks the meeting type and its blocks, checks which sources can be read and
@@ -1023,7 +1029,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M02** Home as the day is in (PB-403); still to come: a button that opens the ready Meeting Sheet from a running call, the previous and next week, and a call's project from its series or calendar (today only a project named in the title colours it). (PB-403 follow-ups, M)
 - **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
-- **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
+- **M05** One preparation form is in (PB-402); still to come: the Mac's chips and pop-overs for sources and people, Save for a planned call without preparing it, and the earlier call of the same series above the last button. (M)
 - **M06** The tips window that shows one thing at a time with fewer buttons in the head; Daybook can be chosen now (PB-449), but its one-view layout and two panes are not checked on Windows yet. (PB-405, M)
 - **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)

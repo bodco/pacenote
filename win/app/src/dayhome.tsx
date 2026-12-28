@@ -154,14 +154,16 @@ export type Actions = {
 
 /** The day on Home: the next call (or what replaces it, a form) on top of the main column with what follows it, the
  *  week's time line on top of the side column. */
-export function DayBoard({ c, a, top, instead, main, side }: {
+export function DayBoard({ c, a, top, instead, main, side, wide }: {
   c: Ctx; a: Actions; top?: ReactNode; instead?: ReactNode; main?: ReactNode; side?: ReactNode;
+  /** PB-402: Expert preparation takes the whole window: no column beside the form (the form itself stays mounted) */
+  wide?: boolean;
 }) {
   const d = useDay(c);
   return (
     <Columns
       main={<>{top}{instead ?? <NextCall c={c} d={d} a={a} />}{main}</>}
-      side={<><DayLine c={c} d={d} />{side}</>}
+      side={wide ? undefined : <><DayLine c={c} d={d} a={a} />{side}</>}
     />
   );
 }
@@ -308,7 +310,7 @@ function NoCall({ c, d, a }: { c: Ctx; d: Day; a: Actions }) {
 }
 
 /** The week's strip and the open day as a time line, the calls in their projects' colours. */
-export function DayLine({ c, d }: { c: Ctx; d: Day }) {
+export function DayLine({ c, d, a }: { c: Ctx; d: Day; a?: Actions }) {
   const { t, lang } = c;
   const v = d.view;
   if (!v) return null;
@@ -318,6 +320,13 @@ export function DayLine({ c, d }: { c: Ctx; d: Day }) {
     ? c.recent.find((x) => "rec:" + x.id === r.id)?.title ?? ""
     : d.events.find((e) => e.key === r.id)?.title || t("upnext.untitled");
   const open = d.selected ?? v.opening;
+  // PB-402: every call still ahead has its own Prepare, with its name and its event, so a planned call's name is never typed again
+  const prepareOf = (r: DayRow) => {
+    const e = r.kind === "event" && !r.over && !r.record && r.standing[0] !== "left" ? d.events.find((x) => x.key === r.id) : undefined;
+    if (!e || !a) return undefined;
+    const name = e.title || t("upnext.untitled");
+    return { text: t("day.prep.run"), label: t("upnext.prepare", { title: name }), run: () => a.prepare(name, e) };
+  };
   return (
     <Card id="h-dayline" title={t("home.week.line")} testId="day-line">
       <div className="row">
@@ -346,7 +355,7 @@ export function DayLine({ c, d }: { c: Ctx; d: Day }) {
                   look={r.kind === "recording" || r.record ? "over" : r.over || r.standing[0] === "left" ? "notMine" : "ahead"}
                   selected={r.id === open} lane={r.lane}
                   hint={r.over && r.kind === "event" && !r.record ? t("day.notRecorded.hint") : r.standing[0] === "left" ? t("day.left") : undefined}
-                  open={() => d.select(r.id)} />
+                  open={() => d.select(r.id)} action={prepareOf(r)} />
               ))}
             </div>
           ))}

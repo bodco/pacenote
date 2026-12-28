@@ -56,7 +56,7 @@ describe("Prepare in Start call", () => {
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
     fireEvent.change(screen.getByLabelText("Sources"), { target: { value: "https://acme.com\nC:\\Users\\Mike\\Documents\\Acme\\notes.md" } });
-    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
+    fireEvent.click(screen.getByTestId("prep-run-bottom"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
     expect(calls.find((c) => c.cmd === "pn_prepare")?.args).toEqual({ args: { title: "Weekly sync with Mike", languages: ["uk", "en"], context: "Mike wants the date", mode: "quick",
       sources: [{ uri: "https://acme.com" }, { path: "C:\\Users\\Mike\\Documents\\Acme\\notes.md" }] } });
@@ -81,7 +81,8 @@ describe("Prepare in Start call", () => {
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Pricing review with Emily" } });
     expect(screen.getByTestId("prep-joins").textContent).toContain("This Meeting Sheet is for Weekly sync with Mike");
-    expect(screen.getByText("Prepare again")).toBeTruthy();
+    expect(screen.getByTestId("prep-run-bottom").textContent).toBe("Prepare again");
+    expect(screen.getByTestId("prep-run-head").textContent).toBe("Prepare again");
     answers.pn_call_start = null;
     fireEvent.click(screen.getByText("Start call", { selector: "button" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
@@ -93,23 +94,24 @@ describe("Prepare in Start call", () => {
     const first = render(<App />);
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
-    expect((screen.getByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("prep-run-bottom") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("prep-run-head") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Preparing needs a Claude key (Settings) or Claude Code signed in on this computer.")).toBeTruthy();
     first.unmount();
     answers.pn_key_status = true;
     answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
     await openPlan();
-    expect((await screen.findByText("Prepare Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByTestId("prep-run-bottom") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Sync" } });
-    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
+    fireEvent.click(screen.getByTestId("prep-run-bottom"));
     expect((await screen.findByTestId("prep-problem")).textContent).toBe("Claude Code is not signed in. Run claude in a terminal and sign in.");
     cleanup();
     answers.pn_prepare = new Error("the core stopped");
     render(<App />);
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
-    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
+    fireEvent.click(screen.getByTestId("prep-run-bottom"));
     expect((await screen.findByTestId("prep-problem")).textContent).toContain("Could not prepare the call.");
   });
 });

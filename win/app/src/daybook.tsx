@@ -204,17 +204,26 @@ export function Chip({ children, slot, on, run, help }: { children: ReactNode; s
 
 /** One call on the time line: its time and its title on the project's tint; a call that is over is quieter, one the
  * PM is not on has no fill. Calls at the same time stand side by side (`lane` from the core's DayPlan.lanes). */
-export function TimeItem({ time, title, slot, look = "ahead", selected, hint, lane, open }: {
+export function TimeItem({ time, title, slot, look = "ahead", selected, hint, lane, open, action }: {
   time: string; title: string; slot?: number | null; look?: "ahead" | "over" | "notMine"; selected?: boolean; hint?: string;
   lane?: [number, number]; open?: () => void;
+  /** PB-402: the row's own button (Prepare); a sibling of the row's button, never inside it */
+  action?: { text: string; label: string; run: () => void };
 }) {
   const [col, cols] = lane ?? [0, 1];
   const style = { ...colourVars(slot), width: `calc(${100 / cols}% - ${cols > 1 ? 4 : 0}px)`, marginLeft: `${(100 / cols) * col}%` };
-  return (
+  const item = (
     <button type="button" className="timeitem" data-look={look} data-proj={isSlot(slot) ? "" : undefined} aria-current={selected ? "true" : undefined}
-      aria-label={`${time}, ${title}`} title={hint ?? `${time}, ${title}`} style={style} onClick={open}>
+      aria-label={`${time}, ${title}`} title={hint ?? `${time}, ${title}`} style={action ? colourVars(slot) : style} onClick={open}>
       <span className="timeitem-time">{time}</span>
       <span className="timeitem-title">{title}</span>
     </button>
+  );
+  if (!action) return item;
+  return (
+    <div className="timeitem-wrap" style={{ width: style.width, marginLeft: style.marginLeft }}>
+      {item}
+      <button type="button" className="timeitem-act" aria-label={action.label} onClick={action.run}>{action.text}</button>
+    </div>
   );
 }

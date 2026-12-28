@@ -124,6 +124,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     keeps the choice in the Mac's `<data>/day-choices.json`) through `pn_day_plan`, the events from `pn_upnext` with
     `aheadH` to the end of the week; the call form, Plan a call and Transcribe a recording are Home's forms
     (`HomeForm` in `screens.tsx`, opened by Start a call now or New), On you is on Tasks (`tracker.tsx`).
+    PB-402: those forms are one, `PrepareForm` in `src/prepare.tsx` (the call's fields as `callPart` from `HomeFormCard`; Prepare in the
+    head and again at the end; a failed start comes in `Ctx.startProblem`); what is typed lives in `src/prepdraft.ts` (Quick/Expert, the
+    opened calendar event), so Expert (the whole window, `DayBoard wide`) and a call that did not start keep it; a Prepare on every
+    ahead row of `DayLine` is `TimeItem`'s `action`.
     The day rules of DayPlan, DayDue, ProjectKey and ProjectColours are the core's `livetips_m0.day_plan` (vectors of
     DayPlanChecks); a project's colour is picked in `src/projectcolour.tsx` through `pn_project_colours`
     (`day_plan colours`, the Mac's `<data>/project-colours.json`). The line's `defaultStyle` (from `app/variants`,

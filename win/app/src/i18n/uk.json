@@ -256,6 +256,7 @@
   "upnext.tomorrow": "Завтра",
   "upnext.yesterday": "Вчора",
   "upnext.start": "Почати дзвінок {title}",
+  "upnext.prepare": "Підготувати дзвінок {title}",
   "upnext.empty.none": "У {accounts} немає дзвінків на найближчі 36 годин.",
   "upnext.empty.no_account": "Підключіть Google Календар, щоб бачити тут свої дзвінки.",
   "upnext.empty.no_scope": "Google не дав доступу до календаря: галочки календаря не були поставлені.",

@@ -83,7 +83,21 @@
 .day-line .timeitem { width: 100%; }
 .day-lanes { display: flex; gap: 4px; }
 .day-lanes > .timeitem { margin-left: 0 !important; flex: 1 1 0; min-width: 0; }   /* the lane's place is the row's order */
+.day-lanes > .timeitem-wrap { margin-left: 0 !important; flex: 1 1 0; min-width: 0; }
+/* a call ahead has its own Prepare beside it (PB-402) */
+.timeitem-wrap { display: flex; gap: 4px; align-items: stretch; }
+.day-line .timeitem-wrap { width: 100%; }
+.day-lanes > .timeitem-wrap { width: auto; }
+.day-line .timeitem-wrap .timeitem { flex: 1 1 0; width: auto; min-width: 0; }
+.timeitem-act { flex: 0 0 auto; align-self: center; }
 .home-notes:empty { display: none; }
+/* the preparation form (PB-402): the head holds the title, Quick | Expert and Prepare; the call's fields and the Prepare at the end follow */
+.prep-head { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.prep-head h2 { margin: 0; flex: 1 1 auto; }
+.prep-call { display: grid; gap: var(--space-2); margin-bottom: var(--space-2); }
+.prep-notes:empty { display: none; }
+.prep-foot { justify-content: flex-start; margin-top: var(--space-2); }
+.prep-expert .expert { display: grid; gap: var(--space-3); }
 
 /* a project's colour in Settings > Projects (PB-373): Automatic and the offered colours, the chosen one ringed */
 .project-colour { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; margin: var(--space-1) 0; border: 0; padding: 0; }
