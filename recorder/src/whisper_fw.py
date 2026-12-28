@@ -80,7 +80,9 @@ class Shim:
     thread. There is one slot: the next detection replaces it, the next decode on that thread empties it at its first
     encode and again at its end. A detection of the sound this thread has just decoded (the language offer after a
     line, PB-267; the PB-345 check after a decode) runs the library's own detector as before and keeps nothing. Where
-    the library lacks a piece of this (an older faster-whisper), everything runs as before: two passes."""
+    the library lacks a piece of this (an older faster-whisper), everything runs as before: two passes. If the shared
+    detection raises on the installed library, the model gets its own encode back, that detection is answered by the
+    library's own detector and every later phrase runs as before, so restricted detection is never lost to it."""
 
     def __init__(self, model, beam: int = 1):
         self._model = model
@@ -89,6 +91,7 @@ class Shim:
         self._done = None           # (thread id, weak reference to the sound) of the last decode
         self._lock = threading.Lock()
         self._encode = None         # the model's own encode, when the pass can be shared
+        self._off = False           # the shared pass failed once on this library: two passes, as before
         fe, inner = getattr(model, "feature_extractor", None), getattr(model, "model", None)
         if (callable(getattr(model, "detect_language", None)) and callable(getattr(model, "encode", None))
                 and callable(fe) and getattr(fe, "nb_max_frames", None)
@@ -130,10 +133,27 @@ class Shim:
                 self._kept = None   # a decode takes the slot at its first encode, used or not
             else:
                 kept = None
-        f = np.asarray(features)
-        if kept is not None and kept[1].shape == f.shape and np.array_equal(kept[1], f):
-            return kept[2]
+        if kept is not None:
+            try:
+                f = np.asarray(features)
+                if kept[1].shape == f.shape and np.array_equal(kept[1], f):
+                    return kept[2]
+            except Exception:   # noqa: BLE001  (frames numpy cannot read: the model's own pass, as before)
+                pass
         return self._encode(features)
+
+    def _give_up(self, err: Exception) -> None:
+        """The shared pass raised: the model gets its own encode back and nothing is kept, so every later phrase runs
+        the library's own detector and decode (two passes). One log line with the error type only, never call text."""
+        with self._lock:
+            self._off = True
+            self._kept = None
+            self._unhook(self._model)
+        try:                        # a closed stderr must not cost the detector
+            print(f"[whisper_fw] shared encoder pass off ({type(err).__name__}); two passes per phrase",
+                  file=sys.stderr)
+        except Exception:   # noqa: BLE001
+            pass
 
     def _drop(self) -> None:
         with self._lock:
@@ -174,16 +194,20 @@ class Shim:
 
     def language_probs(self, audio) -> dict:
         a = np.asarray(audio, dtype=np.float32)
-        if self._encode is not None and not self._just_decoded(audio):
-            # PB-459: the decode's first window (content frames, the extractor's extra last frame left out)
-            features = self.model.feature_extractor(a)
-            n = int(self.model.feature_extractor.nb_max_frames)
-            first = np.array(_pad_or_trim(features[:, :min(n, features.shape[-1] - 1)], n))   # own copy: one window
-            enc = self._encode(first)
-            probs = [(token[2:-2], p) for token, p in self.model.model.detect_language(enc)[0]]
-            with self._lock:
-                self._kept = (threading.get_ident(), first, enc)
-        elif hasattr(self.model, "detect_language"):
+        if self._encode is not None and not self._off and not self._just_decoded(audio):
+            try:
+                # PB-459: the decode's first window (content frames, the extractor's extra last frame left out)
+                features = self.model.feature_extractor(a)
+                n = int(self.model.feature_extractor.nb_max_frames)
+                first = np.array(_pad_or_trim(features[:, :min(n, features.shape[-1] - 1)], n))   # own copy
+                enc = self._encode(first)
+                probs = [(token[2:-2], p) for token, p in self.model.model.detect_language(enc)[0]]
+                with self._lock:
+                    self._kept = (threading.get_ident(), first, enc)
+                return dict(probs)
+            except Exception as e:  # noqa: BLE001
+                self._give_up(e)    # the installed library does not fit: the old way from now on, never no detector
+        if hasattr(self.model, "detect_language"):
             _, _, probs = self.model.detect_language(a)
         else:   # older faster-whisper: the probabilities come with a transcribe call
             _, info = self.model.transcribe(a, beam_size=1, without_timestamps=True)

@@ -373,6 +373,77 @@ def test_model_without_encoder_call_is_left_alone():
     assert m.encodes == 2                               # today's two passes, untouched
 
 
+class _Broken(Exception):
+    pass
+
+
+@pytest.mark.parametrize("where", ["extractor", "inner_detect", "pad"])
+def test_shared_detector_failure_falls_back_to_the_old_way(where):
+    """Review round 6: if the shared pass does not fit the installed library, the detector must still answer (the
+    recorder's warm-up would otherwise drop restricted language detection, transcriber._init_detector), and from then
+    on every phrase runs as before PB-459: two passes, the model's own encode, nothing kept."""
+    m, shim = _fresh()
+    if where == "extractor":
+        real_fe = m.feature_extractor
+        calls = {"n": 0}
+
+        class BadFE:
+            nb_max_frames = WIN
+            n_samples = 30 * SR
+
+            def __call__(self, waveform, **k):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise _Broken("extractor")
+                return real_fe(waveform, **k)
+        m.feature_extractor = BadFE()
+    elif where == "inner_detect":
+        real_det = m.model.detect_language
+        calls = {"n": 0}
+
+        def bad(enc):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise _Broken("inner")
+            return real_det(enc)
+        m.model.detect_language = bad
+    else:
+        def bad_pad(frames, n):
+            raise _Broken("pad")
+        FW_pad = FW._pad_or_trim
+        FW._pad_or_trim = bad_pad
+    try:
+        probs = shim.language_probs(_speech(1))         # the warm-up of transcriber._init_detector
+    finally:
+        if where == "pad":
+            FW._pad_or_trim = FW_pad
+    assert probs.get("uk") == 0.7                       # the library's own detector answered
+    assert "encode" not in vars(m)                      # the model's own encode is back
+    assert shim._kept is None
+    m.encodes = 0
+    a = _speech(3, seed=4)
+    shim.language_probs(a)
+    shim.transcribe(a, language="uk")
+    assert m.encodes == 2                               # today's two passes from then on
+
+
+def test_frames_numpy_cannot_read_get_the_models_own_pass():
+    """Review round 6: frames that numpy cannot read never break an encode while a detection is kept: the model's own
+    pass runs and the slot is emptied."""
+    m, shim = _fresh()
+    shim.language_probs(_speech(3, seed=5))
+    assert shim._kept is not None
+
+    class Unreadable:
+        def __array__(self, *a, **k):
+            raise _Broken("array")
+    x = Unreadable()
+    own = []
+    shim._encode = lambda f: own.append(f) or "own pass"   # a model encode that takes any object
+    assert m.encode(x) == "own pass"                    # the hand-over set on the model
+    assert own == [x] and shim._kept is None
+
+
 def test_measure_script_counts_on_a_fake_model(tmp_path, monkeypatch, capsys):
     """The measurement (perf_pb459_measure.py) runs end to end: the before leg is really two passes a phrase."""
     import json
