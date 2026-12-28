@@ -113,11 +113,14 @@ def test_a_move_against_the_organizations_mode_is_refused_before_the_worker(tmp_
     assert projects.Registry(tmp_path).by_slug(slug)["storage_mode"] == "server_copy"
 
 
-def test_a_person_who_may_set_it_is_held_to_it_on_windows_too(tmp_path):
+def test_a_person_who_may_set_it_moves_against_it_and_the_move_sets_it_for_everyone(tmp_path):
+    # PB-455: Windows sets the organization's mode as the Mac does (it held such a person to the mode before)
     slug = W.setup(tmp_path)
-    out, _ = drive(tmp_path, {"op": "start", "slug": slug, "args": {"to": "server_copy"}},
+    out, h = drive(tmp_path, {"op": "start", "slug": slug, "args": {"to": "server_copy"}},
                    {"mode": "m1", "org_mode": "m1", "may_set_org_mode": True})
-    assert (out["ok"], out["error"], out["mode"], out["org_mode"]) == (False, "org_mode", "local", "local") and W.FakeWorker.seen == []
+    assert out.get("error") != "org_mode" and W.FakeWorker.seen != [], out        # the move ran against the org's m1
+    assert out["ok"] is True and out["org_set"] is True, out
+    assert any(m == "PUT" and p.endswith("/storage") for m, p in h.seen), h.seen
 
 
 def test_a_move_to_the_organizations_mode_runs_and_no_org_mode_changes_nothing(tmp_path):

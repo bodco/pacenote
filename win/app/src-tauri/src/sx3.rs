@@ -20,6 +20,8 @@ pub const OPS: &[&str] = &["plan", "start", "switch", "after_call", "backfill", 
     "server_objects",
     // PB-331: the organization's mode of a project (read only)
     "org_mode",
+    // PB-455 (G8): a person with may_set_org_mode sets the mode for everyone
+    "set_org_mode",
     // a move the app's exit cut (Continue, Not now) and the files that wait for the server
     "status", "move_drop"];
 /// Steps only the shell starts, with a path it resolved itself, never the page's `pn_sx3` (G8, M3: Delete everywhere
@@ -167,8 +169,12 @@ mod tests {
         let list = core.split("\nOPS = (").nth(1).and_then(|s| s.split(')').next()).expect("OPS in sx3_drive.py");
         let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         assert!(steps.len() > 10, "{steps:?}");
-        for s in steps {
-            assert!(OPS.contains(&s) || SHELL_OPS.contains(&s), "{s}");
+        for s in &steps {
+            assert!(OPS.contains(s) || SHELL_OPS.contains(s), "{s}");
+        }
+        // and the other way: a step the page may send that the core does not know ends as "unknown op" (set_org_mode, PB-455)
+        for s in OPS.iter().chain(SHELL_OPS) {
+            assert!(steps.contains(s), "{s} is not in the core's OPS");
         }
     }
 

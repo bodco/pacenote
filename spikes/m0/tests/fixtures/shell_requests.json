@@ -106,6 +106,13 @@
         "access_set",
         "item_edit",
         "item_add"
+      ],
+      "livetips_m0.team_settings": [
+        "orgs",
+        "view",
+        "set_level",
+        "set_default",
+        "set_team"
       ]
     }
   },

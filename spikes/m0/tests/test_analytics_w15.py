@@ -39,9 +39,12 @@ class Fake:
                 b = json.loads(raw) if raw else {}
                 fake.requests.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()},
                                       "body": b})
-                st, o = fake.answer(self.path, b, self.headers)
+                ans = fake.answer(self.path, b, self.headers)
+                st, o = ans[0], ans[1]
                 out = json.dumps(o).encode()
                 self.send_response(st)
+                for k, v in (ans[2] if len(ans) > 2 else {}).items():     # PB-338: an answer may carry headers (Retry-After)
+                    self.send_header(k, v)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
@@ -293,6 +296,71 @@ def test_chunks_split_by_count_and_size():
     assert [len(c) for c in an.chunks(big)] == [4, 2]
     assert an.outcome(0) == an.outcome(401) == an.outcome(429) == an.outcome(500) == "retry"
     assert an.backoff(1) == 60 and an.backoff(10) == 3600
+
+
+# --- PB-338: the server's Retry-After (the Mac's Analytics.retryWait, Queue.settle, CoreChecks TelemetryQueueChecks) -----
+
+def test_pb338_retry_wait_rules():
+    t0 = NOW
+    w = an.retry_wait
+    assert w(429, "3600", 1, t0) == 3600                                   # Retry-After 3600 is an hour
+    assert w(429, None, 1, t0) == 3600 and w(429, "soon", 1, t0) == 3600   # a 429 without a usable Retry-After: an hour
+    assert w(503, None, 3, t0) == 240                                      # other failures keep the 1, 2, 4 minutes
+    assert w(429, "5", 1, t0) == 60 and w(429, "999999", 1, t0) == 6 * 3600   # kept between 1 minute and 6 hours
+    assert w(429, "Mon, 21 Dec 2026 14:00:00 GMT", 1, t0) == 7200          # an HTTP date (NOW is 12:00:00Z)
+    assert w(429, "Mon, 21 Dec 2026 11:00:00 GMT", 1, t0) == 60            # a date in the past: the minimum
+    assert w(503, "120", 1, t0) == 120                                     # a 503 with Retry-After obeys it too
+
+
+def test_pb338_a_429_holds_every_send_for_the_retry_after_and_survives_a_restart(data, fake):
+    srv = fake(lambda p, b, h: (429, {}, {"Retry-After": "3600"}))
+    names = _two_batches(data)
+    r = an.flush(data, srv.api, None, hdr(data), now=NOW + 2)
+    assert r["retry_in"] == 3600 and r["sent"] == 0 and len(srv.telemetry()) == 1
+    assert [p.name for p in an.batches(data)] == names                     # the same batch files, kept untouched
+    # still held 30 minutes later, and a forced send (sign-out) does not go past the server's word either
+    for force in (False, True):
+        held = an.flush(data, srv.api, None, hdr(data), force=force, now=NOW + 1800)
+        assert held["held"] == "retry_after" and 1790 <= held["retry_in"] <= 1802 and len(srv.telemetry()) == 1, held
+    assert an.load_state(data)["hold_until"] == NOW + 2 + 3600            # kept on disk: a restart reads it
+    srv.answer = lambda p, b, h: (202, {})
+    ok = an.flush(data, srv.api, None, hdr(data), now=NOW + 2 + 3601)      # the hold ended
+    assert ok["sent"] == 2 and an.batches(data) == []
+    assert not an.load_state(data).get("hold_until")
+
+
+def test_pb338_a_5xx_with_retry_after_obeys_it_and_without_it_keeps_the_backoff(data, fake):
+    srv = fake(lambda p, b, h: (503, {}, {"Retry-After": "600"}))
+    _two_batches(data)
+    r = an.flush(data, srv.api, None, hdr(data), now=NOW + 2)
+    assert r["retry_in"] == 600 and an.flush(data, srv.api, None, hdr(data), now=NOW + 300)["held"] == "retry_after"
+    srv.answer = lambda p, b, h: (503, {})
+    r2 = an.flush(data, srv.api, None, hdr(data), now=NOW + 700)
+    assert r2["retry_in"] == 120                                           # the second failure in a row: 1, 2 minutes
+
+
+def test_pb338_a_sign_out_under_a_hold_still_drops_what_waits_for_the_account(data, fake):
+    srv = fake(lambda p, b, h: (429, {}, {"Retry-After": "3600"}))
+    an.consent(data, True, {}, None, {}, NOW)
+    an.track(data, "app_launch", {"cold": True, "after_update": False}, now=NOW)
+    assert an.flush(data, srv.api, None, hdr(data), now=NOW + 1)["retry_in"] == 3600
+    an.track(data, "sign_out", {}, signed_in=True, now=NOW + 2)
+    r = an.flush(data, srv.api, None, hdr(data), sign_out=True, now=NOW + 3)
+    assert r["dropped_signed_in"] == 2 and len(srv.telemetry()) == 1        # nothing was sent under the hold
+    assert [json.loads(p.read_text())["route"] for p in an.batches(data)] == ["batch"]
+
+
+def test_pb338_the_signed_in_route_reads_retry_after_too(data, fake):
+    def answer(p, b, h):
+        if p == "/v1/auth/refresh":
+            return 200, {"access_token": "pna_x", "refresh_token": "r-2", "access_expires_in": 900}
+        return (429, {}, {"Retry-After": "1800"}) if p == "/v1/telemetry/events" else (202, {})
+    srv = fake(answer)
+    an.consent(data, True, {}, None, {}, NOW)
+    an.track(data, "sign_in", {"method": "password", "new_account": False}, o="ORG-A", signed_in=True, now=NOW)
+    r = an.flush(data, srv.api, {"refresh_token": "r-1", "email": "mike@example.com"}, hdr(data), now=NOW + 1)
+    assert r["retry_in"] == 1800 and r["waiting"] == 1, r
+    assert an.flush(data, srv.api, {"refresh_token": "r-1"}, hdr(data), now=NOW + 60)["held"] == "retry_after"
 
 
 # --- a call: call_ended, call_quality, tip_scored, call_usage --------------------------------------------------------

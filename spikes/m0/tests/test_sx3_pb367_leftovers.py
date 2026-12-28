@@ -267,9 +267,14 @@ FINAL = json.dumps({"local": {"tips": 3}, "judge": {"state": "done"}}).encode() 
 QUEUED = json.dumps({"local": {"tips": 3}, "judge": {"state": "queued"}}).encode()
 
 
-def _confirmed_call(ws, wsdir, key, rels, quality=FINAL):
+LINES = b"[00:00:01] Mike (en): hello\n[00:00:04] Emily (en): hi\n"      # a call that was talked: its quality run is due
+NO_LINES = b"# Weekly sync\n\nnothing was recorded\n"                      # PB-455: a call with no transcript line
+
+
+def _confirmed_call(ws, wsdir, key, rels, quality=FINAL, transcript=LINES):
     for rel in rels:
-        _write(wsdir, rel, quality if rel == QUALITY else ("bytes of " + rel.rsplit("/", 1)[-1] + "\n").encode())
+        body = quality if rel == QUALITY else transcript if rel == TRANSCRIPT else ("bytes of " + rel.rsplit("/", 1)[-1] + "\n").encode()
+        _write(wsdir, rel, body)
         ws.mark_pending("orbit/" + rel, call=key)
         ws.write_bytes("orbit/" + rel, (wsdir / rel).read_bytes())
         h = ws.entries()["orbit/" + rel]["hmac_plain"]
@@ -291,6 +296,33 @@ def test_a_confirmed_call_is_not_wiped_before_its_quality_file_is_confirmed(tmp_
     rep = ws.wipe_call(key)
     assert sorted(rep["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, NOTES, QUALITY)) and ws.entries() == {}
     assert rep["wiped"][-1] == "orbit/" + QUALITY                      # the quality file goes last
+
+
+def test_pb455_a_call_with_no_transcript_lines_is_let_go_when_every_file_is_confirmed(tmp_path):
+    """Review of the merge 28.12: a server-only call with no transcript line gets no quality file (the after-call code
+    skips the quality run, PB-172), so its confirmed copy stayed on this PC for QUALITY_WAIT (4 days) and `held_calls`
+    did not count it. No quality run is due: it goes at once, at the call's end and at the app start."""
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES], transcript=NO_LINES)
+    rep = ws.wipe_call(key)
+    assert sorted(rep["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, NOTES)) and ws.entries() == {}, rep
+    assert not (wsdir / TRANSCRIPT).exists()
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES], transcript=NO_LINES)
+    assert sorted(ws.wipe_app_start()["wiped"]) == sorted("orbit/" + r for r in (TRANSCRIPT, NOTES))
+
+
+def test_pb455_a_call_with_lines_still_waits_for_its_quality_file_and_nothing_pending_is_let_go(tmp_path):
+    fake, s, ws, wsroot, wsdir = _rig(tmp_path)
+    key = "orbit/" + TRANSCRIPT
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT, NOTES])                # lines: the quality run is due
+    rep = ws.wipe_call(key)
+    assert rep["wiped"] == [] and rep["blocked"] == ["orbit/" + QUALITY], rep
+    # no lines, but the call's quality file is there and pending: it still holds (a file on disk is never skipped)
+    _confirmed_call(ws, wsdir, key, [TRANSCRIPT], transcript=NO_LINES)
+    ws.mark_pending("orbit/" + QUALITY, call=key)
+    _write(wsdir, QUALITY, FINAL)
+    assert ws.wipe_call(key)["wiped"] == [] and (wsdir / TRANSCRIPT).is_file()
 
 
 def test_the_app_start_wipe_keeps_the_quality_file_while_a_file_of_its_call_stays(tmp_path):

@@ -72,6 +72,20 @@ def test_the_bundle_has_only_redacted_text_files(tmp_path):
         assert "last call: state=stopped lines=4 errors=0 echo_dropped=part:1,same:3" in zf.read([n for n in zf.namelist() if n.endswith("versions.txt")][0]).decode()
 
 
+def test_pb455_the_rotated_performance_log_is_in_the_bundle_like_a_rotated_log(tmp_path):
+    """H14b: perf.jsonl rotates to perf.jsonl.1 to .3 (perf.rs); a rotated copy is text, not skipped by its suffix."""
+    root = tmp_path / "data"
+    (root / "logs").mkdir(parents=True)
+    (root / "logs" / "perf.jsonl").write_text('{"phase":"call"}\n', encoding="utf-8")
+    (root / "logs" / "perf.jsonl.1").write_text('{"phase":"call","old":1}\n', encoding="utf-8")
+    (root / "logs" / "perf.jsonl.3").write_text('{"phase":"idle"}\n', encoding="utf-8")
+    (root / "logs" / "perf.bak").write_text("not text\n", encoding="utf-8")
+    z = d.bundle(root, tmp_path / "out", {"app_version": "0.2.0"})
+    with zipfile.ZipFile(z) as zf:
+        names = sorted(n.split("/", 1)[1] for n in zf.namelist())
+    assert names == ["logs/perf.jsonl", "logs/perf.jsonl.1", "logs/perf.jsonl.3", "versions.txt"]
+
+
 def test_the_one_shot_answers_json(tmp_path):
     import subprocess
     import sys

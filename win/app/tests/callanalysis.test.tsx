@@ -61,6 +61,49 @@ describe("the call page's analysis", () => {
   });
 });
 
+// PB-336 (parity C13): the page says which limit stopped an automatic analysis, with its numbers
+const lim = (o: Record<string, unknown>) => ({ reason: null, minutes: 8.7, own_lines: 12, min_minutes: 3, min_own_lines: 10, ...o });
+
+describe("the limit that stopped an analysis (PB-336)", () => {
+  it("names the own-lines limit with the numbers, offers Analyze anyway and runs it", async () => {
+    answers.pn_call_analysis = (a) => (a.op === "run" ? view({ limits: lim({ own_lines: 7 }) }) : view({ runs: [], limits: lim({ reason: "own_lines", own_lines: 7 }) }));
+    render(<CallAnalysis t={t} id="c1" report={() => {}} />);
+    expect((await screen.findByTestId("analysis-limit")).textContent).toBe("Too few of your own lines for an automatic analysis: 7 of 10.");
+    expect(screen.queryByText("Too little of the call to judge.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t("analysis.run_anyway") }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_analysis", { id: "c1", op: "run", preset: null }));
+  });
+
+  it("names the duration limit with the minutes and offers no click", async () => {
+    answers.pn_call_analysis = () => view({ runs: [], too_short: true, limits: lim({ reason: "duration", minutes: 1.4, own_lines: 20 }) });
+    render(<CallAnalysis t={t} id="c1" report={() => {}} />);
+    expect((await screen.findByTestId("analysis-limit")).textContent).toBe("This call is 1.4 min long; the analysis needs at least 3 min.");
+    expect(screen.queryByRole("button", { name: t("analysis.run_anyway") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("analysis.run_with") })).toBeNull();
+  });
+
+  it("says nothing of a limit once the call has a run or when none was missed", async () => {
+    answers.pn_call_analysis = () => view({ limits: lim({ reason: "own_lines", own_lines: 7 }) });          // has a run
+    const { unmount } = render(<CallAnalysis t={t} id="c1" report={() => {}} />);
+    await screen.findByTestId("analysis-run");
+    expect(screen.queryByTestId("analysis-limit")).toBeNull();
+    unmount();
+    answers.pn_call_analysis = () => view({ runs: [], limits: lim({}) });
+    render(<CallAnalysis t={t} id="c1" report={() => {}} />);
+    await screen.findByText(t("analysis.sees_none"));
+    expect(screen.queryByTestId("analysis-limit")).toBeNull();
+    expect(screen.getByRole("button", { name: t("analysis.run_with") })).toBeTruthy();
+  });
+
+  it("quotes the limit of a run that a click was refused for", async () => {
+    answers.pn_call_analysis = (a) => (a.op === "run" ? view({ runs: [], code: "too_short", too_short: true, limits: lim({ reason: "duration", minutes: 2.9 }) })
+      : view({ runs: [], limits: lim({}) }));
+    render(<CallAnalysis t={t} id="c1" report={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: t("analysis.run_with") }));
+    expect((await screen.findByTestId("analysis-limit")).textContent).toBe("This call is 2.9 min long; the analysis needs at least 3 min.");
+  });
+});
+
 describe("the lead's view", () => {
   it("names a standard and shows numbers only, never for a private call", () => {
     expect(presetName(t, "support")).toBe("Support");

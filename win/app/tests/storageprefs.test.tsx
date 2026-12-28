@@ -2,7 +2,7 @@
 // G8: the first-run choice on Home and Settings > Storage (the Mac's StorageFirstRunView and StorageSettingsPane) over
 // livetips_m0.storage_prefs; each move is the project's own check and move (pn_sx3 plan, then start or switch).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 type Args = { module?: string; op: string; slug?: string; args: Record<string, unknown> };
 let server: (a: Args) => unknown = () => ({ ok: true });
@@ -75,6 +75,22 @@ describe("where projects are kept by default", () => {
     sx3 = (a) => a.op === "plan" ? { ok: true, kind: "to_m1", plan: { plan_id: "pl-2" } } : { ok: true };
     expect(await moveOne("acme", "local")).toEqual({ ok: true });
     expect(invoke).toHaveBeenLastCalledWith("pn_sx3", { op: "switch", slug: "acme", args: { to: "local", plan_id: "pl-2" } });
+  });
+
+  it("PB-455: a move that stopped says which step, never a code, and has Try again", async () => {
+    server = (a) => a.op === "status" ? status({ due: false, default: "local", requests: [
+      { slug: "nw", name: "Northwind", mode: "server_copy", failure: { step: "upload", reason: "incomplete", kind: "m1_to_m3" } },
+      { slug: "acme", name: "Acme", mode: "server" }] }) : { ok: true };
+    render(<StorageDefaults t={t} />);
+    const nw = await screen.findByTestId("storage-request-nw");
+    expect(nw.textContent).toContain("Northwind: the move to Pacenote server and a copy on this PC stopped: some files did not upload: check the connection. "
+      + "Nothing was removed from this PC. Then press Try again.");
+    expect(nw.textContent).not.toContain("incomplete");
+    expect(within(nw).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(within(screen.getByTestId("storage-request-acme")).getByRole("button", { name: "Review the move" })).toBeTruthy();
+    fireEvent.click(within(nw).getByRole("button", { name: "Try again" }));       // the same check as a review: nothing starts by itself
+    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === "pn_sx3" && (c[1] as Args).op === "plan")).toBe(true));
+    expect(invoke.mock.calls.some((c) => c[0] === "pn_sx3" && ["start", "switch"].includes((c[1] as Args).op))).toBe(false);
   });
 
   it("Settings changes the default, says when it waits for the server, and shows another computer's change", async () => {

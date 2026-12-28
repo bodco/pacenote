@@ -41,7 +41,7 @@ export function moveWhy(t: (k: string, v?: Record<string, string | number>) => s
   return /^[a-z0-9_]+$/.test(why) ? t("storageWin.why.code", { code: why }) : why;
 }
 
-type Answer = { ok: boolean; error?: string; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
+type Answer = { ok: boolean; error?: string; unchanged?: boolean; org_set?: boolean; signed_in?: boolean; offline?: boolean; mode?: Mode; kind?: string; refused?: string;
   plan?: Plan | null; answer?: (MoveEnd & { state?: string; reason?: string; code?: string; event?: string; pending?: number; flagged?: number }) | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
   unsynced_calls?: number; calls_left?: { call: string; why: string }[]; org_mode?: Mode | null };
@@ -71,7 +71,7 @@ export function planText(mac: T, kind: string, p: Plan, lang = "en"): string {
 
 /** The Mac's words that name the Mac have their own Windows keys (storageWin.*, "this PC"). */
 const PC = new Set(["m1.name", "m1.sub", "m2.sub", "m3.name", "migrate.failed", "migrate.then", "orgNoLocal", "toCopy.m", "toCopy.progress", "toLocal.done",
-  "toLocal.m", "toServer.m", "toServerFromCopy.m", "wait.line"]);
+  "toLocal.m", "toServer.m", "toServerFromCopy.m", "wait.line", "failed.line", "failed.step.files"]);
 /** PB-279: the Mac's pause texts (storage.migrate.paused.*), used until win/app/src/i18n/shared.json lists the keys. */
 type PausedWords = { call: string; battery: string; metered: string } & Record<string, string>;
 const PAUSED_EN: PausedWords = { call: "Paused during a call", battery: "Paused: battery is under 20%", metered: "Paused on a metered network" };
@@ -158,9 +158,18 @@ export function ServerKeeps({ t, slug }: { t: T; slug: string }) {
 /** PB-331: the organization's mode of a project, when the server tells it (`org_mode` op). */
 type OrgMode = { org_mode?: Mode | null; may_set?: boolean; org_name?: string };
 
-/** ProjectModeChoice.offered: with an organization mode set, only that mode and the current one can be chosen. */
+/** ProjectModeChoice.offered: with an organization mode set, only that mode and the current one can be chosen; a person
+ * who may set it (`may_set`, PB-455) gets every mode, and the choice sets it for everyone. */
 export function orgAllows(org: OrgMode | null, cur: Mode, m: Mode): boolean {
-  return !org?.org_mode || m === org.org_mode || m === cur;
+  return !org?.org_mode || org.may_set === true || m === org.org_mode || m === cur;
+}
+
+/** ProjectModeChoice.orgLine: the line under the picker of an organization project: the choice applies to everyone, or
+ * the organization keeps the project in its mode. "" for a personal project or when neither is told. */
+export function orgLineOf(t: T, org: OrgMode | null): string {
+  if (!org?.org_name) return "";
+  if (org.may_set) return t("storage.org.setsForAll", { org: org.org_name });
+  return org.org_mode ? t("storage.org.keeps", { org: org.org_name, mode: t(`storage.${NAME[org.org_mode]}.name`) }) : "";
 }
 
 export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false, onChanged, review }:
@@ -173,7 +182,15 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     sx3<Answer & OrgMode>("org_mode", slug).then((a) => { if (live && a.ok) setOrg(a); }, () => undefined);
     return () => { live = false; };
   }, [slug]);
-  const orgLine = org?.org_mode && org.org_name ? t("storage.org.keeps", { org: org.org_name, mode: t(`storage.${NAME[org.org_mode]}.name`) }) : "";
+  const orgLine = orgLineOf(t, org);
+  // PB-455: the organization's mode, set for everyone by a person who may: saved, or not taken by the server (choose again)
+  const [orgNote, setOrgNote] = useState<"saved" | "unsaved" | null>(null);
+  const setForAll = (m: Mode) => {
+    setOrgNote(null);
+    sx3<Answer & { org_mode?: Mode }>("set_org_mode", slug, { to: m }).then((a) => {
+      if (a.ok) { setOrg((o) => (o ? { ...o, org_mode: m } : o)); setOrgNote(a.unchanged ? null : "saved"); } else setOrgNote("unsaved");
+    }, () => setOrgNote("unsaved"));
+  };
   // QA live (53ddc1eb): a move the app's exit cut, and the files that still wait for the server
   const [left, setLeft] = useState<{ move_to?: Mode | null; waiting?: number }>({});
   useEffect(() => {
@@ -220,6 +237,8 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
     setStage({ at: "running", to: s.to, kind: s.kind, line: t(move ? "storage.migrate.progress" : "storage.switch.checking", { done: 0, n: s.plan.files ?? 0 }), graph: "" });
     sx3(move ? "start" : "switch", slug, move ? { to: s.to } : { to: s.to, plan_id: s.plan.plan_id }).then((a) => {
       onChanged?.();
+      if (a.ok && a.org_set === true) { setOrg((o) => (o ? { ...o, org_mode: s.to } : o)); setOrgNote("saved"); }
+      if (a.ok && a.org_set === false) setOrgNote("unsaved");
       if (a.ok) {
         const kept = move ? a.answer?.kept_here ?? 0 : 0;
         const done = s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`);
@@ -251,12 +270,15 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       {MODES.map((m) => (
         <label key={m} className="option" data-testid={`storage-option-${m}`}>
           <input type="radio" name={`storage-${slug}`} checked={m === mode} disabled={busy || inCall || !orgAllows(org, mode, m)}
-            onChange={() => m !== mode && check(m)} />
+            onChange={() => m !== mode && check(m)}
+            onClick={() => { if (m === mode && org?.may_set && org.org_mode !== m) setForAll(m); }} />
           {" "}<b>{t(`storage.${NAME[m]}.name`)}</b>
           <span className="muted"> {t(`storage.${NAME[m]}.sub`)}</span>
         </label>
       ))}
-      {orgLine && <p className="note" data-testid="storage-org-line">{orgLine}{org?.may_set ? <> {t("storageWin.orgModeLater")}</> : null}</p>}
+      {orgLine && <p className="note" data-testid="storage-org-line">{orgLine}</p>}
+      {orgNote === "saved" && <p className="note" role="status" data-testid="storage-org-saved">{t("storageWin.orgModeSaved")}</p>}
+      {orgNote === "unsaved" && <p className="error" role="alert" data-testid="storage-org-unsaved">{t("storageWin.orgModeNotSaved")}</p>}
       {stage.at === "idle" && left.move_to && left.move_to !== mode && (
         <div className="note" role="status" data-testid="storage-move-left">
           <p>{t("storage.switch.interrupted")}</p>
