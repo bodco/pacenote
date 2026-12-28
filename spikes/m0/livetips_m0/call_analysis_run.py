@@ -98,7 +98,7 @@ def facts(lines: List[dict]) -> dict:
     # a click is stopped by the duration only; the own-lines limit stops the automatic run only (_run)
     reason = "duration" if d < CA.MIN_DURATION_S else "own_lines" if own < CA.MIN_OWN_LINES else None
     return {"duration_s": d, "own_lines": own, "lang": CA.transcript_lang(lines), "too_short": reason == "duration",
-            "limits": {"reason": reason, "minutes": round(d / 60, 1), "own_lines": own,
+            "limits": {"reason": reason, "minutes": max(d, 0) // 6 / 10, "own_lines": own,
                        "min_minutes": CA.MIN_DURATION_S / 60, "min_own_lines": CA.MIN_OWN_LINES}}
 
 

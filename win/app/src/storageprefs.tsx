@@ -12,7 +12,11 @@ const MOD = "livetips_m0.storage_prefs";
 const NAME: Record<Mode, string> = { local: "m1", server: "m2", server_copy: "m3" };
 export type Proj = { slug: string; name: string; mode: Mode; m1_allowed: boolean; org_name: string };
 export type Status = { ok: boolean; error?: string; signed_in?: boolean; default: Mode | null; due: boolean; audience: string;
-  suggested: Mode; offered: Mode[]; projects: Proj[]; org_note: boolean; in_call: boolean; requests: { slug: string; name: string; mode: Mode }[] };
+  suggested: Mode; offered: Mode[]; projects: Proj[]; org_note: boolean; in_call: boolean; requests: WaitRow[] };
+/** PB-331: one row of Waiting for you: a mode the server keeps the project in, or a move that stopped (`failure`: the
+ * step code the core kept, never a file or a name). */
+export type WaitRow = { slug: string; name: string; mode: Mode; failure?: { step: string; reason: string; kind: string } };
+const STEPS = ["upload", "fetch", "verify", "download", "files", "mode", "memory", "offline", "worker", "calls", "folder", "other"];
 type Decision = { default: Mode; apply_all: boolean; moves: string[]; skipped: string[]; skipped_orgs: string[] };
 type SetAnswer = { ok: boolean; error?: string; default?: Mode; saved?: boolean; decision?: Decision };
 type Plan = { files?: number; plan_id?: string; blockers?: string[]; code?: string };
@@ -206,10 +210,12 @@ export function StorageDefaults({ t }: { t: T }) {
       {s.requests.length > 0 && <h3>{t("storage.wait.title")}</h3>}
       {s.requests.map((r) => (
         <div key={r.slug} className="note" data-testid={`storage-request-${r.slug}`}>
-          <p>{w("storage.wait.line", { project: r.name, mode: modeName(t, r.mode) })}</p>
+          <p>{r.failure
+            ? `${w("storage.failed.line", { project: r.name, mode: modeName(t, r.mode), step: w(`storage.failed.step.${STEPS.includes(r.failure.step) ? r.failure.step : "other"}`) })} ${w("storage.failed.then")}`
+            : w("storage.wait.line", { project: r.name, mode: modeName(t, r.mode) })}</p>
           {reviewing === r.slug ? <ProjectStorage t={t} slug={r.slug} mode={s.projects.find((p) => p.slug === r.slug)?.mode ?? "local"}
                 review={r.mode} inCall={s.in_call} onChanged={() => { void reload(); }} />
-            : <p><button className="primary" disabled={s.in_call} onClick={() => setReviewing(r.slug)}>{t("storage.wait.review")}</button></p>}
+            : <p><button className="primary" disabled={s.in_call} onClick={() => setReviewing(r.slug)}>{t(r.failure ? "storage.failed.retry" : "storage.wait.review")}</button></p>}
         </div>
       ))}
     </section>

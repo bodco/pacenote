@@ -48,7 +48,7 @@ from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
        "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call",
-       "server_objects", "org_mode", "status", "move_drop")
+       "server_objects", "org_mode", "set_org_mode", "status", "move_drop")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss", "status", "move_drop")      # nothing is asked of the server
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")
@@ -399,10 +399,46 @@ def why_paused(res: List[Optional[dict]]) -> Optional[str]:
 
 
 def org_allows(org: dict, cur: str, to: str) -> bool:
-    """ProjectModeChoice.offered: with an organization mode set, a project moves only to that mode (or stays). Windows
-    cannot set the organization's mode yet, so a person who may set it is held to it here too (the Mac sets it)."""
+    """ProjectModeChoice.offered (PB-331): with an organization mode set, a member's project moves only to that mode (or
+    stays). A person with `may_set_org_mode` may choose every mode the policy allows: the choice sets it for everyone
+    (`set_org_mode`, and after a done switch `org_set`)."""
     om = org.get("org_mode")
-    return om is None or to in (om, cur)
+    return om is None or org.get("may_set") is True or to in (om, cur)
+
+
+def put_org_mode(api: CS.Api, sid: str, mode: str) -> bool:
+    """PB-331 (StorageServerSync.projectBody(_, orgMode:)): the mode becomes the organization's for everyone. False when
+    the server did not take it (offline, 403 for a person who may no more, any other answer)."""
+    from . import storage_prefs as SP
+    try:
+        code, _ = api.call("PUT", SP.project_path(sid), CS.json_bytes({"mode": WIRE[mode], "org_mode": WIRE[mode]}))
+    except (CS.Offline, CS.ServerError):
+        return False
+    return code == 200
+
+
+def end_of_move(api: CS.Api, data: Path, me: Optional[dict], slug: str, sid: str, cur: str, to: str,
+                om: Optional[dict], out: dict) -> None:
+    """The end of a move or a switch (StorageSwitchWindow.ended): a done one by a person who may set the organization's
+    mode sets it for everyone (`org_set`, True or False when the server did not take it; the move stays done), and the
+    end is kept as a failure or cleared (`record_end`). The first-start list never comes here: that is the person's own
+    default."""
+    if out.get("ok") and om and om.get("may_set") is True and om.get("org_mode") != to:
+        out["org_set"] = put_org_mode(api, sid, to)
+    record_end(data, me, slug, cur, to, out)
+
+
+def record_end(data: Path, me: Optional[dict], slug: str, cur: str, to: str, out: dict) -> None:
+    """PB-331: a move that stopped is kept with its step code (Settings > Storage shows it with Try again); a done one
+    clears it. A refused check, or a plan that changed, began nothing and is no failure (move_end's rule)."""
+    from . import storage_prefs as SP
+    a = out.get("answer") or {}
+    acct = SP.account_of(me)
+    if out.get("ok"):
+        SP.clear_failure(data, acct, slug)
+    elif a.get("state") != "refused" and "plan_changed" not in (a.get("reason"), a.get("code")) and out.get("error") not in ("org_mode", "org_mode_unknown"):
+        reason = str(a.get("reason") or a.get("code") or out.get("error") or "")
+        SP.set_failure(data, acct, slug, to, kind_of(cur, to) or "", reason, time.time())
 
 
 def base_op(p: dict, sid: str, org: str, name: str, oid: str, **extra: Any) -> dict:
@@ -461,8 +497,25 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         o = CS.me_org(me, org)
         name = "" if (o is None or o.get("kind") == "personal") else str(o.get("name") or "")
         return {"ok": True, "org_name": name, **org_storage(api, sid)}
+    if op == "set_org_mode":
+        # PB-331 (StorageServerSyncService.setOrgMode): a person with `may_set_org_mode` chose the mode the project already
+        # has; it becomes the organization's for everyone at once (no switch runs, so `org_set` never fires for it)
+        p, me, org, sid = context(api, data, slug, register=False)
+        cur, to, om = mode_of(_reload(data, slug)), args.get("to"), org_storage(api, sid)
+        if om["unknown"]:
+            return {"ok": False, "error": "org_mode_unknown", "mode": cur}
+        if om["may_set"] is not True:
+            return {"ok": False, "error": "not_allowed", "mode": cur}
+        if to != cur or to not in MODES:
+            return {"ok": False, "error": "not_current", "mode": cur}
+        if om["org_mode"] == to:
+            return {"ok": True, "org_mode": to, "mode": cur, "unchanged": True}
+        if not put_org_mode(api, sid, to):
+            return {"ok": False, "error": "org_mode_not_saved", "mode": cur}
+        return {"ok": True, "org_mode": to, "mode": cur}
     p, me, org, sid = context(api, data, slug)
     cur = mode_of(p)
+    om: Optional[dict] = None
     if op in ("plan", "start", "switch") and args.get("to") in MODES:
         om = org_storage(api, sid)
         o = CS.me_org(me, org)
@@ -510,6 +563,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         a = run([bop("start", "move", target=WIRE[to], dry_run=False)])[0]
         out = {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
         move_end(data, slug, out)
+        end_of_move(api, data, me, slug, sid, cur, to, om, out)
         if left and not out["ok"]:
             out["calls_left"] = [{"call": n, "why": w} for n, w in sorted(left.items())]
         return out
@@ -525,6 +579,7 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
                          **{"from": WIRE[cur], "to": WIRE[to]})])[0]
         out = {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
         move_end(data, slug, out)
+        end_of_move(api, data, me, slug, sid, cur, to, om, out)
         return out
     if op in ("after_call", "graph", "backfill"):
         if cur == "local":

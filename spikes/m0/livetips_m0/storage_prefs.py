@@ -162,6 +162,73 @@ def account_of(me: Optional[dict]) -> str:
     return str((me or {}).get("user_id") or "")
 
 
+# PB-331 (parity G8, PB-455): a move or switch that ended failed is kept per account and project, so Settings > Storage
+# shows it with Try again. The step code says which step stopped (never a file or a project name); nothing retries by
+# itself. The Mac's StorageSwitchFailure and StorageWaitRow.
+STEPS = ("upload", "fetch", "verify", "download", "files", "mode", "memory", "offline", "worker", "calls", "folder", "other")
+_STEP_OF = {
+    "calls": ("calls_not_synced", "call_not_synced"),
+    "folder": ("folder_missing", "folder_unreadable"),
+    "upload": ("incomplete", "files_not_uploaded", "stopped", "server_error", "parts_incomplete", "invalid", "replaces_stale"),
+    "fetch": ("needs_fetch", "files_not_fetched", "source_missing"),
+    "verify": ("not_verified", "verification_pending", "verify_failed", "hmac_mismatch", "checksum_mismatch"),
+    "download": ("download_failed", "server_changed"),
+    "files": ("kept_files", "conflict"),
+    "mode": ("mode_not_set", "not_settled", "flip_failed", "plan_changed", "bad_switch"),
+    "memory": ("graph_restore_missing", "graph_not_restored"),
+    "offline": ("offline", "unauthorized", "not_enabled"),
+    "worker": ("exited", "timeout", "not_running", "error", "unexpected"),
+}
+STEP_FOR = {r: s for s, rs in _STEP_OF.items() for r in rs}
+
+
+def step_for(reason: Optional[str]) -> str:
+    """StorageSwitchFailure.step(for:): the step a reason word belongs to; the end of the i18n key
+    `storage.failed.step.<step>`."""
+    return STEP_FOR.get(reason or "", "other")
+
+
+def set_failure(data: Path, account: str, slug: str, target: str, kind: str, reason: str, now: float) -> dict:
+    """Keeps the failed end of a move: the target, the kind (`m1_to_m3`), the engine's word and its step code."""
+    f = {"target": target, "kind": kind, "reason": reason, "step": step_for(reason), "at": int(now)}
+    st = load(data)
+    all_ = dict(st.get("failures") or {})
+    all_[scope_key(account, slug)] = f
+    st["failures"] = all_
+    save(data, st)
+    return f
+
+
+def clear_failure(data: Path, account: str, slug: str) -> None:
+    st = load(data)
+    all_ = dict(st.get("failures") or {})
+    if all_.pop(scope_key(account, slug), None) is not None:
+        st["failures"] = all_
+        save(data, st)
+
+
+def wait_rows(projects: List[dict], requests: Dict[str, str], failures: Dict[str, dict]) -> List[dict]:
+    """StorageWaitRow.rows: a project with a request (a mode the server keeps it in, not its own) or whose last move
+    stopped, unless the project's mode already meets it. `requests` and `failures` are this account's (slug -> ...).
+    A failure of another target than the row's is not the row's own. Name order."""
+    out = []
+    for p in projects:
+        cur = p.get("mode")
+        asked = requests.get(p["slug"])
+        asked = asked if asked in MODES and asked != cur else None
+        f = failures.get(p["slug"])
+        failed = f if isinstance(f, dict) and f.get("target") in MODES and f["target"] != cur else None
+        target = asked or (failed["target"] if failed else None)
+        if target is None:
+            continue
+        row = {"slug": p["slug"], "name": p.get("name") or p["slug"], "mode": target}
+        if failed and failed["target"] == target:
+            row["failure"] = {"step": failed.get("step") or step_for(failed.get("reason")), "reason": str(failed.get("reason") or ""),
+                              "kind": str(failed.get("kind") or "")}
+        out.append(row)
+    return sorted(out, key=lambda r: r["name"].lower())
+
+
 def folder_empty(root: Any) -> Optional[bool]:
     try:
         names = os.listdir(str(root))
@@ -365,13 +432,14 @@ def status(api, data: Path, me: dict) -> dict:
         st["audience"] = audience(None, len(projects))
         save(data, st)
     aud = st["audience"]
-    names = {p["slug"]: p["name"] for p in projects}
+    acct = account_of(me)
+    reqs = for_account(migrate(dict(st.get("requests") or {}), acct), acct)
+    fails = for_account(migrate(dict(st.get("failures") or {}), acct), acct)
     return {"ok": True, "default": trusted_default(mode_of(st.get("default")), bool(st.get("confirmed"))),
             "due": not st.get("confirmed"), "audience": aud, "suggested": suggested(aud), "offered": list(OFFERED),
             "projects": projects, "org_note": any(not p["m1_allowed"] for p in projects), "in_call": in_call(data),
-            "requests": [{"slug": s, "name": names.get(s, s), "mode": m} for s, m in
-                         sorted(for_account(migrate(dict(st.get("requests") or {}), account_of(me)), account_of(me)).items())
-                         if s in names]}
+            # PB-331: a request, or a move that stopped (with its step code); the rows of Waiting for you
+            "requests": wait_rows(projects, reqs, fails)}
 
 
 def step(api, req: dict, data: Optional[Path] = None, server_id: Optional[Callable[[str], str]] = None) -> dict:

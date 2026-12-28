@@ -120,49 +120,97 @@ enum SheetMenuWindowCheck {
             w.center()
             w.orderFront(nil)
             func close() { w.orderOut(nil); w.close(); later(0.3) { done() } }
-            later(0.9) {
-                let screen = (w.screen ?? NSScreen.main)?.visibleFrame ?? .zero         // the frame the menu itself takes
-                if c.place == .onBottomEdge { w.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.minY)) }
-                guard let s = pageScroll(w), let cv = w.contentView else { check(false, "\(c.name): case not set up (no page)"); close(); return }
+            let screen = (w.screen ?? NSScreen.main)?.visibleFrame ?? .zero         // the frame the menu itself takes
+            var ticks = 0
+
+            // Every step waits for a state, never for a time: `settle` ticks every 0.1 s (at most `limit` ticks) and calls
+            // `then(true)` once `ok` held on `need` ticks in a row; `fix` is run on every tick `ok` does not hold.
+            func settle(_ limit: Int, need: Int = 3, fix: @escaping @MainActor () -> Void = {}, _ ok: @escaping @MainActor () -> Bool,
+                        _ then: @escaping @MainActor (Bool) -> Void) {
+                var left = limit, run = 0
+                @MainActor func tick() {
+                    ticks += 1
+                    w.contentView?.layoutSubtreeIfNeeded()
+                    if ok() { run += 1 } else { run = 0; fix() }
+                    if run >= need { then(true); return }
+                    left -= 1
+                    if left <= 0 { then(false); return }
+                    later(0.1) { tick() }
+                }
+                tick()
+            }
+
+            // 1. the page is drawn: its height and its number of menu buttons stay the same on 3 ticks
+            var last = (h: CGFloat(-1), n: -1)
+            settle(60, {
+                guard let s = pageScroll(w), let cv = w.contentView else { return false }
+                if c.place == .onBottomEdge, abs(w.frame.minY - screen.minY) > 0.5 { w.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.minY)) }
+                let now = (h: s.documentView?.frame.height ?? 0, n: anchors(cv).count)
+                defer { last = now }
+                return now.n >= 3 && now == last
+            }) { drawn in
+                guard drawn, let s = pageScroll(w), let cv = w.contentView else {
+                    check(false, "\(c.name): case not set up (the page did not settle: \(last.n) menu buttons, height \(Int(last.h)), \(ticks) ticks)"); close(); return
+                }
                 let all = anchors(cv)
-                guard all.count >= 3 else { check(false, "\(c.name): case not set up (\(all.count) menu buttons)"); close(); return }
                 let pick = all[all.count / 2]                       // a block in the middle of the page: the scroll is never at an end
                 let bh = screenFrame(pick).height
-                scroll(s, button: pick, by: -bh * c.clipped)
-                later(0.5) {
-                    if c.place == .belowScreen {
-                        // the whole window goes down until the button is 40 pt under the screen's bottom edge
+                @MainActor func atEdge() -> Bool { abs(screenFrame(pick).minY - (screenFrame(s).minY - bh * c.clipped)) <= 1.5 }
+                @MainActor func placed() -> Bool {
+                    let b = screenFrame(pick), wf = w.frame
+                    switch c.place {
+                    case .middle: return atEdge() && wf.minY >= screen.minY - 0.5
+                    case .onBottomEdge: return atEdge() && abs(wf.minY - screen.minY) <= 1
+                    case .belowScreen: return atEdge() && b.maxY + 6 < screen.minY
+                    }
+                }
+                @MainActor func head() -> String {
+                    let clip = s.contentView
+                    let sc = r(screen), wf = r(w.frame), pg = r(screenFrame(s)), bt = r(screenFrame(pick))
+                    let y = Int(clip.bounds.origin.y.rounded()), h = Int((s.documentView?.frame.height ?? 0).rounded())
+                    return "\(c.name) [\(c.lang)]: screen \(sc), window \(wf), page \(pg), button \(bt), scroll \(y) of \(h), \(ticks) ticks"
+                }
+                // 2. the button stands on the page's bottom edge (scrolled again while a layout pass moves it), then for the
+                // case below the screen the whole window goes down until the button is 40 pt under the screen's bottom edge;
+                // the window then stays still: a move after the menu opened would close it
+                settle(60, need: 4, fix: {
+                    if !atEdge() { scroll(s, button: pick, by: -bh * c.clipped) }
+                    else if c.place == .belowScreen {
                         let b = screenFrame(pick)
                         w.setFrameOrigin(NSPoint(x: screen.minX + 40, y: w.frame.minY - (b.maxY - screen.minY) - 40))
                     }
-                    later(0.4) {
-                        let b = screenFrame(pick), wf = w.frame, sf = screenFrame(s)
-                        let head = "\(c.name) [\(c.lang)]: screen \(r(screen)), window \(r(wf)), page \(r(sf)), button \(r(b))"
-                        let setUp: Bool
-                        switch c.place {
-                        case .middle: setUp = abs(b.minY - (sf.minY - bh * c.clipped)) <= 3 && wf.minY >= screen.minY - 0.5
-                        case .onBottomEdge: setUp = abs(b.minY - sf.minY) <= 3 && abs(wf.minY - screen.minY) <= 1
-                        case .belowScreen: setUp = b.maxY + 6 < screen.minY && abs(b.minY - sf.minY) <= 3
+                }, placed) { ready in
+                    guard ready else { report(head()); check(false, "\(c.name): case not set up"); close(); return }
+                    let b = screenFrame(pick)
+                    // 3. one press; pressed again only when no menu is open (a press toggles it), at most twice more
+                    var presses = 0, everOpened = false, lastFrame: CGRect?
+                    @MainActor func press() { presses += 1; NotificationCenter.default.post(name: .pnShotPress, object: pick) }
+                    press()
+                    settle(50, need: 2, fix: {
+                        let open = DayMenuController.opened?.isOpen == true
+                        everOpened = everOpened || open
+                        if !open && presses < 3 && ticks % 10 == 0 { press() }
+                    }, {
+                        guard let ctl = DayMenuController.opened, ctl.isOpen, let pf = ctl.panelFrame, ctl.rowFrames.count == expectedRows else { return false }
+                        everOpened = true
+                        defer { lastFrame = pf }
+                        return pf == lastFrame
+                    }) { _ in
+                        guard let ctl = DayMenuController.opened, ctl.isOpen, let pf = ctl.panelFrame else {
+                            report(head()); check(false, "\(c.name): the menu panel did not open (\(presses) presses, opened before: \(everOpened))"); close(); return
                         }
-                        guard setUp else { report(head); check(false, "\(c.name): case not set up"); close(); return }
-                        NotificationCenter.default.post(name: .pnShotPress, object: pick)
-                        later(0.7) {
-                            guard let ctl = DayMenuController.opened, ctl.isOpen, let pf = ctl.panelFrame else {
-                                report(head); check(false, "\(c.name): the menu panel did not open"); close(); return
-                            }
-                            let rows = ctl.rowFrames.sorted { $0.minY < $1.minY }
-                            // the list has 6 pt above and below its rows
-                            let top = rows.map(\.minY).min() ?? 0, bottom = (rows.map(\.maxY).max() ?? 0) + 6
-                            let where_ = pf.minY >= b.maxY - 0.5 ? "above" : pf.maxY <= b.minY + 0.5 ? "below" : "over"
-                            report("\(head), panel \(r(pf)) \(where_) the button, rows \(rows.count) from \(Int(top.rounded())) to \(Int(bottom.rounded())) of \(Int(pf.height.rounded()))")
-                            check(rows.count == expectedRows, "\(c.name): the menu has \(expectedRows) rows (\(rows.count))")
-                            let out = rows.filter { $0.minY < -0.5 || $0.maxY + 6 > pf.height + 0.5 }
-                            check(out.isEmpty, "\(c.name): every row is inside the panel (\(out.count) outside)")
-                            check(pf.minY >= screen.minY - 0.5 && pf.maxY <= screen.maxY + 0.5 && pf.minX >= screen.minX - 0.5 && pf.maxX <= screen.maxX + 0.5,
-                                  "\(c.name): the panel is inside the visible screen")
-                            ctl.close(focus: false)
-                            close()
-                        }
+                        let rows = ctl.rowFrames.sorted { $0.minY < $1.minY }
+                        // the list has 6 pt above and below its rows
+                        let top = rows.map(\.minY).min() ?? 0, bottom = (rows.map(\.maxY).max() ?? 0) + 6
+                        let where_ = pf.minY >= b.maxY - 0.5 ? "above" : pf.maxY <= b.minY + 0.5 ? "below" : "over"
+                        report("\(head()), presses \(presses), panel \(r(pf)) \(where_) the button, rows \(rows.count) from \(Int(top.rounded())) to \(Int(bottom.rounded())) of \(Int(pf.height.rounded()))")
+                        check(rows.count == expectedRows, "\(c.name): the menu has \(expectedRows) rows (\(rows.count))")
+                        let out = rows.filter { $0.minY < -0.5 || $0.maxY + 6 > pf.height + 0.5 }
+                        check(out.isEmpty, "\(c.name): every row is inside the panel (\(out.count) outside)")
+                        check(pf.minY >= screen.minY - 0.5 && pf.maxY <= screen.maxY + 0.5 && pf.minX >= screen.minX - 0.5 && pf.maxX <= screen.maxX + 0.5,
+                              "\(c.name): the panel is inside the visible screen")
+                        ctl.close(focus: false)
+                        close()
                     }
                 }
             }

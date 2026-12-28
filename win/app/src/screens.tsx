@@ -1,6 +1,7 @@
 // The window's screens (PB-295): the first-run guide, Home, Settings, the call, and the end of it (notes: notes.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StorageDefaults, StorageFirstRun } from "./storageprefs";
+import { TeamSettings } from "./teamsettings";
 import { invoke } from "@tauri-apps/api/core";
 import { LANGS, type Lang, type T } from "./i18n";
 import { LanguagePicker } from "./calllangview";
@@ -95,7 +96,8 @@ function KeyForm({ c, onSaved }: { c: Ctx; onSaved?: () => void }) {
   );
 }
 
-function EngineInstall({ c }: { c: Ctx }) {
+/** The speech engine's install: the first-run step, Settings and (PB-445) the sign-in screen of a first run. */
+export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "installEngine"> }) {
   const { t, ov, install } = c;
   return (
     <div>
@@ -400,6 +402,7 @@ export function Settings({ c }: { c: Ctx }) {
       <AccountCard t={t} lang={c.lang} />
       <AiCard t={t} lang={c.lang} />
       <StorageDefaults t={t} />
+      <TeamSettings t={t} lang={c.lang} />
       <PlaybookCard t={t} lang={c.lang} />
       <section className="card" aria-labelledby="h-key">
         <h2 id="h-key">{t("settings.key.title")}</h2>

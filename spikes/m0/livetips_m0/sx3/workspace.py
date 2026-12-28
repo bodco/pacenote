@@ -691,6 +691,18 @@ class Workspace:
                 changed = True
         return changed
 
+    def _no_quality_due(self, call) -> bool:
+        """PB-455: the call's transcript is there and has no transcript line. The after-call code runs no quality (and no
+        notes) for such a call (DeadCall.skipsNotes, PB-172), so its quality file is never written and the wait for it
+        would only keep the confirmed copy on this PC for QUALITY_WAIT. A transcript that is missing or cannot be read
+        says nothing: the call keeps waiting as before. A call still being recorded or finished is held by `hold`."""
+        from ..transcript import parse_line
+        try:
+            text = self._abs(call).read_bytes().decode("utf-8", errors="replace")
+        except (OSError, ValueError):
+            return False
+        return not any(parse_line(raw, 0, "Me") for raw in text.splitlines())
+
     def _quality_held(self, ents: dict, call, now: float) -> bool:
         """PB-367: True while none of a recorded call's files may be wiped: its quality file is not confirmed, or the
         confirmed copy is not the judge's last word (changed since the confirm, or no final judge state). After
@@ -708,6 +720,8 @@ class Workspace:
         late = bool(starts) and now - max(starts) > QUALITY_WAIT
         e = ents.get(q)
         if not isinstance(e, dict):
+            if not os.path.lexists(path) and self._no_quality_due(call):
+                return False                                     # PB-455: nothing will ever write it
             return not (late and not os.path.lexists(path))     # a file on disk with no entry is registered next
         if e.get("state") != CONFIRMED:
             return True

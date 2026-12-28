@@ -258,7 +258,10 @@ Every call in the recent list opens its call page:
   lines, is too short to judge. Sales scores the call by its sales method (the one chosen for the call, else Essentials)
   plus the Sales criteria. Analyze each call after it ends runs the analysis once by itself after the notes: it starts
   on when your organization has set a standard and off in a personal space, until you change it. Delete analysis
-  removes every run of the call from this PC (not while a run is under way); the call itself stays.
+  removes every run of the call from this PC (not while a run is under way); the call itself stays. When an automatic
+  analysis did not run, the page says which limit stopped it, with its numbers (for example the call's length against
+  the minimum, or your own lines against the 10 needed), and offers Run anyway where the limit is the number of your
+  own lines.
 - Transcript: every line with its time and speaker, and a box to find words in it.
 - Tips: the tips that were shown during the call, with the sentence to say when a tip had one.
 - Follow-up: Write a follow-up email makes a draft email to the people on the call (the same draft the Mac writes),
@@ -327,6 +330,19 @@ spend against your monthly limit. Sales calls only narrows it to calls with a sa
 
 ## Pacenote account
 
+Pacenote needs you to sign in, as on the Mac. Signed out, the window shows only Sign in to Pacenote: you sign in
+there with your email and password or with Google, create an account, reset a forgotten password or type the
+two-step code, and the first-run guide comes after it. On a first run this screen installs the speech engine first
+(no admin rights), because the sign-in runs on it; the sign-in form comes right after the install. Nothing with your calls, tasks, search, projects or settings
+opens before that, whichever button, `pacenote://` link, tray item, notification or second start asks for it: the
+tray's Open last call folder only shows the window, a meeting app or a calendar call is not offered, and a link waits
+up to 3 minutes for the sign-in and then opens once. Signing out, or a session the server ended, covers the window with
+the sign-in screen and closes every other window: the console, the Pacenote browser, the tips window with its
+after-call screen and the call strip; the next sign-in starts at Home. A call that is running is never cut: it goes on,
+with its tips window, strip and shortcuts, and the sign-in screen comes after it ends, when the tips window closes. Offline with a saved sign-in Pacenote opens as before, so a network failure never locks you out, and a build
+with no account server opens without a sign-in. Your calls and files stay on this PC when you sign out;
+the organization's Company playbook copy is removed, as before.
+
 Settings > Pacenote account signs you in with the email and password of your Pacenote account (the same account as on
 the Mac), creates a new one with the 8-digit code from the email, resets a forgotten password, and asks for the 6-digit
 code of your authenticator app (or a recovery code) when two-step sign-in is on. Continue with Google signs you in
@@ -334,7 +350,7 @@ with Google, as on the Mac: the browser opens Google, Pacenote gets only your em
 calendar or files, which stay with Settings > Google Calendar), and the Pacenote server gets Google's answer once.
 When the email already has an account with a password, the card asks for that password once to connect Google to the
 same account; after that both ways work. Google sign-in needs a build with the line's Google client. The card then shows your plan, a trial's days left
-and what the plan keeps closed; Home says so in one line when you are signed out or the plan has no live tips. The
+and what the plan keeps closed; Home says so in one line when the plan has no live tips. The
 plan comes signed by the server and is checked on the PC with the line's key; offline nothing is taken away. The
 session stays in Windows Credential Manager (`<line>/pacenote_session`), the password is never kept.
 
@@ -345,7 +361,7 @@ that does not fit names what to make room for. From the personal space a plan wi
 A feature your plan keeps closed is never hidden: using it (Start call, Prepare, Transcribe, search, Ask, a call series,
 ticking a Notion task, the follow-up, Google Drive upload, recording, rehearsal) shows why it is closed and what to do (sign in, request the
 plan, compare plans, or use your own API key when tip time ran out), and nothing starts. Recording or Sales that the
-plan closes leave the call to start without them. Without a checked plan (signed out, or this build has no account)
+plan closes leave the call to start without them. Without a checked plan (this build has no account)
 nothing is closed.
 
 Two-factor sign-in is set up there too, as on the Mac: Turn on two-factor sign-in shows the key to type into an
@@ -371,7 +387,8 @@ seconds after you change which AI does a job, add an AI key, or install the spee
 agent. Each tip card the tips window shows is counted once by its type (tip, risk, answer and so on), never its text.
 As on the Mac, the app also keeps the local usage log (`usage\YYYY-MM.jsonl` in the app's folder, while Settings keeps
 the usage log on): event names and small numbers only. With Help improve Pacenote on, the complete days of that log go
-once a week as well; Show what is sent shows that weekly count too.
+once a week as well; Show what is sent shows that weekly count too. When the server asks the app to wait (a Retry-After
+answer), nothing is sent until that time has passed, even after a restart.
 
 Rate tips on some calls (under it, on by default as on the Mac) lets your AI (the Claude key or Claude Code) score up
 to 20 tips of a prepared call of 10 minutes or more against its transcript, a few times a week. It runs a minute after
@@ -441,7 +458,9 @@ a folder you already have stays on this PC until you move it. Under Waiting for 
 changed on the server, with one button, Review the move: nothing moves on this PC until you confirm the check. This list
 and the mode this PC agreed with the server are kept per Pacenote account, so a second account never asks about the
 first one's projects. When an organization keeps a project in its own mode, the project's card says so and offers only
-that mode (setting the organization's mode for everyone is on the Mac for now); while the server cannot say which mode
+that mode. If you may set the organization's mode (you are an owner with that right), you can pick another one: a move to
+it sets the mode for everyone in the organization, and the page says whether that was saved. A move that stopped is listed
+under Waiting for you with the step that stopped it and Try again; while the server cannot say which mode
 that is, nothing moves. A project the server keeps on Pacenote server alone and whose folder
 on this PC is empty takes that mode at once, as on the Mac; otherwise it waits under Waiting for you. Deleting a call of a project kept on the server asks first: Export first (the default, deletes nothing
 and opens Settings) or Delete everywhere. With a copy on this PC, Delete everywhere first deletes every file of the call
@@ -574,6 +593,13 @@ Comments and who can open a call (only when your organization has this turned on
   can load the current one.
 - **Shared with me** in the Team tab lists the calls opened to you, also when you lead nobody.
 - On your own call's page the comments and Who can open it show when the call is on the Pacenote server.
+
+Settings > Team is for an organization's owner, admin or C-level person, and for a team lead. An owner, an admin or a
+C-level person sets what team leads see of call analysis (Nothing, Scores and criteria, or with evidence), the
+organization's default type of call and the type of every team (where the plan has teams); a team lead sets the type of
+their own teams. Evidence is sent only after you confirm it with its tick. A member and a personal space do not see the
+card. Windows does not know your organization's plan, so every level is offered and the server says in words when the
+plan does not allow it.
 
 Call analysis for a lead: when your organization's lead view is on (Scores and criteria, or with evidence), a call row
 shows its standard and score ("Support 78%") and a colleague's call has Analysis, read only when you open it (which
@@ -952,7 +978,6 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
 - **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)
-- **M10** Sign-in is required: signed out, no window shows calls, tasks, search, projects or settings (PB-443 on the Mac). (PB-445, M)
 - **M11** Help > Demo call and Demo presentation: Windows has no demo windows. (no card yet, M)
 - **M12** Plain 'No AI is connected' and 'components are not installed' sentences, with Open Settings > AI and Install components, in Call memory, the notes notice, Ask about Pacenote, Search, Prepare and the preparation form (PB-430). (no card yet, M)
 - **M13** Ask about this call on the call page, searching the project of that call (PB-436). (no card yet, S)
@@ -961,7 +986,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M16** Prepare my call from the phone: this PC takes the phone's request, prepares unattended and tells the phone, and shows 'A preparation from the phone exists' with Open (H21, H22). (card "Windows › Prepare my call from the phone: this computer takes the request and prepares", L)
 - **M17** The phone calendar upload reads 3 hours back to 7 days ahead, at most 300 events (PB-384); Windows still sends 36 hours ahead. (card "Windows › Prepare my call from the phone: this computer takes the request and prepares", S)
 - **M18** Ask your computer: Settings > Account > Apps, the connection to the server, app tokens, the daily number of asks (PB-385, PB-371, PB-412). (card "Windows › Ask your computer: apps with a token use my AI routes", L)
-- **M19** The small rest: usage statistics read Retry-After (PB-338), setting the organization's mode for everyone and a stopped move's step code with Try again (PB-331), and the call analysis limits with Analyze anyway (PB-336). (card "Windows › The small rest of parity: statistics retry, organization storage mode, analysis limits, Settings > Team", M)
+- **M19** The app log says how many usage events wait for the server (PB-338; Retry-After, the organization's mode for everyone, a stopped move's Try again and the analysis limits came with PB-455). (no card yet, S)
 - **M20** A lead's tasks and comments on a member's call, with 'Added by' for the member and the owner's switch (PB-330); the card of the small rest names only the Settings > Team part. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", L)
 - **M21** A colleague's call in blocks: next steps, open questions, topics, participants by side and one Analysis tab (PB-329). (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", M)
 - **M22** The Participants line of What matters names one person once, in the fullest spelling. (no card yet, S)

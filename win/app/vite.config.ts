@@ -35,5 +35,5 @@ export default defineConfig({
   server: { host: "127.0.0.1", port: 5183, strictPort: true },
   // Two pages: the main window and the call strip (strip.html, B8).
   build: { outDir: "dist", target: "es2022", rollupOptions: { input: { main: "index.html", strip: "strip.html" } } },
-  test: { include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"], environment: "node", testTimeout: 30_000 },
+  test: { include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"], environment: "node", testTimeout: 30_000, setupFiles: ["tests/rtl-setup.ts"] },
 });

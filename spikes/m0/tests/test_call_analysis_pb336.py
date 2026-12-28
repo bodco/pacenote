@@ -48,10 +48,16 @@ def test_the_two_shapes_8_7_minutes_with_69_lines_and_6_7_minutes_with_71(tmp_pa
     assert J.run(b, ask=ask, route="code")["code"] == "ok"
 
 
+def test_the_minutes_are_cut_to_a_tenth_as_the_mac_writes_them(tmp_path):
+    """CallAnalysisSection.limitNote: (seconds / 6).rounded(.down) / 10, so 89 s is 1.4 min and never a rounded 1.5."""
+    c = shape(tmp_path, 40, 89, 2)
+    assert J.facts(J.parse(c))["limits"]["minutes"] == 1.4
+
+
 def test_by_hand_the_duration_limit_still_stops_and_says_the_measured_values(tmp_path):
-    c = shape(tmp_path, 40, 100, 2)              # 1.7 minutes, 20 own lines
+    c = shape(tmp_path, 40, 100, 2)              # 100 s: 1.6 minutes as the Mac cuts them (not rounded to 1.7), 20 own lines
     r = J.run(c, ask=lambda s, u: (_ for _ in ()).throw(AssertionError("asked")), route="code")
-    assert r["code"] == "too_short" and r["limits"]["reason"] == "duration" and r["limits"]["minutes"] == 1.7
+    assert r["code"] == "too_short" and r["limits"]["reason"] == "duration" and r["limits"]["minutes"] == 1.6
 
 
 def test_by_hand_a_call_with_few_own_lines_is_scored_by_the_usual_rules_not_too_short(tmp_path):

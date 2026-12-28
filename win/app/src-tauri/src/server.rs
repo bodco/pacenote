@@ -24,6 +24,8 @@ pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.m2_calls", &["rebuild", "open"]),
     // G8: the first-run choice, the account default and the server's mode per project
     ("livetips_m0.storage_prefs", &["status", "confirm", "set_default", "reconcile", "dismiss"]),
+    // PB-455 (C13, PB-15 A19): Settings > Team, the levels of the lead's view, the default and the team types
+    ("livetips_m0.team_settings", &["orgs", "view", "set_level", "set_default", "set_team"]),
 ];
 
 /// G5 and H20: the team and phone calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change
