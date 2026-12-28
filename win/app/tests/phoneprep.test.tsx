@@ -51,8 +51,9 @@ describe("a preparation the server made from the phone", () => {
     expect(asked.items.map((i) => [i.id, i.uid])).toEqual([["k1", "uid-k1"], ["k2", "uid-k2"]]);
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     await waitFor(() => expect(calls.find((x) => x.cmd === "pn_phone_prep_open")?.args).toEqual({ url: OPEN }));
-    // never imported: Open asks for nothing else (no sheet, no preparation)
-    expect(calls.map((x) => x.cmd).filter((c) => !["pn_upnext", "pn_phone_prep_notices", "pn_phone_prep_open", "plugin:event|listen"].includes(c))).toEqual([]);
+    // never imported: Open asks for nothing else (no sheet, no preparation); pn_power is Up next's page timer reading
+    // battery mode (pagetimer.ts), not part of the notice
+    expect(calls.map((x) => x.cmd).filter((c) => !["pn_upnext", "pn_phone_prep_notices", "pn_phone_prep_open", "plugin:event|listen", "pn_power"].includes(c))).toEqual([]);
   });
 
   it("shows nothing while the shell has no notices or this build has none", async () => {

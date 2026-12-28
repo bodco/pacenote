@@ -995,6 +995,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M13** Ask about this call on the call page, searching the project of that call (PB-436). (no card yet, S)
 - **M14** A ticked task kept on this computer shows under Done and All in the Tracker (PB-431). (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", S)
 - **M15** Move up and Move down in a Meeting Sheet block menu skip a hidden block, and the Undo line scrolls into view (PB-432; the rule is in the core's `sheetcall`). (no card yet, S)
+- **M16** The Pacenote server takes a phone preparation's claim and complete from a Windows device; until then this PC's claim is refused and the phone offers the other ways (PB-453 did the Windows side). (no card yet, S)
 - **M18** Ask your computer: Settings > Account > Apps, the connection to the server, app tokens, the daily number of asks (PB-385, PB-371, PB-412). (card "Windows › Ask your computer: apps with a token use my AI routes", L)
 - **M19** The app log says how many usage events wait for the server (PB-338; Retry-After, the organization's mode for everyone, a stopped move's Try again and the analysis limits came with PB-455). (no card yet, S)
 - **M20** A lead's tasks and comments on a member's call, with 'Added by' for the member and the owner's switch (PB-330); the card of the small rest names only the Settings > Team part. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", L)

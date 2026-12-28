@@ -249,15 +249,22 @@ describe("rows the audit corrected", () => {
     expect(dup).toEqual([]);
   });
 
-  it("says Missing for the phone preparation rows H21 and H22, as the criterion words it", () => {
+  // PB-453 did the phone preparation rows: H22 is Done, H21 is done on the client and keeps gap M16 for the server,
+  // which takes a claim and a complete from a Mac only.
+  it("says what PB-453 did for the phone preparation rows H21 and H22", () => {
     for (const id of ["H21", "H22"]) {
       expect(rowOf(id)).toHaveLength(1);
-      expect(rowOf(id)[0]).toContain("**Windows: Missing");
+      expect(rowOf(id)[0]).not.toContain("**Windows: Missing");
+      expect(rowOf(id)[0]).toContain("PB-453");
     }
+    expect(rowOf("H21")[0]).toContain("M16");
+    expect(rowOf("H22")[0]).toContain("**Windows: Done (");
   });
 
-  it("says the phone calendar window is still the 36 hours of before PB-384 (H20)", () => {
+  it("says the phone calendar window is the Mac's PB-384 one, done by PB-453 (H20)", () => {
     expect(rowOf("H20")[0]).toContain("PB-384");
+    expect(rowOf("H20")[0]).toContain("7 days ahead");
+    expect(rowOf("H20")[0]).toContain("**Windows: Done (");
   });
 
   it("drops the old list 'Checked against 0.35.0 and 0.35.1' that the audit replaces", () => {
