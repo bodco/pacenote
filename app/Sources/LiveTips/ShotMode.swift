@@ -133,6 +133,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             next(); return
         }
         if env["LT_SHOTS_ONLY"] == "pb446" { steps = [{ [unowned self] in self.demoWindowProbe() }, { exit(0) }]; next(); return }   // PB-446: DemoWindowCheck.swift, alone
+        if env["LT_SHOTS_ONLY"] == "pb447" { steps = [{ [unowned self] in self.sheetMenuProbe() }, { exit(0) }]; next(); return }   // PB-447: SheetMenuWindowCheck.swift, alone
         // PB-428: the Delete call window's size check runs first (exit 2 = fail); LT_SHOTS_ONLY=pb428 runs only it.
         steps.append { [unowned self] in self.deleteWindowProbe() }
         if env["LT_SHOTS_ONLY"] == "pb428" { steps.append { exit(0) }; next(); return }
@@ -219,6 +220,22 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             // the gate keeps only the end of stderr: the failed checks alone, the sizes are in shots.log
             let m = "FAILED pb428 delete window check (sizes in shots.log): " + fails.joined(separator: "; ")
             self.log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
+            exit(2)
+        })
+    }
+
+    /// PB-447: SheetMenuWindowCheck, reported like the PB-439 check (shots.log, stderr on a failure, exit code 2).
+    func sheetMenuProbe() {
+        var fails: [String] = []
+        func err(_ m: String) { FileHandle.standardError.write((m + "\n").data(using: .utf8)!) }
+        SheetMenuWindowCheck.run(report: { [unowned self] line in
+            self.log("pb447 " + line)
+            err("pb447 " + line)
+            if line.hasPrefix("FAIL") { fails.append(String(line.dropFirst(5))) }
+        }, finished: { [unowned self] ok in
+            if ok { let m = "pb447 sheet menu check: OK, 0 failed"; self.log(m); err(m); self.next(); return }
+            let m = "FAILED pb447 sheet menu check, \(fails.count) failed: " + fails.prefix(6).joined(separator: "; ")
+            self.log(m); err(m)
             exit(2)
         })
     }
