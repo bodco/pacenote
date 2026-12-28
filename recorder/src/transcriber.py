@@ -1654,10 +1654,11 @@ def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | N
     an echo: is a beginning of whole sentences an echo (echo_check), heard from the moment the other side started? ->
     (the own words, when they start, words cut, why), the longest such beginning that ends with the last word of one of
     their lines; None keeps the line whole. Only timed lines, never all of it, never a beginning that is a part of their
-    line said again ("part")."""
-    if me.end is None or me.end <= me.t or not near or any(x.end is None for x in near):
+    line said again ("part"). A beginning of less than 3 words is never cut: a short line said again as it ends ("On
+    Monday?" -> "On Monday. That works.") looks the same in time as its echo, so in doubt the line stays whole."""
+    lag, pre = float(cfg.get("echo_lag", DEFAULTS["echo_lag"])), float(cfg.get("pre_roll", DEFAULTS["pre_roll"]))
+    if me.end is None or me.end - me.t <= pre or not near or any(x.end is None for x in near):
         return None
-    lag = float(cfg.get("echo_lag", DEFAULTS["echo_lag"]))
     if not any(abs(x.t - me.t) <= lag for x in near):
         return None                                 # an echo starts when the other side starts, a reply after it
     words = me.text.split()
@@ -1668,9 +1669,9 @@ def echo_cut(me: Line, near: list, cfg: dict) -> tuple[str, float, int, str] | N
         head, tail = " ".join(words[:k]), " ".join(words[k:])
         hw = echo_words(head)
         hn = len(hw)
-        if not hn or hn >= n or not any(_echo_same(hw[-1][0], w) for w in last):
+        if hn < 3 or hn >= n or not any(_echo_same(hw[-1][0], w) for w in last):
             continue                                # it must end where they ended: "Got it." is not their words
-        split = me.t + (me.end - me.t) * hn / n
+        split = me.t + pre + (me.end - me.t - pre) * hn / n     # the segment starts pre_roll before its speech
         echo, why, _ = echo_check(Line(me.channel, me.t, me.lang, head, end=split), near, cfg)
         if not echo or why == "part":
             continue

@@ -82,6 +82,37 @@ def test_a_call_with_glued_echoes_keeps_only_the_owners_words(T, tmp_path, lang,
 
 
 @pytest.mark.parametrize("path", ["add", "held"])
+@pytest.mark.parametrize("lang, them, own", [
+    ("en", "Start on Monday?", "That works for us."), ("en", "Can we start Monday?", "Sounds good to me."),
+    ("uk", "Почати у понеділок?", "Для нас це нормально."), ("uk", "Можемо почати в понеділок?", "Мені це підходить."),
+])
+def test_an_echo_of_a_line_of_3_or_4_words_is_still_cut(T, tmp_path, lang, them, own, path):
+    """The shortest echo that is cut: heard from the moment they started, the reply 0.4 s after the echo ends."""
+    d = _secs(them)
+    a = T.Line("them", T0 - PRE, lang, them, end=T0 + d)
+    reply_at = d + LATE + PAUSE
+    b = T.Line("me", T0 + LATE - PRE, lang, f"{them} {own}", end=T0 + reply_at + _secs(own))
+    md = tmp_path / "c.md"
+    w, rows = _writer(T, md)
+    for ln in ([a, b] if path == "add" else [b, a]):
+        w.add(ln)
+    w.close("")
+    assert [r.text for r in rows if r.channel == "me"] == [own]
+
+
+@pytest.mark.parametrize("heard", ["them", "misheard"])
+@pytest.mark.parametrize("lang", ["en", "uk"])
+def test_every_cut_beginning_alone_is_an_echo_by_the_pb434_rule(T, lang, heard):
+    """What is cut off, as a line of its own with the time it was heard, is dropped by echo_check (PB-434) too."""
+    for a, b, _ in _call(T, lang, heard):
+        cut = T.echo_cut(b, [a], dict(T.DEFAULTS))
+        assert cut is not None
+        head = b.text[:len(b.text) - len(cut[0])].strip()
+        echo, why, _ = T.echo_check(T.Line("me", b.t, lang, head, end=a.end + LATE), [a], dict(T.DEFAULTS))
+        assert echo and why != "part", (head, why)
+
+
+@pytest.mark.parametrize("path", ["add", "held"])
 @pytest.mark.parametrize("lang", ["en", "uk"])
 def test_an_echo_of_two_lines_glued_before_the_reply(T, tmp_path, lang, path):
     c = CALLS[lang]
@@ -111,6 +142,31 @@ def test_a_reply_that_begins_with_their_words_stays_whole(T, tmp_path, lang, the
     a = T.Line("them", T0 - PRE, lang, them, end=T0 + _secs(them))
     start = _secs(them) + 0.4 + shift
     b = T.Line("me", T0 + start - PRE, lang, me, end=T0 + start + _secs(me))
+    md = tmp_path / "c.md"
+    w, rows = _writer(T, md)
+    for ln in ([a, b] if path == "add" else [b, a]):
+        w.add(ln)
+    w.close("")
+    assert [r.text for r in rows if r.channel == "me"] == [me]
+
+
+@pytest.mark.parametrize("rate", [2.6, 3.5])
+@pytest.mark.parametrize("shift", [-0.3, -0.15, 0.0, 0.4])
+@pytest.mark.parametrize("path", ["add", "held"])
+@pytest.mark.parametrize("lang, them, me", [
+    ("en", "Monday?", "Monday. Sounds good to me."),
+    ("en", "On Monday?", "On Monday. That works for us."),
+    ("en", "Start on Monday?", "Start on Monday. That works for us."),
+    ("uk", "Понеділок?", "Понеділок. Мені це підходить."),
+    ("uk", "У понеділок?", "У понеділок. Для нас це нормально."),
+    ("uk", "Почати у понеділок?", "Почати у понеділок. Для нас це нормально."),
+], ids=["en-1", "en-2", "en-3", "uk-1", "uk-2", "uk-3"])
+def test_a_reply_that_repeats_a_short_line_as_it_ends_stays_whole(T, tmp_path, lang, them, me, path, shift, rate):
+    """A short line of 1 to 3 words, the owner starts up to 0.3 s before it ends (people talk over a turn, and the two
+    clocks may differ): the repeat may be the owner's own words, so in doubt the line stays whole (PB-434)."""
+    d = len(them.split()) / rate
+    a = T.Line("them", T0 - PRE, lang, them, end=T0 + d)
+    b = T.Line("me", T0 + d + shift - PRE, lang, me, end=T0 + d + shift + len(me.split()) / rate)
     md = tmp_path / "c.md"
     w, rows = _writer(T, md)
     for ln in ([a, b] if path == "add" else [b, a]):

@@ -5,7 +5,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Fixed: your quick reply no longer carries the other side's sentence under your name.** With the other side on speakers, the microphone hears them again, and when you answered less than a second after they finished, your line in the transcript began with their sentence and took the time they started ("Our budget for the pilot is $12,000. Okay, great." for your "Okay, great."). Now such a line keeps only your own words, at the time you said them, and is placed after their line. In doubt the line stays whole, so none of your words is lost; a line that is wholly an echo is still left out, and a reply that repeats their words after they finished stays as you said it. How the microphone is recorded does not change (PB-442).
+- **Fixed: your quick reply no longer carries the other side's sentence under your name.** With the other side on speakers, the microphone hears them again, and when you answered less than a second after they finished, your line in the transcript began with their sentence and took the time they started ("Our budget for the pilot is $12,000. Okay, great." for your "Okay, great."). Now such a line keeps only your own words, at the time you said them, and is placed after their line. In doubt the line stays whole, so none of your words is lost (also when the echo is a line of only one or two words, which looks the same as your own repeat); a line that is wholly an echo is still left out, and a reply that repeats their words after they finished stays as you said it. How the microphone is recorded does not change (PB-442).
 
 ## 0.36.3 (2026-12-28)
 

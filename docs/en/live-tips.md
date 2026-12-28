@@ -6125,8 +6125,9 @@ address", `references/sweep.md`, `references/presentation.md`).
 108. **An echo glued to your reply (after 0.36.3).** When you answer less than 0.7 s after the echo of the other side
    ended, the microphone makes one segment of both. Such a mic line keeps only your own words, at the time they start:
    the beginning is cut only when it is whole sentences of the other side, heard from the moment they started and
-   ending with the last word of their line (`echo_cut`, PB-442). Otherwise the line stays whole. Each cut is logged
-   with the reason and the word counts, never the words.
+   ending with the last word of their line (`echo_cut`, PB-442). Otherwise the line stays whole, and so does a line
+   that begins with an echo of less than 3 words ("On Monday?"): in time it looks the same as your own repeat. Each
+   cut is logged with the reason and the word counts, never the words.
 
 
 ### Live context and freshness
