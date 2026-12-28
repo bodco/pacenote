@@ -243,6 +243,8 @@
   "settings.meeting.suggestNote": "Коли Zoom або Microsoft Teams використовує мікрофон, з'являється сповіщення і банер на головному екрані. Pacenote ніколи не починає запис сам.",
   "problem.meetingPrefs": "Не вдалося зберегти налаштування мітингів.",
   "problem.upnext": "Не вдалося прочитати календар.",
+  "problem.day": "Не вдалося скласти день.",
+  "home.week.line": "Цей тиждень",
   "problem.google": "Google Календар відповів не так, як очікувалось.",
   "upnext.title": "Далі",
   "upnext.refresh": "Оновити",

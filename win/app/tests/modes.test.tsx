@@ -47,6 +47,8 @@ beforeEach(() => {
   answers = { pn_overview: overview, pn_key_status: true, pn_call_state: null, pn_calls_list: [], pn_speech_model: { model: "m", source: "default", wanted: null } };
 });
 afterEach(cleanup);
+// PB-403: the call form opens from Home by one button (Start a call now)
+const openForm = async () => fireEvent.click(await screen.findByTestId("start-form"));
 
 describe("the data of slice 7", () => {
   it("adds only what the person chose to the call's start", () => {
@@ -96,6 +98,7 @@ describe("Start call", () => {
     answers.pn_rec_thumb = { ok: true, thumb: "data:image/bmp;base64,AA==" };
     answers.pn_call_start = null;
     render(<App />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Emily" } });
     fireEvent.click(screen.getByRole("button", { name: "Sound and screen" }));
     fireEvent.click(screen.getByRole("button", { name: "Choose" }));
@@ -116,6 +119,7 @@ describe("Start call", () => {
     answers.pn_sales_methods = { default: "bant", methods: [{ key: "bant", name: "BANT", desc: "Budget", tier: "core", when: "Short deals", recommended: true, criteria: [] }] };
     answers.pn_call_start = null;
     render(<App />);
+    await openForm();
     await waitFor(() => expect(screen.getByRole("button", { name: "Sound" }).getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(screen.getByLabelText("Sales mode"));
     await screen.findByText("Short deals");
@@ -131,6 +135,7 @@ describe("Start call", () => {
     answers.pn_call_setup = { call_type: "interview", audience: "client", hiring_role: "interviewer" };
     answers.pn_call_start = null;
     render(<App />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Interview with Emily" } });
     await waitFor(() => expect((screen.getByLabelText("Meeting") as HTMLSelectElement).value).toBe("interview"));
     expect(calls.find((c) => c.cmd === "pn_call_setup")?.args).toEqual({ title: "Interview with Emily" });
@@ -144,6 +149,7 @@ describe("Start call", () => {
     answers.pn_deck_pick = { id: "d1", file: "C:\\talks\\q4.pptx", format: "pptx", slides: [{ n: 1, title: "Intro" }, { n: 2, title: "Plan" }], thumbs: true };
     answers.pn_deck_talk = { ok: true };
     render(<App />);
+    await openForm();
     fireEvent.change(await screen.findByLabelText("Meeting"), { target: { value: "presentation" } });
     fireEvent.click(screen.getByRole("button", { name: "Choose the deck" }));
     await screen.findByText("q4.pptx");
@@ -158,7 +164,7 @@ describe("during the call", () => {
     answers.pn_rec_thumb = { ok: true, thumb: "" };
     answers.pn_rec_choose = { ok: true };
     render(<App />);
-    await screen.findByLabelText("Call title");
+    await screen.findByTestId("start-form");
     emit("pn://rec-pick", { kind: "video" });
     await screen.findByText("Microsoft Teams");
     fireEvent.click(screen.getByRole("button", { name: "Record" }));
@@ -169,7 +175,7 @@ describe("during the call", () => {
     answers.pn_rec_sources = sources;
     answers.pn_rec_cancel = null;
     render(<App />);
-    await screen.findByLabelText("Call title");
+    await screen.findByTestId("start-form");
     emit("pn://rec-pick", { kind: "video" });
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_rec_cancel")).toBe(true));

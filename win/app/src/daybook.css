@@ -63,6 +63,28 @@
 .timeitem-time { font-size: 12px; }
 .timeitem-title { font-weight: 600; overflow-wrap: anywhere; }
 
+/* Home's day (PB-403, DayBoard): the next call on top in its project's colour, two calls at one time side by side,
+   the week as a strip of days, the open day as a time line */
+.day-hero { border-left: 4px solid var(--proj-fill, var(--border)); }
+.day-hero h2 { font-size: 22px; margin: 2px 0 var(--space-2); overflow-wrap: anywhere; }
+.day-hero .row { flex-wrap: wrap; gap: var(--space-2); }
+.day-other { margin: var(--space-2) 0 0; }
+.day-ask { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); }
+.day-ask-call { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--pn-radius-card, var(--radius-m));
+  border-left: 4px solid var(--proj-fill, var(--text-3)); background: var(--surface-2); }
+.day-strip { display: flex; gap: 4px; margin: var(--space-2) 0; }
+.day-strip-day { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; min-height: 56px; padding: 4px 2px;
+  border: 0; border-radius: var(--pn-radius-button, var(--radius-m)); background: transparent; color: var(--text-2); font-size: 12px; }
+.day-strip-day b { font-size: 15px; color: var(--text); }
+.day-strip-day[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
+.day-dots { display: flex; gap: 2px; min-height: 8px; }
+.day-dots .chip-dot { width: 6px; height: 6px; background: var(--proj-fill, var(--text-3)); }
+.day-line { display: grid; gap: 4px; }
+.day-line .timeitem { width: 100%; }
+.day-lanes { display: flex; gap: 4px; }
+.day-lanes > .timeitem { margin-left: 0 !important; flex: 1 1 0; min-width: 0; }   /* the lane's place is the row's order */
+.home-notes:empty { display: none; }
+
 /* a project's colour in Settings > Projects (PB-373): Automatic and the offered colours, the chosen one ringed */
 .project-colour { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; margin: var(--space-1) 0; border: 0; padding: 0; }
 .project-colour legend { float: left; padding: 0; margin-right: var(--space-2); }

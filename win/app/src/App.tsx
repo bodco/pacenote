@@ -22,7 +22,7 @@ import type { SettingsView } from "./settingsmodel";
 import { callLangArgs, useCallLangs } from "./calllang";
 import { setupOf, startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
-import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings } from "./screens";
+import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings, type HomeForm } from "./screens";
 import { NotesScreen } from "./notes";
 import { parseProgress, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
@@ -59,6 +59,8 @@ function MainApp() {
   const t = useMemo(() => translator(lang), [lang]);
   const [flow, setFlow] = useState(loadFlow);
   const [screen, setScreen] = useState<Screen>("home");
+  // PB-403: the form Home shows in place of the day's call (a call by hand, Plan a call, Transcribe a recording)
+  const [homeForm, setHomeForm] = useState<HomeForm>(null);
   const [notesId, setNotesId] = useState<string | null>(null);
   const [afterCall, setAfterCall] = useState(false);
   // W15 (A15): standby is on by default, as the Mac's Start call (MenuBar standby)
@@ -172,6 +174,7 @@ function MainApp() {
     } else {
       setNotesId(null);
       setScreen("home");
+      setHomeForm("call"); // PB-403: the start link opens the call form with its title
       if (l.title) setTitle(l.title);
     }
   };
@@ -275,6 +278,7 @@ function MainApp() {
     if (name !== title) setTitle(name);
     const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link, eventStartMs: event.startMs ?? undefined, meetLink: event.meetLink ?? undefined, eventUid: event.uid ?? undefined } : {};
     setFinishing(false);
+    setHomeForm(null); // PB-403: after the call Home opens on the day, not on the form
     invoke("pn_call_start", { args: { title: name, ...callLangArgs(langs), uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(opts) } }).catch((e) => {
       setInCall(false);
       inCallRef.current = false;
@@ -415,16 +419,19 @@ function MainApp() {
   const go = (p: Place) => {
     setNotesId(null);
     modes.closeTalk();
+    // PB-403: Day leads back to the day, as on the Mac it leaves the preparation; the closed form keeps no hidden title
+    if (p === "day") { setHomeForm(null); setTitle(""); }
     setScreen(p === "day" ? "home" : p === "tasks" ? "tracker" : p);
   };
   const place: Place | null = notesId || modes.talk ? null
     : screen === "home" ? "day" : screen === "tracker" ? "tasks" : screen === "stats" ? "calls" : screen;
   const [revealId, setReveal] = useState<string | null>(null);
   const [searchTick, setSearchTick] = useState(0);
-  // New in the side menu: a call now, plan a call and transcribe a recording are Home's own controls: Home opens and
-  // the keys go to that control
-  const reveal = (id: string) => {
+  // New in the side menu: a call now, plan a call and transcribe a recording are Home's own forms (PB-403): Home opens
+  // with that form in place of the day's call and the keys go to it
+  const reveal = (id: string, f: HomeForm) => {
     go("day");
+    setHomeForm(f);
     setReveal(id);
   };
   const openSearch = () => {
@@ -467,7 +474,7 @@ function MainApp() {
   } else if (inCall) {
     body = <CallScreen key="call" c={ctx} />;
   } else if (afterCall) {
-    body = <AfterCall key="after" c={ctx} home={() => setAfterCall(false)} />;
+    body = <AfterCall key="after" c={ctx} home={() => { setAfterCall(false); setTitle(""); }} />;
   } else if (modes.talk) {
     body = <TalkScreen key={`talk-${modes.talk.id}`} t={t} lang={lang} m={modes} report={report} />;
   } else if (notesId) {
@@ -483,7 +490,8 @@ function MainApp() {
   } else if (screen === "calls") {
     body = <CallsScreen key="calls" c={ctx} open={setNotesId} goStats={() => setScreen("stats")} focusSearch={searchTick} />;
   } else {
-    body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} goStats={() => setScreen("stats")} />;
+    body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} goCalls={() => go("calls")}
+      form={homeForm} setForm={setHomeForm} />;
   }
 
   const showNav = flow.done && !inCall && !afterCall;
@@ -531,7 +539,7 @@ function MainApp() {
   return (
     <div className="shell framed">
       <SideMenu t={t} on={place} go={go} team={teamOrgsList.length > 0} search={recent.length > 0}
-        newCall={() => reveal("call-title")} planCall={() => reveal("h-prep")} transcribe={() => reveal("h-tr")}
+        newCall={() => reveal("call-title", "call")} planCall={() => reveal("h-prep", "plan")} transcribe={() => reveal("h-tr", "transcribe")}
         openSearch={openSearch} openConsole={openConsole} />
       <div className="frame-main">
         {head}

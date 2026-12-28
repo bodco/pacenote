@@ -84,6 +84,8 @@ beforeEach(() => {
   };
 });
 afterEach(cleanup);
+// PB-403: Plan a call opens the call form with the preparation under it (the day has no call in these tests)
+const openPlan = async () => fireEvent.click(await screen.findByRole("button", { name: "Plan a call" }));
 
 describe("the sheet's helpers", () => {
   it("reads sources one per line, links apart from paths, each once", () => {
@@ -117,6 +119,7 @@ describe("the sheet's helpers", () => {
 describe("Prepare with projects", () => {
   it("shows the current project and switches it", async () => {
     render(<App />);
+    await openPlan();
     const pick = (await screen.findByLabelText("Project")) as HTMLSelectElement;
     expect(pick.value).toBe("acme");
     expect(screen.getByText("Globex (folder not found)")).toBeTruthy();
@@ -129,6 +132,7 @@ describe("Prepare with projects", () => {
     let n = 0;
     answers.pn_prepare = () => (n++ === 0 ? { prepared: false, cause: "no_project", key: "sheet.noProject.offer" } : { prepared: true, title: "Acme sync", base: BASE, briefText: "# Brief", sheet: SHEET });
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("no-project")).textContent).toContain("Create a project for this call first.");
@@ -157,6 +161,7 @@ describe("Prepare with projects", () => {
     const list = answers.pn_projects as (a: unknown) => unknown;
     answers.pn_projects = (a: unknown) => ((a as { cmd: string }).cmd === "create" ? { error: "projects.err.known", values: { name: "Acme" } } : list(a));
     render(<App />);
+    await openPlan();
     fireEvent.click(await screen.findByText("New project"));
     fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Acme 2" } });
     for (let i = 0; i < 3; i++) fireEvent.click(screen.getByText("Next"));
@@ -169,6 +174,7 @@ describe("the Meeting Sheet", () => {
   it("expert mode sends the preset and blocks and offers a plan when the sources do not fit", async () => {
     answers.pn_prepare = { prepared: true, base: BASE, briefText: "# B", sheet: SHEET };
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
     fireEvent.click(screen.getByText("Expert"));
     await screen.findByText("Client sync");
@@ -188,6 +194,7 @@ describe("the Meeting Sheet", () => {
   it("shows the blocks, edits a fact, settles the readiness and the brief, with the freshness line", async () => {
     setPrepared({ title: "Acme sync", base: BASE, brief: VIEW.brief, costUsd: null, sheet: SHEET, readiness: { state: "almost" } });
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
     expect(await screen.findByText("Agree the release date")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("prep-joins").textContent).toContain("Made 2 h ago, 3 files changed since"));
@@ -220,6 +227,7 @@ describe("the Meeting Sheet", () => {
     setPrepared({ title: "Acme sync", base: BASE, brief: "# B", costUsd: null, sheet: SHEET });
     answers.pn_prepare = { prepared: true, base: BASE, briefText: "# B2", sheet: SHEET };
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
     fireEvent.click(await screen.findByTestId("refresh"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
@@ -251,6 +259,7 @@ describe("during the call", () => {
   it("a meeting held in another window says so in plain words", async () => {
     answers.pn_call_start = new Error("call.heldElsewhere:Pacenote Dev (pid 4120)");
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
     await act(async () => fireEvent.click(screen.getByText("Start call", { selector: "button" })));
     expect((await screen.findByTestId("problem-banner")).textContent).toContain("This meeting is already being recorded in another window (Pacenote Dev (pid 4120)).");
