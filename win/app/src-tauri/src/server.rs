@@ -65,6 +65,11 @@ pub fn run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, ve
     run_step(python, core, data, line, version, module, op, args)
 }
 
+/// PB-453: a step of a module the page never reaches (`livetips_m0.phone_prep`), run only by the shell's own workers.
+pub fn shell_run(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, module: &str, op: &str, args: &Value) -> Result<Value, String> {
+    run_step(python, core, data, line, version, module, op, args)
+}
+
 /// Is there anything for the team calendar sync to do: a calendar ticked or a set the server holds from this PC (else
 /// no core starts every 5 minutes).
 pub fn calendar_due(data: &Path) -> bool {

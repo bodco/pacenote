@@ -1,12 +1,14 @@
 // Home's Up next (parity D8): the calls of the connected Google calendars from 3 h ago to 36 h ahead, Now first.
 // Start begins the call with the event's title and tells the shell which event it came from, so the event leaves the
-// list once its recording takes over (PB-197). A past call without a recording stays as Missed for 2 hours.
+// list once its recording takes over (PB-197). A past call without a recording stays as Missed for 2 hours. PB-453 (H22):
+// a row the server prepared from the phone shows "A preparation from the phone exists" with Open (phoneprep.tsx).
 import { useEffect, useState } from "react";
 import type { CallEvent, Ctx } from "./ctx";
 import { optional } from "./optional";
 import { groups, parseUpNext, REFRESH_MS, startsIn, whenText, type UpEvent, type UpNextData } from "./calendar";
 import { usePageTimer } from "./pagetimer";
 import { openMeeting } from "./launch";
+import { PhonePrepLine, usePhonePreps } from "./phoneprep";
 
 /** The call's calendar event from an Up next row. */
 export function eventOf(e: UpEvent): CallEvent {
@@ -38,6 +40,8 @@ export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean;
   };
   // W15 (H14a): a page timer (slower on battery, paused while the window is hidden)
   usePageTimer(load, REFRESH_MS);
+  const phone = usePhonePreps(data?.enabled ? data.events.filter((e) => e.place !== "missed")
+    .map((e) => ({ id: e.key, uid: typeof e.uid === "string" && e.uid ? e.uid : e.id, start: e.start, title: e.title })) : []);
 
   if (off || !data || !data.enabled) return null;
   const now = new Date(c.now || Date.now());
@@ -66,6 +70,7 @@ export function UpNext({ c, canStart, goSettings }: { c: Ctx; canStart: boolean;
             {t("home.call.start")}
           </button>
         )}
+        {phone[e.key] && <PhonePrepLine t={t} url={phone[e.key] as string} report={c.report} />}
       </li>
     );
   };
