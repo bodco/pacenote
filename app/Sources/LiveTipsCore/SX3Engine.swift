@@ -283,9 +283,12 @@ public enum SX3Engine {
     public struct StopReport: Equatable, Codable {
         public var calls: [String] = []
         public var callCount = 0, callFiles = 0, upload = 0, fetch = 0, keptHere = 0
-        public init(calls: [String] = [], callCount: Int? = nil, callFiles: Int = 0, upload: Int = 0, fetch: Int = 0, keptHere: Int = 0) {
+        /// PB-438 (part 2): the calls the person keeps off the server (Don't sync); optional so a stored failure decodes.
+        public var keptCalls: [String]?
+        public init(calls: [String] = [], callCount: Int? = nil, callFiles: Int = 0, upload: Int = 0, fetch: Int = 0, keptHere: Int = 0,
+                    keptCalls: [String]? = nil) {
             self.calls = calls; self.callCount = callCount ?? calls.count; self.callFiles = callFiles
-            self.upload = upload; self.fetch = fetch; self.keptHere = keptHere
+            self.upload = upload; self.fetch = fetch; self.keptHere = keptHere; self.keptCalls = keptCalls
         }
         /// The calls not on the server yet: the named calls, else the count of their files.
         public var callsWaiting: Int { max(callCount, calls.count) > 0 ? max(callCount, calls.count) : callFiles }
@@ -425,7 +428,8 @@ public enum SX3Engine {
             guard let s = o["state"] as? String, !s.isEmpty else { return nil }
             let names = strings(o["calls"])
             let rep = StopReport(calls: names, callCount: names.count, callFiles: count(o["call_files"]), upload: count(o["upload"]),
-                                 fetch: count(o["fetch"]), keptHere: count(o["kept_here"]))
+                                 fetch: count(o["fetch"]), keptHere: count(o["kept_here"]),
+                                 keptCalls: o["kept_calls"] == nil ? nil : strings(o["kept_calls"]))
             return .state(s, reason: o["reason"] as? String, report: rep)
         case "need_token": return .needToken
         case "needs_fetch":

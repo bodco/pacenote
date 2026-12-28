@@ -39,6 +39,15 @@ def test_no_probe_or_debug_leftovers_are_tracked():
     assert [name for name in _tracked_files() if scratch(name)] == []
 
 
+def test_no_task_step_dot_files_are_tracked():
+    # PB-438: a dev step's i18n edit script .pb438_i18n.py and its run logs .pb438mac.log and .pb438r2.log
+    # stayed tracked for rounds (a dot file named after the task: .pb<number>...)
+    def scratch(name):
+        base = name.split("/")[-1]
+        return base.startswith(".pb") and base[3:4].isdigit()
+    assert [name for name in _tracked_files() if scratch(name)] == []
+
+
 def test_no_swift_build_output_is_tracked():
     # PB-115: a reviewer's `swift build --build-path app/.build-review115` got committed (5064 files)
     def is_build_dir(part):

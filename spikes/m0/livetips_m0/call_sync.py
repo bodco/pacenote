@@ -1518,11 +1518,15 @@ def _sync_call(transcript, project: dict, session: Optional[dict], server_url: s
               data: Optional[Path] = None, device: str = "", app_version: str = "dev", me_label: str = "Me",
               my_name: str = "", meta: Optional[dict] = None, sx3: bool = False, title: Optional[str] = None,
               start: Optional[float] = None, minutes: Optional[float] = None, recorded_seconds: Optional[float] = None,
-              now: Optional[float] = None, me: Optional[dict] = None, event: Optional[dict] = None) -> dict:
+              now: Optional[float] = None, me: Optional[dict] = None, event: Optional[dict] = None,
+              api: Optional["Api"] = None, register: bool = False) -> dict:
     """Sends the call's changed parts (`me`: a parsed /v1/me the caller has just read). Returns {ok, state, sent, status, outcome, session?, ended?, error?, code?}:
     `session` is the session to save whenever the token was refreshed (the refresh token turns over).
     `event` (PB-388): the calendar event the call was started from, {"uid", "start_ms"}, given by the shell after the
-    call; kept in the state's meta first (also when the project does not sync yet), the first one kept wins."""
+    call; kept in the state's meta first (also when the project does not sync yet), the first one kept wins.
+    PB-438: `register` is the move to the server (the person confirmed it): the call goes although the project's Sync is
+    off; nothing else changes (Don't sync, removed and deleted elsewhere still hold, the untouched sample never goes).
+    `api` is the step's own authorized Api (sx3_drive), used instead of one made from `session`."""
     now = time.time() if now is None else now
     t = str(transcript)
     path = state_path(t)
@@ -1543,16 +1547,17 @@ def _sync_call(transcript, project: dict, session: Optional[dict], server_url: s
         res["ok"] = not res.get("error") and res.get("outcome") not in ("unreadable", "not_saved")
         return res
 
-    if not shell_access.signed(session):
+    if api is None and not shell_access.signed(session):
         return finish(dict(out, outcome="not_signed_in", error="not_signed_in", state=load_state(path)))
-    if not project_syncs(project, sx3):
+    if not (project_syncs(project, sx3) or (register and isinstance(project, dict) and not pristine_sample(project))):
         return finish(dict(out, outcome="not_syncing", state=load_state(path)))
     if not os.path.exists(t):
         return finish(dict(out, outcome="no_file", error="no_file"))
-    try:
-        api = Api(server_url, session, http or urllib_http(), app_version, now)
-    except ValueError:
-        return finish(dict(out, outcome="no_server", error="no_server", state=load_state(path)))
+    if api is None:
+        try:
+            api = Api(server_url, session, http or urllib_http(), app_version, now)
+        except ValueError:
+            return finish(dict(out, outcome="no_server", error="no_server", state=load_state(path)))
     kind, st0, _ = read_state(path)
     if kind == "failed":
         return finish(dict(out, outcome="unreadable", error="state_unreadable"), api)

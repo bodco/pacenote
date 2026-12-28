@@ -77,6 +77,7 @@ struct StorageMigrationView: View {
                 Text(f).font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).padding(.leading, 26)
             }
         }
+        if let c = screen.callsFirst { line(c, icon: "phone.arrow.up.right") }   // PB-438: the calls go to the server first
         if let c = screen.confirmation, screen.phase == .dryRun {
             Text(T(c)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                 .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(PN.C.accent.opacity(0.08)))
