@@ -57,6 +57,11 @@ spikes/m0/bench/g0/results/SX3-2026-12-12-pb232-final.json
 # PB-446: mac_build result dumps of the dev step's shots-pb446 runs (agents cannot delete; the harness untracks ignored files, L55)
 /r2.json
 /app/Sources/LiveTips/r1.json
+# PB-438: a dev step's i18n edit script and run logs (agents cannot delete; the harness untracks ignored files, L55;
+# tests/test_repo_scratch.py checks .pb<number> dot files)
+/.pb438_i18n.py
+/.pb438mac.log
+/.pb438r2.log
 # PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
 *.prompts.json
 *.prompts.json.lock

@@ -131,7 +131,8 @@ func pb372Sources() {
 
 func pb372Texts() {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let keys = ["window", "title", "sub", "checking", "total", "warned", "removeNote", "row", "row.left", "cannot", "syncedInside", "nothing",
+    // PB-438: callsFirst says on the batch window that each project's calls go to the server before its files
+    let keys = ["window", "title", "sub", "checking", "total", "warned", "callsFirst", "removeNote", "row", "row.left", "cannot", "syncedInside", "nothing",
                 "gone", "stopped", "notNow", "move", "deleteAll", "progress", "waitCall", "stop", "interrupted", "ended", "failed",
                 "blocked.account", "blocked.call", "blocked.busy"].map { "storage.moveList.\($0)" }
     for lang in ["en", "uk"] {

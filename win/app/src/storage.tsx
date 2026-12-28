@@ -45,7 +45,7 @@ type Answer = { ok: boolean; error?: string; unchanged?: boolean; org_set?: bool
   plan?: Plan | null; answer?: (MoveEnd & { state?: string; reason?: string; code?: string; event?: string; pending?: number; flagged?: number }) | null;
   state?: string; reason?: string; files?: number; missing?: number; cancelled?: boolean;
   unsynced_calls?: number; calls_left?: { call: string; why: string }[]; org_mode?: Mode | null };
-type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string } };
+type Ev = { slug: string; event: { event: string; files_done?: number; files_total?: number; calls_done?: number; calls_total?: number; state?: string; reason?: string | null; mode?: string; done?: number; total?: number } };
 
 export function size(b: number | undefined, lang = "en"): string {
   const n = b ?? 0;
@@ -87,14 +87,25 @@ export function pausedText(t: T, reason: string, lang = "en"): string {
 }
 
 /** G8: a call the move could not send, by its name without the extension and the reason in words. */
-const LEFT = new Set(["hidden", "skipped", "other_account", "active", "removed", "deleted_elsewhere", "not_signed_in"]);
+// PB-438: every code the move's pass names (sx3/move_calls.py `_code`), each with what to do; an unknown code says
+// "not sent yet" in words, never the bare code
+const LEFT = new Set(["hidden", "skipped", "other_account", "active", "removed", "deleted_elsewhere", "not_signed_in",
+  "offline", "refused", "too_large", "quota", "update_required", "state_unreadable", "unreadable", "not_saved", "call",
+  "no_server", "no_file", "not_syncing", "not_registered"]);
 export function callLeftText(t: T, c: { call: string; why: string }): string {
   const name = c.call.replace(/(\.app)?\.md$/, "");
-  return `${name}: ${LEFT.has(c.why) ? t(`storageWin.callLeft.${c.why}`) : c.why}`;
+  return `${name}: ${t(`storageWin.callLeft.${LEFT.has(c.why) ? c.why : "not_registered"}`)}`;
 }
 
 /** PB-438: the engine's end of a move (the final `state` event: `reason` and its counts). */
-export type MoveEnd = { reason?: string | null; code?: string; calls?: string[]; call_files?: number; fetch?: number; upload?: number; kept_here?: number };
+export type MoveEnd = { reason?: string | null; code?: string; calls?: string[]; call_files?: number; fetch?: number; upload?: number; kept_here?: number; kept_calls?: string[] };
+
+/** PB-438: the calls the person keeps off the server (Don't sync) are never sent; the window names them. */
+export function keptCallsWords(t: T, calls: string[] | undefined): string {
+  if (!calls || calls.length === 0) return "";
+  const list = calls.slice(0, 5).join(", ") + (calls.length > 5 ? ", ..." : "");
+  return t("storage.migrate.keptCalls", { n: calls.length, calls: ` (${list})` });
+}
 
 /** PB-438: why a move stopped, in words with counts and what to do. Never the bare code ("incomplete", "bad_op"). */
 export function moveStopWords(t: T, a: MoveEnd | null | undefined): string {
@@ -207,6 +218,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       const e = m.payload.event;
       setStage((st) => {
         if (st.at !== "running") return st;
+        if (e.event === "register_progress") return { ...st, line: t("storage.migrate.registering", { done: e.done ?? 0, n: e.total ?? 0 }) };
         if (e.event === "progress") {
           const k = st.kind === "to_m1" ? "storage.toLocal.progress" : st.kind === "m2_to_m3" ? "storage.toCopy.progress" : "storage.migrate.progress";
           return { ...st, line: t(k, { done: e.files_done ?? 0, n: e.files_total ?? 0 }) };
@@ -242,14 +254,17 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
       if (a.ok) {
         const kept = move ? a.answer?.kept_here ?? 0 : 0;
         const done = s.kind === "to_m1" ? t("storage.toLocal.done") : move ? t("storage.migrate.done", { n: s.plan.files ?? 0 }) : t(`storage.${NAME[s.to]}.name`);
-        setStage({ at: "result", error: false, moved: move, text: kept > 0 ? `${done} ${t("storage.migrate.keptHere", { n: kept })}` : done });
+        const calls = move ? keptCallsWords(t, a.answer?.kept_calls) : "";
+        setStage({ at: "result", error: false, moved: move, text: [done, kept > 0 ? t("storage.migrate.keptHere", { n: kept }) : "", calls].filter(Boolean).join(" ") });
       } else {
         const why = a.answer?.reason ?? a.answer?.code ?? problem(a);
         const left = move && a.calls_left?.length ? a.calls_left.map((c) => callLeftText(t, c)) : undefined;
         // PB-438: a move that stopped says why in words; a missing answer keeps the sign-in or offline words
         const words = a.answer ? moveEndWords(t, a.answer) : a.signed_in === false || a.offline ? problem(a) : t("storage.migrate.why.other");
         // PB-438: the files kept here, then the button that is really here (choose the mode again, Move this project)
-        const kept = (a.answer?.kept_here ?? 0) > 0 ? ` ${t("storage.migrate.keptHere", { n: a.answer?.kept_here ?? 0 })}` : "";
+        const keptCalls = keptCallsWords(t, a.answer?.kept_calls);
+        const kept = ((a.answer?.kept_here ?? 0) > 0 ? ` ${t("storage.migrate.keptHere", { n: a.answer?.kept_here ?? 0 })}` : "")
+          + (keptCalls ? ` ${keptCalls}` : "");
         const stopped = `${t("storage.migrate.failed", { reason: left ? t("storageWin.migrate.callsLeft", { n: left.length }) : words })}${kept} ${t("storage.migrate.then")}`;
         setStage({ at: "result", error: true, left, text: why === "checksum" ? t("storage.switch.checksumFailed")
           : why && WHY[why] ? switchWhy(t, [why]) : move ? stopped : t("storage.switch.interrupted") });
@@ -296,6 +311,7 @@ export function ProjectStorage({ t: mac, slug, mode, lang = "en", inCall = false
           {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && <h3>{t("storage.migrate.dryRun.title")}</h3>}
           <p>{planText(t, stage.kind, stage.plan, lang)}</p>
           {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && stage.unsynced > 0 && <p>{t("storageWin.migrate.calls", { n: stage.unsynced })}</p>}
+          {(stage.kind === "m1_to_m2" || stage.kind === "m1_to_m3") && <p>{t("storage.migrate.callsFirst")}</p>}
           <p>
             <button className="primary" onClick={() => go(stage)}>{t(stage.kind.startsWith("m1_") ? "storage.migrate.start" : "storage.switch.confirm")}</button>{" "}
             <button onClick={() => setStage({ at: "idle" })}>{t("common.cancel")}</button>

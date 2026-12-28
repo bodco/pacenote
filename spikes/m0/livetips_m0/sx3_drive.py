@@ -559,13 +559,20 @@ def step(api: CS.Api, req: dict, api_url: str, data: Optional[Path] = None,
         if cur != "local" or to not in ("server", "server_copy"):
             return {"ok": False, "error": "bad_switch", "mode": cur}
         move_begin(data, slug, cur, to)
-        left = presync(api, api_url, data, p, active=active_calls(data))   # G8: only now, the move was confirmed
+        from .sx3 import move_calls as MC                       # PB-438, G8: only now, the move was confirmed
+        reg_of = lambda: MC.register_project(api, data, p, emit, conditions, active=active_calls(data),
+                                             tails=W.finishing_names(data), app_version=getattr(api, "version", "dev"))
+        reg = reg_of()                                          # the project's calls get their rows first, oldest first
         a = run([bop("start", "move", target=WIRE[to], dry_run=False)])[0]
+        if a and a.get("reason") == "calls_not_synced":         # a call ended meanwhile, or one is still refused
+            reg = reg_of()
+            if reg["registered"]:
+                a = run([bop("start", "move", target=WIRE[to], dry_run=False)])[0]
         out = {"ok": bool(a) and a.get("state") == "done", "answer": a, "mode": mode_of(_reload(data, slug))}
         move_end(data, slug, out)
         end_of_move(api, data, me, slug, sid, cur, to, om, out)
-        if left and not out["ok"]:
-            out["calls_left"] = [{"call": n, "why": w} for n, w in sorted(left.items())]
+        if reg["waiting"] and not out["ok"]:
+            out["calls_left"] = [{"call": w["file"], "why": w["why"]} for w in reg["waiting"]]   # each, in order
         return out
     if op == "switch":
         to = args.get("to")
