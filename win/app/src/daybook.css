@@ -1,0 +1,76 @@
+/* PB-449 (parity E9): the frame of the window, Daybook's layout for every look. Only tokens of tokens.css here, so a
+   look (data-style) changes colours, type and corners, never where things stand: no data-style selector in this file
+   (tests/daybook.test.ts checks it). The mode (data-theme) picks a project's light or dark shade. */
+.shell.framed { max-width: none; margin: 0; padding: 0; display: grid; grid-template-columns: 96px minmax(0, 1fr); min-height: 100vh;
+  background: var(--surface-2); font-family: var(--pn-font-text, var(--font)); }
+.frame-main { min-width: 0; padding: var(--space-3) var(--space-3) var(--space-4) 0; }
+.frame-main > .top { margin: 0 0 var(--space-3); padding: var(--space-1) var(--space-2); border-bottom: 0; }
+.frame-page { background: var(--bg); border-radius: var(--pn-radius-card, var(--radius-l)); padding: var(--space-4) var(--space-5) var(--space-5); min-height: calc(100vh - 96px); }
+.frame-page > .screen { max-width: 760px; }
+.frame-page > .screen.wide { max-width: 1120px; }
+
+/* the side menu: a sign over its name, the chosen one on the page's ground */
+.rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px; padding: 12px 7px 14px; overflow-y: auto; background: var(--surface-2); }
+.rail .menu { width: 100%; }
+.rail-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 56px; padding: 4px 2px;
+  border: 0; border-radius: var(--pn-radius-button, var(--radius-m)); background: transparent; color: var(--text-2); font-size: 12px; line-height: 1.2; text-align: center; }
+.rail-item:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.rail-item[aria-current="page"] { color: var(--text); background: var(--bg); font-weight: 600; }
+.rail-item.rail-new-button { margin-bottom: 10px; background: var(--accent-fill); color: var(--pn-on-accent, #fff); font-weight: 600; }
+.rail-gap { flex: 1 1 8px; }
+.rail-rule { height: 1px; margin: 4px 6px; background: var(--separator); }
+@media (max-height: 560px) { .rail-item { min-height: 46px; gap: 1px; } .rail { gap: 3px; } }
+
+/* the header: the name of the app and the search */
+.headsearch { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 1 320px; justify-content: flex-start; color: var(--text-2);
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--pn-radius-field, var(--radius-m)); padding: 6px 12px; }
+.headsearch svg { width: 16px; height: 16px; }
+
+/* main and side column */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); gap: var(--space-4); align-items: start; }
+.columns.single { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 960px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+.col-side { display: grid; gap: var(--space-3); }
+
+/* a menu: its own ground and ink, rows of 32 px at least, a soft hover, one soft shadow */
+.menu { position: relative; }
+.menu-list { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 220px; padding: 6px; background: var(--bg); color: var(--text);
+  border-radius: var(--pn-radius-card, var(--radius-m)); box-shadow: var(--pn-pop-shadow, 0 18px 40px rgba(0, 0, 0, .18)); }
+.rail .menu-list { top: 0; left: calc(100% + 6px); }
+.menu-list [role="menuitem"] { display: block; width: 100%; min-height: 32px; padding: 5px 10px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text); text-align: left; font: inherit; }
+.menu-list [role="menuitem"].hot, .menu-list [role="menuitem"]:focus-visible { background: var(--surface-2); outline-offset: -2px; }
+.menu-list [role="menuitem"][aria-disabled="true"] { color: var(--text-3); cursor: default; }
+.menu-list [role="separator"] { height: 1px; margin: 4px 0; background: var(--separator); }
+
+/* a chip: a small label, with a project's colour as a dot */
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--pn-radius-chip, 8px);
+  background: var(--bg); color: var(--text); font-size: 13px; }
+.chip[aria-pressed="true"] { background: var(--surface-2); font-weight: 600; }
+.chip-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--proj-line, var(--text-3)); }
+
+/* a call on the time line: the tint of its project (16% of the colour in Light, 20% in Dark, DayInk), the title in ink;
+   a call that is over has 0.55 of the tint and the second ink; one the PM is not on has no fill */
+.timeitem, .chip, .project-colour { --proj-line: var(--proj-light, var(--text-3)); --tint: 16%; }
+:root[data-theme="dark"] .timeitem, :root[data-theme="dark"] .chip, :root[data-theme="dark"] .project-colour { --proj-line: var(--proj-dark, var(--text-3)); --tint: 20%; }
+.timeitem { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 40px; padding: 6px 10px; border: 0;
+  border-left: 3px solid var(--proj-line); border-radius: var(--pn-radius-button, var(--radius-m)); color: var(--text); text-align: left;
+  background: color-mix(in srgb, var(--proj-line) var(--tint), var(--surface-2)); }
+.timeitem[data-look="over"] { color: var(--text-2); background: color-mix(in srgb, var(--proj-line) calc(var(--tint) * 0.55), var(--surface-2)); }
+.timeitem[data-look="notMine"] { color: var(--text-3); background: var(--surface-2); }
+.timeitem[aria-current="true"] { color: #fff; background: var(--proj-fill); }
+.timeitem[aria-current="true"]:not([data-proj]) { color: var(--bg); background: var(--text-2); }   /* no project: grey */
+.timeitem-time { font-size: 12px; }
+.timeitem-title { font-weight: 600; overflow-wrap: anywhere; }
+
+/* a project's colour in Settings > Projects (PB-373): Automatic and the offered colours, the chosen one ringed */
+.project-colour { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; margin: var(--space-1) 0; border: 0; padding: 0; }
+.project-colour legend { float: left; padding: 0; margin-right: var(--space-2); }
+.project-colour label { display: inline-flex; align-items: center; gap: 6px; position: relative; cursor: pointer; }
+.project-colour input[type="radio"] { flex: none; margin: 0; padding: 0; }
+.project-colour .swatch-choice input[type="radio"] { position: absolute; inset: 0; opacity: 0; }
+.project-colour .swatch { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid transparent; background: var(--proj-fill); box-shadow: inset 0 0 0 3px var(--bg); color: #fff; font-size: 12px; font-weight: 700; }
+.project-colour input:checked + .swatch { border-color: var(--text); }
+.project-colour input:focus-visible + .swatch { outline: 2px solid var(--brand); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

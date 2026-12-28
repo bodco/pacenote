@@ -99,3 +99,88 @@ def test_the_style_is_broadsheet_by_default_and_only_a_known_one_is_kept(tmp_pat
     assert s.load(p)["appearanceStyle"] == "roadbook"
     p.write_text(json.dumps({"appearanceStyle": "neon"}), encoding="utf-8")
     assert s.load(p)["appearanceStyle"] == "broadsheet"
+
+
+# PB-449: Daybook on Windows, and the Dev line opens in it once (the Mac's 0.36.2 rule, AppConfig.resolvedStyle)
+
+def test_daybook_is_a_style_and_the_line_default_comes_from_the_shell(tmp_path, monkeypatch):
+    p = tmp_path / "settings.json"
+    s.set_values({"appearanceStyle": "daybook"}, p)
+    assert s.load(p)["appearanceStyle"] == "daybook"
+    monkeypatch.setenv("PN_DEFAULT_STYLE", "daybook")
+    assert s.build_default() == "daybook"
+    monkeypatch.setenv("PN_DEFAULT_STYLE", "neon")
+    assert s.build_default() == "broadsheet"
+    monkeypatch.delenv("PN_DEFAULT_STYLE")
+    assert s.build_default() == "broadsheet"
+
+
+def test_the_style_rule_is_the_macs_with_its_vectors():
+    """The vectors of CoreChecks (main.swift, PB-152, 0.32.0 and the Daybook default), the same function."""
+    r = s.resolved_style
+    for st, done, d, want in [("roadbook", False, "roadbook", "roadbook"), ("roadbook", False, "volya", "volya"),
+                              ("roadbook", True, "volya", "roadbook"), ("broadsheet", False, "roadbook", "broadsheet"),
+                              ("volya", False, "broadsheet", "volya"), (None, False, "roadbook", "roadbook"),
+                              (None, True, "volya", "volya"), ("classic", True, "roadbook", "roadbook")]:
+        assert r(st, done, d) == want, (st, done, d)
+    for st, done, d, want in [("roadbook", False, "volya", "volya"), ("broadsheet", False, "volya", "volya"),
+                              ("broadsheet", True, "volya", "broadsheet"), ("roadbook", True, "volya", "roadbook"),
+                              ("broadsheet", False, "broadsheet", "broadsheet"), ("roadbook", False, "roadbook", "roadbook"),
+                              (None, False, "volya", "volya")]:
+        assert r(st, True, d, volya_pass_done=done) == want, (st, done, d)
+    for st, v, dd, d, want in [("volya", True, False, "daybook", "daybook"), ("volya", True, True, "daybook", "volya"),
+                               ("roadbook", True, False, "daybook", "roadbook"), ("broadsheet", True, False, "daybook", "broadsheet"),
+                               ("roadbook", False, False, "daybook", "daybook"), ("broadsheet", False, False, "daybook", "daybook"),
+                               ("daybook", True, False, "daybook", "daybook"), (None, True, True, "daybook", "daybook"),
+                               ("volya", True, False, "broadsheet", "volya"), ("volya", True, False, "volya", "volya"),
+                               ("daybook", True, False, "broadsheet", "daybook")]:
+        assert r(st, True, d, volya_pass_done=v, daybook_pass_done=dd) == want, (st, v, dd, d)
+
+
+def run_get(monkeypatch, tmp_path, default):
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path))
+    if default:
+        monkeypatch.setenv("PN_DEFAULT_STYLE", default)
+    else:
+        monkeypatch.delenv("PN_DEFAULT_STYLE", raising=False)
+    import contextlib
+    import io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert s.main(["get"]) == 0
+    return json.loads(out.getvalue())["settings"]
+
+
+def test_a_fresh_dev_install_opens_in_daybook_and_the_file_says_so(tmp_path, monkeypatch):
+    assert run_get(monkeypatch, tmp_path, "daybook")["appearanceStyle"] == "daybook"
+    on_disk = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert on_disk["appearanceStyle"] == "daybook" and on_disk["appearanceStyleDaybookPass"] is True  # the tips window reads it
+
+
+def test_the_dev_line_moves_its_old_default_once_and_keeps_a_later_pick(tmp_path, monkeypatch):
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"appearanceStyle": "broadsheet", "appearance": "dark"}), encoding="utf-8")
+    st = run_get(monkeypatch, tmp_path, "daybook")
+    assert st["appearanceStyle"] == "daybook" and st["appearance"] == "dark"   # the mode never changes
+    s.set_values({"appearanceStyle": "broadsheet"}, p)
+    assert run_get(monkeypatch, tmp_path, "daybook")["appearanceStyle"] == "broadsheet"
+    s.set_values({"appearanceStyle": "volya"}, p)
+    assert run_get(monkeypatch, tmp_path, "daybook")["appearanceStyle"] == "volya"
+
+
+def test_the_standard_line_keeps_broadsheet_and_moves_nothing(tmp_path, monkeypatch):
+    assert run_get(monkeypatch, tmp_path, None)["appearanceStyle"] == "broadsheet"
+    p = tmp_path / "settings.json"
+    for st in ("roadbook", "volya", "classic", "daybook"):
+        p.write_text(json.dumps({"appearanceStyle": st}), encoding="utf-8")
+        assert run_get(monkeypatch, tmp_path, "broadsheet")["appearanceStyle"] == st
+
+
+def test_a_pick_before_the_first_read_is_not_moved_later(tmp_path, monkeypatch):
+    """set_values runs the pass on what it reads, so the file it writes has the pass done."""
+    monkeypatch.setenv("PN_DEFAULT_STYLE", "daybook")
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"appearanceStyle": "broadsheet"}), encoding="utf-8")
+    s.set_values({"appearanceStyle": "roadbook"}, p)
+    assert json.loads(p.read_text(encoding="utf-8"))["appearanceStyleDaybookPass"] is True
+    assert run_get(monkeypatch, tmp_path, "daybook")["appearanceStyle"] == "roadbook"

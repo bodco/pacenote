@@ -42,14 +42,28 @@ pub struct Look {
     pub theme: &'static str,
 }
 
-/// The look in `<data>/settings.json`; an unknown style is the line's default (Broadsheet, app/variants/pacenote.json).
+/// The look in `<data>/settings.json`; an unknown style is Broadsheet (the standard line's default). The shell calls
+/// `look_in` with its line's default; this one is the tests' short form.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn look_of(st: &Value) -> Look {
-    let style = match st.get("appearanceStyle").and_then(|v| v.as_str()) {
-        Some("roadbook") => "roadbook",
-        Some("volya") => "volya",
-        Some("classic") => "classic",
-        _ => "broadsheet",
+    look_in(st, "broadsheet")
+}
+
+/// PB-449: the same, where a missing or unknown style is the line's own default (`line::Line::default_style`, Daybook
+/// for the Dev line). The core writes the style on the first read of the settings, so this matters only before it.
+pub fn look_in(st: &Value, line_default: &str) -> Look {
+    let known = |s: &str| -> Option<&'static str> {
+        match s {
+            "roadbook" => Some("roadbook"),
+            "volya" => Some("volya"),
+            "daybook" => Some("daybook"),
+            "classic" => Some("classic"),
+            "broadsheet" => Some("broadsheet"),
+            _ => None,
+        }
     };
+    let fallback = known(line_default).filter(|s| *s != "classic").unwrap_or("broadsheet");
+    let style = st.get("appearanceStyle").and_then(|v| v.as_str()).and_then(known).unwrap_or(fallback);
     let theme = match st.get("appearance").and_then(|v| v.as_str()) {
         Some("light") => "light",
         Some("dark") => "dark",
@@ -1186,6 +1200,18 @@ mod tests {
         let s = prefs_script("en", &keys, false, &dark);
         assert!(s.contains("\"ui_style\":\"roadbook\"") && s.contains("LiveTips.setTheme('dark')"));
         assert_eq!(look_of(&json!({"appearanceStyle": "'); alert(1); ('"})).style, "broadsheet", "only a known style reaches the page");
+    }
+
+    #[test]
+    fn daybook_reaches_the_tips_page_and_the_dev_line_starts_in_it() {
+        // PB-449: Daybook is a style of the tips page too; a file without a style is the line's default
+        assert_eq!(look_of(&json!({"appearanceStyle": "daybook", "appearance": "light"})), Look { style: "daybook", theme: "light" });
+        assert_eq!(look_in(&json!({}), "daybook").style, "daybook");
+        assert_eq!(look_in(&json!({"appearanceStyle": "neon"}), "daybook").style, "daybook");
+        assert_eq!(look_in(&json!({"appearanceStyle": "broadsheet"}), "daybook").style, "broadsheet", "a picked style is kept");
+        assert_eq!(look_in(&json!({}), "broadsheet").style, "broadsheet");
+        assert_eq!(look_in(&json!({}), "'); x('").style, "broadsheet", "only a known default reaches the page");
+        assert!(prefs_script("en", &crate::hotkeys::Keys::default(), false, &look_in(&json!({}), "daybook")).contains("\"ui_style\":\"daybook\""));
     }
 
     #[test]

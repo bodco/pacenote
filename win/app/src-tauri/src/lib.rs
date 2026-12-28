@@ -1903,7 +1903,7 @@ fn open_tips(app: &AppHandle) {
         .content_protected(settings::flag(&st, "stealthDefault", tips::SPEC.content_protected))
         .focused(tips::SPEC.focused)
         .initialization_script(tips::BRIDGE)
-        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now(), card, &tips::look_of(&st)))
+        .initialization_script(&tips::prefs_script(&ui_lang(), &app.state::<Shortcuts>().now(), card, &tips::look_in(&st, &line::current().default_style)))
         .build();
     match r {
         Ok(w) => {
@@ -3629,7 +3629,7 @@ async fn pn_settings_set(app: AppHandle, bundled: State<'_, Bundled>, mut patch:
     }
     // W15 (H13): a new style or mode applies at once in the tips window too, as on the Mac
     if v["patch"].get("appearance").is_some() || v["patch"].get("appearanceStyle").is_some() {
-        let look = tips::look_of(&settings::read(&data));
+        let look = tips::look_in(&settings::read(&data), &line::current().default_style);
         app.state::<TipsPage>().push(&app, tips::look_js(&look));
     }
     Ok(v)
@@ -3827,6 +3827,23 @@ async fn pn_dictionary(bundled: State<'_, Bundled>, op: String, body: Option<ser
         let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.pm_dictionary");
         c.arg(&op);
         winact::run_text(c, &body.map(|b| b.to_string()).unwrap_or_default())
+    })
+    .await
+}
+
+/// PB-449 (parity E9, PB-373): the colours of projects through the core (`livetips_m0.day_plan colours`): "get" (every
+/// project of the registry with its colour) or "set" (`key` "project:<slug>", `slot` a palette slot or null for
+/// Automatic). The file is the Mac's `<data>/project-colours.json`.
+#[tauri::command]
+async fn pn_project_colours(bundled: State<'_, Bundled>, op: String, key: Option<String>, slot: Option<i64>) -> Result<serde_json::Value, String> {
+    if op != "get" && op != "set" {
+        return Err("Unknown colour action".into());
+    }
+    let (core, data) = core_and_data(&bundled)?;
+    off_main(move || {
+        let mut c = history::module_cmd(&core.python, &core.root, &data, "livetips_m0.day_plan");
+        c.arg("colours");
+        winact::run_text(c, &serde_json::json!({ "op": op, "key": key, "slot": slot }).to_string())
     })
     .await
 }
@@ -4337,7 +4354,7 @@ pub fn run() {
         .manage(Shortcuts(Mutex::new(line::data_dir(&line::current(), line::appdata()).map(|d| hotkeys::load(&d)).unwrap_or_default())))
         .manage(Offer::default())
         .manage(transcribe::Job::default())
-        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, mscal::pn_outlook_status, mscal::pn_outlook_signin, mscal::pn_outlook_remove, mscal::pn_outlook_calendar_set, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open, pn_signin_gate,
+        .invoke_handler(timed_commands(tauri::generate_handler![pn_overview, pn_engine_info, pn_engine_remove, pn_speech_model, pn_bench, pn_setup, pn_call_start, pn_call_stop, pn_call_state, pn_tips_action, pn_key_status, pn_key_set, pn_key_clear, pn_open_call, pn_update_check, pn_update_install, pn_calls_list, pn_call_notes, pn_notes_save, pn_set_lang, pn_prepare, pn_shortcuts, pn_shortcut_set, pn_strip, pn_call_page, pn_call_lists_edit, pn_call_setup, calllang::pn_call_langs, pn_register, pn_calls_ask, pn_series, pn_call_analysis, pn_local_ai_install, pn_linkdl, pn_linkdl_change, pn_console_open, power::pn_power, pn_calls_search, pn_call_followup, pn_open_mail, pn_account, pn_account_google, pn_account_google_cancel, pn_ai_way, pn_local_ai, pn_meeting_offer, pn_meeting_dismiss, pn_meeting_prefs, pn_meeting_prefs_set, notices::pn_notices, notices::pn_notice, notices::pn_ask_answer, pn_settings_get, pn_settings_set, pn_diagnostics, pn_dictionary, pn_project_colours, pn_support_bundle, pn_open_fix, pn_ask_about, pn_browser, pn_whats_new, pn_data_folder, pn_call_delete, pn_call_move, pn_call_sync, pull::pn_pull, pn_memory, pn_server, pn_sx3, pn_open_drive, pn_open_call_link, pn_project_sync, pn_account_lock, pn_recovery_codes_save, pn_analytics, pn_call_export, pn_notes_stale, pn_notes_rewrite, pn_notes_make, pn_notes_owed, pn_call_speakers, pn_ui_mark, pn_take_link, pn_open_meeting, pn_stats, pn_continue_offer, pn_transcribe_pick, pn_transcribe_start, pn_transcribe_stop, gcal::pn_google_status, gcal::pn_google_signin, gcal::pn_google_remove, gcal::pn_calendar_set, gcal::pn_upnext, gcal::pn_upnext_started, mscal::pn_outlook_status, mscal::pn_outlook_signin, mscal::pn_outlook_remove, mscal::pn_outlook_calendar_set, notion::pn_notion_status, notion::pn_notion_connect, notion::pn_notion_key, notion::pn_notion_databases, notion::pn_notion_set, notion::pn_notion_disconnect, notion::pn_notion_open, drive::pn_drive_status, drive::pn_drive_allow, drive::pn_drive_roots, drive::pn_drive_reset, drive::pn_drive_call, drive::pn_drive_upload, drive::pn_drive_open, drive::pn_google_doc, sheetexport::pn_sheet_export, gcal::pn_google_allow_links, notionmirror::pn_notion_mirror, hubspot::pn_hubspot_status, hubspot::pn_hubspot_connect, hubspot::pn_hubspot_test, hubspot::pn_hubspot_disconnect, hubspot::pn_hubspot_call, tasksrc::pn_tasks, tasksrc::pn_task_act, tasksrc::pn_tasks_setup, tasksrc::pn_task_open, tasksrc::pn_task_choices, tasksrc::pn_task_add, tasksrc::pn_task_item, tasksrc::pn_task_undo_adds, tasksrc::pn_tracker, tasksrc::pn_tracker_new, gmeet::pn_google_allow_meet, gmeet::pn_meet_read, gmeet::pn_meet_pick, pn_ai, pn_ai_key_set, pn_ai_key_clear, pn_ai_signin, pn_agent_component, pn_agent_install, pn_m2_open, pn_signin_gate,
             pn_sheet, pn_projects, pn_brief,
             slice7::pn_rec_settings, slice7::pn_rec_sources, slice7::pn_rec_thumb, slice7::pn_rec_choose, slice7::pn_rec_cancel, slice7::pn_rec_state,
             slice7::pn_rec_ready, slice7::pn_call_recording, slice7::pn_deck_pick, slice7::pn_deck_talk, slice7::pn_talk, slice7::pn_rehearse,

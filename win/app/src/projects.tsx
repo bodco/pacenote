@@ -8,6 +8,7 @@ import type { Ctx } from "./ctx";
 import { ProjectLangFields, ProjectLanguages } from "./calllangview";
 import { projectsCall, useProjects, type Projects } from "./sheet";
 import { reconcileNow } from "./storageprefs";
+import { ProjectColourRow, useProjectColours } from "./projectcolour";
 
 const STEPS = ["name", "folder", "card", "sources"] as const;
 
@@ -122,6 +123,8 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [org, setOrg] = useState<string | null>(null);
   const [kept, setKept] = useState<string | null>(null);
+  // PB-449: one read of the colours for the list, again when a project comes or goes (a new one gets its colour)
+  const colours = useProjectColours(c.report, p?.projects.map((x) => x.slug).join("\n") ?? "");
   useEffect(() => {
     if (!p) projectsCall("list").catch(() => {});
   }, [p]);
@@ -153,6 +156,7 @@ export function ProjectsSettings({ c }: { c: Ctx }) {
                 <button type="button" className="link" disabled={c.inCall} onClick={() => setConfirm(x.slug)}>{t("projects.remove")}</button>
               )}
               <ProjectLanguages c={c} project={x} />
+              {colours.colours && <ProjectColourRow t={t} slug={x.slug} name={x.name} colours={colours.colours} set={colours.set} />}
               <button type="button" className="link" aria-expanded={org === x.slug} onClick={() => setOrg(org === x.slug ? null : x.slug)}>
                 {t("proj.org.head")}
               </button>

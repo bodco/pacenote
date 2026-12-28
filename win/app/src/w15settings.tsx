@@ -35,16 +35,25 @@ export function useSettings() {
 }
 
 /** The look of the window: the saved mode, or the system's. */
-/** H13: the styles Settings offers (the Mac's PNStyle.pickable); Classic stays readable, not offered. */
-export const STYLES = ["roadbook", "broadsheet", "volya"] as const;
+/** H13: the styles Settings offers (the Mac's PNStyle.pickable, Daybook last, PB-449); Classic stays readable, not offered. */
+export const STYLES = ["roadbook", "broadsheet", "volya", "daybook"] as const;
+
+/** PB-449: the line's own default style (app/variants > defaultStyle through the overview: Daybook for Dev). */
+let lineStyle = "broadsheet";
+export function setLineStyle(style: string | undefined) {
+  lineStyle = (STYLES as readonly string[]).includes(style ?? "") ? style! : "broadsheet";
+}
+export function lineDefaultStyle(): string {
+  return lineStyle;
+}
 
 /** W15 (H13): the style (data-style) and the mode (data-theme) of tokens.css, as the Mac's tips page sets them: Classic
  * is the :root (no attribute); the other styles have a block per mode, so the mode is explicit, "system" following
- * Windows. */
+ * Windows. An unknown style is the line's default. */
 export function applyAppearance(mode: string | undefined, style: string | undefined = currentStyle()) {
   const root = globalThis.document?.documentElement;
   if (!root) return;
-  const st = style === "classic" || (STYLES as readonly string[]).includes(style ?? "") ? style! : "broadsheet";
+  const st = style === "classic" || (STYLES as readonly string[]).includes(style ?? "") ? style! : lineStyle;
   if (st === "classic") delete root.dataset.style;
   else root.dataset.style = st;
   root.dataset.mode = mode === "light" || mode === "dark" ? mode : "system";
@@ -260,7 +269,7 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
             {t("set.appearance.style")}{" "}
             <select value={s.appearanceStyle} onChange={(e) => { save({ appearanceStyle: e.target.value as Settings["appearanceStyle"] }); applyAppearance(s.appearance, e.target.value); }}>
               {s.appearanceStyle === "classic" && <option value="classic">{t("set.appearance.classic")}</option>}
-              {STYLES.map((st) => <option key={st} value={st}>{t(`set.appearance.${st}`)}{st === "broadsheet" ? ` (${t("set.appearance.default")})` : ""}</option>)}
+              {STYLES.map((st) => <option key={st} value={st}>{t(`set.appearance.${st}`)}{st === lineDefaultStyle() ? ` (${t("set.appearance.default")})` : ""}</option>)}
             </select>
           </label>
         </p>
