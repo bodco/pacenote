@@ -279,6 +279,13 @@ public struct StorageMigrationScreen: Equatable {
         return MigrationText(target == .serverCopy ? "storage.m3.syncedFolder" : "storage.migrate.cloudFolder")
     }
 
+    /// PB-438 review: before the move is confirmed, every move to the server says that this project's calls go there
+    /// first (their details and notes), whatever the folder (the M2 text is not shown in a synced folder, the calls go
+    /// there too). Nil for a move back to this computer and once the move runs.
+    public var callsFirst: MigrationText? {
+        phase == .dryRun && target != .local ? MigrationText("storage.migrate.callsFirst") : nil
+    }
+
     /// The confirmation text of the move. M3: `storage.toCopy.m` (nothing removed). M2 in a plain local folder:
     /// `storage.toServer.m` (removed after the server confirms). M2 in a synced or unknown folder: neither, since the M2
     /// text promises a removal that never happens there; the synced notice says what happens instead. An own text for

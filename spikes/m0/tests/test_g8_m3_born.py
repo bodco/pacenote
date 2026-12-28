@@ -184,14 +184,15 @@ def test_a_call_that_starts_during_a_move_stays_writable(world, monkeypatch):
     reg = world.data / "projects.json"
     reg.write_text(reg.read_text(encoding="utf-8").replace("server_copy", "local"), encoding="utf-8")
     old, new = _age(call(world.root, world.fake)), []
-    real = D.presync
+    from livetips_m0.sx3 import move_calls as MC               # PB-438: the move's pass that registers the calls
+    real = MC.register_project
 
     def presync(*a, **k):
         if not new:
             _begin_call(world)
             new.append(call(world.root, world.fake, "2026-12-24-1158-measured-call"))
         return real(*a, **k)
-    monkeypatch.setattr(D, "presync", presync)
+    monkeypatch.setattr(MC, "register_project", presync)
     out = D.step(Api(), {"op": "start", "slug": "orbit", "dedup_key": KEY, "args": {"to": "server_copy"}}, world.http.base, world.data)
     assert out["ok"], out
     assert new and not writable(old) and all(writable(f) for f in _files(new[0]))
