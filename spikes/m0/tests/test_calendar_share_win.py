@@ -280,13 +280,13 @@ def test_ticked_events_go_with_the_project_and_the_upcoming_sheet(tmp_path):
     root = tmp_path / "northwind"
     sheet_file(root)
     run({"op": "set", "phone": {"on": True, "ticked": [CAL]}}, {}, tmp_path)
-    out, f = run({"op": "sync", "events": [row(), row("Far", start="2026-12-24T13:00:00Z")], "project": dict(PROJECT, root=str(root))},
+    out, f = run({"op": "sync", "events": [row(), row("Far", start="2026-12-28T13:00:00Z")], "project": dict(PROJECT, root=str(root))},
                  phone_routes(), tmp_path)
     assert out["phone"] == "events sent,sheet sent"
     puts = [(p, b) for m, p, b in f.seen if m == "PUT"]
     (p1, events), (p2, sheet) = puts
     k = CSH.event_key("u-me", "u1", dt.datetime(2026, 12, 21, 13, tzinfo=UTC))
-    assert p1 == "/v1/me/events" and [e["title"] for e in events["events"]] == ["Pricing"]        # Far is outside 36 hours
+    assert p1 == "/v1/me/events" and [e["title"] for e in events["events"]] == ["Pricing"]        # Far is past 7 days (PB-453)
     assert set(events["events"][0]) == set(CSH.PHONE_FIELDS) and events["events"][0]["project_id"] == "srv-p1"
     assert events["events"][0]["event_key"] == k and events["events"][0]["link"] == "https://zoom.us/j/123"
     assert p2 == f"/v1/me/events/{k}/sheet" and "sheet" in sheet

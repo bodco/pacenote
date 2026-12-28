@@ -44,7 +44,12 @@ OPS = ("settings", "set", "sync", "signout", "home")
 SHARE_PATH = "/v1/calendar/shared"
 FIELDS = ("title", "start", "end", "attendees", "link")
 CALL_HOSTS = ("meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com")
-PAST, AHEAD = 3 * 3600, 36 * 3600
+PAST, AHEAD = 3 * 3600, 36 * 3600            # the team calendar (Home, the lead's view), as the Mac's CalendarService
+# PB-453 (PB-384 on the Mac, PhoneCalendar.aheadWindow and maxEvents): the phone calendar reads 7 days ahead, so a call can
+# be asked for on the phone with this PC off; the server refuses a set of more than 300 events, so the nearest 300 go
+PHONE_AHEAD = 7 * 86400
+PHONE_MAX = 300
+READ_AHEAD_H = PHONE_AHEAD // 3600           # the calendar read the shell makes for this module (gcal events ahead_h)
 SAME_AGAIN = 6 * 3600
 
 
@@ -194,8 +199,14 @@ def shares(e: dict, ticks: List[str]) -> bool:
     return not e["hidden"] and any(k in ticks for k in e["calendars"])
 
 
-def select(rows: List[dict], on: bool, ticks: List[str]) -> List[dict]:
-    return [e for e in rows if shares(e, ticks)] if on else []
+def team_window(e: dict, now: _dt.datetime) -> bool:
+    """The calendar read already starts 3 hours back; the team's set ends 36 hours ahead (the phone's read goes 7 days)."""
+    return e["start"] <= now + _dt.timedelta(seconds=AHEAD)
+
+
+def select(rows: List[dict], on: bool, ticks: List[str], now: Optional[_dt.datetime] = None) -> List[dict]:
+    """The team's set. PB-453: the shell reads 7 days for the phone; the lead still sees 36 hours (`now` given)."""
+    return [e for e in rows if shares(e, ticks) and (now is None or team_window(e, now))] if on else []
 
 
 def event(e: dict) -> dict:
@@ -308,7 +319,8 @@ def _put(api, b: dict):
 def sync(api, st: dict, me: str, rows_in: List[dict], now: float, signing_out: bool = False) -> dict:
     """One sync pass. Writes the state it changed into `st`; answers what it did."""
     on = enabled(st, me) and not signing_out
-    rows = select([e for e in map(source, rows_in or []) if e], on, ticked(st, me))
+    at = _dt.datetime.fromtimestamp(now, _dt.timezone.utc)
+    rows = select([e for e in map(source, rows_in or []) if e], on, ticked(st, me), at)
     last = sent_of(st, me)
     if not rows and last is None:
         return {"ok": True, "did": "none"}                     # nothing shared, the server holds nothing: no request
@@ -481,11 +493,19 @@ def event_key(user_id: str, source_key: str, start: _dt.datetime) -> str:
 
 
 def in_window(e: dict, now: _dt.datetime) -> bool:
-    return now - _dt.timedelta(seconds=PAST) <= e["start"] <= now + _dt.timedelta(seconds=AHEAD)
+    return now - _dt.timedelta(seconds=PAST) <= e["start"] <= now + _dt.timedelta(seconds=PHONE_AHEAD)
 
 
 def phone_select(rows: List[dict], on: bool, ticks: List[str], now: _dt.datetime) -> List[dict]:
-    return [e for e in rows if shares(e, ticks) and in_window(e, now)] if on else []
+    """From 3 hours ago to 7 days ahead, at most PHONE_MAX, the nearest first (by start, ties by the source key and the
+    title, so the same rows always give the same set, PhoneCalendar.select); the order of the rest is kept."""
+    if not on:
+        return []
+    inside = [e for e in rows if shares(e, ticks) and in_window(e, now)]
+    if len(inside) <= PHONE_MAX:
+        return inside
+    keep = set(sorted(range(len(inside)), key=lambda i: (inside[i]["start"], inside[i]["uid"], inside[i]["title"], i))[:PHONE_MAX])
+    return [e for i, e in enumerate(inside) if i in keep]
 
 
 def phone_event(e: dict, user_id: str) -> dict:
@@ -521,13 +541,11 @@ def sheet_bytes(raw: Optional[bytes]) -> Optional[bytes]:
 
 def fate(key: str, rows: List[dict], user_id: str, on: bool, ticks: List[str], now: _dt.datetime) -> str:
     """keep or drop a sheet the server took from here: dropped when off, the event left the window or the calendar
-    read, its calendar is unticked, or its project no longer goes."""
+    read, its calendar is unticked, its project no longer goes, or (PB-453) the 300 cap left it out of the set."""
     if not on:
         return "drop"
-    r = next((e for e in rows if event_key(user_id, e["uid"], e["start"]) == key), None)
-    if r is None or not in_window(r, now):
-        return "drop"
-    return "keep" if shares(r, ticks) and r.get("project_id") else "drop"
+    r = next((e for e in phone_select(rows, on, ticks, now) if event_key(user_id, e["uid"], e["start"]) == key), None)
+    return "keep" if r is not None and r.get("project_id") else "drop"
 
 
 def phone_sync(api, st: dict, me: str, rows: List[dict], user_id: str, sheets: Dict[str, bytes], now: _dt.datetime,

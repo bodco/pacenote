@@ -53,7 +53,10 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     Pacenote server with the saved session (`livetips_m0.server_step`; the Team tab `src/team.tsx` over
     `livetips_m0.team_calls`, its people, Day, Week and Month `src/teamview.tsx` with `src/teamdays.ts`, comments and Who can open it
     `src/callshare.tsx` with `src/sharing.ts` over `livetips_m0.call_share`, only where GET /v1/me has `call_sharing`; Settings > Team (PB-455, C13: the lead-view level, the default and the team types) `src/teamsettings.tsx` over `livetips_m0.team_settings`; the team and phone calendars `src/teamcal.tsx` over `livetips_m0.calendar_share`, their 5-minute sync
-    `start_calendar_worker`; an organization project's link, shared card and registers `src/orgs.tsx` over
+    `start_calendar_worker` (the phone's set reads 7 days, `gcal events` `ahead_h`); Prepare my call from the phone (PB-453, H21, H22)
+    `phoneprep.rs` over `livetips_m0.phone_prep` (poll, claim, report outside a call with Show my calls on the phone on,
+    the preparation through `run_prep` under the Prepping slot; the "A preparation from the phone exists" line `src/phoneprep.tsx`,
+    `pn_phone_prep_notices`, `pn_phone_prep_open`); an organization project's link, shared card and registers `src/orgs.tsx` over
     `livetips_m0.org_projects`; its move, Copy from this PC, the card's line since the last prep and the shared context
     (`livetips_m0.org_context`) in `src/orgctx.tsx`; the Company playbook's copy `livetips_m0.company_sync`, run hourly
     by `company.rs`, which also gives the call its `company_playbook` block), `sx3.rs` where a project is kept and its graph on the server (`livetips_m0.sx3_drive`, one SX3

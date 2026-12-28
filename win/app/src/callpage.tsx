@@ -19,6 +19,7 @@ import { MovePanel } from "./callmove";
 import { usePulled } from "./pulled";
 import { ServerSyncRow, type OnServer } from "./callsync";
 import { OwnSharing } from "./callshare";
+import { CallPhonePrep } from "./phoneprep";
 import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
 import { SeriesPanel } from "./series";
@@ -249,6 +250,7 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
             {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
             {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
               onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
+            {server && <CallPhonePrep t={t} serverId={server.id} title={title} start={page?.start} report={c.report} />}
             {row && !row.hasNotes && !made ? (readOnly ? <p className="muted">{t("notes.empty")}</p> : <MakeNotes c={c} id={id} made={() => setMade(true)} />)
               : <NotesBody key={`notes${pulls}${made ? "m" : ""}`} c={c} id={id} />}
             {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}

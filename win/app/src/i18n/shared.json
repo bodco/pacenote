@@ -1041,5 +1041,8 @@
   "apps.reservations.note",
   "apps.reservations.clear",
   "apps.reservations.done",
-  "apps.reservations.failed"
+  "apps.reservations.failed",
+  "phoneprep.serverExists",
+  "phoneprep.open",
+  "phoneprep.open.help"
 ]

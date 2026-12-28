@@ -393,7 +393,7 @@ pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>) -> Result<serd
         let flags = upnext_flags(client().is_some(), crate::mscal::client().is_some());
         let mut out = if any_calendar(&data) {
             let core = crate::sidecar::probe_here(bundled)?;
-            read_events(&core.python, &core.root, &data)?
+            read_events(&core.python, &core.root, &data, None)?
         } else {
             serde_json::json!({ "accounts": [], "events": [], "empty": "no_account" })
         };
@@ -409,12 +409,16 @@ pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>) -> Result<serd
 /// meeting offer, and G5's team and phone calendar sync). Google's accounts go only with the Google client, as
 /// before; Outlook's only with its client id. Outlook's rotated refresh tokens are kept and taken out of the answer
 /// here, so no caller ever holds one.
-pub fn read_events(python: &Path, root: &Path, data: &Path) -> Result<serde_json::Value, String> {
+/// `ahead_h`: how far ahead to read (None: Up next's 36 hours; the phone calendar's share read asks 7 days, PB-453).
+pub fn read_events(python: &Path, root: &Path, data: &Path, ahead_h: Option<u32>) -> Result<serde_json::Value, String> {
     let (client, accounts) = match client() {
         Some(c) => (c, load(data)),
         None => ((String::new(), String::new()), vec![]),
     };
     let mut req = events_request(&client, &with_tokens(accounts), &load_started(data, now_s()));
+    if let Some(h) = ahead_h {
+        req["ahead_h"] = serde_json::json!(h);
+    }
     if let Some(ms) = crate::mscal::part_here(data) {
         req["microsoft"] = ms;
     }
@@ -424,7 +428,8 @@ pub fn read_events(python: &Path, root: &Path, data: &Path) -> Result<serde_json
 }
 
 /// G5: the events the team calendar sync may send, or None when a calendar could not be read (an empty set must
-/// never go because of a network error). No calendar: no events, so a shared set is emptied.
+/// never go because of a network error). No calendar: no events, so a shared set is emptied. PB-453: read 7 days ahead
+/// (the phone calendar's window and a phone request's event); the core keeps the team's set at 36 hours.
 pub fn events_for_share(python: &Path, root: &Path, data: &Path) -> Option<serde_json::Value> {
     if !share_known(!load(data).is_empty(), client().is_some(), !crate::mscal::load(data).is_empty(), crate::mscal::client().is_some()) {
         return None;
@@ -432,7 +437,7 @@ pub fn events_for_share(python: &Path, root: &Path, data: &Path) -> Option<serde
     if !any_calendar(data) {
         return Some(serde_json::json!([]));
     }
-    let out = read_events(python, root, data).ok()?;
+    let out = read_events(python, root, data, Some(SHARE_AHEAD_H)).ok()?;
     share_events(&out)
 }
 
@@ -441,6 +446,9 @@ pub fn events_for_share(python: &Path, root: &Path, data: &Path) -> Option<serde
 pub fn share_known(google_saved: bool, google_client: bool, outlook_saved: bool, outlook_client: bool) -> bool {
     !(google_saved && !google_client) && !(outlook_saved && !outlook_client)
 }
+
+/// PB-453: calendar_share READ_AHEAD_H, the phone calendar's 7 days.
+pub const SHARE_AHEAD_H: u32 = 168;
 
 pub fn share_events(out: &serde_json::Value) -> Option<serde_json::Value> {
     let all_ok = out["accounts"].as_array().map(|a| a.iter().all(|x| x["status"] == "ok")).unwrap_or(false);
