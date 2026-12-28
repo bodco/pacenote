@@ -48,7 +48,7 @@ from . import workspace_m2 as W
 
 OPS = ("plan", "start", "switch", "after_call", "backfill", "graph", "export", "mirror",
        "exclusions", "copy", "own_keep", "notice_dismiss", "workspace_start", "delete_call",
-       "server_objects", "org_mode", "status", "move_drop")
+       "server_objects", "org_mode", "set_org_mode", "status", "move_drop")
 LOCAL_OPS = ("exclusions", "copy", "own_keep", "notice_dismiss", "status", "move_drop")      # nothing is asked of the server
 NO_SESSION_OPS = ("workspace_start",)                    # G8 (M2): the crash scan and the start cleanup need no account
 TRIGGERS = ("watcher", "app_start", "before_preparation")

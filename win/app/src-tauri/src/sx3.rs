@@ -169,8 +169,12 @@ mod tests {
         let list = core.split("\nOPS = (").nth(1).and_then(|s| s.split(')').next()).expect("OPS in sx3_drive.py");
         let steps: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
         assert!(steps.len() > 10, "{steps:?}");
-        for s in steps {
-            assert!(OPS.contains(&s) || SHELL_OPS.contains(&s), "{s}");
+        for s in &steps {
+            assert!(OPS.contains(s) || SHELL_OPS.contains(s), "{s}");
+        }
+        // and the other way: a step the page may send that the core does not know ends as "unknown op" (set_org_mode, PB-455)
+        for s in OPS.iter().chain(SHELL_OPS) {
+            assert!(steps.contains(s), "{s} is not in the core's OPS");
         }
     }
 

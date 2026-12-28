@@ -69,6 +69,18 @@ def test_choosing_the_current_mode_sets_the_organizations_mode_for_everyone(tmp_
     assert api.puts() == [("PUT", "/v1/projects/p-1/storage", {"mode": "m3", "org_mode": "m3"})]
 
 
+def test_every_step_the_shell_sends_is_one_the_core_runs():
+    # review of PB-455 r0: set_org_mode was in the shell's list but not in the core's OPS, so main() said "unknown op"
+    from pathlib import Path
+    rs = (Path(__file__).resolve().parents[3] / "win" / "app" / "src-tauri" / "src" / "sx3.rs").read_text(encoding="utf-8")
+    block = rs.split("pub const OPS: &[&str] = &[", 1)[1].split("];", 1)[0]
+    shell = [line.split("//")[0] for line in block.splitlines()]
+    ops = [s for part in shell for s in part.split('"')[1::2]]
+    assert "set_org_mode" in ops and len(ops) > 10, ops
+    assert [o for o in ops if o not in D.OPS] == []
+    assert "set_org_mode" not in D.LOCAL_OPS and "set_org_mode" not in D.NO_SESSION_OPS      # it asks the server
+
+
 def test_it_is_never_sent_without_the_right_for_another_mode_or_when_it_already_is_the_mode(tmp_path, monkeypatch):
     data = rig(tmp_path, monkeypatch, {"org_mode": "server", "may_set": False})
     api = Api()
