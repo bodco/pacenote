@@ -30,6 +30,11 @@ describe("Windows lines", () => {
     expect(Object.keys(shellValues(dev).entitlementKeys)).not.toEqual(Object.keys(shellValues(prod).entitlementKeys));
   });
 
+  it("Dev opens in Daybook and Prod in Broadsheet, as the Mac's variants say (PB-449)", () => {
+    expect(shellValues(dev).defaultStyle).toBe("daybook");
+    expect(shellValues(prod).defaultStyle).toBe("broadsheet");
+  });
+
   it("server addresses come from the variant, not from win/", () => {
     expect(shellValues(prod).badge).toBe("");
     expect(shellValues(dev).badge).toBe("Dev");

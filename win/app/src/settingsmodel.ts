@@ -24,7 +24,7 @@ export type Settings = {
   shareQuality?: boolean;
   qualityEveryCall: boolean;
   appearance: "system" | "light" | "dark";
-  appearanceStyle: "roadbook" | "broadsheet" | "volya" | "classic";
+  appearanceStyle: "roadbook" | "broadsheet" | "volya" | "daybook" | "classic";
   hotkeys: { help: string; pause: string; mute: string };
   startAtLogin: boolean;
 };

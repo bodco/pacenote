@@ -104,7 +104,8 @@ describe("window language (H12)", () => {
     expect(localStorage.getItem("pn.lang")).toBe("uk");
     expect(await screen.findByRole("heading", { name: "Мова інтерфейсу" })).toBeTruthy();
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_set_lang" && (c.args as { lang: string }).lang === "uk")).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: "Головна" }));
+    // Home is the Day item of the side menu (PB-449, the Mac's Daybook names).
+    fireEvent.click(screen.getByRole("button", { name: "День" }));
     expect(await screen.findByRole("heading", { name: "Останні дзвінки" })).toBeTruthy();
   });
 });

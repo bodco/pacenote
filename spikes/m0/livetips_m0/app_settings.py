@@ -90,13 +90,82 @@ def clean(raw, s: dict | None = None, path: str = "", rejected: list | None = No
     return out
 
 
-def load(path: Path | None = None) -> dict:
-    p = path or settings_path()
+# PB-449: the styles a line may open in (AppConfig.buildStyles); the shell gives its line's one in PN_DEFAULT_STYLE
+BUILD_STYLES = ("roadbook", "broadsheet", "volya", "daybook")
+
+
+def build_default() -> str:
+    """The line's default style (app/variants > defaultStyle, baked into the shell): Daybook for the Dev line."""
+    v = os.environ.get("PN_DEFAULT_STYLE", "")
+    return v if v in BUILD_STYLES else "broadsheet"
+
+
+def resolved_style(stored, pass_done: bool, build_default: str, volya_pass_done: bool = True,
+                   daybook_pass_done: bool = True) -> str:
+    """AppConfig.resolvedStyle, line for line: no style and "classic" take the build default; once per config
+    Roadbook moves to the build default; the Volya build moves its old defaults to Volya once; the Daybook build
+    (owner 24.12, the Dev line) moves Volya, and the defaults before it when the Volya pass never ran, once."""
+    if stored is None or stored == "classic":
+        return build_default
+    if not pass_done and stored == "roadbook":
+        return build_default
+    if not volya_pass_done and build_default == "volya" and stored in ("roadbook", "broadsheet"):
+        return build_default
+    if not daybook_pass_done and build_default == "daybook" and (
+            stored == "volya" or (not volya_pass_done and stored in ("roadbook", "broadsheet"))):
+        return build_default
+    return stored
+
+
+def style_pass(raw: dict, default: str | None = None) -> dict:
+    """The style a stored file ends on, with both passes marked done. Windows never ran the Mac's PB-152 Roadbook
+    pass (its default was always Broadsheet), so that one counts as done; a Windows file has no Volya pass, so on the
+    Dev line its old default (Broadsheet) moves to Daybook once. Classic stays readable as before (not moved). A style
+    that is not in the schema is the line's default."""
+    out = dict(raw)
+    default = default or build_default()
+    st = raw.get("appearanceStyle")
+    known = schema()["properties"]["appearanceStyle"]["enum"]
+    if st != "classic":
+        out["appearanceStyle"] = resolved_style(st if st in known else None, True, default,
+                                                raw.get("appearanceStyleVolyaPass") is True,
+                                                raw.get("appearanceStyleDaybookPass") is True)
+    out["appearanceStyleVolyaPass"] = True
+    out["appearanceStyleDaybookPass"] = True
+    return out
+
+
+def _raw(p) -> dict:
     try:
         raw = json.loads(Path(p).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
-    return clean(raw)
+    return raw if isinstance(raw, dict) else {}
+
+
+def load(path: Path | None = None) -> dict:
+    return clean(style_pass(_raw(path or settings_path())))
+
+
+def _write(p: Path, st: dict) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def settle(path: Path | None = None) -> dict:
+    """load, and the style pass written once (PB-449): the tips window reads the file itself, so it must say the style
+    the main window shows."""
+    p = Path(path or settings_path())
+    raw = _raw(p)
+    st = clean(style_pass(raw))
+    if raw.get("appearanceStyleDaybookPass") is not True or raw.get("appearanceStyle") != st["appearanceStyle"]:
+        try:
+            _write(p, st)
+        except OSError:
+            pass                        # a read-only folder: the style is still right in this answer
+    return st
 
 
 def _merge(base: dict, patch: dict) -> dict:
@@ -117,10 +186,7 @@ def set_values(patch: dict, path: Path | None = None) -> tuple[dict, list]:
         for key in keys[:-1]:
             node_a, node_b = node_a[key], node_b[key]
         node_a[keys[-1]] = copy.deepcopy(node_b[keys[-1]])
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(after, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    _write(p, after)
     write_core_config(after, p.parent / "config.json")
     return after, rejected
 
@@ -180,7 +246,7 @@ def main(argv=None) -> int:
     op = argv[0] if argv else "get"
     try:
         if op == "get":
-            print(json.dumps({"ok": True, "settings": load()}, ensure_ascii=False))
+            print(json.dumps({"ok": True, "settings": settle()}, ensure_ascii=False))
         elif op == "set":
             st, rejected = set_values(json.loads(sys.stdin.read() or "{}"))
             print(json.dumps({"ok": True, "settings": st, "rejected": rejected}, ensure_ascii=False))

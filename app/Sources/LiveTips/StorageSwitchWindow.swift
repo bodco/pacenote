@@ -51,6 +51,10 @@ final class StorageSwitchHost: ObservableObject {
     @Published private(set) var runEnded = false
     /// PB-438: "Files that stay on this computer: N" of the last run's end (unknown names in `.work`); nil when none.
     @Published private(set) var keptHere: MigrationText?
+    /// PB-438: the calls the person keeps off the server (Don't sync), never sent by the move, named when it ends.
+    @Published private(set) var keptCalls: MigrationText?
+    /// PB-438 review: each call the move's pass could not register, with what to do (shown when the move stops).
+    @Published private(set) var callsLeft: [MigrationText] = []
     var onClose: () -> Void = {}
 
     private let shot: Bool
@@ -279,6 +283,8 @@ final class StorageSwitchHost: ObservableObject {
     private func launch(_ kind: StorageSwitchKind) {
         running = true
         keptHere = nil
+        keptCalls = nil
+        callsLeft = []
         let id = SX3Service.shared.newID()
         runID = id
         follow(kind)
@@ -299,6 +305,15 @@ final class StorageSwitchHost: ObservableObject {
             // PB-285: the worker learns which organization and evidence store the project's graph has, so the move uploads
             // the local graph and checks its counts before the mode is set (a project with no store is moved as before)
             if kind.usesMigration { await SX3Service.shared.configureGraph(for: p, serverID: sid) }
+            // PB-438: the project's calls with no server row get one first (any age, oldest first), so their files can go;
+            // a call that does not get its id stays pending and the stop names it, Continue tries it again
+            if kind.usesMigration {
+                let left = await CallSyncService.shared.registerForMove(p, progress: { [weak self] done, n in
+                    guard let self, self.running, case .migration(let s, _) = self.stage else { return }
+                    self.stage = .migration(s, note: MoveCallRegistration.progress(done: done, total: n))
+                }, stillRunning: { [weak self] in self?.running ?? false })
+                self.callsLeft = MoveCallRegistration.callsLeft(left)
+            }
             let res = await Self.result(op)
             await self.ended(kind, Self.outcome(res), report: Self.report(res))
         }
@@ -402,6 +417,7 @@ final class StorageSwitchHost: ObservableObject {
     private func ended(_ kind: StorageSwitchKind, _ r: (status: String, reason: String?), report: SX3Engine.StopReport?) async {
         stopFollowing()
         keptHere = kind.usesMigration ? StorageSwitchFailure.keptHere(report) : nil
+        keptCalls = kind.usesMigration ? MoveCallRegistration.keptCalls(report?.keptCalls ?? []) : nil
         let slug = project.slug
         let now = await StorageSwitchWindow.readMode(slug)
         guard var f = flow else { return }
@@ -567,7 +583,7 @@ struct StorageSwitchView: View {
         case .refused(let t):
             frame { Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) } buttons: { closeButton }
         case .migration(let s, let note):
-            StorageMigrationView(screen: s, note: note.map(T), keptHere: s.phase == .done ? host.keptHere.map(T) : nil, onStart: { host.startMove() }, onResume: { host.resumeWorker() }, onClose: { host.cancel() })
+            StorageMigrationView(screen: s, note: note.map(T), keptHere: s.phase == .done ? [host.keptHere, host.keptCalls].compactMap { $0 }.map(T).joined(separator: " ").nilIfEmpty : nil, onStart: { host.startMove() }, onResume: { host.resumeWorker() }, onClose: { host.cancel() })
         case .deleteOffer(let s, let o):
             StorageMigrationDeleteConfirm(screen: s, offer: o, onConfirm: { host.confirmDelete($0) }, onKeep: { host.keep() })
         case .confirmSwitch:
@@ -600,11 +616,16 @@ struct StorageSwitchView: View {
                         Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                     }
                     if let k = host.keptHere { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                    if let k = host.keptCalls { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
                 } else {
                     Text(T(t)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                     if !ok && t.key == "storage.migrate.failed" {
                         // PB-438: the files kept here, and the button that is really there
                         if let k = host.keptHere { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                        if let k = host.keptCalls { Text(T(k)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true) }
+                        ForEach(Array(host.callsLeft.enumerated()), id: \.offset) { _, c in
+                            Text(T(c)).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+                        }
                         if host.flow?.canContinue == true && !host.running {
                             Text(L("storage.migrate.then")).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
                         }

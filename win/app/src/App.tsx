@@ -15,7 +15,9 @@ import { optional } from "./optional";
 import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
 import { NoticeBar, useNotices } from "./notices";
-import { applyAppearance, followSystemMode } from "./w15settings";
+import { applyAppearance, followSystemMode, setLineStyle } from "./w15settings";
+import { SideMenu, Sign, type Place } from "./daybook";
+import { CallsScreen } from "./callsscreen";
 import type { SettingsView } from "./settingsmodel";
 import { callLangArgs, useCallLangs } from "./calllang";
 import { setupOf, startArgs } from "./modes";
@@ -36,7 +38,7 @@ import { GateHost } from "./plans";
 import { useSignInGate } from "./signingate";
 import { SignInScreen } from "./signinscreen";
 
-type Screen = "home" | "settings" | "stats" | "team" | "tracker";
+type Screen = "home" | "settings" | "stats" | "team" | "tracker" | "calls";
 
 type LinkEvent = { kind: "call"; id: string } | { kind: "start"; title?: string | null };
 const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
@@ -156,6 +158,7 @@ function MainApp() {
   };
   const load = () =>
     invoke<Overview>("pn_overview").then((o) => {
+      setLineStyle(o?.line?.defaultStyle); // PB-449: an unknown style falls back to the line's own
       setOv(o);
       if (o.core && o.setup?.ready !== false) refreshChoice();
     }, (e) => report("problem.overview", e));
@@ -407,9 +410,56 @@ function MainApp() {
     modes,
   };
 
+  // PB-449: the side menu. A screen of the menu replaces the open one (the call page and a rehearsal close), so Back
+  // always leads to the day; Insights is opened from Calls, as on the Mac.
+  const go = (p: Place) => {
+    setNotesId(null);
+    modes.closeTalk();
+    setScreen(p === "day" ? "home" : p === "tasks" ? "tracker" : p);
+  };
+  const place: Place | null = notesId || modes.talk ? null
+    : screen === "home" ? "day" : screen === "tracker" ? "tasks" : screen === "stats" ? "calls" : screen;
+  const [revealId, setReveal] = useState<string | null>(null);
+  const [searchTick, setSearchTick] = useState(0);
+  // New in the side menu: a call now, plan a call and transcribe a recording are Home's own controls: Home opens and
+  // the keys go to that control
+  const reveal = (id: string) => {
+    go("day");
+    setReveal(id);
+  };
+  const openSearch = () => {
+    go("calls");
+    setSearchTick((n) => n + 1);
+  };
+  // the web console in its own window, as Settings > Account opens it (G6); a reason it did not open is the banner
+  const openConsole = () => {
+    action("open_console");
+    optional<{ signed_in?: boolean; console_error?: { key: string; args?: Record<string, string | number> } }>("pn_console_open", { next: null }).then(
+      (r) => {
+        if (!r.available) return;
+        if (r.value.console_error) report(t(r.value.console_error.key, r.value.console_error.args), null);
+        else if (r.value.signed_in === false) report(t("console.err.signIn"), null);
+      },
+      (e) => report(t("console.failed"), e),
+    );
+  };
+
   // W15 (H14): the screen for the stall watch's lines (an id, never a title)
-  const shown = !flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : screen;
+  const shown =!flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : screen;
   useEffect(() => { markScreen(shown); screenView(shown); }, [shown]);
+  useEffect(() => {
+    if (!revealId || shown !== "home") return;
+    const id = revealId;
+    const h = setTimeout(() => {
+      setReveal(null);
+      const el = document.getElementById(id);
+      if (!el) return;
+      const target = el.matches("input, button, select, textarea") ? el : el.closest("section")?.querySelector<HTMLElement>("input, button, select, textarea");
+      el.scrollIntoView?.({ block: "start" });
+      (target as HTMLElement | null | undefined)?.focus();
+    }, 0);
+    return () => clearTimeout(h);
+  }, [revealId, shown]);
 
   let body;
   if (!flow.done) {
@@ -430,27 +480,26 @@ function MainApp() {
     body = <TrackerScreen key="tracker" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
   } else if (screen === "stats") {
     body = <StatsScreen key="stats" c={ctx} back={() => setScreen("home")} open={setNotesId} />;
+  } else if (screen === "calls") {
+    body = <CallsScreen key="calls" c={ctx} open={setNotesId} goStats={() => setScreen("stats")} focusSearch={searchTick} />;
   } else {
     body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={() => setScreen("settings")} goStats={() => setScreen("stats")} />;
   }
 
   const showNav = flow.done && !inCall && !afterCall;
-  return (
-    <div className="shell">
-      <header className="top">
-        <span className="brand">{ov?.line.productName ?? "Pacenote"}</span>
-        {ov?.line.badge && <span className="badge" data-testid="variant-badge">{ov.line.badge}</span>}
-        {showNav && (
-          <nav aria-label={t("nav.label")}>
-            <button aria-current={screen === "home" && !notesId ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("home"); }}>{t("nav.home")}</button>
-            <button aria-current={screen === "tracker" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("tracker"); }}>{t("home.nav.tracker")}</button>
-            {teamOrgsList.length > 0 && (
-              <button aria-current={screen === "team" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("team"); }}>{t("team.tab")}</button>
-            )}
-            <button aria-current={screen === "settings" ? "page" : undefined} onClick={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }}>{t("nav.settings")}</button>
-          </nav>
-        )}
-      </header>
+  const head = (
+    <header className="top">
+      <span className="brand">{ov?.line.productName ?? "Pacenote"}</span>
+      {ov?.line.badge && <span className="badge" data-testid="variant-badge">{ov.line.badge}</span>}
+      {showNav && (
+        <button type="button" className="headsearch" data-testid="head-search" onClick={openSearch}>
+          <Sign name="search" />{t("home.search.title")}
+        </button>
+      )}
+    </header>
+  );
+  const notices = (
+    <>
       {err && (
         <div className="banner" role="alert">
           <ProblemText t={t} what={err.what} detail={err.detail} testId="problem-banner" />
@@ -459,9 +508,37 @@ function MainApp() {
       )}
       <NoticeBar t={t} view={noticeView} />
       <TasksAddedToast t={t} report={report} />
-      {body}
+    </>
+  );
+  const overlays = (
+    <>
       <RecPicker t={t} m={modes} report={report} />
-      <GateHost t={t} lang={lang} goSettings={() => { setNotesId(null); modes.closeTalk(); setScreen("settings"); }} />
+      <GateHost t={t} lang={lang} goSettings={() => go("settings")} />
+    </>
+  );
+  // PB-449: the first run, a call and the screen after it keep the window to themselves; every other screen stands in
+  // the frame: the side menu, the header with the search, the page
+  if (!showNav) {
+    return (
+      <div className="shell">
+        {head}
+        {notices}
+        {body}
+        {overlays}
+      </div>
+    );
+  }
+  return (
+    <div className="shell framed">
+      <SideMenu t={t} on={place} go={go} team={teamOrgsList.length > 0} search={recent.length > 0}
+        newCall={() => reveal("call-title")} planCall={() => reveal("h-prep")} transcribe={() => reveal("h-tr")}
+        openSearch={openSearch} openConsole={openConsole} />
+      <div className="frame-main">
+        {head}
+        {notices}
+        <div className="frame-page">{body}</div>
+      </div>
+      {overlays}
     </div>
   );
 }

@@ -65,6 +65,8 @@ export function shellValues({ line, variant }) {
     updaterPubkey: line.updaterPubkey ?? "",
     // W12 (slice 5): the public keys the signed entitlements are checked with (kid -> raw Ed25519 key), the Mac's own
     entitlementKeys: variant.entitlementKeys ?? {},
+    // PB-449: the style a fresh install opens in (app/variants > defaultStyle: Daybook for Dev, Broadsheet for Prod)
+    defaultStyle: variant.defaultStyle ?? "broadsheet",
   };
 }
 

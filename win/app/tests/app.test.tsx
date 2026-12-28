@@ -427,3 +427,38 @@ describe("problems speak the window's language, raw text only under Details", ()
     rawOnlyInDetails(box, "claude: 401 invalid x-api-key");
   });
 });
+
+describe("the frame (PB-449)", () => {
+  beforeEach(() => localStorage.setItem("pn.firstrun.done", "1"));
+
+  it("the side menu opens every screen of today, and New leads to Home's own controls", async () => {
+    answers.pn_calls_list = [{ id: "c1", title: "Weekly with Mike", date: "2026-12-20", time: "10:00", minutes: 30, hasNotes: true }];
+    render(<App />);
+    await screen.findByRole("heading", { name: "Start a call" });
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByRole("button", { name: "Day" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(nav).getByRole("button", { name: "Calls" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Calls" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open the call Weekly with Mike" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Calls" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "Insights" }));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Calls" }).getAttribute("aria-current")).toBe("page"));
+    fireEvent.click(within(nav).getByRole("button", { name: "Search the calls" }));
+    await waitFor(() => expect(document.activeElement?.getAttribute("type")).toBe("search"));
+    fireEvent.click(within(nav).getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "New call" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New call" }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("call-title"));
+    expect(within(nav).getByRole("button", { name: "Day" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(nav).getByRole("button", { name: "Tasks" }));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Tasks" }).getAttribute("aria-current")).toBe("page"));
+  });
+
+  it("the first run and a call keep the window to themselves: no side menu", async () => {
+    localStorage.clear();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Welcome to Pacenote" });
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+});

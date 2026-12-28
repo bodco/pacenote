@@ -7,7 +7,9 @@
   "properties": {
     "uiLanguage": {"type": "string", "enum": ["en", "uk"], "default": "en", "description": "The interface language."},
     "appearance": {"type": "string", "enum": ["system", "light", "dark"], "default": "system", "description": "Settings > General: the mode."},
-    "appearanceStyle": {"type": "string", "enum": ["roadbook", "broadsheet", "volya", "classic"], "default": "broadsheet", "description": "Settings > General: the style (the Mac's appearanceStyle; Classic is read, not offered)."},
+    "appearanceStyle": {"type": "string", "enum": ["roadbook", "broadsheet", "volya", "daybook", "classic"], "default": "broadsheet", "description": "Settings > General: the style (the Mac's appearanceStyle; Classic is read, not offered). A file without it reads as the line's default (app/variants > defaultStyle, PN_DEFAULT_STYLE from the shell)."},
+    "appearanceStyleVolyaPass": {"type": "boolean", "default": true, "description": "0.32.0: the one-time move to the Volya default ran (AppConfig.resolvedStyle). Decided from the stored file, not from this default."},
+    "appearanceStyleDaybookPass": {"type": "boolean", "default": true, "description": "0.36.2, PB-449: the one-time move of a line whose default is Daybook (the Dev line) ran; a style picked after it is kept. Decided from the stored file, not from this default."},
     "tipFrequency": {"type": "string", "enum": ["fewer", "normal", "more", "off"], "default": "normal", "description": "PB-121: the gap between automatic tips (rules/diet.yaml > tip_frequency); off starts a call with tips switched off."},
     "agreementCheck": {"type": "boolean", "default": true, "description": "PB-149: say when the call contradicts an agreement."},
     "hedgeEnabled": {"type": "boolean", "default": true, "description": "A second model checks a tip before it is shown."},

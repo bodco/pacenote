@@ -1247,13 +1247,26 @@ mod tests {
         assert_eq!(refused(crate::hello::Verdict::Unavailable).unwrap()["unavailable"], true);
         assert_eq!(refused(crate::hello::Verdict::Cancelled).unwrap()["cancelled"], true);
         // without Windows Hello nothing is made: the answer comes before any vault or server step
+        // a test entry of its own: the test never reads the session saved on this computer
         let env = Env { python: "no-python-here".into(), core: "C:/none".into(), data: std::env::temp_dir(), version: "0".into() };
-        let line = crate::line::current();
+        let mut line = crate::line::current();
+        line.credential_target = format!("io.github.bodco.pacenote.test-{}/apps-hello", std::process::id());
         let no = || crate::hello::Verdict::Unavailable;
-        if account(&line).is_some() {
-            assert_eq!(op(&env, &line, "create", &json!({ "name": "Mike" }), &no).unwrap()["error"], "not_confirmed");
+        assert_eq!(account(&line), None);
+        assert_eq!(op(&env, &line, "create", &json!({ "name": "Mike" }), &no).unwrap()["error"], "signed_out");
+        #[cfg(windows)]
+        {
+            let target = crate::account::session_target(&line.credential_target);
+            let s = json!({ "refresh_token": "test-only", "email": "mike@example.com", "name": "", "user_id": "u-1", "device_id": "d-1" });
+            crate::secret::set(&target, "Pacenote test", &s.to_string()).unwrap();
+            let signed_in = account(&line);
+            let made = op(&env, &line, "create", &json!({ "name": "Mike" }), &no);
+            let blank = op(&env, &line, "create", &json!({ "name": " " }), &no);
+            crate::secret::delete(&target).unwrap();
+            assert_eq!(signed_in, Some(account_key("mike@example.com")));
+            assert_eq!(made.unwrap()["error"], "not_confirmed");
+            assert_eq!(blank.unwrap()["error"], "bad_name");
         }
-        assert_eq!(op(&env, &line, "create", &json!({ "name": " " }), &no).unwrap()["error"], if account(&line).is_some() { "bad_name" } else { "signed_out" });
     }
 
     #[test]

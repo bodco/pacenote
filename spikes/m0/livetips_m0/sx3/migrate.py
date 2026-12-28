@@ -198,6 +198,7 @@ class RunResult:
                                                         # ("<rel> (unreadable metadata)"); never `done` with any
     call_not_synced: List[str] = field(default_factory=list)   # pending call files whose call has no server row
     kept_here: List[str] = field(default_factory=list)  # PB-438: .work files with a name Pacenote does not know
+    kept_calls: List[str] = field(default_factory=list)  # PB-438: files of calls the person keeps here (Don't sync)
     passes: int = 0
 
 
@@ -240,6 +241,7 @@ def report(r: "RunResult") -> Dict[str, Any]:
     fetch = set(r.needs_fetch) - calls
     upload = [k for k in r.pending if k not in calls and k not in fetch] + list(r.refused)
     names = sorted({n for n in (call_name(k) for k in calls) if n})
+    kept_calls = sorted({n for n in (call_name(k) for k in r.kept_calls) if n})
     if r.status in ("stopped", "paused", "busy") and r.reason in (FOLDER_MISSING, FOLDER_UNREADABLE):
         why: Optional[str] = r.reason
     elif r.status == "done":
@@ -253,7 +255,7 @@ def report(r: "RunResult") -> Dict[str, Any]:
     else:
         why = r.reason or r.status
     return {"reason": why, "calls": names, "call_files": len(calls), "fetch": len(fetch), "upload": len(upload),
-            "kept_here": len(r.kept_here)}
+            "kept_here": len(r.kept_here), "kept_calls": kept_calls}
 
 
 @dataclass
@@ -510,7 +512,8 @@ class Migration:
                  conditions: Optional[Callable[[], Mapping[str, Any]]] = None,
                  upcoming_calls: Iterable[str] = (),
                  events: Optional[Callable[..., None]] = None,
-                 max_passes: int = MAX_PASSES):
+                 max_passes: int = MAX_PASSES,
+                 call_kept_here: Optional[Callable[[str], bool]] = None):
         self.project_id = project_id
         self.root = Path(root)
         self.manifest = manifest
@@ -525,6 +528,8 @@ class Migration:
         self._refused: set = set()
         self._bad_meta: set = set()                     # unreadable Pacenote metadata, as of the last scan
         self._kept_here: set = set()                    # PB-438: unknown .work names, as of the last scan
+        self.call_kept_here = call_kept_here            # PB-438: a file of a call the person keeps here (Don't sync)
+        self._kept_calls: set = set()
         self._stop: Optional[str] = None
 
     def _event(self, name: str, **fields: Any) -> None:
@@ -563,7 +568,7 @@ class Migration:
 
     def _result(self, status: Optional[str], reason: Optional[str], passes: int) -> RunResult:
         r = RunResult(status or "incomplete", reason, passes=passes, refused=sorted(self._refused | self._bad_meta),
-                      kept_here=sorted(self._kept_here))
+                      kept_here=sorted(self._kept_here), kept_calls=sorted(self._kept_calls))
         for key, e in sorted(self.manifest.entries().items()):
             if e.get("source") == SOURCE_ARCHIVE:
                 continue                                # the members carry the state of their archive
@@ -587,6 +592,9 @@ class Migration:
 
     def kept_here(self) -> List[str]:
         return sorted(self._kept_here)
+
+    def kept_calls(self) -> List[str]:
+        return sorted({n for n in (call_name(k) for k in self._kept_calls) if n})
 
     def _folder_problem(self) -> Optional[str]:
         pending = any(isinstance(e, dict) and e.get("state") != CONFIRMED and e.get("source") != SOURCE_ARCHIVE
@@ -672,6 +680,8 @@ class Migration:
         new or changed (a scan that returns 0 found nothing new)."""
         listed = []
         kept: set = set()
+        kept_calls: set = set()
+        self._begin_kept_scan()
         for e in self.inventory(self.root):
             if _attr(e, "sidecar_class") == MAC_ONLY:
                 continue                                # voice prints never leave the Mac
@@ -683,8 +693,12 @@ class Migration:
             if is_unknown_work(_attr(e, "rel")) and _attr(e, "sidecar_class") is None:
                 kept.add(_attr(e, "rel"))               # PB-438: T4 gives it no class and T2 never packs its name:
                 continue                                # it stays on this computer, counted, never pending
+            if self.call_kept_here is not None and self._call_kept(_attr(e, "rel")):
+                kept_calls.add(_attr(e, "rel"))         # PB-438: its call is kept here (Don't sync): never sent,
+                continue                                # named, never pending
             listed.append(e)
         self._kept_here = kept
+        self._kept_calls = kept_calls
         rels = [_attr(e, "rel") for e in listed]
         bad_meta: List[str] = []
         fetch = drive_listed(self.root, rels, bad_meta)
@@ -701,7 +715,7 @@ class Migration:
         notices = []
         with self.manifest.txn() as doc:
             ents = doc["entries"]
-            for key in [k for k, v in ents.items() if (_stays_here(k) or k in kept)
+            for key in [k for k, v in ents.items() if (_stays_here(k) or k in kept or k in kept_calls)
                         and not (isinstance(v, dict) and (v.get("state") == CONFIRMED
                                                           or v.get("source") == SOURCE_ARCHIVE))]:
                 del ents[key]                           # listed by an older run: never uploaded, never pending
@@ -772,6 +786,25 @@ class Migration:
                 self._announced.add((rel, did))
                 self._event(EVENT_NEEDS_FETCH, rel=rel, drive_file_id=did, kind=kind)
         return changed
+
+    def _begin_kept_scan(self) -> None:
+        """Review r3: the predicate lists the project's calls once per scan (`move_calls.KeptHere.begin_scan`)."""
+        self._kept_off = False
+        begin = getattr(self.call_kept_here, "begin_scan", None)
+        if begin is not None:
+            try:
+                begin()
+            except Exception:
+                self._kept_off = True                   # fail closed: no answer of an older scan, files stay listed
+
+    def _call_kept(self, rel: str) -> bool:
+        """Fails closed to "send": a predicate that breaks keeps the file listed (pending, named), never dropped."""
+        if getattr(self, "_kept_off", False):
+            return False
+        try:
+            return self.call_kept_here(rel) is True
+        except Exception:
+            return False
 
     # ---- the host hands a fetched file back ---------------------------------------------------------------------
 
