@@ -132,13 +132,13 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             steps = [{ [unowned self] in self.stripDragProbe() }, { exit(0) }]
             next(); return
         }
+        if env["LT_SHOTS_ONLY"] == "pb446" { steps = [{ [unowned self] in self.demoWindowProbe() }, { exit(0) }]; next(); return }   // PB-446: DemoWindowCheck.swift, alone
+        if env["LT_SHOTS_ONLY"] == "pb447" { steps = [{ [unowned self] in self.sheetMenuProbe() }, { exit(0) }]; next(); return }   // PB-447: SheetMenuWindowCheck.swift, alone
         // PB-428: the Delete call window's size check runs first (exit 2 = fail); LT_SHOTS_ONLY=pb428 runs only it.
         steps.append { [unowned self] in self.deleteWindowProbe() }
         if env["LT_SHOTS_ONLY"] == "pb428" { steps.append { exit(0) }; next(); return }
         steps.append { [unowned self] in self.noticeWindowProbe() }      // PB-439: the longest notice in the real Home and Settings
         if env["LT_SHOTS_ONLY"] == "pb439" { steps.append { exit(0) }; next(); return }
-        steps.append { [unowned self] in self.sheetMenuProbe() }      // PB-447: the block menu near the bottom edge
-        if env["LT_SHOTS_ONLY"] == "pb447" { steps.append { exit(0) }; next(); return }
         let all = env["LT_SHOTS_ALL"] == "1", tipsOnly = env["LT_SHOTS_ONLY"] == "tips"
         for lang in ["en", "uk"] {
         steps.append { [unowned self] in SettingsWindow.model.config.uiLanguage = lang; self.next(after: 0.3) }
