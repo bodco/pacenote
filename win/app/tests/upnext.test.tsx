@@ -15,7 +15,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-import { UpNext, eventOf } from "../src/UpNext";
+import { eventOf } from "../src/UpNext";
+import { DayBoard } from "../src/dayhome";
 import { LaunchPanel, fromPlan, launchStore, offered, planOf } from "../src/launch";
 import { GoogleCalendar } from "../src/GoogleCalendar";
 import { groups, parseUpNext, signinError, startsIn, whenText, type UpEvent } from "../src/calendar";
@@ -58,35 +59,26 @@ describe("up next helpers", () => {
   });
 });
 
-describe("Up next on Home", () => {
-  it("is not there when the build has no calendar commands", async () => {
-    const { container } = render(<UpNext c={ctx()} canStart goSettings={() => {}} />);
-    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_upnext")).toBe(true));
-    expect(container.innerHTML).toBe("");
-  });
+// PB-403: Up next became Home's day (tests/dayhome.test.tsx): the next call on top starts with its event
+describe("the next call on Home", () => {
+  const acts = { canStart: true, openNotes: vi.fn(), prepare: vi.fn(), newCall: vi.fn(), planCall: vi.fn(), transcribe: vi.fn(), goSettings: vi.fn() };
+  const dayOf = (key: string) => ({ ok: true, day: "2026-12-18", strip: [], hours: [9, 17], dots: {}, opening: key,
+    rows: [{ id: key, kind: "event", start: at(10), end: at(10, 30), lane: [0, 1], project: null, slot: null, over: false, standing: ["alone"] }] });
 
-  it("starts a call from an event with its title and records the event", async () => {
-    answers = { pn_upnext: { enabled: true, accounts: [], events: [ev("k1@1", "now", 10, "Weekly sync with Emily"), ev("k2@2", "missed", 8)], empty: null }, pn_upnext_started: null };
-    const c = ctx();
-    render(<UpNext c={c} canStart goSettings={() => {}} />);
-    const rows = await screen.findAllByTestId("upnext-row");
-    expect(rows).toHaveLength(2);
-    expect(rows[1]!.textContent).toContain("missed");
-    expect(rows[1]!.querySelector("button")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Start the call Weekly sync with Emily" }));
-    // W15 (D11): the event's id and end go with the call (one call per meeting, the time coach); no link, no opening
-    expect(c.startCall).toHaveBeenCalledWith(undefined, "Weekly sync with Emily", { id: "k1@1", endMs: Date.parse(at(10, 30, 18)), link: false, startMs: expect.any(Number), meetLink: null, uid: "k1@1" });
-    await waitFor(() => expect(calls.find((x) => x.cmd === "pn_upnext_started")?.args).toEqual({ key: "k1@1" }));
-    expect(calls.some((x) => x.cmd === "pn_open_meeting")).toBe(false);
+  it("is the day without calendar commands: no calls, nothing read from a calendar", async () => {
+    render(<DayBoard c={ctx({ recent: [], langs: ["en"], setLangs: vi.fn() } as Partial<Ctx>)} a={acts} />);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_upnext")).toBe(true));
+    expect(screen.getByTestId("next-call").textContent).toContain("No calls today");
+    expect(screen.queryByTestId("upnext-empty")).toBeNull();
   });
 
   it("opens the meeting where the series opened before, with Wrong place (D11)", async () => {
     const meet = { ...ev("k3@3", "now", 10, "Design review with Mike"), link: "https://meet.google.com/abc-defg-hij" };
     const ways = [{ id: "chrome:Profile 1", kind: "chrome", label: "Chrome, Work (mike@example.com)" }, { id: "browser", kind: "browser", label: "Default browser" }];
-    answers = { pn_upnext: { enabled: true, accounts: [], events: [meet], empty: null }, pn_upnext_started: null,
+    answers = { pn_upnext: { enabled: true, accounts: [], events: [meet], empty: null }, pn_upnext_started: null, pn_day_plan: dayOf("k3@3"),
       pn_open_meeting: { platform: "meet", auto: true, ways, opened: "chrome:Profile 1" } };
-    const c = ctx();
-    render(<><LaunchPanel t={t} /><UpNext c={c} canStart goSettings={() => {}} /></>);
+    const c = ctx({ recent: [], langs: ["en"], setLangs: vi.fn() } as Partial<Ctx>);
+    render(<><LaunchPanel t={t} /><DayBoard c={c} a={acts} /></>);
     fireEvent.click(await screen.findByRole("button", { name: "Start the call Design review with Mike" }));
     expect(c.startCall).toHaveBeenCalledWith(undefined, "Design review with Mike", expect.objectContaining({ id: "k3@3", link: true }));
     expect(await screen.findByText("Opened in Chrome, Work (mike@example.com)")).toBeTruthy();
@@ -106,21 +98,6 @@ describe("Up next on Home", () => {
     expect(offered(l)).toEqual({ list: ways.slice(0, 4), more: 1 });
     expect(offered({ ...l, all: true }).more).toBe(0);
     expect(eventOf({ ...ev("k9@9", "now", 10), end: "bad" }).endMs).toBeNull();
-  });
-
-  it("says why it is empty and points to Settings", async () => {
-    answers = { pn_upnext: { enabled: true, accounts: [], events: [], empty: "no_account" } };
-    const go = vi.fn();
-    render(<UpNext c={ctx()} canStart goSettings={go} />);
-    expect((await screen.findByTestId("upnext-empty")).textContent).toContain("Connect your Google Calendar");
-    fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-    expect(go).toHaveBeenCalled();
-  });
-
-  it("keeps Start off while the call cannot start", async () => {
-    answers = { pn_upnext: { enabled: true, accounts: [], events: [ev("k@1", "up_next", 11)], empty: null } };
-    render(<UpNext c={ctx()} canStart={false} goSettings={() => {}} />);
-    expect(await screen.findByRole("button", { name: /Start the call/ })).toHaveProperty("disabled", true);
   });
 });
 

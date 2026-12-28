@@ -17,7 +17,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { OutlookCalendar } from "../src/Outlook";
 import { GoogleCalendar } from "../src/GoogleCalendar";
-import { UpNext, emptyKey } from "../src/UpNext";
+import { emptyKey } from "../src/UpNext";
+import { DayBoard, type Actions } from "../src/dayhome";
 import { outlookSigninError, parseUpNext } from "../src/calendar";
 import { translator } from "../src/i18n";
 import type { Ctx } from "../src/ctx";
@@ -27,7 +28,7 @@ const uk = translator("uk");
 const ME = "mike@example.com";
 
 function ctx(over: Partial<Ctx> = {}): Ctx {
-  return { t, lang: "en", now: Date.now(), startCall: vi.fn(), report: vi.fn(), ...over } as unknown as Ctx;
+  return { t, lang: "en", now: Date.now(), recent: [], langs: ["en"], setLangs: vi.fn(), startCall: vi.fn(), report: vi.fn(), ...over } as unknown as Ctx;
 }
 
 const outlookAccount = (cals = [{ id: "AAMk/def=", name: "Calendar", primary: true, on: true }, { id: "AAMk/b=", name: "Birthdays", primary: false, on: false }]) =>
@@ -128,16 +129,18 @@ describe("Settings > Outlook calendar", () => {
 });
 
 describe("Outlook on Home", () => {
+  const acts = { canStart: true, openNotes: vi.fn(), prepare: vi.fn(), newCall: vi.fn(), planCall: vi.fn(), transcribe: vi.fn(), goSettings: vi.fn() } as Actions;
   it("shows an Outlook event as a Google one and names both calendars when empty", async () => {
     const teams = "https://teams.microsoft.com/l/meetup-join/1";
     answers = { pn_upnext: { enabled: true, outlook: true, accounts: [outlookAccount()], empty: null, events: [
       { key: "0400@1", id: "AAMk1", uid: "0400", account: ME, title: "Planning with Emily", start: new Date(Date.now() + 600000).toISOString(),
-        end: new Date(Date.now() + 2400000).toISOString(), link: teams, place: "up_next", people: [], provider: "microsoft" }] } };
-    render(<UpNext c={ctx()} canStart goSettings={() => {}} />);
+        end: new Date(Date.now() + 2400000).toISOString(), link: teams, place: "up_next", people: [], provider: "microsoft" }] },
+      pn_day_plan: { ok: true, day: "x", strip: [], hours: [9, 17], dots: {}, opening: "0400@1", rows: [] } };
+    render(<DayBoard c={ctx()} a={acts} />);
     expect(await screen.findByRole("button", { name: "Start the call Planning with Emily" })).toBeTruthy();
     cleanup();
     answers = { pn_upnext: { enabled: true, outlook: true, accounts: [], events: [], empty: "no_account" } };
-    render(<UpNext c={ctx()} canStart goSettings={() => {}} />);
+    render(<DayBoard c={ctx()} a={acts} />);
     expect((await screen.findByTestId("upnext-empty")).textContent).toContain("Google or Outlook");
   });
 

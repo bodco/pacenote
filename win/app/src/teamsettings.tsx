@@ -44,6 +44,17 @@ export function problemText(t: T, a: Answer): string {
   return t("team.err.server", { text: a.code ? String(a.code) : a.error ?? "" });
 }
 
+/** PB-404: Settings > Team is in the menu exactly when its card has something to show: the server lists an organization
+ *  whose call analysis standard or lead's view this person may set (an owner, admin, C-level person or team lead). */
+export async function hasTeamSettings(): Promise<boolean> {
+  try {
+    const r = await step<Orgs>("orgs");
+    return !!(r?.ok && r.orgs && r.orgs.length > 0);
+  } catch {
+    return false;
+  }
+}
+
 export function TeamSettings({ t, lang }: { t: T; lang: string }) {
   const account = useAccountChanges();
   const [orgs, setOrgs] = useState<OrgRow[]>([]);

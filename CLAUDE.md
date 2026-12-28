@@ -81,7 +81,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page (PB-400: Back, the head with Follow-up and the three dots, Summary, Tasks, Transcript,
     the side column; the notes shown without their Decisions and Risks, `call_history page` > `notes_shown`),
-    `meetingpage.tsx` the call's page before it (Preparation, Tasks, Earlier calls; Home keeps `PrepareEntry`), `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
+    `meetingpage.tsx` the call's page before it (Preparation, Tasks, Earlier calls; Home's form Plan a call keeps only `PrepareEntry`, its calendar event `PlanEvent` lives in `App.tsx`), `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
     Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
     the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
     `src/GoogleCalendar.tsx` (Settings). `mscal.rs` keeps the Outlook calendar's Microsoft accounts (PB-456, rules/microsoft.yaml:
@@ -121,11 +121,21 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     corners (`tokens.css`, `data-style`). `src/daybook.tsx` holds the side menu (the Mac's names and order), the
     shared parts (menu, card, chip, time line item, the main and side columns) and `menuMove` (DayMenuPlan);
     `src/daybook.css` its layout; `src/callsscreen.tsx` the Calls screen; `src/palette.ts` the project palette.
+    Home is the Day screen (PB-403, the Mac's DayBoard): `src/dayhome.tsx` (the next call, This week's time line, the
+    same-time question) over the core's `livetips_m0.day_plan day` (`day_op`: strip, lanes, standing, opening; `join`
+    keeps the choice in the Mac's `<data>/day-choices.json`) through `pn_day_plan`, the events from `pn_upnext` with
+    `aheadH` to the end of the week; the call form, Plan a call and Transcribe a recording are Home's forms
+    (`HomeForm` in `screens.tsx`, opened by Start a call now or New), On you is on Tasks (`tracker.tsx`).
     The day rules of DayPlan, DayDue, ProjectKey and ProjectColours are the core's `livetips_m0.day_plan` (vectors of
     DayPlanChecks); a project's colour is picked in `src/projectcolour.tsx` through `pn_project_colours`
     (`day_plan colours`, the Mac's `<data>/project-colours.json`). The line's `defaultStyle` (from `app/variants`,
     `line::Line.default_style`) reaches the core as `PN_DEFAULT_STYLE`; `app_settings.resolved_style` is the Mac's
     resolvedStyle, so the Dev line opens in Daybook once, and `tips::look_in` gives the tips window the same look.
+    Settings (PB-404, the Mac's menu of groups): `src/settingspanes.ts` is the one table (groups, pages, `ENTRIES` = the list of
+    settings with their page and selector, `parseTarget` for a link such as `openSettings("ai.spend")` or the event
+    `pn://goto` with `settings:<page or setting>`); `settingsshell.tsx` draws the menu, the page and the mark;
+    `settingssearch.tsx` is the search field; a new card needs an entry in `ENTRIES` and a page in `Settings` (`screens.tsx`),
+    and `tests/settingspanes.test.ts` keeps the schema's keys and defaults. `aiview.tsx` keeps the AI page (Advanced).
     User docs for Windows: `docs/en/windows.md`, `docs/uk/windows.md`.
   - `rules/`: shared behavior of the app and the Cowork skill. `rules/generated/` is generated: never edit by hand.
   - `docs/en`, `docs/uk`: user docs, always changed together. `CHANGELOG.md`: user-facing changes.

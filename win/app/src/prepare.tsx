@@ -28,7 +28,7 @@ export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mod
 }
 
 /** PB-400: Home's entry to the call's own page, where the Meeting Sheet is prepared and opened (MeetingPage). It says
- * when a sheet is ready for this title; the id h-prep stays, so Plan a call in the side menu still lands here. */
+ * when a sheet is ready for this title. It stands in Home's form Plan a call, under the call's title. */
 export function PrepareEntry({ c, open }: { c: Ctx; open: () => void }) {
   const { t } = c;
   const prepared = usePrepared();

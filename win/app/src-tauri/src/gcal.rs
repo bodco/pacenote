@@ -384,16 +384,18 @@ pub fn upnext_flags(google: bool, outlook: bool) -> serde_json::Value {
 }
 
 /// Up next: the calendars and the events in the window with their places, from the core, Google and Outlook in one
-/// list (PB-456). Without an account the core is not started.
+/// list (PB-456). Without an account the core is not started. `ahead_h` (PB-403): Home's week reads to its end (the
+/// core keeps 1 to 168 hours); without it Up next's 36 hours.
 #[tauri::command]
-pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>) -> Result<serde_json::Value, String> {
+pub async fn pn_upnext(bundled: tauri::State<'_, crate::Bundled>, ahead_h: Option<u32>) -> Result<serde_json::Value, String> {
     let bundled = bundled.0.clone();
+    let ahead_h = ahead_h.map(|h| h.clamp(1, 168));
     tauri::async_runtime::spawn_blocking(move || {
         let data = data_dir()?;
         let flags = upnext_flags(client().is_some(), crate::mscal::client().is_some());
         let mut out = if any_calendar(&data) {
             let core = crate::sidecar::probe_here(bundled)?;
-            read_events(&core.python, &core.root, &data, None)?
+            read_events(&core.python, &core.root, &data, ahead_h)?
         } else {
             serde_json::json!({ "accounts": [], "events": [], "empty": "no_account" })
         };

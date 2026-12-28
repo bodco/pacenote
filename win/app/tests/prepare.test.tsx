@@ -2,7 +2,7 @@
 // W8 + W13 (parity D3/D5/D6): Prepare in Start call is the Meeting Sheet, the brief in the window, and its base
 // handed to the call's start.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const calls: { cmd: string; args: unknown }[] = [];
 let answers: Record<string, unknown> = {};
@@ -27,6 +27,7 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 import { App } from "../src/App";
 import { earlierCalls, prepBaseFor, setPrepared, stepText } from "../src/prep";
 import { translator } from "../src/i18n";
+import { dayKey } from "../src/dayhome";
 
 const overview = {
   line: { line: "dev", productName: "Pacenote Dev", identifier: "x", api: "" },
@@ -44,12 +45,15 @@ beforeEach(() => {
   answers = { pn_overview: overview, pn_key_status: true, pn_call_state: null, pn_calls_list: [], pn_speech_model: { model: "m", source: "default", wanted: null } };
 });
 afterEach(cleanup);
+// PB-403: Plan a call opens the call form with the preparation under it (the day has no call in these tests)
+const openPlan = async () => fireEvent.click(await screen.findByRole("button", { name: "Plan a call" }));
 
 describe("Prepare in Start call", () => {
   it("prepares the titled call, shows the brief as safe text and starts the call with its base", async () => {
     let release: (v: unknown) => void = () => {};
     answers.pn_prepare = () => new Promise((r) => { release = r; });
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
@@ -78,6 +82,7 @@ describe("Prepare in Start call", () => {
   it("never hands another call's brief to the call", async () => {
     setPrepared(PREPARED);
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Pricing review with Emily" } });
     expect(screen.getByTestId("prepare-entry").textContent).not.toContain("is ready");
     fireEvent.click(screen.getByText("Open the Meeting Sheet"));
@@ -93,6 +98,7 @@ describe("Prepare in Start call", () => {
   it("needs the key and a title, and a failed preparation shows a problem", async () => {
     answers.pn_key_status = false;
     const first = render(<App />);
+    await openPlan();
     // PB-400: the page opens only for a titled call
     expect((await screen.findByText("Open the Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
@@ -103,13 +109,16 @@ describe("Prepare in Start call", () => {
     answers.pn_key_status = true;
     answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
-    fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
+    await openPlan();
+    expect((await screen.findByText("Open the Meeting Sheet") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Sync" } });
     fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("prep-problem")).textContent).toBe("Claude Code is not signed in. Run claude in a terminal and sign in.");
     cleanup();
     answers.pn_prepare = new Error("the core stopped");
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Sync" } });
     fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
@@ -118,9 +127,10 @@ describe("Prepare in Start call", () => {
 });
 
 describe("PB-400: the call's own page before the call", () => {
-  it("Home holds only the entry; the sheet opens on the call's page with Back at the top left", async () => {
+  it("Plan a call holds only the entry; the sheet opens on the call's page with Back at the top left", async () => {
     setPrepared(PREPARED);
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     // nothing of the sheet in the middle of Home
     expect(screen.queryByTestId("sheet-view")).toBeNull();
@@ -148,6 +158,7 @@ describe("PB-400: the call's own page before the call", () => {
     answers.pn_call_page = { ok: true, title: "Weekly sync with Mike", start: "", cut: false, lines: [], tips: [], quality: null };
     answers.pn_call_notes = "# Notes";
     render(<App />);
+    await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(await screen.findByRole("tab", { name: "Earlier calls (2)" }));
@@ -157,6 +168,28 @@ describe("PB-400: the call's own page before the call", () => {
     expect(await screen.findByRole("tab", { name: "Summary" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByTestId("meeting-page")).toBeTruthy();
+  });
+
+  it("Prepare on the next call, the sheet's page and Back: Start still carries the calendar event", async () => {
+    const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+    const event = { key: "k1", id: "ev1", account: "mike@example.com", title: "Weekly sync with Emily", start: at(10), end: at(40), link: null, place: "up_next", people: [] };
+    const day = dayKey(new Date());
+    answers.pn_upnext = { enabled: true, accounts: [], empty: null, events: [event] };
+    answers.pn_day_plan = { ok: true, day, strip: [day], hours: [0, 23], dots: { [day]: [null] }, opening: "k1",
+      rows: [{ id: "k1", kind: "event", start: at(10), end: at(40), lane: [0, 1], project: null, slot: null, over: false, standing: ["alone"] }] };
+    answers.pn_sheet = { found: false };
+    answers.pn_call_start = null;
+    answers.pn_upnext_started = null;
+    render(<App />);
+    const hero = await screen.findByTestId("next-call");
+    fireEvent.click(await within(hero).findByRole("button", { name: "Prepare" }));
+    fireEvent.click(await screen.findByText("Open the Meeting Sheet"));
+    expect(await screen.findByTestId("meeting-page")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect((await screen.findByLabelText("Call title") as HTMLInputElement).value).toBe("Weekly sync with Emily");
+    fireEvent.click(within(screen.getByTestId("home-form")).getByText("Start call", { selector: "button" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "pn_call_start")).toBe(true));
+    expect((calls.find((c) => c.cmd === "pn_call_start")?.args as { args: Record<string, unknown> }).args.eventId).toBe("ev1");
   });
 
   it("an earlier-calls list is empty for a new meeting", () => {

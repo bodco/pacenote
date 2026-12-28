@@ -1,12 +1,11 @@
 // W15 (parity H3, B9, B13, H9, H13): the Settings cards past slice 1, over the shared settings (settingsmodel.ts).
 import { useEffect, useState, type ReactNode } from "react";
-import type { Lang, T } from "./i18n";
+import type { T } from "./i18n";
 import { useAccountChanges } from "./account";
 import { optional } from "./optional";
 import { action } from "./screenview";
 import { aliases, amount, AGENT_MODELS, FREQUENCIES, type Settings, type SettingsView } from "./settingsmodel";
 import "./w15.css";
-import { HelpCard } from "./w15help";
 import { AgentComponent, ProviderLimits } from "./spendagent";
 
 type Patch = Partial<Omit<Settings, "budget" | "callAgent" | "providerBudgets">> & {
@@ -170,15 +169,26 @@ export function LoadModeCard({ t }: { t: T }) {
   );
 }
 
-export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; onAppearance?: (mode: string) => void }) {
-  const { view, available, error, save } = useSettings();
-  const [names, setNames] = useState<string | null>(null);
-  if (!available) return null;
-  if (!view) return <p className="muted">{t("w15.settings.loading")}</p>;
-  const s = view.settings;
+/** The settings the cards of several pages share: one read, one save (a card that saved leaves no stale copy in another). */
+export type SettingsStore = ReturnType<typeof useSettings>;
+
+/** The line over a page's cards when the settings did not load or a save was refused (PB-404: once, not per card). */
+export function SettingsNotice({ t, st }: { t: T; st: SettingsStore }) {
+  if (!st.available) return null;
   return (
     <>
-      {error && <p className="bad" role="alert">{t("w15.settings.notSaved", { what: error })}</p>}
+      {st.error && <p className="bad" role="alert">{t("w15.settings.notSaved", { what: st.error })}</p>}
+      {!st.view && !st.error && <p className="muted">{t("w15.settings.loading")}</p>}
+    </>
+  );
+}
+
+// PB-404: the cards of the old W15SettingsCards, one component each, so a page of Settings can place them.
+export function TipsCard({ t, st }: { t: T; st: SettingsStore }) {
+  const s = st.view?.settings;
+  if (!st.available || !s) return null;
+  const { save } = st;
+  return (
       <Card id="h-tips" title={t("w15.tips.title")}>
         <p>
           <label>
@@ -205,6 +215,15 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         <Check label={t("w15.tips.stealth")} hint={t("w15.tips.stealthHint")} on={s.stealthDefault} set={(v) => save({ stealthDefault: v })} />
         <Check label={t("w15.tips.speakers")} on={s.speakersEnabled} set={(v) => save({ speakersEnabled: v })} />
       </Card>
+  );
+}
+
+export function NamesCard({ t, st }: { t: T; st: SettingsStore }) {
+  const [names, setNames] = useState<string | null>(null);
+  const s = st.view?.settings;
+  if (!st.available || !s) return null;
+  const { save } = st;
+  return (
       <Card id="h-names" title={t("w15.names.title")}>
         <label>
           {t("w15.names.label")}
@@ -217,6 +236,14 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         </label>
         <p className="muted">{t("w15.names.hint")}</p>
       </Card>
+  );
+}
+
+export function AgentCard({ t, st }: { t: T; st: SettingsStore }) {
+  const s = st.view?.settings;
+  if (!st.available || !s) return null;
+  const { save } = st;
+  return (
       <Card id="h-agent" title={t("w15.agent.title")}>
         <p className="muted">{t("w15.agent.hint")}</p>
         <Check label={t("w15.agent.on")} on={s.callAgent.enabled} set={(v) => save({ callAgent: { enabled: v } })} />
@@ -242,6 +269,14 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
           </>
         )}
       </Card>
+  );
+}
+
+export function SpendCard({ t, st }: { t: T; st: SettingsStore }) {
+  const s = st.view?.settings;
+  if (!st.available || !s) return null;
+  const { save } = st;
+  return (
       <Card id="h-spend" title={t("w15.spend.title")}>
         {(["callSoftUSD", "callHardUSD", "monthlyHardUSD"] as const).map((k) => (
           <p key={k}>
@@ -254,6 +289,15 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         ))}
         <ProviderLimits t={t} s={s} save={save} />
       </Card>
+  );
+}
+
+export function GeneralCard({ t, st, onAppearance }: { t: T; st: SettingsStore; onAppearance?: (mode: string) => void }) {
+  const view = st.view;
+  if (!st.available || !view) return null;
+  const s = view.settings;
+  const { save } = st;
+  return (
       <Card id="h-general" title={t("w15.general.title")}>
         <Check label={t("w15.general.login")} hint={t("w15.general.loginHint")} on={view.startAtLogin} set={(v) => save({ startAtLogin: v })} />
         <p>
@@ -275,9 +319,5 @@ export function W15SettingsCards({ t, lang, onAppearance }: { t: T; lang: Lang; 
         </p>
         <p className="muted">{t(`set.appearance.${s.appearanceStyle}Desc`)} {t("set.appearance.hint")}</p>
       </Card>
-      <LoadModeCard t={t} />
-      <PrivacyCard t={t} />
-      <HelpCard t={t} lang={lang} />
-    </>
   );
 }

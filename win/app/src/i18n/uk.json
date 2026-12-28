@@ -243,6 +243,8 @@
   "settings.meeting.suggestNote": "Коли Zoom або Microsoft Teams використовує мікрофон, з'являється сповіщення і банер на головному екрані. Pacenote ніколи не починає запис сам.",
   "problem.meetingPrefs": "Не вдалося зберегти налаштування мітингів.",
   "problem.upnext": "Не вдалося прочитати календар.",
+  "problem.day": "Не вдалося скласти день.",
+  "home.week.line": "Цей тиждень",
   "problem.google": "Google Календар відповів не так, як очікувалось.",
   "upnext.title": "Далі",
   "upnext.refresh": "Оновити",
@@ -609,5 +611,8 @@
   "memwin.index.call": "Чекає кінця дзвінка.",
   "memwin.hidden.title": "Дзвінки, прибрані з Головної: {count}",
   "memwin.hidden.show": "Показати знову",
-  "problem.memory": "Памʼять проєкту не змогла це зробити"
+  "problem.memory": "Памʼять проєкту не змогла це зробити",
+  "settings.menu.label": "Сторінки налаштувань",
+  "settings.usage.open": "Відкрити Insights",
+  "settings.usage.note": "Дзвінки цього тижня і повна статистика на екрані Insights."
 }

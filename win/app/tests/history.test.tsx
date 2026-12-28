@@ -50,6 +50,14 @@ beforeEach(() => {
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
 });
 afterEach(cleanup);
+// PB-403: This week and Insights are on Calls, On you on Tasks, Transcribe a recording in New of the side menu
+const menu = async (name: string) => fireEvent.click(within(await screen.findByRole("navigation", { name: "Main" })).getByRole("button", { name }));
+// PB-403: the search is in the header (it opens Calls with the box), no longer on Home
+const openSearch = async () => fireEvent.click(await screen.findByTestId("head-search"));
+const openNew = async (item: string) => {
+  await menu("New call");
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
 
 describe("the shapes of the core's answers", () => {
   it("reads a page, hits and a draft defensively", () => {
@@ -89,9 +97,10 @@ describe("the shapes of the core's answers", () => {
   });
 });
 
-describe("Home", () => {
+describe("Home and the screens its cards moved to (PB-403)", () => {
   it("shows This week from the recent calls", async () => {
     render(<App />);
+    await menu("Calls");
     const week = await screen.findByTestId("week");
     const dd = within(week).getAllByRole("definition").map((d) => d.textContent);
     expect(dd).toEqual(["1", "34", "3"]);
@@ -109,6 +118,7 @@ describe("Home", () => {
     };
     answers.pn_stats = STATS;
     render(<App />);
+    await menu("Calls");
     fireEvent.click(await screen.findByRole("button", { name: "Insights" }));
     const st = await screen.findByTestId("stats");
     expect(calls.find((x) => x.cmd === "pn_stats")?.args).toMatchObject({ period: "week", day: null, sales: false });
@@ -132,6 +142,7 @@ describe("Home", () => {
       return op === "done" ? { ok: true, mine: [], theirs: [theirs], done: [{ ...item, status: "done" }] } : { ok: true, mine: [item], theirs: [theirs], done: [] };
     };
     render(<App />);
+    await menu("Tasks");
     const card = await screen.findByTestId("on-you");
     expect(card.textContent).toContain("send the deck");
     expect(card.textContent).toContain("due Friday");
@@ -150,6 +161,7 @@ describe("Home", () => {
     answers.pn_linkdl_change = "installed";
     answers.pn_transcribe_start = { stage: "error", error: "getaddrinfo failed", code: "network" };
     render(<App />);
+    await openNew("Transcribe a recording");
     const card = await screen.findByTestId("transcribe");
     const field = (await within(card).findByLabelText("Link")) as HTMLInputElement;
     expect(field.disabled).toBe(true);
@@ -178,6 +190,7 @@ describe("Home", () => {
       quotas_exhausted: [], all_plans_free: true, plan_id: "solo", can_request_plan: true, levels: { live_tips: "on", transcribe: level },
       ranks: { live_tips: ["off", "on"], transcribe: ["off", "on"] }, required_plan: { transcribe: "team" }, quotas: {}, quota_module: {} } });
     render(<App />);
+    await openNew("Transcribe a recording");
     const card = await screen.findByTestId("transcribe");
     const field = (await within(card).findByLabelText("Link")) as HTMLInputElement;
     await waitFor(() => expect(field.disabled).toBe(false));
@@ -195,6 +208,7 @@ describe("Home", () => {
     answers.pn_transcribe_pick = "C:\\Users\\Mike\\Music\\Interview with Emily.m4a";
     answers.pn_transcribe_start = { stage: "done", id: ROW.id, md: "x" };
     render(<App />);
+    await openNew("Transcribe a recording");
     const card = await screen.findByTestId("transcribe");
     fireEvent.click(within(card).getByRole("button", { name: /Choose file/ }));
     expect((await within(card).findByTestId("tr-file")).textContent).toBe("Interview with Emily.m4a");
@@ -212,6 +226,7 @@ describe("Home", () => {
       ranks: { live_tips: ["off", "on"], search: ["off", "on"] }, required_plan: {}, quotas: {}, quota_module: {} } };
     answers.pn_calls_ask = { ok: true, found: false };
     render(<App />);
+    await openSearch();
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "who sends the invoice?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_analytics" && JSON.stringify(x.args).includes("module_locked"))).toBe(true));
@@ -222,6 +237,7 @@ describe("Home", () => {
     answers.pn_calls_ask = { ok: true, found: true, answer: "Emily sends the invoice on Friday.", quote: "I will send the invoice on Friday",
       id: OLD.id, t: "10:06:29", title: "Old call with Emily", date: "2026-01-02" };
     render(<App />);
+    await openSearch();
     fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "who sends the invoice?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     const card = await screen.findByTestId("memory-answer");
@@ -235,6 +251,7 @@ describe("Home", () => {
   it("says when the calls do not answer the question (C6)", async () => {
     answers.pn_calls_ask = { ok: true, found: false, answer: "", quote: "", id: "", t: "", title: "", date: "" };
     render(<App />);
+    await openSearch();
     fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "the budget" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     expect((await screen.findByTestId("memory-answer")).textContent).toContain("Nothing about this in the calls of this project.");
@@ -243,6 +260,7 @@ describe("Home", () => {
   it("searches the calls through the core and opens a hit", async () => {
     answers.pn_calls_search = { ok: true, hits: [{ id: OLD.id, title: "Old call with Emily", date: "2026-01-02", t: "", text: "- Emily sends the invoice" }] };
     render(<App />);
+    await openSearch();
     const box = await screen.findByLabelText("Words to find in the calls");
     const go = screen.getByRole("button", { name: "Search" });
     fireEvent.change(box, { target: { value: "in" } });
@@ -259,6 +277,7 @@ describe("Home", () => {
   it("says when nothing is found, and when the search fails", async () => {
     answers.pn_calls_search = { ok: true, hits: [] };
     render(<App />);
+    await openSearch();
     fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "zebra" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect((await screen.findByTestId("search-none")).textContent).toBe("No call has these words.");
@@ -269,6 +288,7 @@ describe("Home", () => {
 
   it("a build without search says so, no error", async () => {
     render(<App />);
+    await openSearch();
     fireEvent.change(await screen.findByLabelText("Words to find in the calls"), { target: { value: "budget" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Not available in this build")).toBeTruthy();
@@ -617,7 +637,7 @@ describe("the call page", () => {
     const first = screen.getByRole("button", { name: "Export first (recommended)" });
     expect(document.activeElement).toBe(first);
     fireEvent.click(first);
-    expect(emitted).toHaveBeenCalledWith("pn://goto", "settings");
+    expect(emitted).toHaveBeenCalledWith("pn://goto", "settings:storage.where");
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
     await more("Delete call...");
     fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
