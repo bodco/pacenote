@@ -226,10 +226,22 @@ impl Rig {
         self.fake.world().hold = Some(path);
     }
 
-    fn wait_held(&self) {
-        let w = self.fake.world();
-        let (w, _) = self.fake.change.wait_timeout_while(w, HOLD, |w| !w.held).unwrap();
-        assert!(w.held, "the step did not reach the server");
+    /// Waits until the held request reached the fake server. A step that answered without reaching it fails at once,
+    /// with its answer, instead of after the whole HOLD.
+    fn wait_held<'s>(&self, step: std::thread::ScopedJoinHandle<'s, Value>) -> std::thread::ScopedJoinHandle<'s, Value> {
+        let until = std::time::Instant::now() + HOLD;
+        loop {
+            let w = self.fake.world();
+            let (w, _) = self.fake.change.wait_timeout_while(w, Duration::from_millis(200), |w| !w.held).unwrap();
+            if w.held {
+                return step;
+            }
+            drop(w);
+            if step.is_finished() {
+                panic!("the step answered before it reached the server: {:?}", step.join());
+            }
+            assert!(std::time::Instant::now() < until, "the step did not reach the server");
+        }
     }
 
     fn release(&self, refuse: bool) {
@@ -277,8 +289,7 @@ fn a_step_that_ends_last_does_not_bring_an_older_session_back() {
     let r = Rig::new("last");
     r.hold("/v1/me");
     std::thread::scope(|s| {
-        let slow = s.spawn(|| r.step());
-        r.wait_held();
+        let slow = r.wait_held(s.spawn(|| r.step()));
         assert_eq!(r.status()["signed_in"], true);
         r.release(false);
         assert_eq!(slow.join().unwrap()["ok"], true);
@@ -306,8 +317,7 @@ fn a_long_step_gets_its_next_token_after_others_ran() {
     let r = Rig::new("long");
     r.hold("/v1/me");
     std::thread::scope(|s| {
-        let long = s.spawn(|| r.step());
-        r.wait_held();
+        let long = r.wait_held(s.spawn(|| r.step()));
         assert_eq!(r.status()["signed_in"], true);
         r.release(true); // its access token ran out
         assert_eq!(long.join().unwrap()["ok"], true);
@@ -323,8 +333,7 @@ fn a_late_refusal_does_not_end_a_newer_sign_in() {
     r.fake.world().devices[0].revoked = true;
     r.hold("/v1/auth/refresh");
     std::thread::scope(|s| {
-        let old = s.spawn(|| r.step());
-        r.wait_held();
+        let old = r.wait_held(s.spawn(|| r.step()));
         let a = r.account(json!({ "op": "login", "email": "emily@example.com", "password": "test only" }));
         assert_eq!(a["ok"], true);
         r.release(false);
@@ -339,8 +348,7 @@ fn a_step_that_outlives_the_sign_out_does_not_sign_in_again() {
     let r = Rig::new("out");
     r.hold("/v1/me");
     std::thread::scope(|s| {
-        let slow = s.spawn(|| r.step());
-        r.wait_held();
+        let slow = r.wait_held(s.spawn(|| r.step()));
         assert_eq!(r.account(json!({ "op": "logout" }))["signed_in"], false);
         assert_eq!(r.saved(), None);
         r.release(false);
