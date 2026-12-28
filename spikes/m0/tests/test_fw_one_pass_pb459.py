@@ -49,7 +49,7 @@ class Enc:
         self.features = np.array(features)
 
 
-class CT2:
+class InnerModel:
     def detect_language(self, enc):
         assert isinstance(enc, Enc)
         return [[("<|uk|>", 0.7), ("<|en|>", 0.25), ("<|ru|>", 0.05)]]
@@ -60,7 +60,7 @@ class FakeWM:
 
     def __init__(self):
         self.feature_extractor = FE()
-        self.model = CT2()
+        self.model = InnerModel()
         self.encodes = 0
         self.decodes = []           # (temperature, frames the decode was given)
 

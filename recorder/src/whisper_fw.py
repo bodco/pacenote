@@ -85,10 +85,10 @@ class Shim:
         self._kept = None           # (thread id, encoder input frames, encoder output) of the last detected phrase
         self._lock = threading.Lock()
         self._encode = None         # the model's own encode, when the pass can be shared
-        fe, ct2 = getattr(model, "feature_extractor", None), getattr(model, "model", None)
+        fe, inner = getattr(model, "feature_extractor", None), getattr(model, "model", None)
         if (callable(getattr(model, "detect_language", None)) and callable(getattr(model, "encode", None))
                 and callable(fe) and getattr(fe, "nb_max_frames", None)
-                and callable(getattr(ct2, "detect_language", None))):
+                and callable(getattr(inner, "detect_language", None))):
             self._encode = model.encode
             model.encode = self._shared_encode
 

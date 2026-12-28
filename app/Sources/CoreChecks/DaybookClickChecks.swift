@@ -27,6 +27,18 @@ func daybookClickChecks() {
     expect(meeting.contains("ViewThatFits(in: .horizontal)") && meeting.contains("nameField.frame(minWidth: Self.nameMinWidth)") && meeting.contains("static let nameMinWidth: CGFloat = 200"),
            "PB-435: Meeting name keeps a few words and When goes on its own row when the form is narrow")
 
+    // PB-457: the same Prepare at the bottom of Quick
+    let dayPrep = read("Sources/LiveTips/Daybook/DayPrep.swift")
+    let quick = part(dayPrep, from: "struct DayQuick: View", to: "private func isOpen(")
+    let runButton = part(dayPrep, from: "struct DayRunButton: View", to: "/// What stands in the way")
+    expect(runButton.components(separatedBy: "L(\"day.prep.run\")").count == 2 && runButton.components(separatedBy: "draft.dayRun()").count == 2
+           && runButton.components(separatedBy: ".disabled(draft.dayBlocked)").count == 2 && runButton.components(separatedBy: "sheet.ui.quick.prepareBrief").count == 2, "PB-457: one Prepare button (text, action, disabled rule, hint) shared by the head and the bottom")
+    expect(part(dayPrep, from: "private func buttons(_ job", to: "/// The call stays").contains("DayRunButton(draft: draft, style: .hero)")
+           && !part(dayPrep, from: "private func buttons(_ job", to: "/// The call stays").contains("L(\"day.prep.run\")"), "PB-457: the head uses the shared Prepare")
+    expect(quick.contains("DayRunButton(draft: draft, style: .bottom") && quick.contains("form; last; DayRunButton"), "PB-457: Quick ends with Prepare after the form and the earlier-call blocks")
+    expect(runButton.components(separatedBy: ".defaultAction").count == 2 && runButton.contains("if style == .hero"), "PB-457: only the head's Prepare is the default button")
+    expect(quick.contains("ScrollViewReader") && quick.contains("proxy.scrollTo(") && quick.contains(".onChange(of: draft.note"), "PB-457: a message after the bottom Prepare is scrolled into view")
+
     let theme = read("../Packages/PacenoteDesign/Sources/PacenoteDesign/PacenoteTheme.swift")
     expect(theme.contains("t.style == .classic || t.style == .daybook ? nil : .uppercase"), "Daybook: no headings in capitals")
 
