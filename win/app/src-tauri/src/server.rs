@@ -12,7 +12,9 @@ use crate::session;
 /// The core modules a page may reach, with the steps each one takes.
 pub const MODULES: &[(&str, &[&str])] = &[
     ("livetips_m0.team_calls", &["orgs", "people", "calls", "overview", "search", "call", "views", "analysis",
-        "sharing", "comments", "comment_add", "comment_edit", "comment_delete", "access", "access_set", "item_edit", "item_add"]),
+        "sharing", "comments", "comment_add", "comment_edit", "comment_delete", "access", "access_set", "item_edit", "item_add",
+        // PB-451 (E7, M20): a lead's tasks and comments on a member's call (the Mac's PB-330)
+        "lead_list", "lead_add", "lead_edit"]),
     ("livetips_m0.calendar_share", &["settings", "set", "home"]),
     ("livetips_m0.org_projects", &["section", "link", "private", "card", "card_save", "registers", "register_change", "register_delete",
         "move", "card_local", "state", "state_save", "state_suggest", "sources", "source_add", "source_remove", "index",
@@ -25,7 +27,7 @@ pub const MODULES: &[(&str, &[&str])] = &[
     // G8: the first-run choice, the account default and the server's mode per project
     ("livetips_m0.storage_prefs", &["status", "confirm", "set_default", "reconcile", "dismiss"]),
     // PB-455 (C13, PB-15 A19): Settings > Team, the levels of the lead's view, the default and the team types
-    ("livetips_m0.team_settings", &["orgs", "view", "set_level", "set_default", "set_team"]),
+    ("livetips_m0.team_settings", &["orgs", "view", "set_level", "set_default", "set_team", "lead_items", "set_lead_items"]),
 ];
 
 /// G5 and H20: the team and phone calendar module; its sync and signout steps run only from the shell (the 5-minute worker, a change
@@ -186,6 +188,7 @@ mod tests {
         assert!(allowed("livetips_m0.team_calls", "calls"));
         assert!(!allowed("livetips_m0.team_calls", "delete"));
         assert!(allowed("livetips_m0.team_calls", "comments") && allowed("livetips_m0.team_calls", "access_set"));
+        assert!(allowed("livetips_m0.team_calls", "lead_add") && allowed("livetips_m0.team_settings", "set_lead_items"));
         assert!(!allowed("livetips_m0.pn_account", "login"));
     }
 

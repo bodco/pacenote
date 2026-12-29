@@ -1,7 +1,7 @@
 // Comments on a call, "Who can open it" and the edit of a colleague's decisions, tasks and risks (team calls, contract
 // v1), over the core's livetips_m0.call_share steps. Shown only where the organization has call_sharing; a server
 // without it (404, 405, 503) hides them. Nothing here is kept on the PC.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { T } from "./i18n";
 import { step, type Answer, type Detail, type Line } from "./team";
 import { Avatar } from "./teamview";
@@ -290,8 +290,10 @@ function ItemForm({ t, kind, first, isNew, busy, save, cancel }: { t: T; kind: K
 }
 
 /** The decisions, tasks or risks of a colleague's call: Comment on one, and with Edit change or add one. */
-export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed, reload }: { t: T; org?: string; d: Detail; kind: Kind; canEdit: boolean;
-  counts?: Map<string, number>; onComment?: (ref: string) => void; changed: (rows: Line[]) => void; reload: (d: Detail) => void }) {
+export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed, reload, footer, after, empty }: { t: T; org?: string; d: Detail; kind: Kind; canEdit: boolean;
+  counts?: Map<string, number>; onComment?: (ref: string) => void; changed: (rows: Line[]) => void; reload: (d: Detail) => void;
+  /** PB-451: under one row (a lead's comments on a task) and after the list (a lead's own tasks) */
+  footer?: (l: Line, index: number) => ReactNode; after?: ReactNode; empty?: ReactNode }) {
   const part = PARTS.find((p) => p.kind === kind) as (typeof PARTS)[number];
   const rows = part.rows(d);
   const [edit, setEdit] = useState<string | null>(null);     // an item's id, or "" for a new one
@@ -339,17 +341,19 @@ export function ItemList({ t, org, d, kind, canEdit, counts, onComment, changed,
   return (
     <div data-testid={`items-${kind}`}>
       <h3 className="itemhead">{t(part.key)}{canEdit && <button type="button" className="link" onClick={() => { setErr(null); setNewer(false); setEdit(""); }}>{t("share.addItem")}</button>}</h3>
-      {rows.length === 0 && edit !== "" && <p className="muted">{t("team.none")}</p>}
+      {rows.length === 0 && edit !== "" && (empty ?? <p className="muted">{t("team.none")}</p>)}
       <ul className="items">
-        {rows.map((l) => (edit === l.id ? <li key={`${l.id}-${l.rev}`}><ItemForm t={t} kind={kind} first={draftOf(l)} busy={busy} save={save(l)} cancel={() => { setEdit(null); setErr(null); setNewer(false); }} /></li> : (
+        {rows.map((l, i) => (edit === l.id ? <li key={`${l.id}-${l.rev}`}><ItemForm t={t} kind={kind} first={draftOf(l)} busy={busy} save={save(l)} cancel={() => { setEdit(null); setErr(null); setNewer(false); }} /></li> : (
           <li key={l.id}>
             <span className={l.status === "done" || l.status === "dropped" || l.status === "closed" || l.status === "reverted" ? "over" : undefined}>{l.text}{l.who ? ` (${l.who})` : ""}{l.due ? `, ${l.due}` : ""}</span>
             {l.status && l.status !== usual && <span className="tag">{t(`share.st.${l.status}`)}</span>}
             {onComment && <button type="button" className={counts?.get(l.id) ? "link has" : "link"} aria-label={`${t("share.comment")}: ${l.text}`} onClick={() => onComment(l.id)}>{t("share.comment")}{counts?.get(l.id) ? ` (${counts.get(l.id)})` : ""}</button>}
             {canEdit && <button type="button" className="link" aria-label={`${t("share.edit")}: ${l.text}`} onClick={() => { setErr(null); setNewer(false); setEdit(l.id); }}>{t("share.edit")}</button>}
+            {footer?.(l, i)}
           </li>
         )))}
       </ul>
+      {after}
       {edit === "" && <ItemForm t={t} kind={kind} first={draftOf()} isNew busy={busy} save={add} cancel={() => { setEdit(null); setErr(null); }} />}
       {err && (
         <div className="row" role="alert">

@@ -86,5 +86,7 @@
   "share.err.replies": "Others have already replied, so more people cannot be let in.",
   "share.err.conflict": "Someone changed this first. Try again.",
   "share.err.denied": "You cannot do this on this call.",
-  "share.at": "At {time}"
+  "share.at": "At {time}",
+  "lead.win.later": "Not sent: no connection to the server. Your text is still in the field, send it again.",
+  "lead.win.done": "Mark done: {text}"
 }

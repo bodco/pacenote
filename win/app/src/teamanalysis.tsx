@@ -3,7 +3,7 @@
 // a private call. A row carries numbers only ("Support 78%"); the colleague's call reads its analysis once, on the
 // lead's click (a served read is a "Who viewed" line); Average score by person has one column per standard, people in
 // name order, no rank and no mark of the highest or lowest. The rules are the core's (livetips_m0.call_analysis_team).
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { T } from "./i18n";
 
 export type Level = "scores" | "evidence";
@@ -43,13 +43,14 @@ function headline(t: T, s: Shown): string {
 }
 
 /** The colleague's analysis, read on the lead's click. `load` is the core's step (`analysis`). */
-export function ColleagueAnalysis({ t, load }: { t: T; load: () => Promise<Shown | null> }) {
+export function ColleagueAnalysis({ t, load, numbers }: { t: T; load: () => Promise<Shown | null>; numbers?: ReactNode }) {
   const [s, setS] = useState<Shown | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const open = () => { setBusy(true); load().then(setS, () => setS(null)).finally(() => setBusy(false)); };
   return (
     <section aria-labelledby="h-colleague-analysis" data-testid="colleague-analysis">
       <h3 id="h-colleague-analysis">{t("team.sec.analysis")}</h3>
+      {numbers}
       {s === undefined ? <button type="button" disabled={busy} onClick={open}>{t("team.sec.analysis")}</button>
         : s === null ? <p className="muted">{t("teamtab.analysis.no_score")}</p> : (
           <>

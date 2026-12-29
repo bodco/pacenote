@@ -5,7 +5,9 @@ session (`OPS`), nothing is stored on the PC and nothing here writes a log.
   - an owner, an admin or a C-level person sets the level of the lead's view (off, scores, evidence), the organization's
     default type of call and the type of every team;
   - a team lead sets the type of their own teams only; a member and a personal space get no control;
-  - `evidence` is sent only with a confirmed tick (`evidence_consent`).
+  - `evidence` is sent only with a confirmed tick (`evidence_consent`);
+  - PB-451 (Mac PB-330): the owner of a team organization has the switch "Leads can add tasks and comments to members' calls"
+    (`lead_items` of GET and PATCH /v1/orgs/{id}/policy); a server whose answer has no such key shows no row.
 
 Which plan the organization is on is not known here (the rights of /v1/me name it for the default organization only), so
 the page offers every level and the server's 403 `plan` answer says it in words (`team.err.plan`).
@@ -21,10 +23,11 @@ from typing import Any, List, Optional
 from . import call_analysis as CA
 from . import call_analysis_run as CAR
 from . import call_sync as CS
+from . import lead_items as LI
 from . import server_step as SS
 from . import shell_access
 
-OPS = ("orgs", "view", "set_level", "set_default", "set_team")
+OPS = ("orgs", "view", "set_level", "set_default", "set_team", "lead_items", "set_lead_items")
 LEVELS = ("off", "scores", "evidence")
 MANAGER_ROLES = ("owner", "admin")
 
@@ -220,6 +223,18 @@ def step_of(api: "CS.Api", req: dict) -> dict:
             return {"ok": False, "error": "bad_preset"}
         o, bad = _patch(api, base + "/teams/" + team, body)
         return bad or {"ok": True}
+    if op in ("lead_items", "set_lead_items"):
+        raw = next((g for g in me.get("organizations") or [] if isinstance(g, dict) and _id(g.get("id")) == org), None) if isinstance(me, dict) else None
+        if not LI.owns_switch(raw):
+            return {"ok": False, "error": "not_allowed"}
+        if op == "lead_items":
+            code, d = api.call("GET", base + "/policy")
+            on = LI.policy_on(SS.obj(d)) if code == 200 else None
+            return {"ok": True, "shown": on is not None, "on": on is True}
+        if not isinstance(a.get("on"), bool):
+            return {"ok": False, "error": "bad_value"}
+        o, bad = _patch(api, base + "/policy", {LI.POLICY_KEY: a["on"]})
+        return bad or {"ok": True, "shown": True, "on": a["on"]}
     return {"ok": False, "error": "unknown op"}
 
 

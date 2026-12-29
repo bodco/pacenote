@@ -232,4 +232,4 @@ def test_a_refused_write_names_the_problem_for_the_page():
 def test_the_core_runs_through_run_step_signed_in_only():
     out = SS.run_step({"op": "orgs"}, "https://api.example.test", "test", lambda a, r: TS.step_of(a, r))
     assert out == {"ok": False, "error": "not signed in", "signed_in": False}
-    assert TS.OPS == ("orgs", "view", "set_level", "set_default", "set_team")
+    assert TS.OPS == ("orgs", "view", "set_level", "set_default", "set_team", "lead_items", "set_lead_items")    # PB-451 adds the owner's switch

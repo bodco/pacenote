@@ -35,11 +35,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import call_analysis_team as CAT
 from . import call_share as SH
+from . import lead_items as LI
+from . import team_call_notes as TN
 from . import server_step as SS
 from . import shell_access
 
 PERIODS = ("days7", "days30", "days90", "quarter", "custom", "exact")
-OPS = ("orgs", "people", "calls", "overview", "search", "call", "views", "analysis") + SH.OPS
+OPS = ("orgs", "people", "calls", "overview", "search", "call", "views", "analysis") + SH.OPS + LI.OPS
 MAX_PEOPLE = 50          # the server's limit of `owners` and `people` in one query
 MAX_PAGES = 10           # 100 calls a page: a day, week or month shows at most 1000 calls and says so
 
@@ -331,6 +333,12 @@ def detail(o: Any) -> Optional[dict]:
             "recording": drive_url(rec.get("web_view_link")), "transcript": drive_url(tr.get("web_view_link"))}
 
 
+def detail_with_page(raw: Any, owner: str = "") -> Optional[dict]:
+    """The call and, with it, the lead's page of it in blocks (PB-329): the window needs no second request."""
+    d = detail(raw)
+    return None if d is None else dict(d, page=TN.page(d, owner))
+
+
 def all_pages(api, org: str, f: dict) -> Optional[dict]:
     """Every page of the period, at most MAX_PAGES; `capped` when the server has more. None: not understood."""
     items: List[dict] = []
@@ -475,10 +483,13 @@ def step(api, req: dict, now: Optional[_dt.datetime] = None) -> dict:
         cid = str(req.get("id") or "")
         if not cid or "/" in cid or "?" in cid:
             return {"ok": False, "error": "no call"}
-        d = detail(SS.get_json(api, "/v1/calls/" + urllib.parse.quote(cid, safe="") + "?" + query([("org_id", org)])))
+        d = detail_with_page(SS.get_json(api, "/v1/calls/" + urllib.parse.quote(cid, safe="") + "?" + query([("org_id", org)])),
+                             str(req.get("owner") or ""))
         return {"ok": d is not None, "call": d}
     if op in SH.OPS:
         return SH.step(api, req, org, detail)
+    if op in LI.OPS:
+        return LI.step(api, req, org)
     return {"ok": False, "error": f"unknown op {op!r}"}
 
 

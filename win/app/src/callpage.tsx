@@ -22,6 +22,7 @@ import { MovePanel } from "./callmove";
 import { usePulled } from "./pulled";
 import { ServerSyncRow, type OnServer } from "./callsync";
 import { OwnSharing } from "./callshare";
+import { LeadMember } from "./leaditems";
 import { CallPhonePrep } from "./phoneprep";
 import { ContinueButton } from "./continue";
 import { CallListsPanel } from "./calllists";
@@ -298,6 +299,7 @@ function CallPageBody({ c, id, back, tab: first, openOther, openSeries }: PagePr
         onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
       {server && <CallPhonePrep t={t} serverId={server.id} title={title} start={page?.start} report={c.report} />}
       {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
+      {server && <LeadMember key={`lead-${server.id}`} t={t} org={server.org} id={server.id} />}
     </section>
   );
   return (

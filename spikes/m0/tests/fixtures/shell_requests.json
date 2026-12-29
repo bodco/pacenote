@@ -105,14 +105,19 @@
         "access",
         "access_set",
         "item_edit",
-        "item_add"
+        "item_add",
+        "lead_list",
+        "lead_add",
+        "lead_edit"
       ],
       "livetips_m0.team_settings": [
         "orgs",
         "view",
         "set_level",
         "set_default",
-        "set_team"
+        "set_team",
+        "lead_items",
+        "set_lead_items"
       ]
     }
   },
