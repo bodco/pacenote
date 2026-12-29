@@ -79,7 +79,9 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     is `recorder/src/meeting_end.py`, run by the recorder) and offers to start tips when a meeting app takes the
     microphone or a Google Calendar call begins while it is held (D9, `calendar_offer`). `calls.rs` lists the calls and reads notes by id, `history.rs` runs the
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
-    `callpage.tsx` is the call page, `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
+    `callpage.tsx` is the call page (PB-400: Back, the head with Follow-up and the three dots, Summary, Tasks, Transcript,
+    the side column; the notes shown without their Decisions and Risks, `call_history page` > `notes_shown`),
+    `meetingpage.tsx` the call's page before it (Preparation, Tasks, Earlier calls; Home's form Plan a call keeps only `PrepareEntry`, its calendar event `PlanEvent` lives in `App.tsx`), `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
     Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
     the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
     `src/GoogleCalendar.tsx` (Settings). `mscal.rs` keeps the Outlook calendar's Microsoft accounts (PB-456, rules/microsoft.yaml:

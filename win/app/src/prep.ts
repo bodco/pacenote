@@ -40,6 +40,14 @@ export function prepBaseFor(title: string, p: Prepared | null = current): string
   return p && norm(title) !== "" && norm(p.title) === norm(title) ? p.base : null;
 }
 
+/** PB-400: the earlier calls of a meeting on its page before the call, the calls with the same title (the loose match
+ * of prepBaseFor), newest first. */
+export function earlierCalls<R extends { id: string; title: string; date: string; time?: string | null }>(rows: R[], title: string): R[] {
+  if (!norm(title)) return [];
+  return rows.filter((r) => norm(r.title) === norm(title))
+    .sort((a, b) => `${b.date} ${b.time ?? ""}`.localeCompare(`${a.date} ${a.time ?? ""}`));
+}
+
 /** The progress line of the core (localprep.say stages), in the window's words. */
 export function stepText(t: T, s: PrepStep | null): string {
   if (!s) return t("prep.running");

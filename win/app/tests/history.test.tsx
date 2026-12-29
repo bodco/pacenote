@@ -64,7 +64,11 @@ describe("the shapes of the core's answers", () => {
     const p = pageOf(PAGE);
     expect(p.lines.length).toBe(2);
     expect(p.quality).toEqual({ minutes: 34, lines: 2, tips: 1, help_now: 0 });
-    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false, lists: { decisions: [], risks: [], agenda: [] } });
+    expect(pageOf(null)).toEqual({ title: "", start: "", lines: [], tips: [], quality: null, cut: false, lists: { decisions: [], risks: [], agenda: [] }, tasks: [], notesShown: null });
+    // PB-400: the call's tasks and the notes the page shows (without the lists) come with the page
+    const withTasks = pageOf({ lists: { tasks: [{ owner: "Emily", text: "send the plan", due: "Friday", mine: false, t: "10:00:00" }, { text: "" }] }, notes_shown: "# Notes" });
+    expect(withTasks.tasks).toEqual([{ owner: "Emily", text: "send the plan", due: "Friday", mine: false, t: "10:00:00" }]);
+    expect(withTasks.notesShown).toBe("# Notes");
     expect(pageOf({ lists: { decisions: [{ text: "Ship" }, { text: "" }, 5], risks: "x" } }).lists).toEqual({ decisions: [{ t: "", text: "Ship", by: "" }], risks: [], agenda: [] });
     expect(pageOf({ lines: "x", tips: [{ gist: 5 }] }).tips[0]?.gist).toBe("");
     expect(qualityOf({})).toBeNull();
@@ -297,6 +301,13 @@ describe("the call page", () => {
     fireEvent.click(await screen.findByLabelText("Open the call Weekly sync with Mike"));
     await screen.findByRole("heading", { name: "Weekly sync with Mike" });
   };
+  // PB-400: Tips shown, Open folder, Export, Change project and Delete are in the three dots menu; a choice runs after
+  // the menu closed (Menu's setTimeout)
+  const more = async (item: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "More about this call" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: item }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  };
 
   it("owed notes (QA live, 0.36.1): a call without notes offers Make meeting notes in the Mac's words", async () => {
     answers.pn_calls_list = [{ ...ROW, hasNotes: false }, OLD];
@@ -388,6 +399,23 @@ describe("the call page", () => {
     expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
   });
 
+  it("opens the page of the series from the call page's side column, and Back leads to the call (PB-450 on PB-400's page)", async () => {
+    const row = (id: string, title: string, date: string) => ({ id, title, date, time: "10:00" });
+    answers.pn_series = (a: unknown) => (a as { op: string }).op === "page"
+      ? { ok: true, id: "s-1", name: "Weekly sync", project: "Pacenote", titles: ["weeklysync"],
+        calls: [{ id: ROW.id, title: "Weekly sync", date: "2026-12-08", time: "10:00", minutes: 30, decisions: [] }], left: [], changed: [], force: [] }
+      : { ok: true, id: "", name: "Weekly sync", manual: false, project: "Pacenote", members: [row(ROW.id, "Weekly sync", "2026-12-08")], suggested: [], earlier: [] };
+    await open();
+    const side = await screen.findByTestId("call-side");
+    fireEvent.click(await within(side).findByTestId("series-open"));
+    const page = await screen.findByTestId("series-page");
+    expect(within(page).getByRole("heading", { level: 1 }).textContent).toBe("Weekly sync");
+    expect(calls.find((c) => c.cmd === "pn_series" && (c.args as { op: string }).op === "page")?.args).toEqual({ op: "page", id: ROW.id });
+    fireEvent.click(within(page).getByRole("button", { name: /^Back/ }));
+    expect(await screen.findByTestId("call-side")).toBeTruthy();
+    expect(screen.queryByTestId("series-page")).toBeNull();
+  });
+
   it("analyzes the call against a standard on a click and shows the run (C13)", async () => {
     const presets = [{ key: "regular", name: "Regular", needs_method: false }, { key: "sales", name: "Sales", needs_method: true }, { key: "project", name: "Project", needs_method: false }];
     const run = { id: "r1", at: "2026-12-20T12:00:00Z", preset: "regular", preset_name: "Regular", for_me_only: false, state: "scored", score: 64,
@@ -465,7 +493,8 @@ describe("the call page", () => {
     fireEvent.change(screen.getByLabelText("Find in the transcript"), { target: { value: "budget" } });
     expect(screen.getByTestId("transcript").querySelectorAll("li")).toHaveLength(1);
     expect(screen.getByText("1 of 2 lines")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Tips (1)" }));
+    await more("Tips shown (1)");
+    expect(screen.getByRole("tab", { name: "Tips (1)", selected: true })).toBeTruthy();
     const tips = await screen.findByTestId("tips");
     expect(tips.textContent).toContain("Ask for the new date");
     expect(tips.textContent).toContain("Say: When in March?");
@@ -474,7 +503,7 @@ describe("the call page", () => {
   it("opens this call's folder by its id", async () => {
     answers.pn_open_call = null;
     await open();
-    fireEvent.click(screen.getByText("Open folder"));
+    await more("Open folder");
     await waitFor(() => expect(calls.find((c) => c.cmd === "pn_open_call")?.args).toEqual({ what: "folder", id: ROW.id }));
   });
 
@@ -492,7 +521,11 @@ describe("the call page", () => {
     // QA live (0.36.1): Delete is hidden here, so the note names the way to delete it
     expect(screen.getByTestId("m2-readonly").textContent).toContain("Pacenote server and a copy on this PC");
     expect(await screen.findByTestId("lists-readonly")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Delete call..." })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More about this call" }));
+    expect(screen.getByRole("menuitem", { name: "Export..." })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Delete call..." })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Change project…" })).toBeNull();
+    expect(screen.queryByText("Delete call...")).toBeNull();
     expect(calls.some((c) => c.cmd === "pn_call_sync")).toBe(false);
     cleanup();
     calls.length = 0;
@@ -508,7 +541,8 @@ describe("the call page", () => {
     await open();
     await screen.findByTestId("notes-body");
     expect(calls.some((c) => c.cmd === "pn_m2_open")).toBe(false);
-    expect(screen.getByRole("button", { name: "Delete call..." })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More about this call" }));
+    expect(screen.getByRole("menuitem", { name: "Delete call..." }).className).toContain("danger");
     expect(screen.queryByTestId("m2-readonly")).toBeNull();
   });
 
@@ -523,7 +557,7 @@ describe("the call page", () => {
     answers.pn_call_followup = { ok: true, subject: "Next steps", body: "Hi Mike,\nthe plan by Friday." };
     answers.pn_open_mail = false;
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Follow-up" }));
     fireEvent.click(screen.getByText("Write a follow-up email"));
     const box = await screen.findByTestId("followup");
     const subject = within(box).getByLabelText("Subject") as HTMLInputElement;
@@ -541,7 +575,7 @@ describe("the call page", () => {
   it("W15 (C5): the draft says how many recurring corrections it used; Copy and a revision log the hand edits", async () => {
     answers.pn_call_followup = { ok: true, subject: "Next steps", body: "Hi Mike,\nPricing is attached.", lessons: 2 };
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Follow-up" }));
     fireEvent.click(screen.getByText("Write a follow-up email"));
     expect((await screen.findByTestId("followup-lessons")).textContent).toBe("Uses 2 of your recurring corrections");
     const box = screen.getByTestId("followup");
@@ -557,12 +591,12 @@ describe("the call page", () => {
   it("the follow-up works without a key (Claude Code stands in, W15), and a failed draft gets a plain lead", async () => {
     answers.pn_key_status = false;
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Follow-up" }));
     expect(screen.getByText("A follow-up email needs a Claude API key or Claude Code (Settings).")).toBeTruthy();
     cleanup();
     answers.pn_ai_way = { key: false, claudeCode: true, route: "code" };   // win-qa-live: no key, Claude Code on PATH
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Follow-up" }));
     expect(await screen.findByText("Write a follow-up email")).toBeTruthy();
     expect(screen.queryByText("A follow-up email needs a Claude API key or Claude Code (Settings).")).toBeNull();
     cleanup();
@@ -570,7 +604,7 @@ describe("the call page", () => {
     answers.pn_key_status = true;
     answers.pn_call_followup = new Error("claude: 401 invalid x-api-key");
     await open();
-    fireEvent.click(screen.getByRole("tab", { name: "Follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Follow-up" }));
     fireEvent.click(screen.getByText("Write a follow-up email"));
     expect((await screen.findByTestId("followup-error")).textContent).toContain("Could not write the follow-up email.");
   });
@@ -593,7 +627,7 @@ describe("the call page", () => {
   it("W15 (C11): after Delete call, Home's recent calls no longer list the call", async () => {
     answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     await screen.findByText(/1 files of this call|1 file/);
     answers.pn_calls_list = [];
     fireEvent.click(screen.getByText("Delete"));
@@ -605,7 +639,7 @@ describe("the call page", () => {
   it("W15: Delete call says what goes and sends the call's id only", async () => {
     answers.pn_call_delete = { key: "k", files: ["a", "b"], folder: "f", bytes: 1_400_000, state: "deleted" };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     expect(await screen.findByText(/2 files of this call \(1.4 MB\)/)).toBeTruthy();
     fireEvent.click(screen.getByText("Delete"));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" }));
@@ -614,7 +648,7 @@ describe("the call page", () => {
   it("G8 (SX3Delete): in a project kept on the Pacenote server, Export first is the default and deletes nothing", async () => {
     answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, mode: "server", state: "deleted" };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     expect(await screen.findByText("Choose what to do. Nothing is deleted until you choose.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     const first = screen.getByRole("button", { name: "Export first (recommended)" });
@@ -622,7 +656,7 @@ describe("the call page", () => {
     fireEvent.click(first);
     expect(emitted).toHaveBeenCalledWith("pn://goto", "settings:storage.where");
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
     // G8 (M2, sweep): a call still here in a project on the server alone takes the server's delete, never the plain one
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "copy_delete" }));
@@ -633,7 +667,7 @@ describe("the call page", () => {
     answers.pn_call_delete = { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
     answers.pn_call_sync = { status: { kind: "synced", at: 1 } };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     const box = (await screen.findByTestId("delete-server")).querySelector("input")!;
     expect(box.checked).toBe(true);
     answers.pn_call_sync = { ok: false, error: "signed_out" };
@@ -652,7 +686,7 @@ describe("the call page", () => {
     answers.pn_call_delete = (a: unknown) => (a as { op: string }).op === "copy_delete" ? copy
       : { key: "k", files: ["a"], folder: "", bytes: 1000, mode: "server_copy", state: "deleted" };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     fireEvent.click(await screen.findByRole("button", { name: "Delete everywhere" }));
     expect(await screen.findByText(/nothing was deleted on this PC \(no connection to the Pacenote server\)/)).toBeTruthy();
     expect(invoke).not.toHaveBeenCalledWith("pn_call_delete", { id: expect.any(String), op: "delete" });
@@ -669,7 +703,7 @@ describe("the call page", () => {
   it("G8 (M2): the refusal for a call whose files left this PC names the way to delete it", async () => {
     answers.pn_call_delete = () => { throw "This call is kept on the Pacenote server: to delete or move it on Windows, first keep the project on Pacenote server and a copy on this PC, then choose Delete everywhere"; };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     expect(await screen.findByText(/To delete it, choose Pacenote server and a copy on this PC under Where this project is kept/)).toBeTruthy();
   });
 
@@ -682,7 +716,7 @@ describe("the call page", () => {
       return { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
     };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     const box = (await screen.findByTestId("delete-notion")).querySelector("input")!;
     expect(box.checked).toBe(true);
     fireEvent.click(screen.getByText("Delete"));
@@ -710,7 +744,7 @@ describe("the call page", () => {
       return { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
     };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     const block = await screen.findByTestId("delete-extras");
     expect(block.textContent).toContain("Made from this call");
     expect(block.textContent).toContain("use plan b, a damaged one");
@@ -743,7 +777,7 @@ describe("the call page", () => {
       return { key: "k", files: ["a"], folder: "", bytes: 1000, state: "deleted" };
     };
     await open();
-    fireEvent.click(screen.getByText("Delete call..."));
+    await more("Delete call...");
     const call = (await screen.findByTestId("delete-hubspot")).querySelector("input")!;
     expect(call.checked).toBe(true);
     const block = screen.getByTestId("delete-hubspot-extras");
@@ -771,7 +805,7 @@ describe("the call page", () => {
     ], current: "acme" };
     answers.pn_call_move = { ok: true, project: "Globex", moved: 4 };
     await open();
-    fireEvent.click(screen.getByText("Change project\u2026"));
+    await more("Change project\u2026");
     const to = (await screen.findByTestId("move-to")) as HTMLSelectElement;
     expect([...to.options].map((o) => o.value)).toEqual(["globex"]);
     fireEvent.click(screen.getByText("Change"));
@@ -783,9 +817,82 @@ describe("the call page", () => {
     answers.pn_projects = { projects: [{ slug: "globex", name: "Globex", root: "C:/p/globex", missing: false, language: "", about: "" }], current: "" };
     answers.pn_call_move = { ok: false, code: "collision", error: "already in the new project: a.md" };
     await open();
-    fireEvent.click(screen.getByText("Change project\u2026"));
+    await more("Change project\u2026");
     fireEvent.click(await screen.findByText("Change"));
     expect((await screen.findByTestId("move-error")).textContent).toBe("The call was not moved: already in the new project: a.md. Nothing changed.");
+  });
+
+  it("PB-400: Back is at the top left, the tabs are Summary, Tasks and Transcript, Delete is red in the three dots", async () => {
+    await open();
+    await screen.findByTestId("quality");             // the page is read: the menu names the tips with their number
+    const main = screen.getByRole("main");
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(back.closest(".pagebar")).toBeTruthy();
+    // Back comes before the title and everything else of the page
+    expect(main.querySelector("button")).toBe(back);
+    expect(back.compareDocumentPosition(screen.getByRole("heading", { name: "Weekly sync with Mike" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["Summary", "Tasks", "Transcript"]);
+    // no button of its own for the actions the Mac keeps behind "..."
+    for (const gone of ["Delete call...", "Open folder", "Export...", "Change project…"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More about this call" }));
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((x) => x.textContent)).toEqual(["Tips shown (1)", "Open folder", "Export...", "Change project…", "Delete call..."]);
+    expect(items[items.length - 1]!.className).toContain("danger");
+    fireEvent.click(back);
+    await screen.findByLabelText("Open the call Weekly sync with Mike");
+  });
+
+  it("PB-400: the summary is the main column's first part; recording, analysis and the rest stand in the side column", async () => {
+    answers.pn_call_analysis = { ok: true, runs: [], presets: [], default: "regular", too_short: false, unreadable: false };
+    await open();
+    const notes = await screen.findByTestId("notes-body");
+    const mainCol = screen.getByTestId("call-main");
+    const side = screen.getByTestId("call-side");
+    expect(mainCol.closest(".col-main")).toBeTruthy();
+    expect(side.closest("aside.col-side")).toBeTruthy();
+    expect(mainCol.contains(notes)).toBe(true);
+    expect(side.contains(notes)).toBe(false);
+    expect(side.contains(await screen.findByTestId("analysis"))).toBe(true);
+    // the quality line and the notes lead the main column, before the lists
+    await waitFor(() => expect(mainCol.firstElementChild?.getAttribute("data-testid")).toBe("quality"));
+    // the side stays while another tab is open (the server row feeds the phone preparation and the sharing)
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+    expect(screen.getByTestId("call-side").contains(screen.getByTestId("analysis"))).toBe(true);
+  });
+
+  it("PB-400: decisions and risks show once, in the lists edited in place; Copy keeps the full notes", async () => {
+    answers.pn_call_notes = "# Notes\n## Summary\nThe budget moved.\n## Decisions\n- Ship the beta in March\n## Risks\n- The vendor may be late";
+    answers.pn_call_page = { ...PAGE, notes_shown: "# Notes\n## Summary\nThe budget moved.",
+      lists: { decisions: [{ t: "", text: "Ship the beta in March", by: "" }], risks: [{ t: "", text: "The vendor may be late" }], agenda: [] } };
+    answers.pn_call_lists_edit = { ok: true, lists: { decisions: [{ t: "", text: "Ship the beta in April", by: "" }], risks: [{ t: "", text: "The vendor may be late" }], agenda: [] } };
+    await open();
+    const notes = await screen.findByTestId("notes-body");
+    await waitFor(() => expect(screen.getByTestId("notes-body").textContent).not.toContain("Ship the beta"));
+    expect(notes.textContent).toContain("The budget moved.");
+    expect(notes.textContent).not.toContain("vendor");
+    expect(screen.getAllByDisplayValue("Ship the beta in March")).toHaveLength(1);
+    expect(screen.getAllByDisplayValue("The vendor may be late")).toHaveLength(1);
+    expect(screen.getByRole("main").textContent?.split("Ship the beta in March").length).toBe(1);   // only in the field
+    const field = screen.getByDisplayValue("Ship the beta in March");
+    fireEvent.change(field, { target: { value: "Ship the beta in April" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(calls.find((c) => c.cmd === "pn_call_lists_edit")?.args).toEqual({ id: ROW.id, list: "decisions", items: [{ t: "", text: "Ship the beta in April", by: "" }] }));
+    fireEvent.click(within(screen.getByTestId("notes-actions")).getByText("Copy"));
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(answers.pn_call_notes));
+  });
+
+  it("PB-400: the Tasks tab lists the call's tasks with who and when", async () => {
+    answers.pn_call_page = { ...PAGE, lists: { decisions: [], risks: [], agenda: [],
+      tasks: [{ owner: "Emily", text: "send the plan", due: "Friday", mine: false, t: "" }, { owner: "", text: "book the room", due: "", mine: true, t: "" }] } };
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    const box = await screen.findByTestId("call-tasks");
+    expect([...box.querySelectorAll("li")].map((x) => x.textContent)).toEqual(["Emily: send the plan (due Friday)", "You: book the room"]);
+    cleanup();
+    answers.pn_call_page = PAGE;
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect((await screen.findByTestId("call-tasks-none")).textContent).toBe("Nothing here.");
   });
 
   it("speaks Ukrainian", async () => {
@@ -793,6 +900,8 @@ describe("the call page", () => {
     render(<App />);
     fireEvent.click(await screen.findByLabelText("Відкрити дзвінок Weekly sync with Mike"));
     expect(await screen.findByRole("tab", { name: "Розшифровка" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Лист після дзвінка" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Задачі" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Лист після дзвінка" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Більше про цей дзвінок" })).toBeTruthy();
   });
 });

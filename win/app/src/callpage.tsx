@@ -1,8 +1,11 @@
-// The call page (slice 3, W10; the Mac's CallPage.swift): Summary (the local numbers and the notes), Transcript, Tips
-// shown, Follow-up (an email draft to edit, copy or open in the mail app), and Open folder. The shell reads the files
-// through the core by the call's id; the page never sends a path.
+// The call page (slice 3, W10; PB-400: the Mac's DayCallPage in the Daybook layout). Back at the top left; the head with
+// the title, Continue call, Follow-up and the three dots (Tips shown, Open folder, Export, Change project, Delete in
+// red); the tabs Summary (the numbers, the notes without their Decisions and Risks, the lists edited in place), Tasks
+// and Transcript; the side column with the recording, Drive, Meet, HubSpot, Sales, the series, the analysis and the
+// server copy. The shell reads the files through the core by the call's id; the page never sends a path.
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { copyText, filterLines, followupOf, pageOf, type Followup, type Page } from "./history";
 import { CallRecording, CallSales } from "./modesview";
@@ -28,9 +31,12 @@ import { dayLabel, OrgStateUpdateLine } from "./orgctx";
 import { SpeakerLines, SpeakersBlock, useSpeakers } from "./speakers";
 import { markSwitch } from "./stallwatch";
 import { allow } from "./gate";
+import { Columns, Menu, type MenuItem } from "./daybook";
 
-type Tab = "summary" | "transcript" | "tips" | "followup";
-const TABS: Tab[] = ["summary", "transcript", "tips", "followup"];
+// PB-400 (the Mac's DayCallPage): Summary, Tasks and Transcript are the tabs; Tips shown and Follow-up open from the
+// head (Follow-up, the three dots) and stand as a fourth tab while open
+type Tab = "summary" | "tasks" | "transcript" | "tips" | "followup";
+const TABS: Tab[] = ["summary", "tasks", "transcript"];
 
 function Transcript({ c, page, id }: { c: Ctx; page: Page; id: string }) {
   const { t } = c;
@@ -147,7 +153,34 @@ function FollowupTab({ c, id }: { c: Ctx; id: string }) {
   );
 }
 
+/** PB-400: the call's tasks by call_lists' one rule, "who: what (due)"; they are marked done in Tasks (the register). */
+function CallTasks({ c, page }: { c: Ctx; page: Page }) {
+  const { t } = c;
+  if (!page.tasks.length) return <p className="muted" data-testid="call-tasks-none">{t("page.tasks.none")}</p>;
+  return (
+    <div data-testid="call-tasks">
+      <p className="muted">{t("callpageWin.tasks.from")}</p>
+      <ul className="plain">
+        {page.tasks.map((x, i) => {
+          const who = x.mine === true ? t("callpageWin.tasks.mine") : x.owner;
+          return (
+            <li key={`${x.text}-${i}`}>
+              {who ? <b>{who}: </b> : null}{x.text}
+              {x.due && <span className="muted"> ({t("callpageWin.tasks.due", { due: x.due })})</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void; openSeries?: (id: string) => void };
+
+/** Back at the top left of a call's page (the Mac's DayCallPage). */
+function PageBar({ c, back }: { c: Ctx; back: () => void }) {
+  return <div className="pagebar"><button type="button" className="back" onClick={back}>{c.t("notes.back")}</button></div>;
+}
 
 /** G8 (M2): a call kept on the Pacenote server alone (its files left this PC after a verified upload) brings its text
  * back from the server first (`pn_m2_open`, the Mac's RemoteOpen.openOwn); offline the page says the server cannot be
@@ -174,12 +207,12 @@ export function CallPage(props: PageProps) {
   }, [id, far]);
   if (state === "ok") return <CallPageBody {...props} />;
   return (
-    <main className="screen" aria-labelledby="h">
+    <main className="screen callpage" aria-labelledby="h">
+      <PageBar c={c} back={back} />
       <h1 tabIndex={-1} id="h">{row?.title || t("notes.title")}</h1>
       {state === "wait" && <p className="muted" aria-live="polite" data-testid="m2-opening">{t("transcript.fromServer")}</p>}
       {state === "down" && <p className="muted" role="status" data-testid="m2-down">{t("storage.serverDown")}</p>}
       {state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
-      <div className="row actions"><button onClick={back}>{t("notes.back")}</button></div>
     </main>
   );
 }
@@ -198,12 +231,19 @@ function CallPageBody({ c, id, back, tab: first, openOther, openSeries }: PagePr
   const [panel, setPanel] = useState<"export" | "delete" | "move" | null>(null);
   const h = useRef<HTMLHeadingElement>(null);
   const [pulls, setPulls] = useState(0);      // C10: this call changed on the phone: its lists and notes are read again
-  usePulled(() => {
+  // the page again (its lists and the notes it shows): a change on the phone, or notes written on this page
+  const reread = () => {
     optional<unknown>("pn_call_page", { id }).then((r) => {
       if (r.available) setPage(pageOf(r.value));
       setPulls((n) => n + 1);
     }, () => {});
-  }, id);
+  };
+  usePulled(reread, id);
+  // notes written again (Rewrite notes, owed notes): the notes the page shows come with the page, so it is read again
+  useEffect(() => {
+    const sub = listen<{ ok: boolean; id?: string }>("pn://call-notes", (e) => { if (e.payload.ok && e.payload.id === id) reread(); });
+    return () => { sub.then((f) => f()).catch(() => {}); };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => h.current?.focus(), []);
   useEffect(() => {
     const opened = performance.now();      // H14 (PB-164): the switch from the click until the page's data shows
@@ -219,60 +259,85 @@ function CallPageBody({ c, id, back, tab: first, openOther, openSeries }: PagePr
     );
   }, [id]);
   const title = row?.title || page?.title || t("notes.title");
-  const needsPage = (x: Tab) => x === "transcript" || x === "tips";
+  const needsPage = (x: Tab) => x === "tasks" || x === "transcript" || x === "tips";
+  const tipsName = page ? t("callpageWin.tipsN", { n: page.tips.length }) : t("callpage.tab.tips");
+  const tabName = (x: Tab) => (x === "tips" ? (page ? `${t("callpage.tab.tips")} (${page.tips.length})` : t("callpage.tab.tips"))
+    : x === "tasks" ? t("page.tab.tasks") : t(`callpage.tab.${x}`));
+  const shownTabs: Tab[] = TABS.includes(tab) ? TABS : [...TABS, tab];
+  // PB-400: what the Mac keeps behind "..." on the call page; Delete last and red
+  const more: MenuItem[] = [
+    { label: tipsName, run: () => setTab("tips") },
+    "divider",
+    { label: t("after.folder"), run: () => c.openCall("folder", id) },
+    { label: t("w15.export.open"), run: () => setPanel("export") },
+    ...(readOnly ? [] : [{ label: t("reassign.menu"), run: () => setPanel("move") }]),
+    ...(readOnly ? [] : ["divider" as const, { label: t("w15.delete.open"), run: () => setPanel("delete"), danger: true }]),
+  ];
+  const summary = (
+    <>
+      {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
+      {row && !row.hasNotes && !made ? (readOnly ? <p className="muted">{t("notes.empty")}</p> : <MakeNotes c={c} id={id} made={() => { setMade(true); reread(); }} />)
+        : <NotesBody key={`notes${pulls}${made ? "m" : ""}`} c={c} id={id} shown={page?.notesShown} />}
+      {page && <CallListsPanel key={`lists${pulls}`} t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
+      {!readOnly && page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
+        decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
+    </>
+  );
+  // PB-400: what stands beside the notes (the Mac's links under them); always mounted, so the server row keeps the
+  // phone preparation and the sharing of the call on every tab
+  const side = (
+    <section className="card" aria-label={t("callpageWin.side")} data-testid="call-side">
+      <CallRecording t={t} id={id} report={c.report} />
+      <CallDrive c={c} id={id} />
+      {!readOnly && <CallMeet c={c} id={id} title={row?.title || page?.title} />}
+      {!readOnly && <CallHubSpot c={c} id={id} />}
+      {!readOnly && <CallSales t={t} id={id} report={c.report} />}
+      <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} openPage={openSeries ? () => openSeries(id) : undefined} />
+      {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
+      {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
+        onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
+      {server && <CallPhonePrep t={t} serverId={server.id} title={title} start={page?.start} report={c.report} />}
+      {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
+    </section>
+  );
   return (
-    <main className="screen" aria-labelledby="h">
-      <h1 ref={h} tabIndex={-1} id="h">{title}</h1>
-      <ContinueButton c={c} id={id} />
-      {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}{row.minutes !== null ? `, ${lengthText(t, row.minutes)}` : ""}</p>}
-      <div role="tablist" aria-label={t("callpage.tabs")} className="row tabs">
-        {TABS.map((x) => (
-          <button key={x} role="tab" id={`tab-${x}`} aria-selected={tab === x} aria-controls="tabpanel" className={tab === x ? "primary" : ""} onClick={() => setTab(x)}>
-            {t(`callpage.tab.${x}`)}{x === "tips" && page ? ` (${page.tips.length})` : ""}
-          </button>
-        ))}
-      </div>
-      {readOnly && <p className="note" role="note" data-testid="m2-readonly">{t("callpageWin.m2ReadOnly")}</p>}
-      {!readOnly && (tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
-      <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`}>
-        {tab === "summary" && (
-          <>
-            {page?.quality && <p data-testid="quality"><b>{summaryText(t, page.quality)}</b></p>}
-            <CallRecording t={t} id={id} report={c.report} />
-            <CallDrive c={c} id={id} />
-            {!readOnly && <CallMeet c={c} id={id} title={row?.title || page?.title} />}
-            {!readOnly && <CallHubSpot c={c} id={id} />}
-            {!readOnly && <CallSales t={t} id={id} report={c.report} />}
-            {page && <CallListsPanel key={`lists${pulls}`} t={t} id={id} lists={page.lists} report={c.report} readOnly={readOnly} />}
-            {!readOnly && page && <OrgStateUpdateLine t={t} where={{}} day={dayLabel(page.start, c.lang)}
-              decisions={page.lists.decisions.map((x) => x.text)} risks={page.lists.risks.map((x) => x.text)} />}
-            <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} openPage={openSeries ? () => openSeries(id) : undefined} />
-            {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
-            {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
-              onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}
-            {server && <CallPhonePrep t={t} serverId={server.id} title={title} start={page?.start} report={c.report} />}
-            {row && !row.hasNotes && !made ? (readOnly ? <p className="muted">{t("notes.empty")}</p> : <MakeNotes c={c} id={id} made={() => setMade(true)} />)
-              : <NotesBody key={`notes${pulls}${made ? "m" : ""}`} c={c} id={id} />}
-            {server && <OwnSharing key={server.id} t={t} lang={c.lang} org={server.org} id={server.id} />}
-          </>
-        )}
-        {needsPage(tab) && state === "loading" && <p className="muted" aria-live="polite">{t("callpage.loading")}</p>}
-        {needsPage(tab) && state === "unavailable" && <p className="muted">{t("app.unavailable")}</p>}
-        {needsPage(tab) && state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
-        {tab === "transcript" && page && <Transcript c={c} page={page} id={id} />}
-        {tab === "tips" && page && <Tips c={c} page={page} />}
-        {tab === "followup" && <FollowupTab c={c} id={id} />}
-      </section>
-      <div className="row actions">
-        <button onClick={() => c.openCall("folder", id)}>{t("after.folder")}</button>
-        <button onClick={() => setPanel("export")}>{t("w15.export.open")}</button>
-        {!readOnly && <button onClick={() => setPanel("move")}>{t("reassign.menu")}</button>}
-        {!readOnly && <button className="ghost" onClick={() => setPanel("delete")}>{t("w15.delete.open")}</button>}
-        <button onClick={back}>{t("notes.back")}</button>
-      </div>
+    <main className="screen callpage" aria-labelledby="h">
+      <PageBar c={c} back={back} />
+      <header className="callhead">
+        <div>
+          <h1 ref={h} tabIndex={-1} id="h">{title}</h1>
+          {row && <p className="muted">{row.date}{row.time ? ` ${row.time}` : ""}{row.minutes !== null ? `, ${lengthText(t, row.minutes)}` : ""}</p>}
+        </div>
+        <div className="head-actions">
+          <ContinueButton c={c} id={id} />
+          <button type="button" className={tab === "followup" ? "primary" : ""} aria-pressed={tab === "followup"} onClick={() => setTab("followup")}>{t("callpage.tab.followup")}</button>
+          <Menu label="..." name={t("day.page.more")} help={t("day.page.more")} buttonClass="more" items={more} />
+        </div>
+      </header>
       {panel === "export" && <ExportPanel c={c} id={id} close={() => setPanel(null)} />}
       {panel === "move" && <MovePanel c={c} id={id} title={title} close={() => setPanel(null)} moved={() => { c.reload(); back(); }} />}
       {panel === "delete" && <DeletePanel c={c} id={id} close={() => setPanel(null)} deleted={() => { c.reload(); back(); }} />}
+      {readOnly && <p className="note" role="note" data-testid="m2-readonly">{t("callpageWin.m2ReadOnly")}</p>}
+      <div role="tablist" aria-label={t("callpage.tabs")} className="row tabs">
+        {shownTabs.map((x) => (
+          <button key={x} role="tab" id={`tab-${x}`} aria-selected={tab === x} aria-controls="tabpanel" className={tab === x ? "primary" : ""} onClick={() => setTab(x)}>
+            {tabName(x)}
+          </button>
+        ))}
+      </div>
+      {!readOnly && (tab === "summary" || tab === "transcript") && <RewriteBar c={c} id={id} />}
+      <Columns side={side} main={
+        <section className="card" role="tabpanel" id="tabpanel" aria-labelledby={`tab-${tab}`} data-testid="call-main">
+          {tab === "summary" && summary}
+          {needsPage(tab) && state === "loading" && <p className="muted" aria-live="polite">{t("callpage.loading")}</p>}
+          {needsPage(tab) && state === "unavailable" && <p className="muted">{t("app.unavailable")}</p>}
+          {needsPage(tab) && state === "error" && <ProblemText t={t} what="problem.callPage" detail={err} testId="callpage-error" />}
+          {tab === "tasks" && page && <CallTasks c={c} page={page} />}
+          {tab === "transcript" && page && <Transcript c={c} page={page} id={id} />}
+          {tab === "tips" && page && <Tips c={c} page={page} />}
+          {tab === "followup" && <FollowupTab c={c} id={id} />}
+        </section>
+      } />
     </main>
   );
 }

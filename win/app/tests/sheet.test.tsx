@@ -134,6 +134,7 @@ describe("Prepare with projects", () => {
     render(<App />);
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
     expect((await screen.findByTestId("no-project")).textContent).toContain("Create a project for this call first.");
     fireEvent.click(screen.getAllByText("New project").find((b) => b.closest("[data-testid=no-project]"))!);
@@ -176,6 +177,7 @@ describe("the Meeting Sheet", () => {
     render(<App />);
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(screen.getByText("Expert"));
     await screen.findByText("Client sync");
     fireEvent.click(screen.getByLabelText("Risks"));
@@ -196,6 +198,7 @@ describe("the Meeting Sheet", () => {
     render(<App />);
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     expect(await screen.findByText("Agree the release date")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("prep-joins").textContent).toContain("Made 2 h ago, 3 files changed since"));
     expect(screen.getByTestId("prep-joins").textContent).toContain("Almost ready");
@@ -229,6 +232,7 @@ describe("the Meeting Sheet", () => {
     render(<App />);
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
     fireEvent.click(await screen.findByTestId("refresh"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
     const args = (calls.find((c) => c.cmd === "pn_prepare")?.args as { args: Record<string, unknown> }).args;
