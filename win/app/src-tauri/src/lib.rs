@@ -4503,7 +4503,7 @@ pub fn run() {
                             }
                             for name in cut {
                                 let t = notices::texts(&ui_lang());
-                                notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::SettingsAt("storage.where".into()), t.settings.into())));
+                                notices::post(&hn, &t.move_cut.replace("{project}", &name), notices::Level::Warning, Some((notices::Act::SettingsAt(notices::MOVE_CUT_TARGET.into()), t.settings.into())));
                             }
                             std::thread::sleep(std::time::Duration::from_secs(20));
                             match sx3::run(&py, &root, &dd, &line::current(), &v, "workspace_start", "", &serde_json::json!({}), |_| {}) {

@@ -25,7 +25,7 @@ import { setupOf, startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
 import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings, type HomeForm, type PlanEvent } from "./screens";
 import { NotesScreen } from "./notes";
-import { parseProgress, type Progress } from "./setup";
+import { addRawLine, parseProgress, stepLine, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
 import { StatsScreen } from "./stats";
 import { TrackerScreen } from "./tracker";
@@ -83,6 +83,7 @@ function MainApp() {
   const [installing, setInstalling] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [setupLines, setSetupLines] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [call, setCall] = useState<CallView | null>(null);
   const [inCall, setInCall] = useState(false);
@@ -268,8 +269,12 @@ function MainApp() {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
         else {
-          setStep(e.payload.text);
-          setProgress(null); // a new step: the last step's bar does not hang on
+          // PB-452: pip's lines and paths are raw (Details); only a known step line is the step, and a new step ends the last bar
+          setSetupLines((l) => addRawLine(l, e.payload.text));
+          if (stepLine(e.payload.text)) {
+            setStep(e.payload.text);
+            setProgress(null);
+          }
         }
       }),
       listen<{ ok: boolean; error: string | null }>("pn://setup-done", (e) => {
@@ -364,10 +369,11 @@ function MainApp() {
         report("problem.speed", e);
       });
     },
-    install: { running: installing, step, progress },
+    install: { running: installing, step, progress, lines: setupLines },
     installEngine: () => {
       setErr(null);
       setStep(null);
+      setSetupLines([]);
       setInstalling(true);
       invoke("pn_setup").catch((e) => {
         setInstalling(false);
@@ -563,6 +569,20 @@ function MainApp() {
   );
   // PB-449: the first run, a call and the screen after it keep the window to themselves; every other screen stands in
   // the frame: the side menu, the header with the search, the page
+  // PB-452: the first start has the same frame (the page on its ground, the header), without the side menu: nobody
+  // leaves the guide by a menu
+  if (!flow.done) {
+    return (
+      <div className="shell framed solo" data-testid="first-frame">
+        <div className="frame-main">
+          {head}
+          {notices}
+          <div className="frame-page">{body}</div>
+        </div>
+        {overlays}
+      </div>
+    );
+  }
   if (!showNav) {
     return (
       <div className="shell">

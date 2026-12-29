@@ -595,8 +595,22 @@ pub fn pn_ask_answer(app: AppHandle, id: String, b: String) -> Result<(), String
     }
 }
 
+/// PB-452 (QA 27.12, 7): the page a "move interrupted" notice opens. Its text says "Settings > Projects", and a move
+/// is continued from the project's own row there (the list of Settings > Projects, `projects.list` in
+/// `win/app/src/settingspanes.ts`), not from the top of Settings and not from the default choice of Storage.
+pub const MOVE_CUT_TARGET: &str = "projects.list";
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_interrupted_move_opens_the_projects_list_the_text_names() {
+        assert_eq!(super::MOVE_CUT_TARGET, "projects.list");
+        for l in ["en", "uk"] {
+            let t = super::texts(l);
+            assert!(t.move_cut.contains("{project}"));
+        }
+    }
+
     use super::*;
 
     #[test]

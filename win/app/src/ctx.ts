@@ -47,7 +47,7 @@ export type Ctx = {
   choice: Choice | null;
   bench: { busy: boolean; lines: string[] };
   measure: () => void;
-  install: { running: boolean; step: string | null; progress: Progress | null };
+  install: { running: boolean; step: string | null; progress: Progress | null; lines?: string[] };
   installEngine: () => void;
   reload: () => void;
   recent: CallRow[];
