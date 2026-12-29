@@ -14,6 +14,7 @@ import { initialLang, saveLang, translator, type Lang } from "./i18n";
 import { optional } from "./optional";
 import type { AiWay } from "./account";
 import { CallPage } from "./callpage";
+import { MeetingPage } from "./meetingpage";
 import { NoticeBar, useNotices } from "./notices";
 import { applyAppearance, followSystemMode, setLineStyle } from "./w15settings";
 import { SideMenu, Sign, type Place } from "./daybook";
@@ -65,6 +66,9 @@ function MainApp() {
   // PB-403: the form Home shows in place of the day's call (a call by hand, Plan a call, Transcribe a recording)
   const [homeForm, setHomeForm] = useState<HomeForm>(null);
   const [notesId, setNotesId] = useState<string | null>(null);
+  // PB-400: the page of the call before it starts (the Meeting Sheet, Tasks, Earlier calls); a call page opened from
+  // it goes back to it
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [afterCall, setAfterCall] = useState(false);
   // W15 (A15): standby is on by default, as the Mac's Start call (MenuBar standby)
   const [standby, setStandbyState] = useState<boolean>(() => { try { return localStorage.getItem("pn.standby") !== "0"; } catch { return true; } });
@@ -111,11 +115,12 @@ function MainApp() {
   /** Opens Settings on the page a link names ("ai", "ai.spend"); with no target on the page it was left on. */
   const openSettings = (target?: string) => {
     setNotesId(null);
+    setSheetOpen(false);
     modes.closeTalk();
     setSettingsNav((s) => (target ? { ...parseTarget(target), n: s.n + 1 } : { pane: s.pane, n: s.n }));
     setScreen("settings");
   };
-  const modes = useModes(() => { setNotesId(null); setSettingsNav((s) => ({ ...parseTarget("recording.record"), n: s.n + 1 })); setScreen("settings"); });
+  const modes = useModes(() => { setNotesId(null); setSheetOpen(false); setSettingsNav((s) => ({ ...parseTarget("recording.record"), n: s.n + 1 })); setScreen("settings"); });
   // E7: the Team tab shows for a team lead or C-level (the organizations whose team they see)
   const [teamOrgsList, setTeamOrgs] = useState<Org[]>([]);
   const account = useAccountChanges();
@@ -191,6 +196,7 @@ function MainApp() {
       setNotesId(l.id);
     } else {
       setNotesId(null);
+      setSheetOpen(false);
       setScreen("home");
       openPrepDraft(null);
       setHomeForm("call"); // PB-403: the start link opens the call form with its title
@@ -254,6 +260,7 @@ function MainApp() {
         const m = /^(home|settings)(?::(.+))?$/.exec(e.payload);
         if (!m) return;
         setNotesId(null);
+        setSheetOpen(false);
         if (m[1] === "settings") {
           setSettingsNav((s) => (m[2] ? { ...parseTarget(m[2]), n: s.n + 1 } : { pane: s.pane, n: s.n }));
           setScreen("settings");
@@ -457,12 +464,13 @@ function MainApp() {
   // always leads to the day; Insights is opened from Calls, as on the Mac.
   const go = (p: Place) => {
     setNotesId(null);
+    setSheetOpen(false);
     modes.closeTalk();
     // PB-403: Day leads back to the day, as on the Mac it leaves the preparation; the closed form keeps no hidden title
     if (p === "day") { setHomeForm(null); setTitle(""); resetPrepDraft(); setStartProblem(null); }
     setScreen(p === "day" ? "home" : p === "tasks" ? "tracker" : p);
   };
-  const place: Place | null = notesId || modes.talk ? null
+  const place: Place | null = notesId || sheetOpen || modes.talk ? null
     : screen === "home" ? "day" : screen === "tracker" ? "tasks" : screen === "stats" ? "calls" : screen;
   const [revealId, setReveal] = useState<string | null>(null);
   const [searchTick, setSearchTick] = useState(0);
@@ -492,7 +500,7 @@ function MainApp() {
   };
 
   // W15 (H14): the screen for the stall watch's lines (an id, never a title)
-  const shown =!flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : screen;
+  const shown =!flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : sheetOpen ? "meetingpage" : screen;
   useEffect(() => { markScreen(shown); screenView(shown); }, [shown]);
   useEffect(() => {
     if (!revealId || shown !== "home") return;
@@ -514,11 +522,13 @@ function MainApp() {
   } else if (inCall) {
     body = <CallScreen key="call" c={ctx} />;
   } else if (afterCall) {
-    body = <AfterCall key="after" c={ctx} home={() => { setAfterCall(false); setTitle(""); }} />;
+    body = <AfterCall key="after" c={ctx} home={() => { setAfterCall(false); setSheetOpen(false); setTitle(""); }} />;
   } else if (modes.talk) {
     body = <TalkScreen key={`talk-${modes.talk.id}`} t={t} lang={lang} m={modes} report={report} />;
   } else if (notesId) {
     body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} openOther={setNotesId} />;
+  } else if (sheetOpen) {
+    body = <MeetingPage key="meeting" c={ctx} back={() => setSheetOpen(false)} openCall={setNotesId} />;
   } else if (screen === "settings") {
     body = <Settings key="settings" c={ctx} />;
   } else if (screen === "team" && teamOrgsList.length > 0) {
@@ -531,7 +541,7 @@ function MainApp() {
     body = <CallsScreen key="calls" c={ctx} open={setNotesId} goStats={() => setScreen("stats")} focusSearch={searchTick} />;
   } else {
     body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={openSettings} goCalls={() => go("calls")}
-      form={homeForm} setForm={setHomeForm} />;
+      form={homeForm} setForm={setHomeForm} openSheet={() => setSheetOpen(true)} />;
   }
 
   const showNav = flow.done && !inCall && !afterCall;
@@ -579,7 +589,7 @@ function MainApp() {
   return (
     <div className="shell framed">
       <SideMenu t={t} on={place} go={go} team={teamOrgsList.length > 0} search={recent.length > 0}
-        newCall={() => reveal("call-title", "call")} planCall={() => reveal("h-prep", "plan")} transcribe={() => reveal("h-tr", "transcribe")}
+        newCall={() => reveal("call-title", "call")} planCall={() => reveal("call-title", "plan")} transcribe={() => reveal("h-tr", "transcribe")}
         openSearch={openSearch} openConsole={openConsole} />
       <div className="frame-main">
         {head}

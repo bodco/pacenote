@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // PB-402 (parity M05): one preparation form. Start a call now, Plan a call and Prepare open the same form (only the main
-// button differs); it opens as Quick on the call's page, Expert takes the whole window and keeps what is typed; every
-// calendar row has its own Prepare; Prepare stands in the head and again at the very bottom; a failed start is told there.
+// button differs); its preparation opens as Quick on the call's own page (PB-400), Expert is the same form on the whole
+// window and keeps what is typed; every calendar row has its own Prepare; Prepare stands in the head and again at the
+// very bottom; a failed start is told at the bottom of the form.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
@@ -44,98 +45,114 @@ afterEach(cleanup);
 
 const openCall = async () => fireEvent.click(await screen.findByTestId("start-form"));
 const openPlan = async () => fireEvent.click(await screen.findByRole("button", { name: "Plan a call" }));
+const openPage = async (title: string) => {
+  fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: title } });
+  fireEvent.click(screen.getByText("Open the Meeting Sheet"));
+  return screen.findByTestId("prepare");
+};
 const FIELDS = "input, textarea, select";
+const following = (root: Element, el: Element) =>
+  [...root.querySelectorAll(`${FIELDS}, button`)].filter((e) => el.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("one form for Start, Plan and Prepare", () => {
   it("shows the same fields in all of them; only the main button differs", async () => {
     render(<App />);
     await openCall();
-    const call = await screen.findByTestId("prepare");
+    const call = await screen.findByTestId("home-form");
     const labels = (root: HTMLElement) => [...root.querySelectorAll(FIELDS)].map((e) => e.getAttribute("aria-label") ?? e.getAttribute("data-testid") ?? e.tagName);
     const callFields = labels(call);
     expect(callFields).toContain("Call title");
-    expect(callFields).toContain("What you know about the call");
-    expect(callFields).toContain("Sources");
     expect(within(call).getByText("Start call", { selector: "button" }).className).toContain("primary");
-    expect(within(call).getByTestId("prep-run-head").className).not.toContain("primary");
+    expect(within(call).getByText("Open the Meeting Sheet").className).not.toContain("primary");
     fireEvent.click(screen.getByTestId("form-close"));
     cleanup();
     render(<App />);
     await openPlan();
-    const plan = await screen.findByTestId("prepare");
+    const plan = await screen.findByTestId("home-form");
     expect(labels(plan)).toEqual(callFields);
-    expect(within(plan).getByTestId("prep-run-head").className).toContain("primary");
+    expect(within(plan).getByText("Open the Meeting Sheet").className).toContain("primary");
     expect(within(plan).getByText("Start call", { selector: "button" }).className).not.toContain("primary");
   });
 
-  it("opens as Quick next to the day; Expert takes the whole window and keeps what is typed", async () => {
+  it("opens as Quick on the call's page; Expert is the same form on the whole window and keeps what is typed", async () => {
     const { container } = render(<App />);
     await openPlan();
-    await screen.findByTestId("prepare");
-    expect(container.querySelector(".col-side")).not.toBeNull();
+    const prep = await openPage("Weekly sync with Mike");
+    expect(screen.getByTestId("meeting-page").contains(prep)).toBe(true);
     expect(screen.queryByTestId("expert")).toBeNull();
+    expect(container.querySelector(".col-side")).toBeNull();          // the call's page: no calendar beside the form
+    expect(screen.getByTestId("meeting-page").className).not.toContain("wide");
     const context = screen.getByLabelText("What you know about the call") as HTMLTextAreaElement;
-    fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
     fireEvent.change(context, { target: { value: "Mike wants the date" } });
     fireEvent.click(screen.getByRole("radio", { name: "Expert" }));
     expect(await screen.findByTestId("expert")).toBeTruthy();
-    expect(container.querySelector(".col-side")).toBeNull();          // no calendar beside it
+    expect(screen.getByTestId("meeting-page").className).toContain("wide");   // the whole window
     expect(screen.getByLabelText("What you know about the call")).toBe(context);   // the same field, not a copy
-    expect((screen.getByLabelText("Call title") as HTMLInputElement).value).toBe("Weekly sync with Mike");
     expect(context.value).toBe("Mike wants the date");
     fireEvent.click(screen.getByRole("radio", { name: "Quick" }));
-    expect(container.querySelector(".col-side")).not.toBeNull();
     expect(context.value).toBe("Mike wants the date");
+    expect(screen.getByTestId("meeting-page").className).not.toContain("wide");
+    // Back to Home and the page again: what was typed is still there
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect((await screen.findByLabelText("Call title") as HTMLInputElement).value).toBe("Weekly sync with Mike");
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
+    expect((await screen.findByLabelText("What you know about the call") as HTMLTextAreaElement).value).toBe("Mike wants the date");
   });
 
   it("keeps every control of today's two forms (the inventory of PB-402)", async () => {
     answers.pn_sheet = { presets: [{ id: "client_sync", name: "Client sync", blocks: ["goal"] }], blocks: { goal: { title: "Goal" } }, default: "client_sync" };
     render(<App />);
     await openPlan();
-    const form = await screen.findByTestId("prepare");
-    // the call's part: the project, the title, the languages, the start, the standby choice
-    for (const name of ["Call title"]) expect(within(form).getByLabelText(name)).toBeTruthy();
+    const form = await screen.findByTestId("home-form");
+    // the call's part: the project, the title, the languages, the start, the standby choice, the entry to the page
+    expect(within(form).getByLabelText("Call title")).toBeTruthy();
     expect(within(form).getByTestId("call-lang")).toBeTruthy();
     expect(within(form).getByTestId("standby")).toBeTruthy();
     expect(within(form).getByText("Start call", { selector: "button" })).toBeTruthy();
-    // Quick: what you know, the sources, the pages of a site, Prepare
-    expect(within(form).getByLabelText("What you know about the call")).toBeTruthy();
-    expect(within(form).getByLabelText("Sources")).toBeTruthy();
-    expect(within(form).getByRole("radio", { name: "Quick" })).toBeTruthy();
+    const prep = await openPage("Weekly sync with Mike");
+    // Quick: what you know, the sources, Prepare
+    expect(within(prep).getByLabelText("What you know about the call")).toBeTruthy();
+    expect(within(prep).getByLabelText("Sources")).toBeTruthy();
+    expect(within(prep).getByRole("radio", { name: "Quick" })).toBeTruthy();
     // Expert: the kind, the sections, the two checks
-    fireEvent.click(within(form).getByRole("radio", { name: "Expert" }));
+    fireEvent.click(within(prep).getByRole("radio", { name: "Expert" }));
     const expert = await screen.findByTestId("expert");
     await waitFor(() => expect(within(expert).getByRole("option", { name: "Client sync" })).toBeTruthy());
     expect(within(expert).getByText("Goal")).toBeTruthy();
     expect(within(expert).getByRole("button", { name: "Check sources" })).toBeTruthy();
     expect(within(expert).getByRole("button", { name: "Check size" })).toBeTruthy();
-    // a call by hand has the same Expert controls, and the form is the same one
+    // a call by hand opens the same page with the same form
     cleanup();
     resetPrepDraft();
     render(<App />);
     await openCall();
-    fireEvent.click(within(await screen.findByTestId("prepare")).getByRole("radio", { name: "Expert" }));
+    fireEvent.click(within(await openPage("Pricing review with Emily")).getByRole("radio", { name: "Expert" }));
     expect(within(await screen.findByTestId("expert")).getByRole("button", { name: "Check size" })).toBeTruthy();
   });
 });
 
 describe("Prepare in the head and at the very bottom", () => {
   it("is one button twice: the same disabled rule, the same action, nothing after the bottom one", async () => {
+    answers.pn_key_status = false;
+    const first = render(<App />);
+    await openPlan();
+    let form = await openPage("Weekly sync with Mike");
+    expect((within(form).getByTestId("prep-run-head") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(form).getByTestId("prep-run-bottom") as HTMLButtonElement).disabled).toBe(true);
+    first.unmount();
+    resetPrepDraft();
+    answers.pn_key_status = true;
     answers.pn_prepare = { prepared: false, cause: "not_signed_in", key: "prep.err.notSigned", error: "prep.err.notSigned" };
     render(<App />);
     await openPlan();
-    const form = await screen.findByTestId("prepare");
+    form = await openPage("Weekly sync with Mike");
     const head = within(form).getByTestId("prep-run-head") as HTMLButtonElement;
     const bottom = within(form).getByTestId("prep-run-bottom") as HTMLButtonElement;
     expect(head.textContent).toBe(bottom.textContent);
-    expect(head.disabled).toBe(true);
-    expect(bottom.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
-    expect(head.disabled).toBe(false);
+    await waitFor(() => expect(head.disabled).toBe(false));
     expect(bottom.disabled).toBe(false);
     // after every field: no field and no other button follows the bottom Prepare
-    const after = [...form.querySelectorAll(`${FIELDS}, button`)].filter((e) => bottom.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(after).toEqual([]);
+    expect(following(form, bottom)).toEqual([]);
     fireEvent.click(bottom);
     // the message of a failed preparation stands by the bottom button, after the last field
     const problem = await within(form).findByTestId("prep-problem");
@@ -148,20 +165,22 @@ describe("Prepare in the head and at the very bottom", () => {
     expect(calls.filter((c) => c.cmd === "pn_prepare")[1]).toEqual(sent[0]);
   });
 
-  it("tells a failed start at the bottom, and the form keeps what was typed", async () => {
+  it("tells a failed start at the bottom of the form, and the form and its preparation keep what was typed", async () => {
     answers.pn_call_start = new Error("the recorder did not answer");
     render(<App />);
     await openCall();
-    const form = await screen.findByTestId("prepare");
-    fireEvent.change(screen.getByLabelText("Call title"), { target: { value: "Weekly sync with Mike" } });
+    await openPage("Weekly sync with Mike");
     fireEvent.change(screen.getByLabelText("What you know about the call"), { target: { value: "Mike wants the date" } });
-    fireEvent.click(within(form).getByText("Start call", { selector: "button" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(within(await screen.findByTestId("home-form")).getByText("Start call", { selector: "button" }));
     const message = await screen.findByTestId("start-problem");
-    expect(screen.getByTestId("prepare").contains(message)).toBe(true);
-    const bottom = screen.getByTestId("prep-run-bottom");
-    expect(message.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const form = screen.getByTestId("home-form");
+    expect(form.contains(message)).toBe(true);
+    // at the very bottom: no field and no button of the form follows it
+    expect(following(form, message)).toEqual([]);
     expect((screen.getByLabelText("Call title") as HTMLInputElement).value).toBe("Weekly sync with Mike");
-    expect((screen.getByLabelText("What you know about the call") as HTMLTextAreaElement).value).toBe("Mike wants the date");
+    fireEvent.click(screen.getByText("Open the Meeting Sheet"));
+    expect((await screen.findByLabelText("What you know about the call") as HTMLTextAreaElement).value).toBe("Mike wants the date");
   });
 });
 

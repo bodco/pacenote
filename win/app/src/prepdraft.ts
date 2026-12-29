@@ -1,6 +1,7 @@
 // PB-402 (parity M05): what is filled in the one preparation form, kept outside the screens. Expert is the same form on
-// the whole window, and a call that did not start gives the form back: both come with what was typed. It is reset when
-// the form is closed, when a call really starts, or when another call's form is opened.
+// the whole window, Back from the call's page (it unmounts Home) and a call that did not start give the form back: all
+// come with what was typed. It is reset when the form is closed, when a call really starts, or when another call's form
+// is opened.
 import { useSyncExternalStore } from "react";
 import type { EvChoices } from "./evidencewiz";
 import type { Source } from "./sheet";

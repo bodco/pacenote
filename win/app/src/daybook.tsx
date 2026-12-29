@@ -49,7 +49,8 @@ export function menuMove(enabled: boolean[], from: number | null, m: "up" | "dow
 
 const MOVES: Record<string, "down" | "up" | "home" | "end" | undefined> = { ArrowDown: "down", ArrowUp: "up", Home: "home", End: "end" };
 
-export type MenuItem ={ label: string; run: () => void; disabled?: boolean; help?: string } | "divider";
+/** `danger`: a row that deletes, in red (the Mac's destructive menu item, PB-400). */
+export type MenuItem ={ label: string; run: () => void; disabled?: boolean; help?: string; danger?: boolean } | "divider";
 
 /** A button that opens a list of actions: Daybook's ground and ink, rows of at least 32 px. The arrows, Home and End
  * move (a disabled row is skipped), Enter and Space choose, Escape closes and gives the keys back to the button, Tab
@@ -119,7 +120,7 @@ export function Menu({ label, name, help, items, sign, className, buttonClass }:
             const i = ++n;
             return (
               <button key={i} type="button" role="menuitem" tabIndex={-1} aria-disabled={it.disabled || undefined} title={it.help}
-                className={cur === i ? "hot" : undefined} onMouseEnter={() => !it.disabled && setCur(i)} onClick={() => choose(i)}>
+                className={[cur === i ? "hot" : "", it.danger ? "danger" : ""].filter(Boolean).join(" ") || undefined} onMouseEnter={() => !it.disabled && setCur(i)} onClick={() => choose(i)}>
                 {it.label}
               </button>
             );

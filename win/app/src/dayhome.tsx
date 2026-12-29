@@ -154,16 +154,14 @@ export type Actions = {
 
 /** The day on Home: the next call (or what replaces it, a form) on top of the main column with what follows it, the
  *  week's time line on top of the side column. */
-export function DayBoard({ c, a, top, instead, main, side, wide }: {
+export function DayBoard({ c, a, top, instead, main, side }: {
   c: Ctx; a: Actions; top?: ReactNode; instead?: ReactNode; main?: ReactNode; side?: ReactNode;
-  /** PB-402: Expert preparation takes the whole window: no column beside the form (the form itself stays mounted) */
-  wide?: boolean;
 }) {
   const d = useDay(c);
   return (
     <Columns
       main={<>{top}{instead ?? <NextCall c={c} d={d} a={a} />}{main}</>}
-      side={wide ? undefined : <><DayLine c={c} d={d} a={a} />{side}</>}
+      side={<><DayLine c={c} d={d} a={a} />{side}</>}
     />
   );
 }

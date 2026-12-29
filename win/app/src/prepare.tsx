@@ -1,8 +1,9 @@
-// W8 + W13 (parity D5, D3, D6, D12): "Prepare" in Start call is the Meeting Sheet, as on the Mac. Quick: what you
+// W8 + W13 (parity D5, D3, D6, D12): "Prepare" is the Meeting Sheet, as on the Mac (PB-400, PB-402: on the call's own
+// page, opened from Home's call form). Quick: what you
 // know and the sources, then Prepare brief. Expert: the preset and its blocks, the sources' access, the size against
 // one pass, research a site. The core builds the sheet on the Claude API key or Claude Code; the brief, cards and
 // facts are derived from it and join the call started with this title.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { action } from "./screenview";
 import { listen } from "@tauri-apps/api/event";
@@ -28,12 +29,30 @@ export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mod
   return args;
 }
 
-/** PB-402 (parity M05): the one preparation form. Start a call now, Plan a call and Prepare on a calendar row open it;
- *  only the main button differs (`kind`: Start for a call by hand, Prepare for a planned one). `callPart` is the call's own
- *  fields (project, title, languages, Start, recording options), `startNote` what a failed start says. Quick stands on the
- *  call's page; Expert (`mode` in the draft store) is the same form, the screen gives it the whole window. Prepare is
- *  one button twice: in the head and at the very bottom, after every field and the last Meeting Sheet. */
-export function PrepareForm({ c, kind, callPart, startNote }: { c: Ctx; kind: "call" | "plan"; callPart: ReactNode; startNote?: ReactNode }) {
+/** PB-400: Home's entry to the call's own page, where the Meeting Sheet is prepared and opened (MeetingPage). It says
+ * when a sheet is ready for this title. PB-402: it stands in every Home call form (Start a call now, Plan a call and a
+ * Prepare on a calendar row), under the call's fields; only the main button differs (`kind` plan: this one). */
+export function PrepareEntry({ c, open, kind }: { c: Ctx; open: () => void; kind: "call" | "plan" }) {
+  const { t } = c;
+  const prepared = usePrepared();
+  const ready = !!prepBaseFor(c.title, prepared);
+  return (
+    <section className="card" aria-labelledby="h-prep" data-testid="prepare-entry">
+      <h2 id="h-prep">{t("prep.title")}</h2>
+      <p className="muted">{ready && prepared ? t("prepWin.ready", { title: prepared.title }) : t("prepWin.body")}</p>
+      <div className="row">
+        <button type="button" className={kind === "plan" ? "primary" : ""} disabled={!c.title.trim()} onClick={open}>{t("prepWin.open")}</button>
+        {!c.title.trim() && <span className="muted">{t("prepWin.needsTitle")}</span>}
+      </div>
+    </section>
+  );
+}
+
+/** PB-402 (parity M05): the one preparation form, on the call's own page (PB-400's MeetingPage). It opens as Quick;
+ *  Expert (`mode` in the draft store, prepdraft.ts) is the same form with its fields kept, on the whole window. What is
+ *  typed lives in the draft store, so Back to Home and the page again keep it. Prepare is one button twice: in the head
+ *  and at the very bottom, after every field and the last Meeting Sheet, with the messages by the bottom one. */
+export function PrepareForm({ c }: { c: Ctx }) {
   const { t } = c;
   const prepared = usePrepared();
   const d = usePrepDraft();
@@ -58,7 +77,7 @@ export function PrepareForm({ c, kind, callPart, startNote }: { c: Ctx; kind: "c
   // another call's form opens in this one: its problem, its checks and its size plan do not carry over (a run in flight does)
   useEffect(() => { setProblem(null); setNoProject(false); setChecks(null); setSize(null); }, [d.serial]);
   const notesRef = useRef<HTMLDivElement>(null);
-  const hasMessage = !!problem || noProject || !!startNote;
+  const hasMessage = !!problem || noProject;
   // a message comes into view at the bottom, next to the button that was pressed
   useEffect(() => { if (hasMessage) notesRef.current?.scrollIntoView?.({ block: "nearest" }); }, [hasMessage, problem, noProject]);
 
@@ -122,13 +141,12 @@ export function PrepareForm({ c, kind, callPart, startNote }: { c: Ctx; kind: "c
     }, (e) => c.report("problem.sheet", e));
 
   if (wizard) {
-    // the call's own fields stay above the wizard, as the call form stayed above it before
-    return <>{callPart}<ProjectWizard c={c} onCancel={() => setWizard(false)} onDone={() => { setWizard(false); c.projectChanged(); run(); }} /></>;
+    return <ProjectWizard c={c} onCancel={() => setWizard(false)} onDone={() => { setWizard(false); c.projectChanged(); run(); }} />;
   }
 
   // one button, two places: the same action and the same rule (PB-402, as the Mac's DayRunButton)
   const runButton = (where: "head" | "bottom") => (
-    <button type="button" className={kind === "plan" ? "primary" : undefined} data-testid={`prep-run-${where}`} disabled={!canPrepare} onClick={() => run()}>
+    <button type="button" className="primary" data-testid={`prep-run-${where}`} disabled={!canPrepare} onClick={() => run()}>
       {prepared ? t("prep.again") : t("sheet.prepare")}
     </button>
   );
@@ -143,7 +161,6 @@ export function PrepareForm({ c, kind, callPart, startNote }: { c: Ctx; kind: "c
         </div>
         {runButton("head")}
       </div>
-      {callPart}
       <textarea aria-label={t("prep.context")} placeholder={t("prep.contextPlaceholder")} rows={3} value={context}
         disabled={busy} onChange={(e) => setContext(e.target.value)} />
       <textarea aria-label={t("sheet.sources")} placeholder={t("sheet.sourcesPlaceholder")} rows={2} value={sourcesText}
@@ -208,7 +225,6 @@ export function PrepareForm({ c, kind, callPart, startNote }: { c: Ctx; kind: "c
           <p className="note" data-testid="no-project">{t("sheet.noProject.offer")} <button type="button" className="link" onClick={() => setWizard(true)}>{t("sheet.noProject.create")}</button></p>
         )}
         {problem && <p className="warn" role="alert" data-testid="prep-problem">{t(problem.key)}{problem.detail ? <span className="muted"> {problem.detail}</span> : null}</p>}
-        {startNote}
       </div>
       <div className="row prep-foot">{runButton("bottom")}</div>
     </section>
