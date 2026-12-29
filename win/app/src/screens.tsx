@@ -10,6 +10,7 @@ import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
+import { AppsCard } from "./apps";
 import { AgentCard, GeneralCard, LoadModeCard, NamesCard, PrivacyCard, SettingsNotice, SpendCard, TipsCard, useSettings } from "./w15settings";
 import { SettingsShell } from "./settingsshell";
 import { Columns, StepList } from "./daybook";
@@ -544,7 +545,12 @@ export function Settings({ c }: { c: Ctx }) {
   const nav: SettingsNav = c.settings ?? { pane: own, n: 0, setPane: setOwn, team: false };
   // PB-404: the pages of the Mac's menu (settingspanes.ts holds the list the menu, the search and the links read)
   const pages: Partial<Record<PaneId, ReactNode>> = {
-    account: <AccountCard t={t} lang={c.lang} />,
+    account: (
+      <>
+        <AccountCard t={t} lang={c.lang} />
+        <AppsCard t={t} lang={c.lang} />
+      </>
+    ),
     team: <TeamSettings t={t} lang={c.lang} />,
     general: (
       <>

@@ -573,7 +573,7 @@ def test_switching_off_closes_the_socket_within_5_seconds(run):
 @pytest.mark.parametrize("code,why", [(4403, "consent_revoked"), (4409, "replaced")])
 def test_the_server_closing_for_the_switch_or_a_newer_socket_stops_the_link(run, code, why):
     r = run(sleep=lambda s: None)
-    assert until(lambda: r.link.up)
+    assert until(lambda: r.link.up) and r.fake.connected.wait(10)  # the fake has marked the connection it closes
     r.fake.conn.close(code)
     assert until(lambda: r.link.stopped)
     assert r.link.why_stopped == why and {"event": "stopped", "why": why} in r.events
@@ -592,7 +592,9 @@ def test_a_switch_that_is_off_at_connect_stops_the_link(run):
 def test_a_signed_out_close_asks_for_a_fresh_access_token(run):
     waits = []
     r = run(sleep=waits.append)
-    assert until(lambda: r.link.up)
+    # the link is up on the hello, a moment before the fake marks the connection: wait for both, or the clear below
+    # can come first and the first connection would count as the reconnect
+    assert until(lambda: r.link.up) and r.fake.connected.wait(10)
     r.fake.connected.clear()
     r.fake.conn.close(4401)
     assert r.fake.connected.wait(10) and until(lambda: r.link.up)
@@ -615,7 +617,7 @@ def test_a_dropped_connection_comes_back_with_backoff(run):
 def test_a_socket_dropped_after_hello_reconnects(run):
     waits = []
     r = run(sleep=waits.append)
-    assert until(lambda: r.link.up)
+    assert until(lambda: r.link.up) and r.fake.connected.wait(10)  # as above: the fake has marked the first connection
     r.fake.connected.clear()
     r.fake.conn.sock.shutdown(socket.SHUT_RDWR)
     assert r.fake.connected.wait(10)

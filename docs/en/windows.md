@@ -428,6 +428,21 @@ a current code or a recovery code first. Ask for Windows Hello when Pacenote ope
 closed after each start until Windows Hello (face, fingerprint or PIN) confirms it is you, or you sign in again; the
 switch stays in this PC's Credential Manager and is never sent.
 
+### Apps (Ask your computer)
+
+Settings > Apps lets apps you make or use ask your AI routes through Pacenote; the question runs on this computer. It is
+off by default. The first time you open it, it explains what it does, and the switch works once you have read it. Let
+apps use my AI routes keeps one connection from this computer to the Pacenote server while you are signed in and the
+computer is awake; turning it off, signing out, another account, sleep and quitting Pacenote close it within 5 seconds.
+A line under the switch says whether it is connected. Questions and answers travel encrypted, so the server cannot read
+them, and none is written to a file or a log. Make token (after Windows Hello confirms it is you) shows the token once:
+copy it into your app, Pacenote cannot show it again. Each token starts with the model on this computer only; tick the
+routes it may use, and give it a monthly ceiling above $0 before it may use a route that costs money, which also needs
+Apps may use my API keys. Revoke (after Windows Hello) stops the token on this computer at once and tells the server.
+The keys of this computer and of each token stay in Credential Manager. Your Claude and ChatGPT accounts are offered to
+apps only on a Mac, so their switches show as unavailable here. Asks in the last 24 hours lists each ask without its
+text; 500 asks per token per day. Clear holds frees what a crashed ask left held on your monthly limit.
+
 ## Privacy
 
 Settings > General > Privacy > Help improve Pacenote is the Mac's switch, on by default as there: it sends which features you
@@ -1059,7 +1074,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M14** A ticked task kept on this computer shows under Done and All in the Tracker (PB-431). (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", S)
 - **M15** Move up and Move down in a Meeting Sheet block menu skip a hidden block, and the Undo line scrolls into view (PB-432; the rule is in the core's `sheetcall`). (no card yet, S)
 - **M16** The Pacenote server takes a phone preparation's claim and complete from a Windows device; until then this PC's claim is refused and the phone offers the other ways (PB-453 did the Windows side). (no card yet, S)
-- **M18** Ask your computer: Settings > Account > Apps, the connection to the server, app tokens, the daily number of asks (PB-385, PB-371, PB-412). (card "Windows › Ask your computer: apps with a token use my AI routes", L)
+- **M18** Ask your computer: your Claude and ChatGPT accounts for apps (plan routes run for apps only on a Mac until the owner decides). (no card yet, S)
 - **M19** The app log says how many usage events wait for the server (PB-338; Retry-After, the organization's mode for everyone, a stopped move's Try again and the analysis limits came with PB-455). (no card yet, S)
 - **M20** A lead's tasks and comments on a member's call, with 'Added by' for the member and the owner's switch (PB-330); the card of the small rest names only the Settings > Team part. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", L)
 - **M21** A colleague's call in blocks: next steps, open questions, topics, participants by side and one Analysis tab (PB-329). (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", M)

@@ -21,6 +21,9 @@ import aiUk from "./ai.uk.json";
 // Team calls: several people, Day, Week and Month, comments and Who can open it
 import shareEn from "./share.en.json";
 import shareUk from "./share.uk.json";
+// PB-454: Ask your computer, the words that differ from the Mac's (this computer, Windows Hello)
+import appsEn from "./apps.en.json";
+import appsUk from "./apps.uk.json";
 
 export type Lang = "en" | "uk";
 export const LANGS: Lang[] = ["en", "uk"];
@@ -28,8 +31,8 @@ export type Vars = Record<string, string | number>;
 export type T = (key: string, vars?: Vars) => string;
 
 const TABLES: Record<Lang, Record<string, string>> = {
-  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn, ...w15En, ...aiEn, ...shareEn },
-  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk, ...w15Uk, ...aiUk, ...shareUk },
+  en: { ...mac.en, ...en, ...accountEn, ...sheetEn, ...modesEn, ...w15En, ...aiEn, ...shareEn, ...appsEn },
+  uk: { ...mac.uk, ...uk, ...accountUk, ...sheetUk, ...modesUk, ...w15Uk, ...aiUk, ...shareUk, ...appsUk },
 };
 const STORE_KEY = "pn.lang";
 
