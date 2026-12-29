@@ -93,7 +93,7 @@ describe("first run", () => {
     answers.pn_key_status = true;
     localStorage.setItem("pn.firstrun.step", "4");
     render(<App />);
-    await screen.findByRole("heading", { name: "Claude API key" });
+    await screen.findByRole("heading", { name: "AI for tips and notes" });
     expect(await screen.findByText("Saved in Windows Credential Manager for this computer.")).toBeTruthy();
     expect(document.querySelector('input[type="password"]')).toBeTruthy();
   });
@@ -101,7 +101,7 @@ describe("first run", () => {
   it("resumes where it stopped, and a finished guide opens Home", async () => {
     localStorage.setItem("pn.firstrun.step", "4");
     const first = render(<App />);
-    expect(await screen.findByRole("heading", { name: "Claude API key" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "AI for tips and notes" })).toBeTruthy();
     first.unmount();
     localStorage.setItem("pn.firstrun.done", "1");
     render(<App />);

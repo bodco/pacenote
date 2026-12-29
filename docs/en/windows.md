@@ -20,7 +20,11 @@ per platform is in [docs/parity.md](../parity.md).
    with a paid certificate yet, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 2. The first start is a guide of six steps, and it resumes where you stopped if you close the window: a welcome (what
    Pacenote does, and that audio stays on this computer), the speech engine, the speed test, the microphone check, your
-   Claude API key (you can skip it) and "You are ready". Later starts open Home. The welcome also checks this PC
+   AI for tips and notes (Claude Code, a ChatGPT account or a Claude API key; you can skip it) and "You are ready". It
+   stands in the same frame as the app, a card for the step and the list of steps beside it; the install says what it
+   does in plain words and keeps pip's own lines under Details, the speed test shows how long it has been measuring
+   (the first run also downloads the speech model and can take a few minutes), and a microphone that does not answer
+   gets its advice in sight. The New project window has the same frame. Later starts open Home. The welcome also checks this PC
    before anything installs (Windows, WebView2, disk space, the audio helper and the rest of Help and diagnostics),
    one quiet line each; a check that is not right says why, with Copy diagnostics, and never stops you.
 3. The speech engine step installs Python 3.13 from python-build-standalone and the packages, each checked against a
@@ -120,7 +124,14 @@ focuses the search, Escape clears it.
    and changes these languages under Languages; Remove takes a project off the list and leaves its folder
    and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
    they stay in `Documents\Pacenote`.
-3. Meeting Sheet before the call: under Start call, Quick takes what you know about the call and its
+3. Meeting Sheet before the call: Start a call now, Plan a call and the Prepare button beside every call of the week's
+   time line open the same form (only the main button differs: Start call for a call by hand, Open the Meeting Sheet
+   for a planned one), so the name of a planned call is never typed again. Open the Meeting Sheet opens the
+   preparation as Quick on the call's own page; choosing Expert widens the page to the whole window and keeps what you
+   typed, and Back to the form and the page again keep it too. Prepare stands in the head of the preparation and again at its very
+   end, after every field and the last Meeting Sheet, with the same action, and the message of a failed preparation is
+   shown just above that last button. A failed start is told at the bottom of the form, and the form stays as you
+   typed it. Quick takes what you know about the call and its
    sources (one per line: a file or folder, a link, a note) and Prepare Meeting Sheet builds the Meeting Sheet from the
    project's files, your earlier calls and the sources: the blocks of facts, the readiness, and the Meeting Sheet, cards and
    facts the call uses. Expert also picks the meeting type and its blocks, checks which sources can be read and
@@ -154,6 +165,14 @@ focuses the search, Escape clears it.
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
    type a question. A tip's buttons work as on the Mac: rate it, Shorter and Said reach the tips engine.
+   The header holds only On me (when something is open), Pause, End call and the three dots. The microphone switch,
+   proactive tips, the call language, the transcript, Home and the call recording (Record the sound and the screen, or
+   only the sound; Pause, Stop, the window or screen, its settings) are in the three dots, each as before, with its
+   current state in the words. Listening, Paused and Mic off show as a word in the header. A recording that runs shows
+   as Screen recording 12:35 (or Sound recording) with its own mark, and an audio problem says Audio is not captured, so
+   the two never read alike. The current tip is never cut off: a long one scrolls inside its card, and an arrow with a
+   fade at the foot of the card shows that there is more. Shortcuts are named by their Windows keys (Ctrl+Alt+H, P and M
+   by default, or what you set in Settings); the Mac's signs never show, and a key that Windows does not have is not shown.
    The Correct context button is in the strip under the header, as on the Mac: it puts `/context` in the question
    field, you type the correction and press Enter (typing `/context` yourself works the same). It takes effect at
    once; Windows makes no new preparation after it.
@@ -282,7 +301,7 @@ Every call in the recent list opens its call page:
   longer repeat them; Copy and Save as Markdown take the full notes). The recording, Google Drive, Google Meet,
   HubSpot, Sales, the series, the analysis and the server copy stand in the column beside it. Tasks lists the call's
   tasks: who, what and by when.
-- Before a call, Plan a call (Prepare on the next call opens it with the call's title) has Open the Meeting Sheet
+- Before a call, Start a call now and Plan a call (Prepare on a call of the day opens it with the call's title) have Open the Meeting Sheet
   under the call's title (once a title is typed); Back returns to the form, and its Start keeps the calendar event.
   The call's own page has Back at the
   top left and the tabs Preparation (the whole Meeting Sheet: what you know, the sources, Prepare, the blocks, the
@@ -428,6 +447,21 @@ with Download and Copy; Close waits until you saved them. Replace phone or app, 
 a current code or a recovery code first. Ask for Windows Hello when Pacenote opens your account keeps the saved sign-in
 closed after each start until Windows Hello (face, fingerprint or PIN) confirms it is you, or you sign in again; the
 switch stays in this PC's Credential Manager and is never sent.
+
+### Apps (Ask your computer)
+
+Settings > Apps lets apps you make or use ask your AI routes through Pacenote; the question runs on this computer. It is
+off by default. The first time you open it, it explains what it does, and the switch works once you have read it. Let
+apps use my AI routes keeps one connection from this computer to the Pacenote server while you are signed in and the
+computer is awake; turning it off, signing out, another account, sleep and quitting Pacenote close it within 5 seconds.
+A line under the switch says whether it is connected. Questions and answers travel encrypted, so the server cannot read
+them, and none is written to a file or a log. Make token (after Windows Hello confirms it is you) shows the token once:
+copy it into your app, Pacenote cannot show it again. Each token starts with the model on this computer only; tick the
+routes it may use, and give it a monthly ceiling above $0 before it may use a route that costs money, which also needs
+Apps may use my API keys. Revoke (after Windows Hello) stops the token on this computer at once and tells the server.
+The keys of this computer and of each token stay in Credential Manager. Your Claude and ChatGPT accounts are offered to
+apps only on a Mac, so their switches show as unavailable here. Asks in the last 24 hours lists each ask without its
+text; 500 asks per token per day. Clear holds frees what a crashed ask left held on your monthly limit.
 
 ## Privacy
 
@@ -1050,8 +1084,8 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M02** Home as the day is in (PB-403); still to come: a button that opens the ready Meeting Sheet from a running call, the previous and next week, and a call's project from its series or calendar (today only a project named in the title colours it). (PB-403 follow-ups, M)
 - **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
-- **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
-- **M06** The tips window that shows one thing at a time with fewer buttons in the head; Daybook can be chosen now (PB-449), but its one-view layout and two panes are not checked on Windows yet. (PB-405, M)
+- **M05** One preparation form is in; still to come: the Mac's chips and pop-overs for sources and people, Save for a planned call without preparing it, and the earlier call of the same series above the last button. (PB-402, M)
+- **M06** The tips window that shows one thing at a time with fewer buttons in the head: done for the head, the words, the key names and the tall tip (PB-405); Daybook can be chosen (PB-449), but its one-view layout for every look and its two panes are not checked on Windows yet. (PB-405, M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
 - **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)
 - **M11** Help > Demo call and Demo presentation: Windows has no demo windows. (no card yet, M)
@@ -1059,7 +1093,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M13** Ask about this call on the call page, searching the project of that call (PB-436). (no card yet, S)
 - **M15** Move up and Move down in a Meeting Sheet block menu skip a hidden block, and the Undo line scrolls into view (PB-432; the rule is in the core's `sheetcall`). (no card yet, S)
 - **M16** The Pacenote server takes a phone preparation's claim and complete from a Windows device; until then this PC's claim is refused and the phone offers the other ways (PB-453 did the Windows side). (no card yet, S)
-- **M18** Ask your computer: Settings > Account > Apps, the connection to the server, app tokens, the daily number of asks (PB-385, PB-371, PB-412). (card "Windows › Ask your computer: apps with a token use my AI routes", L)
+- **M18** Ask your computer: your Claude and ChatGPT accounts for apps (plan routes run for apps only on a Mac until the owner decides). (no card yet, S)
 - **M19** The app log says how many usage events wait for the server (PB-338; Retry-After, the organization's mode for everyone, a stopped move's Try again and the analysis limits came with PB-455). (no card yet, S)
 - **M20** A lead's tasks and comments on a member's call, with 'Added by' for the member and the owner's switch (PB-330); the card of the small rest names only the Settings > Team part. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", L)
 - **M21** A colleague's call in blocks: next steps, open questions, topics, participants by side and one Analysis tab (PB-329). (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", M)

@@ -10,8 +10,10 @@ import { elapsed } from "./call";
 import { lagsBehind } from "./choice";
 import { engineInfo, markDone, micResult, saveStep, STEPS, type EngineInfo, type Mic } from "./flow";
 import { AccountCard, AccountNote, ReadyBanner } from "./accountview";
+import { AppsCard } from "./apps";
 import { AgentCard, GeneralCard, LoadModeCard, NamesCard, PrivacyCard, SettingsNotice, SpendCard, TipsCard, useSettings } from "./w15settings";
 import { SettingsShell } from "./settingsshell";
+import { Columns, StepList } from "./daybook";
 import { DEFAULT_PANE, type PaneId } from "./settingspanes";
 import { DictionaryCard } from "./dictionary";
 import { LocalAiCard } from "./localai";
@@ -25,10 +27,12 @@ import { FirstCheck, HelpCard } from "./w15help";
 import { WhatsNewCard } from "./whatsnew";
 import { DataFolderCard } from "./datafolder";
 import { noAi } from "./account";
+import { stepLine, todoItem } from "./setup";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareEntry } from "./prepare";
+import { openPrepDraft, resetPrepDraft, usePrepDraft } from "./prepdraft";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
 import { eventOf } from "./UpNext";
@@ -97,12 +101,35 @@ function KeyForm({ c, onSaved }: { c: Ctx; onSaved?: () => void }) {
   );
 }
 
+/** A todo item of the install in the window's language; an item this page does not know is shown as it came. */
+function plainItem(t: T, item: string): string {
+  const p = todoItem(item);
+  return p ? t(p.key, p.args) : item;
+}
+
+/** The step the install is on in plain words; "Working..." until a known step line arrives. */
+function plainStep(t: T, line: string | null): string {
+  const p = line ? stepLine(line) : null;
+  return t(p ? p.key : "setup.step.working", p?.args);
+}
+
+/** PB-452 (QA 27.12, 2): pip's own lines, with their long paths, are for Details only. */
+function SetupDetails({ t, lines }: { t: T; lines?: string[] }) {
+  if (!lines?.length) return null;
+  return (
+    <details data-testid="setup-details">
+      <summary>{t("app.details")}</summary>
+      {lines.map((l, i) => <pre key={i}>{l}</pre>)}
+    </details>
+  );
+}
+
 /** The speech engine's install: the first-run step, Settings and (PB-445) the sign-in screen of a first run. */
 export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "installEngine"> }) {
   const { t, ov, install } = c;
   return (
     <div>
-      {ov?.setup && <p>{ov.setup.ready ? t("firstrun.engine.ready") : t("firstrun.engine.todo", { items: ov.setup.todo.join(", ") })}</p>}
+      {ov?.setup && <p>{ov.setup.ready ? t("firstrun.engine.ready") : t("firstrun.engine.todo", { items: ov.setup.todo.map((i) => plainItem(t, i)).join(", ") })}</p>}
       {ov && !ov.core && ov.setup?.ready !== false && ov.coreError && <ProblemText t={t} what="problem.core" detail={ov.coreError} testId="problem-core" />}
       {!ov?.setup && <p>{t("firstrun.engine.none")}</p>}
       {ov?.setup && !ov.setup.ready && (
@@ -116,10 +143,13 @@ export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "in
           <button disabled={install.running} onClick={c.installEngine}>{t("voices.install")}</button>
         </p>
       )}
-      {install.running && install.step && <p aria-live="polite" data-testid="setup-step">{install.step}</p>}
+      {install.running && (
+        <p aria-live="polite" data-testid="setup-step">{plainStep(t, install.step)}</p>
+      )}
       {install.running && install.progress && (
         <Progress label={t("firstrun.engine.title")} percent={progressPercent(install.progress)} text={progressText(t, install.progress)} />
       )}
+      <SetupDetails t={t} lines={install.lines} />
     </div>
   );
 }
@@ -127,11 +157,26 @@ export function EngineInstall({ c }: { c: Pick<Ctx, "t" | "ov" | "install" | "in
 function SpeedTest({ c }: { c: Ctx }) {
   const { t, bench, choice } = c;
   const canRun = !!c.ov?.core && !bench.busy && !c.install.running && c.ov?.setup?.ready !== false;
+  // PB-452 (QA 27.12, 3): the measuring takes minutes (the model is downloaded first); the page says it is alive
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!bench.busy) return;
+    setSecs(0);
+    const id = window.setInterval(() => setSecs((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [bench.busy]);
   return (
     <div>
       <button className="primary" disabled={!canRun} onClick={c.measure}>
         {bench.busy ? t("firstrun.speed.running") : t("firstrun.speed.run")}
       </button>
+      {bench.busy && (
+        <div data-testid="speed-progress">
+          <div role="progressbar" aria-label={t("firstrun.speed.title")} aria-valuetext={t("firstrun.speed.elapsed", { s: secs })} className="bar indeterminate"><span /></div>
+          <p className="muted" aria-live="off">{t("firstrun.speed.elapsed", { s: secs })}</p>
+          {bench.lines.length > 0 && <p className="muted" data-testid="speed-tested">{t("firstrun.speed.tested", { n: bench.lines.filter((l) => l.startsWith("Speech model ")).length })}</p>}
+        </div>
+      )}
       <div aria-live="polite">
         {choice && <p data-testid="choice">{choiceText(t, choice)}</p>}
         {!bench.busy && bench.lines.length > 0 && (
@@ -173,12 +218,20 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
     const id = window.setInterval(() => { if (!document.hidden) read(); }, 3000);
     return () => { on = false; window.clearInterval(id); };
   }, [name]);
+  // PB-452 (QA 27.12, 5): the ChatGPT account (Codex) signs in from here, through the same command as Settings > AI
+  const [chatNote, setChatNote] = useState<string | null>(null);
+  const signinChatgpt = () => {
+    optional("pn_ai_signin", { kind: "codex" }).then(
+      (r) => setChatNote(r.available ? t("winai.account.signinHelp") : t("app.unavailable")),
+      () => setChatNote(t("app.unavailable")),
+    );
+  };
   const openPrivacy = () => {
     optional("pn_open_privacy_settings").then((r) => setPriv(r.available), (e) => c.report("problem.privacy", e));
   };
 
-  return (
-    <main className="screen" aria-labelledby="h">
+  const card = (
+    <section className="card firstrun-card" aria-labelledby="h">
       <p className="muted" aria-live="polite">{t("firstrun.step", { n: step + 1, total: STEPS.length })}</p>
       {name === "welcome" && (
         <section key="welcome">
@@ -199,6 +252,7 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="speed">
           <Title id="h">{t("firstrun.speed.title")}</Title>
           <p>{t("firstrun.speed.body")}</p>
+          <p className="muted">{t("firstrun.speed.download")}</p>
           <SpeedTest c={c} />
         </section>
       )}
@@ -216,7 +270,13 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           <div aria-live="polite">
             {mic && !mic.available && <p className="muted" data-testid="mic-unavailable">{t("app.unavailable")}</p>}
             {mic?.available && mic.mic.ok && <p data-testid="mic-result">{t("firstrun.mic.ok")}</p>}
-            {mic?.available && !mic.mic.ok && <ProblemText t={t} what="firstrun.mic.fail" detail={mic.mic.detail ?? null} testId="mic-result" />}
+            {mic?.available && !mic.mic.ok && (
+              <>
+                <ProblemText t={t} what="firstrun.mic.fail" detail={mic.mic.detail ?? null} testId="mic-result" />
+                {/* PB-452 (QA 27.12, 4): the advice is in the window's language and in sight, not only under Details */}
+                <p data-testid="mic-tip">{t("firstrun.mic.tip")}</p>
+              </>
+            )}
             {priv === false && <p className="muted">{t("app.unavailable")}</p>}
           </div>
         </section>
@@ -225,6 +285,14 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
         <section key="key">
           <Title id="h">{t("firstrun.key.title")}</Title>
           <p>{t("firstrun.key.body")}</p>
+          {/* PB-452 (QA 27.12, 5; as Home says): Claude Code, a ChatGPT account (Codex) and a key are the three ways */}
+          {c.aiReady === true && c.hasKey !== true && <p data-testid="key-claude-code">{t("firstrun.key.claudeCode")}</p>}
+          <p className="row" data-testid="key-chatgpt">
+            <span className="muted">{t("firstrun.key.chatgpt")}</span>
+            <button type="button" onClick={signinChatgpt}>{t("firstrun.key.chatgptSignin")}</button>
+          </p>
+          {chatNote && <p className="note" aria-live="polite" data-testid="key-chatgpt-note">{chatNote}</p>}
+          <h2 className="subhead">{t("firstrun.key.keyHead")}</h2>
           {/* PB-209: the key field is always there, a saved key can be replaced */}
           {c.hasKey && <p>{t("settings.key.saved")}</p>}
           <KeyForm c={c} onSaved={() => go(step + 1)} />
@@ -245,6 +313,12 @@ export function FirstRun({ c, step, setStep, finish }: { c: Ctx; step: number; s
           <button className="primary" disabled={engineBlocks} onClick={() => go(step + 1)}>{t("app.next")}</button>
         )}
       </div>
+    </section>
+  );
+  // PB-452: the first start stands in the Daybook frame: the page on its ground, the steps in the side column
+  return (
+    <main className="screen firstrun">
+      <Columns main={card} side={<StepList title={t("firstrun.side.title")} names={STEPS.map((n) => t(`firstrun.${n}.title`))} at={step} />} />
     </main>
   );
 }
@@ -258,7 +332,7 @@ export function startOffer(c: Ctx, t: Ctx["t"]) {
   c.startCall(undefined, e.title || t("upnext.untitled"), eventOf(e));
 }
 
-/** PB-403: what Home opens in place of the day's call: the Start call form, Plan a call (the preparation) or
+/** PB-403: what Home opens in place of the day's call: the Start call form, Plan a call (the same form, PB-402) or
  *  Transcribe a recording. New in the side menu and the buttons of the day open them. */
 export type HomeForm = "call" | "plan" | "transcribe" | null;
 /** The calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own. */
@@ -268,22 +342,23 @@ export type PlanEvent = { ev: UpEvent; title: string } | null;
  *  preparation, one main action), the week and the open day as a time line in project colours, the recent calls. A
  *  call by hand, Plan a call and Transcribe a recording are forms opened by one button (or New in the side menu);
  *  tasks are in Tasks, the numbers in Statistics (from Calls), the search in the header. */
-export function Home({ c, openNotes, goSettings, goCalls, form, setForm, planEvent, setPlanEvent, openSheet }: {
+export function Home({ c, openNotes, goSettings, goCalls, form, setForm, openSheet }: {
   c: Ctx; openNotes: (id: string) => void; goSettings: (target?: string) => void; goCalls?: () => void; form: HomeForm; setForm: (f: HomeForm) => void;
-  planEvent: PlanEvent; setPlanEvent: (p: PlanEvent) => void; openSheet?: () => void;
+  openSheet?: () => void;
 }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const team = useTeamHome();
   const ready = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy;
-  // the calendar event a Prepare came from (kept by App: PB-400's sheet page unmounts Home and Back returns here)
-  const shut = () => { c.setTitle(""); setPlanEvent(null); setForm(null); };
-  // the event belongs to Plan a call only: any other form (or none) drops it, whoever closed or switched the form
-  useEffect(() => { if (form !== "plan") setPlanEvent(null); }, [form]);
+  // the calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own.
+  // PB-402: the event lives with the form's draft (prepdraft.ts, outside the screens), so PB-400's call page (it unmounts
+  // Home, Back returns here) and a call that did not start give the form back as it was
+  const planEvent = usePrepDraft().event;
+  const shut = () => { c.setTitle(""); resetPrepDraft(); setForm(null); };
   const actions: Actions = {
     canStart: ready, openNotes, goSettings: () => goSettings("integrations.google"),
-    prepare: (title: string, ev?: UpEvent) => { c.setTitle(title); setPlanEvent(ev ? { ev, title } : null); setForm("plan"); },
-    newCall: () => { setPlanEvent(null); setForm("call"); }, planCall: () => { setPlanEvent(null); setForm("plan"); }, transcribe: () => setForm("transcribe"),
+    prepare: (title: string, ev?: UpEvent) => { c.setTitle(title); openPrepDraft(ev ? { ev, title } : null); setForm("plan"); },
+    newCall: () => { openPrepDraft(null); setForm("call"); }, planCall: () => { openPrepDraft(null); setForm("plan"); }, transcribe: () => setForm("transcribe"),
   };
   return (
     <main className="screen wide" aria-labelledby="h">
@@ -294,7 +369,7 @@ export function Home({ c, openNotes, goSettings, goCalls, form, setForm, planEve
         main={<>
           {!form && (
             <div className="row">
-              <button type="button" data-testid="start-form" onClick={() => { c.setTitle(""); setForm("call"); }}>{t("home.startCallNow")}</button>
+              <button type="button" data-testid="start-form" onClick={() => { c.setTitle(""); openPrepDraft(null); setForm("call"); }}>{t("home.startCallNow")}</button>
             </div>
           )}
           <HomeNotes c={c} needsEngine={needsEngine} goSettings={goSettings} />
@@ -354,18 +429,20 @@ function HomeFormCard({ c, form, ev, close, openNotes, openSheet }: { c: Ctx; fo
   const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
   const shut = <div className="row"><button type="button" data-testid="form-close" onClick={close}>{t("common.close")}</button></div>;
   if (form === "transcribe") return <div data-testid="home-form">{shut}<TranscribeCard c={c} open={openNotes} /></div>;
-  // Plan a call is the same form with the entry to the call's page under it (PB-400: the Meeting Sheet opens there,
-  // never in the middle of Home): prepare, Back, then start (the brief joins this title)
+  // PB-402: Start a call now, Plan a call and Prepare on a calendar row are one form: the call's fields, then the
+  // entry to the call's own page (PB-400: the Meeting Sheet is prepared there, never in the middle of Home); only the
+  // main button differs (Start for a call by hand, Open the Meeting Sheet for a planned one)
+  const start = () => { if (!canStart) return; if (ev && c.title.trim() === ev.title.trim()) startEvent(c, ev.ev, c.title); else c.startCall(); };
   return (
     <div data-testid="home-form">
       {shut}
-      <form className="card" onSubmit={(e) => { e.preventDefault(); if (!canStart) return; if (ev && c.title.trim() === ev.title.trim()) startEvent(c, ev.ev, c.title); else c.startCall(); }}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); start(); }}>
         <ProjectBar c={c} />
         <div className="row">
           <input id="call-title" aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
           {/* the call's languages are a button before the start (up to five, the first is the main one) */}
           <LanguagePicker t={t} ui={c.lang} label={t("home.call.lang")} codes={c.langs} on={c.setLangs} />
-          <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
+          <button type="submit" className={form === "call" ? "primary" : undefined} disabled={!canStart}>{t("home.call.start")}</button>
         </div>
         {c.setStandby && (
           <div className="row">
@@ -379,7 +456,9 @@ function HomeFormCard({ c, form, ev, close, openNotes, openSheet }: { c: Ctx; fo
         )}
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
       </form>
-      {form === "plan" && openSheet && <PrepareEntry c={c} open={openSheet} />}
+      {openSheet && <PrepareEntry c={c} open={openSheet} kind={form} />}
+      {/* a start that failed is told at the bottom of the form (the form stays as it was typed) */}
+      {c.startProblem && <ProblemText t={t} what={c.startProblem.what} detail={c.startProblem.detail} testId="start-problem" />}
     </div>
   );
 }
@@ -442,10 +521,11 @@ function EngineCard({ c }: { c: Ctx }) {
       {c.ov?.setup && (
         <p><button disabled={c.install.running} onClick={c.installEngine}>{c.install.running ? t("firstrun.engine.installing") : t("settings.engine.install")}</button></p>
       )}
-      {c.install.running && c.install.step && <p aria-live="polite">{c.install.step}</p>}
+      {c.install.running && <p aria-live="polite">{plainStep(c.t, c.install.step)}</p>}
       {c.install.running && c.install.progress && (
         <Progress label={t("settings.engine.title")} percent={progressPercent(c.install.progress)} text={progressText(t, c.install.progress)} />
       )}
+      <SetupDetails t={t} lines={c.install.lines} />
       {info && !info.available ? (
         <p className="muted" data-testid="engine-unavailable">{t("app.unavailable")}</p>
       ) : confirm ? (
@@ -471,7 +551,12 @@ export function Settings({ c }: { c: Ctx }) {
   const nav: SettingsNav = c.settings ?? { pane: own, n: 0, setPane: setOwn, team: false };
   // PB-404: the pages of the Mac's menu (settingspanes.ts holds the list the menu, the search and the links read)
   const pages: Partial<Record<PaneId, ReactNode>> = {
-    account: <AccountCard t={t} lang={c.lang} />,
+    account: (
+      <>
+        <AccountCard t={t} lang={c.lang} />
+        <AppsCard t={t} lang={c.lang} />
+      </>
+    ),
     team: <TeamSettings t={t} lang={c.lang} />,
     general: (
       <>

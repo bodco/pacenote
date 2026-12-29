@@ -212,7 +212,7 @@ describe("the week's time line", () => {
     const c = ctx({ recent: [{ id: "c1", title: "Standup", date: "2026-12-28", time: "09:00", minutes: 15, hasNotes: true }] });
     render(<DayBoard c={c} a={acts()} />);
     const line = await screen.findByTestId("day-line");
-    const item = await within(line).findByRole("button", { name: /Orbit Launch weekly$/ });
+    const item = await within(line).findByRole("button", { name: /, Orbit Launch weekly$/ });   // the row; its Prepare is named "Prepare the call ..." (PB-402)
     expect(item.style.getPropertyValue("--proj-fill")).toBe(PROJECT_FILL[2]);
     expect(item.getAttribute("aria-current")).toBe("true");             // the open call
     const rec = within(line).getByRole("button", { name: /Standup$/ });

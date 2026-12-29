@@ -23,11 +23,12 @@ import type { SettingsView } from "./settingsmodel";
 import { callLangArgs, useCallLangs } from "./calllang";
 import { setupOf, startArgs } from "./modes";
 import { RecPicker, TalkScreen, useModes } from "./modesview";
-import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings, type HomeForm, type PlanEvent } from "./screens";
+import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings, type HomeForm } from "./screens";
 import { NotesScreen } from "./notes";
-import { parseProgress, type Progress } from "./setup";
+import { addRawLine, parseProgress, stepLine, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
 import { SeriesPage } from "./seriespage";
+import { openPrepDraft, resetPrepDraft } from "./prepdraft";
 import { StatsScreen } from "./stats";
 import { TrackerScreen } from "./tracker";
 import { TasksAddedToast } from "./taskflow";
@@ -65,7 +66,6 @@ function MainApp() {
   const [screen, setScreen] = useState<Screen>("home");
   // PB-403: the form Home shows in place of the day's call (a call by hand, Plan a call, Transcribe a recording)
   const [homeForm, setHomeForm] = useState<HomeForm>(null);
-  const [planEvent, setPlanEvent] = useState<PlanEvent>(null);
   const [notesId, setNotesId] = useState<string | null>(null);
   /** PB-450: the page of a series, opened from a call page (its Back leads to that page) */
   const [seriesId, setSeriesId] = useState<string | null>(null);
@@ -80,12 +80,16 @@ function MainApp() {
   const inCallRef = useRef(false);
   const [ov, setOv] = useState<Overview | null>(null);
   const [err, setErr] = useState<Problem | null>(null);
+  // PB-402: why the last start did not happen, for the form (it stays open), next to the banner
+  const [startProblem, setStartProblem] = useState<Problem | null>(null);
+  useEffect(() => { if (!homeForm) setStartProblem(null); }, [homeForm]);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [benchLines, setBenchLines] = useState<string[]>([]);
   const [benchBusy, setBenchBusy] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [setupLines, setSetupLines] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [call, setCall] = useState<CallView | null>(null);
   const [inCall, setInCall] = useState(false);
@@ -198,8 +202,8 @@ function MainApp() {
     } else {
       setNotesId(null);
       setSheetOpen(false);
-      setPlanEvent(null);
       setScreen("home");
+      openPrepDraft(null);
       setHomeForm("call"); // PB-403: the start link opens the call form with its title
       if (l.title) setTitle(l.title);
     }
@@ -272,8 +276,12 @@ function MainApp() {
         const p = parseProgress(e.payload.text);
         if (p) setProgress(p);
         else {
-          setStep(e.payload.text);
-          setProgress(null); // a new step: the last step's bar does not hang on
+          // PB-452: pip's lines and paths are raw (Details); only a known step line is the step, and a new step ends the last bar
+          setSetupLines((l) => addRawLine(l, e.payload.text));
+          if (stepLine(e.payload.text)) {
+            setStep(e.payload.text);
+            setProgress(null);
+          }
         }
       }),
       listen<{ ok: boolean; error: string | null }>("pn://setup-done", (e) => {
@@ -309,16 +317,25 @@ function MainApp() {
     if (name !== title) setTitle(name);
     const ev = event ? { eventId: event.id, eventEndMs: event.endMs ?? undefined, meetingEvent: event.link, eventStartMs: event.startMs ?? undefined, meetLink: event.meetLink ?? undefined, eventUid: event.uid ?? undefined } : {};
     setFinishing(false);
-    setHomeForm(null); // PB-403: after the call Home opens on the day, not on the form
-    invoke("pn_call_start", { args: { title: name, ...callLangArgs(langs), uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(opts) } }).catch((e) => {
+    // PB-403: after the call Home opens on the day, not on the form; PB-402: a start that fails gives the form back as it was
+    const formBefore = homeForm;
+    setStartProblem(null);
+    setHomeForm(null);
+    invoke("pn_call_start", { args: { title: name, ...callLangArgs(langs), uiLang: lang, prepBase: prepBaseFor(name) ?? undefined, standby, ...ev, ...startArgs(opts) } }).then(() => resetPrepDraft(), (e) => {
       setInCall(false);
       inCallRef.current = false;
+      if (formBefore === "call" || formBefore === "plan") setHomeForm(formBefore);
       // D2: one call per meeting; the shell names the window that holds it
       const raw = e == null ? "" : String(e);
       if (raw.startsWith("call.heldElsewhere")) {
         const holder = raw.split(":").slice(1).join(":").trim();
-        report(holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed"), null);
-      } else report("problem.start", e);
+        const what = holder ? t("call.heldElsewhere", { holder }) : t("call.heldElsewhere.unnamed");
+        report(what, null);
+        setStartProblem(problemOf(what, null));
+      } else {
+        report("problem.start", e);
+        setStartProblem(problemOf("problem.start", e));
+      }
     });
   };
   const continueNow = (name: string) => {
@@ -368,10 +385,11 @@ function MainApp() {
         report("problem.speed", e);
       });
     },
-    install: { running: installing, step, progress },
+    install: { running: installing, step, progress, lines: setupLines },
     installEngine: () => {
       setErr(null);
       setStep(null);
+      setSetupLines([]);
       setInstalling(true);
       invoke("pn_setup").catch((e) => {
         setInstalling(false);
@@ -381,6 +399,7 @@ function MainApp() {
     // the overview and the calls: a call the call page deleted or moved leaves Home's lists at once (C11)
     reload: () => { load(); loadRecent(); },
     recent, title, setTitle, langs, setLangs,
+    startProblem,
     standby,
     setStandby: (on: boolean) => {
       setStandbyState(on);
@@ -457,10 +476,9 @@ function MainApp() {
     setNotesId(null);
     setSeriesId(null);
     setSheetOpen(false);
-    setPlanEvent(null); // a menu move drops the event a Prepare came from (Home may be unmounted under the sheet page)
     modes.closeTalk();
     // PB-403: Day leads back to the day, as on the Mac it leaves the preparation; the closed form keeps no hidden title
-    if (p === "day") { setHomeForm(null); setTitle(""); }
+    if (p === "day") { setHomeForm(null); setTitle(""); resetPrepDraft(); setStartProblem(null); }
     setScreen(p === "day" ? "home" : p === "tasks" ? "tracker" : p);
   };
   const place: Place | null = notesId || sheetOpen || modes.talk ? null
@@ -471,6 +489,7 @@ function MainApp() {
   // with that form in place of the day's call and the keys go to it
   const reveal = (id: string, f: HomeForm) => {
     go("day");
+    if (f === "call" || f === "plan") openPrepDraft(null);
     setHomeForm(f);
     setReveal(id);
   };
@@ -536,7 +555,7 @@ function MainApp() {
     body = <CallsScreen key="calls" c={ctx} open={setNotesId} goStats={() => setScreen("stats")} focusSearch={searchTick} />;
   } else {
     body = <Home key="home" c={ctx} openNotes={setNotesId} goSettings={openSettings} goCalls={() => go("calls")}
-      form={homeForm} setForm={setHomeForm} planEvent={planEvent} setPlanEvent={setPlanEvent} openSheet={() => setSheetOpen(true)} />;
+      form={homeForm} setForm={setHomeForm} openSheet={() => setSheetOpen(true)} />;
   }
 
   const showNav = flow.done && !inCall && !afterCall;
@@ -571,6 +590,20 @@ function MainApp() {
   );
   // PB-449: the first run, a call and the screen after it keep the window to themselves; every other screen stands in
   // the frame: the side menu, the header with the search, the page
+  // PB-452: the first start has the same frame (the page on its ground, the header), without the side menu: nobody
+  // leaves the guide by a menu
+  if (!flow.done) {
+    return (
+      <div className="shell framed solo" data-testid="first-frame">
+        <div className="frame-main">
+          {head}
+          {notices}
+          <div className="frame-page">{body}</div>
+        </div>
+        {overlays}
+      </div>
+    );
+  }
   if (!showNav) {
     return (
       <div className="shell">

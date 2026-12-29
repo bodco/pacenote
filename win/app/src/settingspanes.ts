@@ -55,6 +55,8 @@ export type Entry = {
 
 export const ENTRIES: Entry[] = [
   { id: "account.card", pane: "account", find: "#h-account", label: "account.title" },
+  // PB-454: the apps with a token (the Mac keeps them on Account: acc.apps)
+  { id: "account.apps", pane: "account", find: "#h-apps", label: "apps.head" },
   { id: "team.analysis", pane: "team", find: "#h-team-settings", label: "team.title" },
   // General: how the app behaves
   { id: "general.look", pane: "general", find: "#h-general", label: "w15.general.title", schema: ["appearance", "appearanceStyle", "startAtLogin"] },

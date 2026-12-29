@@ -96,7 +96,20 @@
 .day-line .timeitem { width: 100%; }
 .day-lanes { display: flex; gap: 4px; }
 .day-lanes > .timeitem { margin-left: 0 !important; flex: 1 1 0; min-width: 0; }   /* the lane's place is the row's order */
+.day-lanes > .timeitem-wrap { margin-left: 0 !important; flex: 1 1 0; min-width: 0; }
+/* a call ahead has its own Prepare beside it (PB-402) */
+.timeitem-wrap { display: flex; gap: 4px; align-items: stretch; }
+.day-line .timeitem-wrap { width: 100%; }
+.day-lanes > .timeitem-wrap { width: auto; }
+.day-line .timeitem-wrap .timeitem { flex: 1 1 0; width: auto; min-width: 0; }
+.timeitem-act { flex: 0 0 auto; align-self: center; }
 .home-notes:empty { display: none; }
+/* the preparation form (PB-402): the head holds the title, Quick | Expert and Prepare; the call's fields and the Prepare at the end follow */
+.prep-head { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.prep-head h2 { margin: 0; flex: 1 1 auto; }
+.prep-notes:empty { display: none; }
+.prep-foot { justify-content: flex-start; margin-top: var(--space-2); }
+.prep-expert .expert { display: grid; gap: var(--space-3); }
 
 /* a project's colour in Settings > Projects (PB-373): Automatic and the offered colours, the chosen one ringed */
 .project-colour { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 100%; margin: var(--space-1) 0; border: 0; padding: 0; }
@@ -190,3 +203,26 @@ button.day-main:hover { background: var(--surface-2); }
 .legend-item { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-2); }
 .series-page .day-hero { padding: var(--space-3); background: var(--surface-2); border-radius: var(--pn-radius-card, var(--radius-m)); margin-bottom: var(--space-3); }
 .series-page .day-hero h1 { margin: 0 0 var(--space-1); }
+
+/* The first start and the new project window (PB-452): the same frame, a card for the step and the steps beside it.
+   Tokens only (a look changes colours, type and corners, never where things stand). */
+.shell.framed.solo { grid-template-columns: minmax(0, 1fr); }
+.shell.framed.solo .frame-main { padding-left: var(--space-3); }
+.frame-page > .screen.firstrun { max-width: 960px; }
+.firstrun-card { margin-bottom: 0; }
+.firstrun-card .subhead { margin: var(--space-3) 0 var(--space-1); font-size: 15px; }
+.step-list ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.step-list li { padding: 6px 10px; border-radius: var(--pn-radius-field, var(--radius-m)); color: var(--text-3); }
+.step-list li[data-state="done"] { color: var(--text-2); }
+.step-list li[data-state="now"] { color: var(--text); background: var(--surface-2); font-weight: 600; }
+.step-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.step-chips li[aria-current="step"] .chip { background: var(--surface-2); font-weight: 600; }
+.wizard.card { max-width: 100%; }
+
+/* a bar with no known end (the speed test): a bit slides along the track */
+.bar.indeterminate span { display: block; width: 35%; animation: pn-slide 1.4s ease-in-out infinite alternate; }
+@keyframes pn-slide { from { margin-left: 0; } to { margin-left: 65%; } }
+@media (prefers-reduced-motion: reduce) { .bar.indeterminate span { animation: none; width: 100%; } }
+
+/* a recording played in a card never goes wider than the card (QA 27.12, 6) */
+.player { display: block; max-width: 100%; height: auto; }

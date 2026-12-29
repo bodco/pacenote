@@ -27,7 +27,7 @@ import { ENTRIES } from "../src/settingspanes";
 
 /** Entries whose card is drawn only when its command answers; this mock answers none of them. */
 const ABSENT_WITHOUT_COMMANDS: string[] = [
-  "account.card", "ai.local", "general.cards", "general.folder", "general.keys", "general.privacy", "help.help",
+  "account.apps", "account.card", "ai.local", "general.cards", "general.folder", "general.keys", "general.privacy", "help.help",
   "integrations.drive", "integrations.google", "integrations.hubspot", "integrations.notion", "integrations.outlook",
   "projects.memory", "projects.playbook", "recording.record", "storage.where", "team.analysis", "transcription.dictionary",
   "transcription.load",

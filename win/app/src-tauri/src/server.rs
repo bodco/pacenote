@@ -106,7 +106,7 @@ pub fn start_calendar_worker(python: std::path::PathBuf, core: std::path::PathBu
     });
 }
 
-fn run_step(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, module: &str, op: &str, args: &Value) -> Result<Value, String> {
+pub(crate) fn run_step(python: &Path, core: &Path, data: &Path, line: &crate::line::Line, version: &str, module: &str, op: &str, args: &Value) -> Result<Value, String> {
     if crate::hello::lock_on(&line.credential_target) && !crate::hello::unlocked() {
         return Ok(json!({ "ok": false, "error": "locked" }));
     }
