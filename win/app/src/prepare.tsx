@@ -1,13 +1,15 @@
-// W8 + W13 (parity D5, D3, D6, D12): "Prepare" in Start call is the Meeting Sheet, as on the Mac. Quick: what you
+// W8 + W13 (parity D5, D3, D6, D12): "Prepare" is the Meeting Sheet, as on the Mac (PB-400, PB-402: on the call's own
+// page, opened from Home's call form). Quick: what you
 // know and the sources, then Prepare brief. Expert: the preset and its blocks, the sources' access, the size against
 // one pass, research a site. The core builds the sheet on the Claude API key or Claude Code; the brief, cards and
 // facts are derived from it and join the call started with this title.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { action } from "./screenview";
 import { listen } from "@tauri-apps/api/event";
 import type { Ctx } from "./ctx";
 import { fromResult, prepBaseFor, setPrepared, usePrepared } from "./prep";
+import { patchPrepDraft, usePrepDraft, type PrepMode } from "./prepdraft";
 import { ProjectWizard } from "./projects";
 import { BrowserSources } from "./browser";
 import {
@@ -28,8 +30,9 @@ export function prepareArgs(c: Ctx, o: { context: string; sources: Source[]; mod
 }
 
 /** PB-400: Home's entry to the call's own page, where the Meeting Sheet is prepared and opened (MeetingPage). It says
- * when a sheet is ready for this title. It stands in Home's form Plan a call, under the call's title. */
-export function PrepareEntry({ c, open }: { c: Ctx; open: () => void }) {
+ * when a sheet is ready for this title. PB-402: it stands in every Home call form (Start a call now, Plan a call and a
+ * Prepare on a calendar row), under the call's fields; only the main button differs (`kind` plan: this one). */
+export function PrepareEntry({ c, open, kind }: { c: Ctx; open: () => void; kind: "call" | "plan" }) {
   const { t } = c;
   const prepared = usePrepared();
   const ready = !!prepBaseFor(c.title, prepared);
@@ -38,20 +41,30 @@ export function PrepareEntry({ c, open }: { c: Ctx; open: () => void }) {
       <h2 id="h-prep">{t("prep.title")}</h2>
       <p className="muted">{ready && prepared ? t("prepWin.ready", { title: prepared.title }) : t("prepWin.body")}</p>
       <div className="row">
-        <button type="button" className={ready ? "primary" : ""} disabled={!c.title.trim()} onClick={open}>{t("prepWin.open")}</button>
+        <button type="button" className={kind === "plan" ? "primary" : ""} disabled={!c.title.trim()} onClick={open}>{t("prepWin.open")}</button>
         {!c.title.trim() && <span className="muted">{t("prepWin.needsTitle")}</span>}
       </div>
     </section>
   );
 }
 
-export function PrepareCard({ c }: { c: Ctx }) {
+/** PB-402 (parity M05): the one preparation form, on the call's own page (PB-400's MeetingPage). It opens as Quick;
+ *  Expert (`mode` in the draft store, prepdraft.ts) is the same form with its fields kept, on the whole window. What is
+ *  typed lives in the draft store, so Back to Home and the page again keep it. Prepare is one button twice: in the head
+ *  and at the very bottom, after every field and the last Meeting Sheet, with the messages by the bottom one. */
+export function PrepareForm({ c }: { c: Ctx }) {
   const { t } = c;
   const prepared = usePrepared();
-  const [mode, setMode] = useState<"quick" | "expert">("quick");
-  const [context, setContext] = useState("");
-  const [sourcesText, setSourcesText] = useState("");
-  const [pages, setPages] = useState<Source[]>([]);
+  const d = usePrepDraft();
+  const { mode, context, sourcesText, pages, preset, blocks, plan, ev } = d;
+  const setMode = (m: PrepMode) => patchPrepDraft({ mode: m });
+  const setContext = (v: string) => patchPrepDraft({ context: v });
+  const setSourcesText = (v: string) => patchPrepDraft({ sourcesText: v });
+  const setPages = (f: Source[] | ((old: Source[]) => Source[])) => patchPrepDraft((x) => ({ pages: typeof f === "function" ? f(x.pages) : f }));
+  const setPreset = (v: string) => patchPrepDraft({ preset: v });
+  const setBlocks = (v: string[] | null) => patchPrepDraft({ blocks: v });
+  const setPlan = (v: "passes" | "compress") => patchPrepDraft({ plan: v });
+  const setEv = (v: EvChoices | null) => patchPrepDraft({ ev: v });
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<{ stage?: string; progress?: number } | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -59,12 +72,14 @@ export function PrepareCard({ c }: { c: Ctx }) {
   const [wizard, setWizard] = useState(false);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [blockTitles, setBlockTitles] = useState<Record<string, { title?: string }>>({});
-  const [preset, setPreset] = useState("client_sync");
-  const [blocks, setBlocks] = useState<string[] | null>(null);
   const [checks, setChecks] = useState<SourceCheck[] | null>(null);
   const [size, setSize] = useState<SizeReport | null>(null);
-  const [plan, setPlan] = useState<"passes" | "compress">("passes");
-  const [ev, setEv] = useState<EvChoices | null>(null);
+  // another call's form opens in this one: its problem, its checks and its size plan do not carry over (a run in flight does)
+  useEffect(() => { setProblem(null); setNoProject(false); setChecks(null); setSize(null); }, [d.serial]);
+  const notesRef = useRef<HTMLDivElement>(null);
+  const hasMessage = !!problem || noProject;
+  // a message comes into view at the bottom, next to the button that was pressed
+  useEffect(() => { if (hasMessage) notesRef.current?.scrollIntoView?.({ block: "nearest" }); }, [hasMessage, problem, noProject]);
 
   useEffect(() => {
     const sub = listen<{ stage?: string; progress?: number }>("pn://prep-line", (e) => setStep(e.payload));
@@ -129,12 +144,22 @@ export function PrepareCard({ c }: { c: Ctx }) {
     return <ProjectWizard c={c} onCancel={() => setWizard(false)} onDone={() => { setWizard(false); c.projectChanged(); run(); }} />;
   }
 
+  // one button, two places: the same action and the same rule (PB-402, as the Mac's DayRunButton)
+  const runButton = (where: "head" | "bottom") => (
+    <button type="button" className="primary" data-testid={`prep-run-${where}`} disabled={!canPrepare} onClick={() => run()}>
+      {prepared ? t("prep.again") : t("sheet.prepare")}
+    </button>
+  );
+
   return (
-    <section className="card" aria-labelledby="h-prep" data-testid="prepare">
-      <h2 id="h-prep">{t("prep.title")}</h2>
-      <div className="row" role="radiogroup" aria-label={t("sheet.mode")}>
-        <label className="check"><input type="radio" checked={mode === "quick"} onChange={() => setMode("quick")} />{t("sheet.mode.quick")}</label>
-        <label className="check"><input type="radio" checked={mode === "expert"} onChange={() => setMode("expert")} />{t("sheet.mode.expert")}</label>
+    <section className={"card prep-form" + (mode === "expert" ? " prep-expert" : "")} aria-labelledby="h-prep" data-testid="prepare">
+      <div className="row prep-head">
+        <h2 id="h-prep">{t("prep.title")}</h2>
+        <div className="row" role="radiogroup" aria-label={t("sheet.mode")}>
+          <label className="check"><input type="radio" checked={mode === "quick"} disabled={busy} onChange={() => setMode("quick")} />{t("sheet.mode.quick")}</label>
+          <label className="check"><input type="radio" checked={mode === "expert"} disabled={busy} onChange={() => setMode("expert")} />{t("sheet.mode.expert")}</label>
+        </div>
+        {runButton("head")}
       </div>
       <textarea aria-label={t("prep.context")} placeholder={t("prep.contextPlaceholder")} rows={3} value={context}
         disabled={busy} onChange={(e) => setContext(e.target.value)} />
@@ -192,16 +217,16 @@ export function PrepareCard({ c }: { c: Ctx }) {
         </div>
       )}
       <EvidenceRow t={t} lang={c.lang} title={c.title} request={() => args()} sources={sources} choices={ev} setChoices={setEv} />
-      <div className="row">
-        <button type="button" className="primary" disabled={!canPrepare} onClick={() => run()}>{prepared ? t("prep.again") : t("sheet.prepare")}</button>
-        {busy && <span className="muted" aria-live="polite" data-testid="prep-step">{progressText(t, step)}</span>}
-      </div>
-      {!c.aiReady && <p className="muted">{t("sheet.needsAi")}</p>}
-      {noProject && (
-        <p className="note" data-testid="no-project">{t("sheet.noProject.offer")} <button type="button" className="link" onClick={() => setWizard(true)}>{t("sheet.noProject.create")}</button></p>
-      )}
-      {problem && <p className="warn" role="alert" data-testid="prep-problem">{t(problem.key)}{problem.detail ? <span className="muted"> {problem.detail}</span> : null}</p>}
       {prepared && <SheetView c={c} prepared={prepared} joins={!!prepBaseFor(c.title, prepared)} refresh={(o) => run({ refresh: true, base: prepared.base, ...o })} busy={busy} />}
+      <div className="prep-notes" ref={notesRef}>
+        {busy && <p className="muted" aria-live="polite" data-testid="prep-step">{progressText(t, step)}</p>}
+        {!c.aiReady && <p className="muted">{t("sheet.needsAi")}</p>}
+        {noProject && (
+          <p className="note" data-testid="no-project">{t("sheet.noProject.offer")} <button type="button" className="link" onClick={() => setWizard(true)}>{t("sheet.noProject.create")}</button></p>
+        )}
+        {problem && <p className="warn" role="alert" data-testid="prep-problem">{t(problem.key)}{problem.detail ? <span className="muted"> {problem.detail}</span> : null}</p>}
+      </div>
+      <div className="row prep-foot">{runButton("bottom")}</div>
     </section>
   );
 }

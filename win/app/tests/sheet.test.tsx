@@ -135,7 +135,7 @@ describe("Prepare with projects", () => {
     await openPlan();
     fireEvent.change(await screen.findByLabelText("Call title"), { target: { value: "Acme sync" } });
     fireEvent.click(screen.getByText("Open the Meeting Sheet"));
-    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
+    fireEvent.click(screen.getByTestId("prep-run-bottom"));
     expect((await screen.findByTestId("no-project")).textContent).toContain("Create a project for this call first.");
     fireEvent.click(screen.getAllByText("New project").find((b) => b.closest("[data-testid=no-project]"))!);
     const wiz = await screen.findByTestId("project-wizard");
@@ -184,7 +184,7 @@ describe("the Meeting Sheet", () => {
     fireEvent.click(screen.getByText("Check size"));
     expect((await screen.findByTestId("size")).textContent).toContain("do not fit one pass");
     fireEvent.click(screen.getByText("Shorten each source first"));
-    fireEvent.click(screen.getByText("Prepare Meeting Sheet"));
+    fireEvent.click(screen.getByTestId("prep-run-bottom"));
     await waitFor(() => expect(calls.some((c) => c.cmd === "pn_prepare")).toBe(true));
     const args = (calls.find((c) => c.cmd === "pn_prepare")?.args as { args: Record<string, unknown> }).args;
     expect(args.mode).toBe("expert");

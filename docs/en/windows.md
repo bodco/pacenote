@@ -124,7 +124,14 @@ focuses the search, Escape clears it.
    and changes these languages under Languages; Remove takes a project off the list and leaves its folder
    and files where they are. Calls of a project are kept in its folder (`live\<date>-<title>`); without a project
    they stay in `Documents\Pacenote`.
-3. Meeting Sheet before the call: under Start call, Quick takes what you know about the call and its
+3. Meeting Sheet before the call: Start a call now, Plan a call and the Prepare button beside every call of the week's
+   time line open the same form (only the main button differs: Start call for a call by hand, Open the Meeting Sheet
+   for a planned one), so the name of a planned call is never typed again. Open the Meeting Sheet opens the
+   preparation as Quick on the call's own page; choosing Expert widens the page to the whole window and keeps what you
+   typed, and Back to the form and the page again keep it too. Prepare stands in the head of the preparation and again at its very
+   end, after every field and the last Meeting Sheet, with the same action, and the message of a failed preparation is
+   shown just above that last button. A failed start is told at the bottom of the form, and the form stays as you
+   typed it. Quick takes what you know about the call and its
    sources (one per line: a file or folder, a link, a note) and Prepare Meeting Sheet builds the Meeting Sheet from the
    project's files, your earlier calls and the sources: the blocks of facts, the readiness, and the Meeting Sheet, cards and
    facts the call uses. Expert also picks the meeting type and its blocks, checks which sources can be read and
@@ -287,7 +294,7 @@ Every call in the recent list opens its call page:
   longer repeat them; Copy and Save as Markdown take the full notes). The recording, Google Drive, Google Meet,
   HubSpot, Sales, the series, the analysis and the server copy stand in the column beside it. Tasks lists the call's
   tasks: who, what and by when.
-- Before a call, Plan a call (Prepare on the next call opens it with the call's title) has Open the Meeting Sheet
+- Before a call, Start a call now and Plan a call (Prepare on a call of the day opens it with the call's title) have Open the Meeting Sheet
   under the call's title (once a title is typed); Back returns to the form, and its Start keeps the calendar event.
   The call's own page has Back at the
   top left and the tabs Preparation (the whole Meeting Sheet: what you know, the sources, Prepare, the blocks, the
@@ -1063,7 +1070,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M02** Home as the day is in (PB-403); still to come: a button that opens the ready Meeting Sheet from a running call, the previous and next week, and a call's project from its series or calendar (today only a project named in the title colours it). (PB-403 follow-ups, M)
 - **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
-- **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
+- **M05** One preparation form is in; still to come: the Mac's chips and pop-overs for sources and people, Save for a planned call without preparing it, and the earlier call of the same series above the last button. (PB-402, M)
 - **M06** The tips window that shows one thing at a time with fewer buttons in the head: done for the head, the words, the key names and the tall tip (PB-405); Daybook can be chosen (PB-449), but its one-view layout for every look and its two panes are not checked on Windows yet. (PB-405, M)
 - **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)

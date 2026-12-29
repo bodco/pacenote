@@ -32,6 +32,7 @@ import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
 import { PrepareEntry } from "./prepare";
+import { openPrepDraft, resetPrepDraft, usePrepDraft } from "./prepdraft";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
 import { eventOf } from "./UpNext";
@@ -331,7 +332,7 @@ export function startOffer(c: Ctx, t: Ctx["t"]) {
   c.startCall(undefined, e.title || t("upnext.untitled"), eventOf(e));
 }
 
-/** PB-403: what Home opens in place of the day's call: the Start call form, Plan a call (the preparation) or
+/** PB-403: what Home opens in place of the day's call: the Start call form, Plan a call (the same form, PB-402) or
  *  Transcribe a recording. New in the side menu and the buttons of the day open them. */
 export type HomeForm = "call" | "plan" | "transcribe" | null;
 /** The calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own. */
@@ -341,22 +342,23 @@ export type PlanEvent = { ev: UpEvent; title: string } | null;
  *  preparation, one main action), the week and the open day as a time line in project colours, the recent calls. A
  *  call by hand, Plan a call and Transcribe a recording are forms opened by one button (or New in the side menu);
  *  tasks are in Tasks, the numbers in Statistics (from Calls), the search in the header. */
-export function Home({ c, openNotes, goSettings, goCalls, form, setForm, planEvent, setPlanEvent, openSheet }: {
+export function Home({ c, openNotes, goSettings, goCalls, form, setForm, openSheet }: {
   c: Ctx; openNotes: (id: string) => void; goSettings: (target?: string) => void; goCalls?: () => void; form: HomeForm; setForm: (f: HomeForm) => void;
-  planEvent: PlanEvent; setPlanEvent: (p: PlanEvent) => void; openSheet?: () => void;
+  openSheet?: () => void;
 }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const team = useTeamHome();
   const ready = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy;
-  // the calendar event a Prepare came from (kept by App: PB-400's sheet page unmounts Home and Back returns here)
-  const shut = () => { c.setTitle(""); setPlanEvent(null); setForm(null); };
-  // the event belongs to Plan a call only: any other form (or none) drops it, whoever closed or switched the form
-  useEffect(() => { if (form !== "plan") setPlanEvent(null); }, [form]);
+  // the calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own.
+  // PB-402: the event lives with the form's draft (prepdraft.ts, outside the screens), so PB-400's call page (it unmounts
+  // Home, Back returns here) and a call that did not start give the form back as it was
+  const planEvent = usePrepDraft().event;
+  const shut = () => { c.setTitle(""); resetPrepDraft(); setForm(null); };
   const actions: Actions = {
     canStart: ready, openNotes, goSettings: () => goSettings("integrations.google"),
-    prepare: (title: string, ev?: UpEvent) => { c.setTitle(title); setPlanEvent(ev ? { ev, title } : null); setForm("plan"); },
-    newCall: () => { setPlanEvent(null); setForm("call"); }, planCall: () => { setPlanEvent(null); setForm("plan"); }, transcribe: () => setForm("transcribe"),
+    prepare: (title: string, ev?: UpEvent) => { c.setTitle(title); openPrepDraft(ev ? { ev, title } : null); setForm("plan"); },
+    newCall: () => { openPrepDraft(null); setForm("call"); }, planCall: () => { openPrepDraft(null); setForm("plan"); }, transcribe: () => setForm("transcribe"),
   };
   return (
     <main className="screen wide" aria-labelledby="h">
@@ -367,7 +369,7 @@ export function Home({ c, openNotes, goSettings, goCalls, form, setForm, planEve
         main={<>
           {!form && (
             <div className="row">
-              <button type="button" data-testid="start-form" onClick={() => { c.setTitle(""); setForm("call"); }}>{t("home.startCallNow")}</button>
+              <button type="button" data-testid="start-form" onClick={() => { c.setTitle(""); openPrepDraft(null); setForm("call"); }}>{t("home.startCallNow")}</button>
             </div>
           )}
           <HomeNotes c={c} needsEngine={needsEngine} goSettings={goSettings} />
@@ -427,18 +429,20 @@ function HomeFormCard({ c, form, ev, close, openNotes, openSheet }: { c: Ctx; fo
   const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
   const shut = <div className="row"><button type="button" data-testid="form-close" onClick={close}>{t("common.close")}</button></div>;
   if (form === "transcribe") return <div data-testid="home-form">{shut}<TranscribeCard c={c} open={openNotes} /></div>;
-  // Plan a call is the same form with the entry to the call's page under it (PB-400: the Meeting Sheet opens there,
-  // never in the middle of Home): prepare, Back, then start (the brief joins this title)
+  // PB-402: Start a call now, Plan a call and Prepare on a calendar row are one form: the call's fields, then the
+  // entry to the call's own page (PB-400: the Meeting Sheet is prepared there, never in the middle of Home); only the
+  // main button differs (Start for a call by hand, Open the Meeting Sheet for a planned one)
+  const start = () => { if (!canStart) return; if (ev && c.title.trim() === ev.title.trim()) startEvent(c, ev.ev, c.title); else c.startCall(); };
   return (
     <div data-testid="home-form">
       {shut}
-      <form className="card" onSubmit={(e) => { e.preventDefault(); if (!canStart) return; if (ev && c.title.trim() === ev.title.trim()) startEvent(c, ev.ev, c.title); else c.startCall(); }}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); start(); }}>
         <ProjectBar c={c} />
         <div className="row">
           <input id="call-title" aria-label={t("home.call.title")} placeholder={t("home.call.placeholder")} value={c.title} onChange={(e) => c.setTitle(e.target.value)} />
           {/* the call's languages are a button before the start (up to five, the first is the main one) */}
           <LanguagePicker t={t} ui={c.lang} label={t("home.call.lang")} codes={c.langs} on={c.setLangs} />
-          <button type="submit" className="primary" disabled={!canStart}>{t("home.call.start")}</button>
+          <button type="submit" className={form === "call" ? "primary" : undefined} disabled={!canStart}>{t("home.call.start")}</button>
         </div>
         {c.setStandby && (
           <div className="row">
@@ -452,7 +456,9 @@ function HomeFormCard({ c, form, ev, close, openNotes, openSheet }: { c: Ctx; fo
         )}
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
       </form>
-      {form === "plan" && openSheet && <PrepareEntry c={c} open={openSheet} />}
+      {openSheet && <PrepareEntry c={c} open={openSheet} kind={form} />}
+      {/* a start that failed is told at the bottom of the form (the form stays as it was typed) */}
+      {c.startProblem && <ProblemText t={t} what={c.startProblem.what} detail={c.startProblem.detail} testId="start-problem" />}
     </div>
   );
 }

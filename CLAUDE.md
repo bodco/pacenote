@@ -81,7 +81,7 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     call page, search and follow-up one-shots of the core (`livetips_m0.call_history`, `followup`); in `win/app/src`
     `callpage.tsx` is the call page (PB-400: Back, the head with Follow-up and the three dots, Summary, Tasks, Transcript,
     the side column; the notes shown without their Decisions and Risks, `call_history page` > `notes_shown`),
-    `meetingpage.tsx` the call's page before it (Preparation, Tasks, Earlier calls; Home's form Plan a call keeps only `PrepareEntry`, its calendar event `PlanEvent` lives in `App.tsx`), `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
+    `meetingpage.tsx` the call's page before it (Preparation, Tasks, Earlier calls; Home's call forms keep only `PrepareEntry`, their calendar event lives in `prepdraft.ts`), `search.tsx` This week and the search, `history.ts` their data shapes. `gcal.rs` keeps the Google
     Calendar accounts (refresh tokens in Credential Manager, `<data>/google/accounts.json` without secrets) and runs
     the core's `livetips_m0.gcal` (sign-in, events, Up next places); the page parts are `src/UpNext.tsx` (Home) and
     `src/GoogleCalendar.tsx` (Settings). `mscal.rs` keeps the Outlook calendar's Microsoft accounts (PB-456, rules/microsoft.yaml:
@@ -127,6 +127,11 @@ change. Check it at every release. `AGENTS.md` only points here, so there is one
     keeps the choice in the Mac's `<data>/day-choices.json`) through `pn_day_plan`, the events from `pn_upnext` with
     `aheadH` to the end of the week; the call form, Plan a call and Transcribe a recording are Home's forms
     (`HomeForm` in `screens.tsx`, opened by Start a call now or New), On you is on Tasks (`tracker.tsx`).
+    PB-402: the call form and Plan a call are one (`HomeFormCard`: the call's fields, `PrepareEntry` to the call's page, a failed start
+    from `Ctx.startProblem` at the bottom); the preparation itself is `PrepareForm` in `src/prepare.tsx` on `meetingpage.tsx` (Quick,
+    Expert, Prepare in the head and again at the end); what is typed lives in `src/prepdraft.ts` (Quick/Expert, the opened calendar
+    event), so Expert, Back from the call's page and a call that did not start keep it; a Prepare on every
+    ahead row of `DayLine` is `TimeItem`'s `action`.
     The day rules of DayPlan, DayDue, ProjectKey and ProjectColours are the core's `livetips_m0.day_plan` (vectors of
     DayPlanChecks); a project's colour is picked in `src/projectcolour.tsx` through `pn_project_colours`
     (`day_plan colours`, the Mac's `<data>/project-colours.json`). The line's `defaultStyle` (from `app/variants`,

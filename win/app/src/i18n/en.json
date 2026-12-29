@@ -277,6 +277,7 @@
   "upnext.tomorrow": "Tomorrow",
   "upnext.yesterday": "Yesterday",
   "upnext.start": "Start the call {title}",
+  "upnext.prepare": "Prepare the call {title}",
   "upnext.empty.none": "No calls in the next 36 hours in {accounts}.",
   "upnext.empty.no_account": "Connect your Google Calendar to see your calls here.",
   "upnext.empty.no_scope": "Google did not give calendar access: the calendar boxes were not ticked.",

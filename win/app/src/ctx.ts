@@ -59,6 +59,8 @@ export type Ctx = {
   /** Starts the call; `titleIfEmpty` names it when the title field is empty (the D9 offer: "Zoom meeting");
    * `override` replaces the typed title (a call started from Up next, D8). */
   startCall: (titleIfEmpty?: string, override?: string, event?: CallEvent) => void;
+  /** PB-402: why the last start did not happen; the preparation form shows it at its bottom (the banner has it too). */
+  startProblem?: Problem | null;
   /** W15 (A15): Start recording when the other side speaks (standby), remembered on this computer as on the Mac. */
   standby?: boolean;
   setStandby?: (on: boolean) => void;
