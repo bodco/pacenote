@@ -172,10 +172,10 @@ export function HomeTeam({ t, lang, team }: { t: T; lang: string; team: ReturnTy
   if (!team.lead || !team.showsTeam || !team.home) return null;
   const h = team.home;
   const openCall = (org: string, id: string, author: string) =>
-    invoke<{ call: Detail } & Answer>("pn_server", { module: "livetips_m0.team_calls", op: "call", args: { org, id } })
+    invoke<{ call: Detail } & Answer>("pn_server", { module: "livetips_m0.team_calls", op: "call", args: { org, id, owner: author } })
       .then((a) => (a.ok ? setOpen({ d: a.call, org, author }) : setErr(errorText(t, a))), (e) => setErr(String(e)));
   if (open) return <ColleagueCall t={t} lang={lang} d={open.d} author={open.author} back={() => setOpen(null)}
-    share={h.sharing?.includes(open.org) ? { org: open.org, me: h.me ?? "" } : undefined} />;
+    share={h.sharing?.includes(open.org) ? { org: open.org, me: h.me ?? "" } : undefined} lead={{ org: open.org }} />;
   const note = emptyNote(h.shared.length, team.loaded, h.failed);
   return (
     <>

@@ -16,6 +16,8 @@ import { AveragesCard, ColleagueAnalysis, chipText, type Averages, type Level, t
 import { DayView, MonthView, PeopleBar, Seg, WeekView } from "./teamview";
 import { VIEWS, move, periodLabel, range, type View } from "./teamdays";
 import { AccessPanel, Comments, ItemList, useComments } from "./callshare";
+import { LeadComments, LeadTasks, leadTaskId, useLead } from "./leaditems";
+import { MoreBlocks, NotesList, People, SummaryBlocks, type CallPage } from "./teamblocks";
 import { sameId, type Anchor, type Kind, type MyAccess } from "./sharing";
 import "./teamcalls.css";
 
@@ -37,7 +39,8 @@ type Overview = { people: { id: string; name: string; n: Numbers }[]; team: Numb
 export type Line = { id: string; text: string; who: string; status: string; due: string; rev?: number };
 export type Detail = { id: string; title: string | null; is_private: boolean; start: string | null; duration_s: number; summary: string;
   decisions: Line[]; tasks: Line[]; risks: Line[]; recording: string | null; transcript: string | null;
-  owner_id?: string; access?: MyAccess | null; comment_count?: number };
+  owner_id?: string; access?: MyAccess | null; comment_count?: number; page?: CallPage;
+  analysis?: { tips_shown: number; useful_share: number | null; ask_now: number; talk_median: number | null; topics_hit: number; topics_total: number } | null };
 type Hit = { call: TeamCall; field: string; section: string; snippet: string };
 export type Answer = { ok: boolean; error?: string; code?: number; offline?: boolean; signed_in?: boolean; key?: string };
 export type Period = "days7" | "days30" | "days90" | "quarter";
@@ -163,7 +166,7 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   const openCall = (id: string, project?: string) => {
     const p = project ?? [...calls, ...(hits ?? []).map((h) => h.call)].find((c) => c.id === id)?.project_id ?? "";
     back.current = id;
-    return guard(step<{ call: Detail }>("call", { org, id })).then((a) => { if (a) { setOpenProject(p); setOpen(a.call); } });
+    return guard(step<{ call: Detail }>("call", { org, id, owner: [...calls, ...(hits ?? []).map((h) => h.call)].find((c) => c.id === id)?.owner_name ?? "" })).then((a) => { if (a) { setOpenProject(p); setOpen(a.call); } });
   };
   // G8: a page left open when the app stopped leaves no colleague's file on this PC
   useEffect(() => { void invoke("pn_server", { module: OPEN, op: "sweep", args: {} }).catch(() => {}); }, []);
@@ -179,7 +182,7 @@ export function TeamScreen({ t, lang, orgs }: { t: T; lang: string; orgs: Org[] 
   const part = open ? "teamcall" : mode === "overview" ? "teamoverview" : hits && !cal ? "teamsearch" : "teamcalls";
   useEffect(() => { screenView(part); }, [part]);
   if (open) return <ColleagueCall t={t} lang={lang} d={open} project={openProject} back={() => setOpen(null)} analysis={level && !open.is_private ? analysis(open) : undefined}
-    share={cur?.sharing ? { org, me: cur.me ?? "" } : undefined} author={[...calls, ...(hits ?? []).map((h) => h.call)].find((c) => c.id === open.id)?.owner_name} />;
+    share={cur?.sharing ? { org, me: cur.me ?? "" } : undefined} lead={{ org }} author={[...calls, ...(hits ?? []).map((h) => h.call)].find((c) => c.id === open.id)?.owner_name} />;
   const modes: { id: Mode; text: string; title?: string }[] = [
     { id: "calls", text: t("team.mode.calls") }, { id: "overview", text: t("team.mode.overview") },
     ...(cur?.sharing ? [{ id: "shared" as const, text: t("share.withMe"), title: t("share.withMe.help") }] : [])];
@@ -351,20 +354,32 @@ export function ServerFiles({ t, project, call }: { t: T; project: string; call:
   );
 }
 
-export function ColleagueCall({ t, lang, d: first, back, project = "", analysis, share, author = "" }: { t: T; lang: string; d: Detail; back: () => void; project?: string; analysis?: () => Promise<Shown | null>;
-  share?: { org: string; me: string }; author?: string }) {
+export function ColleagueCall({ t, lang, d: first, back, project = "", analysis, share, lead, author = "" }: { t: T; lang: string; d: Detail; back: () => void; project?: string; analysis?: () => Promise<Shown | null>;
+  share?: { org: string; me: string }; lead?: { org: string }; author?: string }) {
   const [d, setD] = useState(first);
   const [anchor, setAnchor] = useState<Anchor>({ kind: "call" });
   const [who, setWho] = useState(false);
   const may = share && !d.is_private ? d.access ?? null : null;
   const c = useComments(share?.org, d.id, !!may?.can_comment);
+  // PB-451 (the Mac's PB-330): a lead's tasks and comments; the server's answer says whether anything shows, a private call asks nothing
+  const ld = useLead(t, lead?.org, d.id, !!lead && !(d.is_private && d.title == null));
+  const page = d.page;
+  // one Analysis: the call's numbers and, where the organization's level allows, its analysis
+  const numbers = d.analysis ? (
+    <p className="muted" data-testid="call-numbers">
+      {t("team.col.tips")}: {d.analysis.tips_shown} / {percent(d.analysis.useful_share)} / {d.analysis.ask_now} · {t("team.col.talk")}: {percent(d.analysis.talk_median)} · {t("team.col.sheet")}: {d.analysis.topics_hit} / {d.analysis.topics_total}
+    </p>
+  ) : null;
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => { head.current?.focus(); c.load(t); }, []);
   const counts = new Map<string, number>();
   for (const x of c.items ?? []) if (!x.parent_id && "ref" in x.anchor) counts.set(x.anchor.ref, (counts.get(x.anchor.ref) ?? 0) + 1);
   const list = (kind: Kind, part: "decisions" | "tasks" | "risks") => (
     <ItemList t={t} org={share?.org} d={d} kind={kind} canEdit={!!may?.can_edit} counts={counts}
-      onComment={c.items ? (ref) => setAnchor({ kind, ref }) : undefined} changed={(rows) => setD((x) => ({ ...x, [part]: rows }))} reload={setD} />
+      onComment={c.items ? (ref) => setAnchor({ kind, ref }) : undefined} changed={(rows) => setD((x) => ({ ...x, [part]: rows }))} reload={setD}
+      empty={page ? <NotesList t={t} kind={kind} page={page} /> : undefined}
+      footer={kind === "task" && ld.list ? (l, i) => <LeadComments t={t} lead={ld} taskId={leadTaskId(l, i)} label={l.text} /> : undefined}
+      after={kind === "task" ? <LeadTasks t={t} lead={ld} /> : undefined} />
   );
   return (
     <section className="card teamcall" aria-labelledby="h-colleague">
@@ -374,16 +389,20 @@ export function ColleagueCall({ t, lang, d: first, back, project = "", analysis,
       </div>
       {share && who && <AccessPanel t={t} org={share.org} id={d.id} me={share.me} />}
       <h2 id="h-colleague" ref={head} tabIndex={-1}>{d.title || t("team.untitled")}</h2>
-      <p className="muted">{[author, may?.can_edit ? "" : t("team.readonly"), day(d.start, lang), length(d.duration_s)].filter(Boolean).join(" · ")}</p>
+      <p className="muted">{[author, may?.can_edit ? "" : ld.list?.offers_add ? t("lead.readonlyExceptTasks") : t("team.readonly"), day(d.start, lang), length(d.duration_s)].filter(Boolean).join(" · ")}</p>
       {d.is_private ? <p>{t("team.private.page")}</p> : (
         <>
+          {page && <People t={t} page={page} />}
           <h3>{t("team.sec.summary")}</h3>
-          {readable(d.summary) ? <div style={{ maxWidth: 760 }}><Markdown text={readable(d.summary)} /></div> : <p className="muted">{t("team.none")}</p>}
+          {page ? <div style={{ maxWidth: 760 }}><SummaryBlocks t={t} page={page} /></div>
+            : readable(d.summary) ? <div style={{ maxWidth: 760 }}><Markdown text={readable(d.summary)} /></div> : <p className="muted">{t("team.none")}</p>}
           {list("decision", "decisions")}
           {list("task", "tasks")}
           {list("risk", "risks")}
+          {page && <MoreBlocks t={t} page={page} />}
           {share && may?.can_comment && <Comments t={t} lang={lang} org={share.org} d={d} holder={sameId(d.owner_id ?? "", share.me)} author={author} c={c} anchor={anchor} setAnchor={setAnchor} />}
-          {analysis && <ColleagueAnalysis t={t} load={analysis} />}
+          {analysis ? <ColleagueAnalysis t={t} load={analysis} numbers={numbers} />
+            : numbers && <section aria-labelledby="h-colleague-numbers"><h3 id="h-colleague-numbers">{t("team.sec.analysis")}</h3>{numbers}</section>}
           {(d.recording || d.transcript) && (
             <p>
               {d.recording && <button onClick={() => invoke("pn_open_drive", { url: d.recording })}>{t("team.drive.rec")}</button>}

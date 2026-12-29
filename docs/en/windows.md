@@ -671,6 +671,18 @@ calls at the same time stand side by side. Week is Monday to Friday, with a Satu
 Month shows how many calls each day had and whose; a click opens the day. Days are counted in this PC's time zone. A
 period shows at most its latest 1000 calls and says so when there are more.
 
+A colleague's call opens as the owner's own page does: the people by side (ours and theirs, from the server or from the notes' header), in short, what
+happened, what changed, decisions, tasks and risks, open questions, questions during the call, topics with their outcome, what is
+unclear and what was discussed, and one Analysis section.
+
+A lead's tasks and comments (only where your organization has not switched them off): on a colleague's call, Add task at the end of
+the tasks adds a task with an owner and a date, and Comment under a task adds a comment to it. You can change your own and decline
+or bring back what the server allows; declined items are folded. The person who held the call sees them on their own page under
+From your lead, with who added each one, and can tick a task done, edit it or decline it; their own notes, transcript and tasks never change. The
+buttons show only where the server says you may. A task or a comment you could not send stays in its field, and sending it again
+adds it once. The owner of a team organization turns this off in Settings > Team (Leads can add tasks and comments to members' calls);
+what was added before stays visible. A private call has none of this.
+
 Comments and who can open a call (only when your organization has this turned on):
 
 - On a colleague's call you can comment on the whole call, on a moment (minutes and seconds from the start), or on one
@@ -1095,8 +1107,6 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M16** The Pacenote server takes a phone preparation's claim and complete from a Windows device; until then this PC's claim is refused and the phone offers the other ways (PB-453 did the Windows side). (no card yet, S)
 - **M18** Ask your computer: your Claude and ChatGPT accounts for apps (plan routes run for apps only on a Mac until the owner decides). (no card yet, S)
 - **M19** The app log says how many usage events wait for the server (PB-338; Retry-After, the organization's mode for everyone, a stopped move's Try again and the analysis limits came with PB-455). (no card yet, S)
-- **M20** A lead's tasks and comments on a member's call, with 'Added by' for the member and the owner's switch (PB-330); the card of the small rest names only the Settings > Team part. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", L)
-- **M21** A colleague's call in blocks: next steps, open questions, topics, participants by side and one Analysis tab (PB-329). (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", M)
 - **M22** The Participants line of What matters names one person once, in the fullest spelling. (no card yet, S)
 - **M23** The performance log of the whole life of the app: the 5 minutes after End call, the idle line, `perf-calls.jsonl`, whole-PC, GPU, disk, wakeups and energy, and the stack of a stall (PB-344). (no card yet, M)
 - **M24** The tray menu says 'Transcript is N s behind' (PB-354). (no card yet, S)
@@ -1110,6 +1120,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M32** Controls the tips window still hides: the project bar, switching the call, opening the sheet and editing the Meeting Sheet text (see also PB-405). (no card yet, M)
 - **M33** Removing from this PC the files that stay after a move to the Pacenote server (not verified). (no card yet, S)
 - **M35** The core reader of a transcript line skips a line with no language (PB-429; the Mac's call page now reads it). (no card yet, S)
+- **M36** A lead's open task as a row of the member's Tracker (On you), and a lead's unsent text kept on disk until the call is opened again (PB-330). (no card yet, S)
 
 Older gaps stay in the rows of docs/parity.md: Notion's decisions and risks registers, HubSpot's deal stage and field mapping, the meeting title in the offer to start tips (it skips browser meetings), `lt digest` and `lt prep-check`, and confirming Google for the console's Platform zone.
 

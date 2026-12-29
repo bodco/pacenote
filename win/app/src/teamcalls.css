@@ -89,3 +89,12 @@ button.dayblock:hover, button.weekcard:hover, .monthday:hover { border-color: va
 .access tbody tr { height: 34px; }
 .access .who { display: flex; align-items: center; gap: var(--space-2); }
 .access input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--accent-fill); }
+
+/* PB-451: a lead's tasks and comments, and a colleague's call in blocks */
+.leaditem { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.leaditem > input[type="checkbox"] { align-self: center; }
+.leadcomments { flex-basis: 100%; margin-left: var(--space-4, 24px); }
+.leadtasks { margin-top: var(--space-2); }
+.blocks h4 { margin: var(--space-3) 0 var(--space-1); }
+.blocks .blockitem { margin: 0 0 var(--space-1) var(--space-3); }
+.topic { margin-bottom: var(--space-2); }

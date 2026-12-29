@@ -20,6 +20,7 @@ type Answer = { ok: boolean; error?: string; code?: number; problem?: string; of
 type Orgs = Answer & { orgs?: OrgRow[] };
 type Viewed = Answer & { state?: View; teams?: TeamRow[]; controls?: Controls; presets?: PresetRow[] };
 type Written = Answer & { state?: View };
+type LeadSwitch = Answer & { shown?: boolean; on?: boolean };
 
 function step<R>(op: string, args: Record<string, unknown> = {}): Promise<R> {
   return invoke<R>("pn_server", { module: MOD, op, args });
@@ -64,6 +65,8 @@ export function TeamSettings({ t, lang }: { t: T; lang: string }) {
   const [confirm, setConfirm] = useState(false);
   const [ticked, setTicked] = useState(false);
   const [busy, setBusy] = useState(false);
+  // PB-451 (the Mac's PB-330): the owner's switch; null where the person is not the owner or the server has no such key
+  const [leadItems, setLeadItems] = useState<boolean | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -86,6 +89,14 @@ export function TeamSettings({ t, lang }: { t: T; lang: string }) {
     }, (e) => live && setErr(String(e)));
     return () => { live = false; };
   }, [org, lang]);
+
+  useEffect(() => {
+    setLeadItems(null);
+    if (!org) return;
+    let live = true;
+    step<LeadSwitch>("lead_items", { org }).then((r) => { if (live && r?.ok && r.shown) setLeadItems(r.on === true); }, () => {});
+    return () => { live = false; };
+  }, [org]);
 
   const row = orgs.find((o) => o.id === org) ?? orgs[0];
   if (!row) return null;
@@ -120,6 +131,8 @@ export function TeamSettings({ t, lang }: { t: T; lang: string }) {
   const setTeam = (team: string, preset: string) =>
     write("set_team", { team, preset: preset || null }, () =>
       setV((o) => (o ? { ...o, teams: (o.teams ?? []).map((x) => (x.id === team ? { ...x, team_type: preset || null } : x)) } : o)));
+
+  const setLead = (on: boolean) => write("set_lead_items", { on }, (r: LeadSwitch) => setLeadItems(r.on === true));
 
   const presets = v?.presets ?? [];
   const defaultName = presets.find((p) => p.key === state?.default_preset)?.name ?? state?.default_preset ?? "";
@@ -176,6 +189,16 @@ export function TeamSettings({ t, lang }: { t: T; lang: string }) {
             </label>
           ))}
         </div>
+      )}
+      {leadItems !== null && (
+        <fieldset data-testid="team-lead-items">
+          <legend>{t("lead.policy.head")}</legend>
+          <label className="check">
+            <input type="checkbox" role="switch" disabled={busy} checked={leadItems} aria-label={t("lead.policy")} onChange={(e) => void setLead(e.target.checked)} />
+            {t("lead.policy")}
+          </label>
+          <p className="muted">{t("lead.policy.sub")}</p>
+        </fieldset>
       )}
       <p className="muted">{t("team.privacy_note")}</p>
       {err && <p className="error" role="alert" data-testid="team-error">{err}</p>}
