@@ -176,6 +176,37 @@ def legacy(notes: str, names) -> List[str]:
     return out
 
 
+LIST_SECTIONS = {"decisions": "decisions", "рішення": "decisions", "risks": "risks", "ризики": "risks"}
+HEAD_RX = re.compile(r"^(#{1,6})\s+(.*)$")
+# the levels of the notes a list is read from (resolve): the Meeting notes' ### sections, the older ## ones; a PM edit
+# replaces the notes' list, so every one of its sections goes; a list from the live picture or none hides nothing
+FROM_LEVELS = {"pm": (2, 3), "notes": (3,), "legacy": (2,)}
+
+
+def notes_without_lists(notes: str, decisions_from: str = "pm", risks_from: str = "pm") -> str:
+    """PB-400: the notes as the call page shows them next to its Decisions and Risks, which it edits in place: a ## or
+    ### section named Decisions or Risks (English or Ukrainian, a trailing colon allowed) goes, up to the next heading
+    of its level or above, only where the page's list was read from it (`decisions_from`, `risks_from` as resolve
+    says), so no line is hidden that the lists do not show. Copy and Save as Markdown keep the full text."""
+    levels = {"decisions": FROM_LEVELS.get(decisions_from, ()), "risks": FROM_LEVELS.get(risks_from, ())}
+    first_only = {"decisions": decisions_from == "legacy", "risks": False}   # legacy() reads the first ## section only
+    out, skip, taken = [], 0, set()
+    for raw in (notes or "").split("\n"):
+        m = HEAD_RX.match(raw.strip())
+        if m:
+            level = len(m.group(1))
+            if skip and level <= skip:
+                skip = 0
+            kind = LIST_SECTIONS.get(m.group(2).strip().rstrip(":").strip().lower())
+            if not skip and kind and level in levels[kind] and not (first_only[kind] and kind in taken):
+                taken.add(kind)
+                skip = level
+                continue
+        if not skip:
+            out.append(raw)
+    return "\n".join(out)
+
+
 def task_line(t: dict) -> str:
     """"Mike: send the deck (due: Friday)", the same line as CallLists.Task.line."""
     return (t["owner"] + ": " if t["owner"] else "") + t["text"] + (" (due: " + t["due"] + ")" if t["due"] else "")

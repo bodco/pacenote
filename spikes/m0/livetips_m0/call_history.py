@@ -55,8 +55,23 @@ def page(md: Path) -> dict:
         return {"ok": False, "error": "transcript_missing"}
     head = callinfo.header(md)
     ls = callinfo.lines(md, max_chars=10 ** 9)
+    lists = lists_of(md)
     return {"ok": True, "title": head["title"], "start": head["start"], "lines": ls[:MAX_LINES],
-            "cut": len(ls) > MAX_LINES, "tips": shown_tips(md), "quality": quality_of(md), "lists": lists_of(md)}
+            "cut": len(ls) > MAX_LINES, "tips": shown_tips(md), "quality": quality_of(md), "lists": lists,
+            "notes_shown": notes_shown(md, lists)}
+
+
+def notes_shown(md: Path, lists: dict) -> Optional[str]:
+    """PB-400: the notes the call page shows, without the sections its Decisions and Risks were read from (the page
+    shows and edits those lists); None without notes."""
+    p = call_lists.notes_path(md)
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+    except OSError:
+        return None
+    if text is None:
+        return None
+    return call_lists.notes_without_lists(text, lists.get("decisions_from", "none"), lists.get("risks_from", "none"))
 
 
 def lists_of(md: Path) -> dict:
@@ -70,7 +85,7 @@ def lists_of(md: Path) -> dict:
         agenda = agenda_of(md)
     except OSError:
         agenda = []
-    return {"decisions": r["decision_items"], "risks": r["risk_items"], "agenda": agenda,
+    return {"decisions": r["decision_items"], "risks": r["risk_items"], "agenda": agenda, "tasks": r["tasks"],
             "decisions_from": r["decisions_from"], "risks_from": r["risks_from"]}
 
 

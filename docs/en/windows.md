@@ -269,6 +269,19 @@ window fills and the Mac reads; rehearsals never show.
 
 Every call in the recent list opens its call page:
 
+- The page is laid out as on the Mac: Back at the top left, the title and the date, Follow-up and the three dots (Tips
+  shown, Open folder, Export, Change project and Delete call in red), and the tabs Summary, Tasks and Transcript. The
+  Summary comes first: the call's numbers, the notes, then the Decisions and Risks you edit in place (the notes no
+  longer repeat them; Copy and Save as Markdown take the full notes). The recording, Google Drive, Google Meet,
+  HubSpot, Sales, the series, the analysis and the server copy stand in the column beside it. Tasks lists the call's
+  tasks: who, what and by when.
+- Before a call, Plan a call (Prepare on the next call opens it with the call's title) has Open the Meeting Sheet
+  under the call's title (once a title is typed); Back returns to the form, and its Start keeps the calendar event.
+  The call's own page has Back at the
+  top left and the tabs Preparation (the whole Meeting Sheet: what you know, the sources, Prepare, the blocks, the
+  readiness, the versions, the export), Tasks (On you) and Earlier calls (the calls with the same title,
+  newest first; each opens its page, and Back returns to the preparation).
+
 - A call without notes has Make meeting notes, as on the Mac. When Pacenote was closed after Stop and before the
   notes (or while they were written, or stopped by force), it writes them at the next start by itself: once, one call
   at a time, never during a call and never for older calls that had no notes. After three failed starts it stops

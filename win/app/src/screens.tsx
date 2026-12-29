@@ -29,7 +29,7 @@ import { noAi } from "./account";
 import { Markdown } from "./markdown";
 import { NotesBody } from "./notes";
 import { optional } from "./optional";
-import { PrepareCard } from "./prepare";
+import { PrepareEntry } from "./prepare";
 import { LivePrep } from "./liveprep";
 import { ProjectBar, ProjectsSettings } from "./projects";
 import { eventOf } from "./UpNext";
@@ -262,20 +262,22 @@ export function startOffer(c: Ctx, t: Ctx["t"]) {
 /** PB-403: what Home opens in place of the day's call: the Start call form, Plan a call (the preparation) or
  *  Transcribe a recording. New in the side menu and the buttons of the day open them. */
 export type HomeForm = "call" | "plan" | "transcribe" | null;
+/** The calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own. */
+export type PlanEvent = { ev: UpEvent; title: string } | null;
 
 /** PB-403 (parity E9, M02): Home is the Mac's Day screen. The next call on top (name, time, the state of its
  *  preparation, one main action), the week and the open day as a time line in project colours, the recent calls. A
  *  call by hand, Plan a call and Transcribe a recording are forms opened by one button (or New in the side menu);
  *  tasks are in Tasks, the numbers in Statistics (from Calls), the search in the header. */
-export function Home({ c, openNotes, goSettings, goCalls, form, setForm }: {
+export function Home({ c, openNotes, goSettings, goCalls, form, setForm, planEvent, setPlanEvent, openSheet }: {
   c: Ctx; openNotes: (id: string) => void; goSettings: (target?: string) => void; goCalls?: () => void; form: HomeForm; setForm: (f: HomeForm) => void;
+  planEvent: PlanEvent; setPlanEvent: (p: PlanEvent) => void; openSheet?: () => void;
 }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const team = useTeamHome();
   const ready = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy;
-  // the calendar event a Prepare came from: the form's Start keeps it (meeting link, series) while the title is its own
-  const [planEvent, setPlanEvent] = useState<{ ev: UpEvent; title: string } | null>(null);
+  // the calendar event a Prepare came from (kept by App: PB-400's sheet page unmounts Home and Back returns here)
   const shut = () => { c.setTitle(""); setPlanEvent(null); setForm(null); };
   // the event belongs to Plan a call only: any other form (or none) drops it, whoever closed or switched the form
   useEffect(() => { if (form !== "plan") setPlanEvent(null); }, [form]);
@@ -289,7 +291,7 @@ export function Home({ c, openNotes, goSettings, goCalls, form, setForm }: {
       <Title id="h">{t("home.title")}</Title>
       <DayBoard c={c} a={actions}
         top={c.meetingOffer ? <MeetingOffer c={c} needsEngine={needsEngine} /> : null}
-        instead={form ? <HomeFormCard c={c} form={form} ev={planEvent} close={shut} openNotes={openNotes} /> : undefined}
+        instead={form ? <HomeFormCard c={c} form={form} ev={planEvent} close={shut} openNotes={openNotes} openSheet={openSheet} /> : undefined}
         main={<>
           {!form && (
             <div className="row">
@@ -347,13 +349,14 @@ function HomeNotes({ c, needsEngine, goSettings }: { c: Ctx; needsEngine: boolea
 }
 
 /** The form Home opens: a call by hand, Plan a call, or Transcribe a recording; Close goes back to the day. */
-function HomeFormCard({ c, form, ev, close, openNotes }: { c: Ctx; form: Exclude<HomeForm, null>; ev: { ev: UpEvent; title: string } | null; close: () => void; openNotes: (id: string) => void }) {
+function HomeFormCard({ c, form, ev, close, openNotes, openSheet }: { c: Ctx; form: Exclude<HomeForm, null>; ev: PlanEvent; close: () => void; openNotes: (id: string) => void; openSheet?: () => void }) {
   const { t } = c;
   const needsEngine = c.ov?.setup != null && !c.ov.setup.ready;
   const canStart = !!c.ov?.core && !needsEngine && !c.install.running && !c.bench.busy && c.title.trim().length > 0;
   const shut = <div className="row"><button type="button" data-testid="form-close" onClick={close}>{t("common.close")}</button></div>;
   if (form === "transcribe") return <div data-testid="home-form">{shut}<TranscribeCard c={c} open={openNotes} /></div>;
-  // Plan a call is the same form with the preparation under it: prepare, then start (the brief joins this title)
+  // Plan a call is the same form with the entry to the call's page under it (PB-400: the Meeting Sheet opens there,
+  // never in the middle of Home): prepare, Back, then start (the brief joins this title)
   return (
     <div data-testid="home-form">
       {shut}
@@ -377,7 +380,7 @@ function HomeFormCard({ c, form, ev, close, openNotes }: { c: Ctx; form: Exclude
         )}
         {c.modes && <StartOptions t={t} lang={c.lang} m={c.modes} report={c.report} />}
       </form>
-      {form === "plan" && <PrepareCard c={c} />}
+      {form === "plan" && openSheet && <PrepareEntry c={c} open={openSheet} />}
     </div>
   );
 }

@@ -8,7 +8,10 @@ export type Tip = { t: string; kind: string; gist: string; detail: string; phras
 export type ListItem = { t: string; text: string; by: string };
 export type AgendaItem = { text: string; state: string };
 export type CallLists = { decisions: ListItem[]; risks: ListItem[]; agenda: AgendaItem[] };
-export type Page = { title: string; start: string; lines: Line[]; tips: Tip[]; quality: Quality | null; cut: boolean; lists: CallLists };
+/** PB-400: a task of the call by call_lists' one rule (the Tasks tab); the PM edits tasks in the register (L4). */
+export type CallTask = { owner: string; text: string; due: string; mine: boolean | null; t: string };
+/** `notesShown`: the notes without their Decisions and Risks (the page's lists show them, PB-400); null: none sent. */
+export type Page = { title: string; start: string; lines: Line[]; tips: Tip[]; quality: Quality | null; cut: boolean; lists: CallLists; tasks: CallTask[]; notesShown: string | null };
 
 /** W15 (E2): the Decisions and Risks of the page (call_lists' rule), empty when the core sent none. */
 export function listsOf(v: unknown): CallLists {
@@ -45,6 +48,8 @@ export function pageOf(v: unknown): Page {
     quality: qualityOf(p.quality),
     cut: p.cut === true,
     lists: listsOf(p.lists),
+    tasks: list(obj(p.lists).tasks).map((x) => { const o = obj(x); return { owner: str(o.owner), text: str(o.text), due: str(o.due), mine: typeof o.mine === "boolean" ? o.mine : null, t: str(o.t) }; }).filter((x) => x.text),
+    notesShown: typeof p.notes_shown === "string" ? p.notes_shown : null,
   };
 }
 
