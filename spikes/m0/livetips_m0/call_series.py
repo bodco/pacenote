@@ -14,6 +14,7 @@ series_exclude) for the brief, as PrepRunner.seriesPrep does.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import re
@@ -296,9 +297,104 @@ def prep_request(root, title: str, n: int = 3) -> dict:
     return {"series_name": s["name"], "series_calls": files, "series_open": open_lines}
 
 
+def _outcome(md: str) -> dict:
+    """The decisions and the open questions a call left (the Mac's OutcomeCache, as call_stats.metrics reads them)."""
+    from . import call_lists
+    out = {"decisions": [], "questions": []}
+    try:
+        p = Path(md)
+        out["decisions"] = [str(d.get("text") or "") for d in call_lists.read(p).get("decision_items") or [] if d.get("text")]
+        sits = call_lists.situations(p)
+        last = next((s for s in reversed(sits) if s.get("source") != "call_page"), sits[-1] if sits else {})
+        out["questions"] = [str(a["what"]) for a in last.get("asks") or []
+                            if isinstance(a, dict) and a.get("type") != "update" and a.get("unheard") is not True and a.get("what")]
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def _iso_time(s: str):
+    try:
+        return dt.datetime.fromisoformat(str(s or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def page(root, file: str) -> dict:
+    """PB-450: the page of a series (the Mac's DaySeries): its name and project, what is left open (the promises not
+    kept, the PM's first, then the questions the last call left), what changed since the call before (its decisions
+    and what was closed after it), the past calls with their decisions, and the decisions in force (the project's
+    decisions.md snapshot). Every number comes from the calls; nothing is written."""
+    from . import agreement, decision_notion
+    root = Path(root)
+    project = root.name
+    book = load()
+    everything = calls(root)
+    me = next((c for c in everything if c["id"] == Path(file).name or c["key"] == C.call_key(file)), None)
+    if not me:
+        return {"ok": False, "error": "This call is not in the project"}
+    s = manual(book, me["file"], me["title"], project)
+    mine = members(book, me, project, everything)             # newest first
+    keys = {c["key"] for c in mine}
+    started = {c["key"]: _iso_time("%sT%s:00" % (c["date"], c["time"])) for c in mine}
+    outcomes = {c["key"]: _outcome(c["file"]) for c in mine}
+
+    def minutes(c):
+        from . import call_history
+        try:
+            m = (call_history.quality_of(Path(c["file"])) or {}).get("call", {}).get("minutes")
+        except OSError:
+            m = None
+        return int(m) if isinstance(m, (int, float)) else None
+
+    items = [i for i in agreement.project_items(root / "live") if i.get("status") != "dropped"
+             and C.call_key(i.get("call", "")) in keys]
+    left = []
+    opened = sorted((i for i in items if i.get("status") == "open"),
+                    key=lambda i: (0 if (i.get("owner") or "me").lower() == "me" else 1, i.get("created", "")))
+    for i in opened:
+        made = _iso_time(i.get("created"))
+        n = sum(1 for c in mine if started[c["key"]] and made
+                and started[c["key"]].replace(tzinfo=None) >= made.replace(tzinfo=None) - dt.timedelta(hours=1))
+        src = next((c for c in mine if c["key"] == C.call_key(i.get("call", ""))), None)
+        left.append({"id": "c" + i["id"], "text": i.get("text", ""), "who": "me" if (i.get("owner") or "me").lower() == "me" else i.get("owner", ""),
+                     "due": i.get("due", ""), "n": max(1, n), "since": (i.get("created") or "")[:10], "call": src["id"] if src else ""})
+    if mine:
+        n, since = 1, mine[0]["date"]
+        for q in outcomes[mine[0]["key"]]["questions"]:
+            n, since = 1, mine[0]["date"]
+            for c in mine[1:]:
+                if not any(C.similar(o, q, 0.5) for o in outcomes[c["key"]]["questions"]):
+                    break
+                n, since = n + 1, c["date"]
+            left.append({"id": "q" + q, "text": q, "who": "", "due": "", "n": n, "since": since, "call": mine[0]["id"], "question": True})
+    changed = []
+    if mine:
+        for d in outcomes[mine[0]["key"]]["decisions"]:
+            changed.append({"id": "d" + d, "text": d, "who": "", "kind": "decided", "call": mine[0]["id"]})
+        before = started[mine[1]["key"]] if len(mine) > 1 else None
+        if before:
+            for i in items:
+                done = _iso_time(i.get("done_at"))
+                if i.get("status") == "done" and done and done.replace(tzinfo=None) > before.replace(tzinfo=None):
+                    changed.append({"id": "x" + i["id"], "text": i.get("text", ""), "kind": "closed", "call": "",
+                                    "who": "me" if (i.get("owner") or "me").lower() == "me" else i.get("owner", "")})
+    past = [{"id": c["id"], "title": c["title"], "date": c["date"], "time": c["time"], "minutes": minutes(c),
+             "decisions": outcomes[c["key"]]["decisions"]} for c in mine]
+    force = []
+    try:
+        snap = root / "pacenote" / "decisions.md"
+        force = [{"title": d["title"], "date": d["date"]} for d in decision_notion.parse_snapshot(snap.read_text(encoding="utf-8"))][:10]
+    except OSError:
+        pass
+    return {"ok": True, "id": s["id"] if s else "", "name": (s["name"] if s else "") or me["title"], "project": project,
+            "titles": sorted(({title_key(t) for t in (s or {}).get("titles", [])} | {title_key(c["title"]) for c in mine}) - {""}),
+            "calls": past, "left": left, "changed": changed, "force": force}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("op", choices=["view", "create", "add", "take_out", "rename"])
+    ap.add_argument("op", choices=["view", "page", "create", "add", "take_out", "rename"])
     ap.add_argument("--root", required=True, type=Path)
     ap.add_argument("--file", default="")
     ap.add_argument("--q", default="")
@@ -306,6 +402,8 @@ def main(argv=None) -> int:
     try:
         if a.op == "view":
             out = view(a.root, a.file, a.q)
+        elif a.op == "page":
+            out = page(a.root, a.file)
         else:
             body = json.loads(sys.stdin.read() or "{}")
             out = act(a.root, "add" if a.op == "create" else a.op, body if isinstance(body, dict) else {})

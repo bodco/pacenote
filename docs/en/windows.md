@@ -72,7 +72,7 @@ language (they follow the language of Windows).
 ## The window
 
 The side menu on the left is the Mac's, in the same order: Call (a menu with New call, Plan a call and Transcribe a
-recording), Day (Home), Calls (your past calls, their search, the week and Insights), Tasks (the Tracker), Team (for
+recording), Day (Home), Calls (your past calls by day with a search and a project filter, the week and Statistics), Tasks (the Tracker), Team (for
 a team lead), Search (when you have calls) and, under a line, Console (the web console in its own window) and
 Settings. The header has the search of the calls too. Every item is a button that Tab and Narrator reach; in the Call
 menu the arrow keys, Home and End move, Enter chooses and Escape closes it. The first run, a call and the screen after
@@ -286,6 +286,13 @@ window fills and the Mac reads; rehearsals never show.
 
 ## Earlier calls
 
+Calls in the side menu lists your recorded calls by day, the newest first (Today, Yesterday, then the date). A row is the
+time, the name and a square in the colour of its project (the project named in the call's title, else the project of
+the window; pick a colour under Settings > Projects); a word stands in the row only where the notes are missing, and
+the length is in the hint. Find a call narrows the list by name, the project menu (shown when the calls belong to more
+than one project) by project, and Clear the filter brings everything back. Statistics opens the numbers, Hide takes a
+call off the list, and the search of the call texts and Ask are under Search in the texts of the calls.
+
 Every call in the recent list opens its call page:
 
 - The page is laid out as on the Mac: Back at the top left, the title and the date, Follow-up and the three dots (Tips
@@ -312,6 +319,11 @@ Every call in the recent list opens its call page:
   shows how many points were discussed; a click on a point's state moves it on (not raised, raised, discussed,
   skipped), and its lines are edited, removed and added the same way.
 - Series: the other calls of this call's series (calls of the project with the same title), each opens its page.
+  Show series opens the page of the series, as on the Mac: the coloured head with the next call (the next event of your
+  calendar with the series' title) and Open the last call; Left open (the promises not kept, yours first, then the
+  questions the last call left, with how long each has been open in the hint); Changed since last time (the last call's
+  decisions, and what was closed after the call before it, struck through); Past calls with their decisions in the hint;
+  and Decisions in force from the project's decisions list. A row opens the call it belongs to.
   Series picks earlier calls of the project into it by hand (suggestions by a similar title, or search by title or
   date), takes a call out or renames the series. Nothing is added without your click, and the next Meeting Sheet for that
   title reads the series' calls and its open commitments.
@@ -386,11 +398,12 @@ about the export?"): one or two sentences with the quote and the moment it was s
 question and the passages found go to Claude (your key, or Claude Code without one).
 
 Insights under This week shows a period as on the Mac: today, this week, last week, this month, the last 30 days or
-days you choose, compared with the same days one period back. Four numbers (calls, time on calls, prepared calls,
-the busiest day), the minutes of every day as bars (click a day to see its calls, click it again to go back), the
-calls of the period (a click opens the call page), how the calls went (your share of the talk, calls without a
-decision, open questions, decisions per call with and without a Meeting Sheet), the period in short and this month's Claude
-spend against your monthly limit. Sales calls only narrows it to calls with a sales picture.
+days you choose, compared with the same days one period back. Three numbers (calls, time on calls, prepared calls), the minutes of every day as bars split by project in the
+projects' colours with a legend (click a day to see its calls, click it again to go back; the hint of a bar gives the
+minutes of each project), the calls of the period (the first twelve, Show all, a click opens the call page) and the
+details as plain lines: the busiest day, how the calls went (your share of the talk, calls without a decision, open
+questions, decisions per call with and without a Meeting Sheet), the period in short and this month's Claude spend
+against your monthly limit. The Projects menu narrows everything to one project or to the projects of one workspace. Sales calls only narrows it to calls with a sales picture.
 
 ## Pacenote account
 
@@ -1046,7 +1059,8 @@ The Tracker (in the window's top bar) lists your tasks, decisions and risks of e
 the open tasks of your projects' registers, your HubSpot tasks, the Notion local copy's rows when Notion is connected,
 and your colleagues' items of projects linked to an organization. Filter by workspace, project, call, owner (Me,
 Anyone, Others; your names under Settings > Your names count as you), status and words. Tasks are grouped Overdue,
-This week and Later, decisions Waiting and Confirmed, risks Open and Closed. A tick closes a register item (and its
+Today, This week, Later, No date and Done (each task has a square in its project's colour, the call it came from on
+the right and, under Done, the day it was done; a task you ticked on this computer stays under Done and All), decisions Waiting and Confirmed, risks Open and Closed. A tick closes a register item (and its
 HubSpot task where it is linked; a linked Notion page is ticked in On you or in the call window), a HubSpot task in HubSpot, a colleague's item in the organization
 when you may edit it; a row of the Notion copy opens in Notion. New task adds a task of yours to the project you
 choose. Without Notion the Tracker says that everything is kept in Pacenote.
@@ -1072,13 +1086,11 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
 - **M05** One preparation form is in; still to come: the Mac's chips and pop-overs for sources and people, Save for a planned call without preparing it, and the earlier call of the same series above the last button. (PB-402, M)
 - **M06** The tips window that shows one thing at a time with fewer buttons in the head: done for the head, the words, the key names and the tall tip (PB-405); Daybook can be chosen (PB-449), but its one-view layout for every look and its two panes are not checked on Windows yet. (PB-405, M)
-- **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
 - **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)
 - **M11** Help > Demo call and Demo presentation: Windows has no demo windows. (no card yet, M)
 - **M12** Plain 'No AI is connected' and 'components are not installed' sentences, with Open Settings > AI and Install components, in Call memory, the notes notice, Ask about Pacenote, Search, Prepare and the preparation form (PB-430). (no card yet, M)
 - **M13** Ask about this call on the call page, searching the project of that call (PB-436). (no card yet, S)
-- **M14** A ticked task kept on this computer shows under Done and All in the Tracker (PB-431). (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", S)
 - **M15** Move up and Move down in a Meeting Sheet block menu skip a hidden block, and the Undo line scrolls into view (PB-432; the rule is in the core's `sheetcall`). (no card yet, S)
 - **M16** The Pacenote server takes a phone preparation's claim and complete from a Windows device; until then this PC's claim is refused and the phone offers the other ways (PB-453 did the Windows side). (no card yet, S)
 - **M18** Ask your computer: your Claude and ChatGPT accounts for apps (plan routes run for apps only on a Mac until the owner decides). (no card yet, S)

@@ -27,6 +27,7 @@ import { AfterCall, CallScreen, FirstRun, Home, ProblemText, Settings, type Home
 import { NotesScreen } from "./notes";
 import { addRawLine, parseProgress, stepLine, type Progress } from "./setup";
 import { prepBaseFor, setPrepared } from "./prep";
+import { SeriesPage } from "./seriespage";
 import { openPrepDraft, resetPrepDraft } from "./prepdraft";
 import { StatsScreen } from "./stats";
 import { TrackerScreen } from "./tracker";
@@ -66,6 +67,8 @@ function MainApp() {
   // PB-403: the form Home shows in place of the day's call (a call by hand, Plan a call, Transcribe a recording)
   const [homeForm, setHomeForm] = useState<HomeForm>(null);
   const [notesId, setNotesId] = useState<string | null>(null);
+  /** PB-450: the page of a series, opened from a call page (its Back leads to that page) */
+  const [seriesId, setSeriesId] = useState<string | null>(null);
   // PB-400: the page of the call before it starts (the Meeting Sheet, Tasks, Earlier calls); a call page opened from
   // it goes back to it
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -116,6 +119,7 @@ function MainApp() {
   /** Opens Settings on the page a link names ("ai", "ai.spend"); with no target on the page it was left on. */
   const openSettings = (target?: string) => {
     setNotesId(null);
+    setSeriesId(null);
     setSheetOpen(false);
     modes.closeTalk();
     setSettingsNav((s) => (target ? { ...parseTarget(target), n: s.n + 1 } : { pane: s.pane, n: s.n }));
@@ -470,6 +474,7 @@ function MainApp() {
   // always leads to the day; Insights is opened from Calls, as on the Mac.
   const go = (p: Place) => {
     setNotesId(null);
+    setSeriesId(null);
     setSheetOpen(false);
     modes.closeTalk();
     // PB-403: Day leads back to the day, as on the Mac it leaves the preparation; the closed form keeps no hidden title
@@ -506,7 +511,7 @@ function MainApp() {
   };
 
   // W15 (H14): the screen for the stall watch's lines (an id, never a title)
-  const shown =!flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : notesId ? "callpage" : sheetOpen ? "meetingpage" : screen;
+  const shown =!flow.done ? "firstrun" : inCall ? "call" : afterCall ? "aftercall" : modes.talk ? "talk" : seriesId ? "series" : notesId ? "callpage" : sheetOpen ? "meetingpage" : screen;
   useEffect(() => { markScreen(shown); screenView(shown); }, [shown]);
   useEffect(() => {
     if (!revealId || shown !== "home") return;
@@ -531,8 +536,11 @@ function MainApp() {
     body = <AfterCall key="after" c={ctx} home={() => { setAfterCall(false); setSheetOpen(false); setTitle(""); }} />;
   } else if (modes.talk) {
     body = <TalkScreen key={`talk-${modes.talk.id}`} t={t} lang={lang} m={modes} report={report} />;
+  } else if (seriesId) {
+    body = <SeriesPage key={`series-${seriesId}`} c={ctx} id={seriesId} back={() => setSeriesId(null)}
+      open={(x) => { setSeriesId(null); setNotesId(x); }} goTasks={() => go("tasks")} />;
   } else if (notesId) {
-    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} openOther={setNotesId} />;
+    body = <CallPage key={`call-${notesId}`} c={ctx} id={notesId} back={() => setNotesId(null)} openOther={setNotesId} openSeries={setSeriesId} />;
   } else if (sheetOpen) {
     body = <MeetingPage key="meeting" c={ctx} back={() => setSheetOpen(false)} openCall={setNotesId} />;
   } else if (screen === "settings") {

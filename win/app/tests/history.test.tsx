@@ -130,7 +130,7 @@ describe("Home and the screens its cards moved to (PB-403)", () => {
     await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ day: "2026-12-15" }));
     fireEvent.click(within(st).getByRole("button", { name: "Last 30 days" }));
     await waitFor(() => expect(calls.filter((x) => x.cmd === "pn_stats").at(-1)?.args).toMatchObject({ period: "30", day: null }));
-    fireEvent.click(within(st).getByRole("button", { name: "Weekly sync with Mike" }));
+    fireEvent.click(within(st).getByRole("button", { name: /Weekly sync with Mike/ }));      // its row: the time and the name
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_call_page")).toBe(true));
   });
 
@@ -227,7 +227,7 @@ describe("Home and the screens its cards moved to (PB-403)", () => {
     answers.pn_calls_ask = { ok: true, found: false };
     render(<App />);
     await openSearch();
-    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "who sends the invoice?" } });
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Words to find in the calls" }), { target: { value: "who sends the invoice?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(calls.some((x) => x.cmd === "pn_analytics" && JSON.stringify(x.args).includes("module_locked"))).toBe(true));
     expect(calls.some((x) => x.cmd === "pn_calls_ask")).toBe(false);
@@ -397,6 +397,23 @@ describe("the call page", () => {
     fireEvent.click(within(screen.getByTestId("series-picker")).getByRole("button", { name: "Done" }));
     fireEvent.click(within(screen.getByTestId("series")).getByRole("button", { name: "Old call with Emily, 2026-01-02 10:00" }));
     expect(await screen.findByRole("heading", { name: "Old call with Emily" })).toBeTruthy();
+  });
+
+  it("opens the page of the series from the call page's side column, and Back leads to the call (PB-450 on PB-400's page)", async () => {
+    const row = (id: string, title: string, date: string) => ({ id, title, date, time: "10:00" });
+    answers.pn_series = (a: unknown) => (a as { op: string }).op === "page"
+      ? { ok: true, id: "s-1", name: "Weekly sync", project: "Pacenote", titles: ["weeklysync"],
+        calls: [{ id: ROW.id, title: "Weekly sync", date: "2026-12-08", time: "10:00", minutes: 30, decisions: [] }], left: [], changed: [], force: [] }
+      : { ok: true, id: "", name: "Weekly sync", manual: false, project: "Pacenote", members: [row(ROW.id, "Weekly sync", "2026-12-08")], suggested: [], earlier: [] };
+    await open();
+    const side = await screen.findByTestId("call-side");
+    fireEvent.click(await within(side).findByTestId("series-open"));
+    const page = await screen.findByTestId("series-page");
+    expect(within(page).getByRole("heading", { level: 1 }).textContent).toBe("Weekly sync");
+    expect(calls.find((c) => c.cmd === "pn_series" && (c.args as { op: string }).op === "page")?.args).toEqual({ op: "page", id: ROW.id });
+    fireEvent.click(within(page).getByRole("button", { name: /^Back/ }));
+    expect(await screen.findByTestId("call-side")).toBeTruthy();
+    expect(screen.queryByTestId("series-page")).toBeNull();
   });
 
   it("analyzes the call against a standard on a click and shows the run (C13)", async () => {

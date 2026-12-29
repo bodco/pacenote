@@ -175,7 +175,7 @@ function CallTasks({ c, page }: { c: Ctx; page: Page }) {
   );
 }
 
-type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void };
+type PageProps = { c: Ctx; id: string; back: () => void; tab?: Tab; openOther?: (id: string) => void; openSeries?: (id: string) => void };
 
 /** Back at the top left of a call's page (the Mac's DayCallPage). */
 function PageBar({ c, back }: { c: Ctx; back: () => void }) {
@@ -217,7 +217,7 @@ export function CallPage(props: PageProps) {
   );
 }
 
-function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
+function CallPageBody({ c, id, back, tab: first, openOther, openSeries }: PageProps) {
   const { t } = c;
   // G8 (M2): a call opened from the server is read only here: an edit would stay in a copy that is never uploaded
   const readOnly = c.recent.find((r) => r.id === id)?.onServer === true;
@@ -292,7 +292,7 @@ function CallPageBody({ c, id, back, tab: first, openOther }: PageProps) {
       {!readOnly && <CallMeet c={c} id={id} title={row?.title || page?.title} />}
       {!readOnly && <CallHubSpot c={c} id={id} />}
       {!readOnly && <CallSales t={t} id={id} report={c.report} />}
-      <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} />
+      <SeriesPanel t={t} id={id} open={(x) => openOther?.(x)} report={c.report} openPage={openSeries ? () => openSeries(id) : undefined} />
       {!readOnly && <CallAnalysis t={t} id={id} report={c.report} />}
       {!readOnly && <ServerSyncRow t={t} lang={c.lang} id={id} report={c.report}
         onServer={(s) => setServer((o) => (o?.id === s?.id && o?.org === s?.org ? o : s))} />}

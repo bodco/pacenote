@@ -8,6 +8,8 @@ export type TRow = {
   id: string; kind: Kind; title: string; project: string; workspace: string; owner: string; due: string; dueDay: string;
   date?: string; status: string; impact?: string; done: boolean; url: string; callFile?: string; callTitle: string;
   crmTask?: string; local?: boolean; item?: string; live?: string;
+  /** PB-450: a task ticked on this computer: the day it was done (YYYY-MM-DD) and who ticked it (manual, a call, ...) */
+  doneDay?: string; doneSource?: string;
   /** G4: a colleague's item of an organization project, its slug and whether I may edit it */
   org?: { slug: string; can_edit: boolean; raw: unknown; changedBy?: string };
 };
@@ -45,7 +47,21 @@ const plusDays = (day: string, n: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-/** TrackerScreen.groups: tasks overdue / this week / later, decisions waiting / confirmed, risks open / closed. */
+/** DayDue (LiveTipsCore): overdue, today, up to Sunday of this week, later, no date; a finished task is never overdue,
+ * it has its own group. */
+export type DayDue = "overdue" | "today" | "week" | "later" | "none" | "done";
+export const DAY_DUES: DayDue[] = ["overdue", "today", "week", "later", "none", "done"];
+export function dayDue(dueDay: string, done: boolean, today: string): DayDue {
+  if (done) return "done";
+  if (!dueDay) return "none";
+  if (dueDay < today) return "overdue";
+  if (dueDay === today) return "today";
+  const toMonday = 7 - ((new Date(`${today}T00:00:00`).getDay() + 6) % 7);
+  return dueDay < plusDays(today, toMonday) ? "week" : "later";
+}
+
+/** TrackerScreen.dayGroups (Daybook): tasks by the day they are due, then no date and done, each named by the Mac's key
+ * (day.tasks.g.*); decisions waiting / confirmed, risks open / closed as on the other layouts. */
 export function groups(rows: TRow[], f: Filters, aliases: string[], today: string): Group[] {
   const all = list(rows, f, kindOf(f.tab), aliases);
   if (f.tab === "decisions") {
@@ -55,11 +71,20 @@ export function groups(rows: TRow[], f: Filters, aliases: string[], today: strin
   if (f.tab === "risks") {
     return [{ key: "tracker.g.open", rows: all.filter((r) => !r.done), kind: "plain" }, { key: "tracker.g.closed", rows: all.filter((r) => r.done), kind: "quiet" }];
   }
-  const week = plusDays(today, 7);
-  const overdue = all.filter((r) => !!r.dueDay && r.dueDay < today && !r.done);
-  const thisWeek = all.filter((r) => !overdue.includes(r) && !!r.dueDay && r.dueDay < week);
-  return [{ key: "tracker.g.overdue", rows: overdue, kind: "danger" }, { key: "tracker.g.week", rows: thisWeek, kind: "plain" },
-    { key: "tracker.g.later", rows: all.filter((r) => !overdue.includes(r) && !thisWeek.includes(r)), kind: "plain" }];
+  return DAY_DUES.map((d): Group => ({ key: "day.tasks.g." + d, rows: all.filter((r) => dayDue(r.dueDay, r.done, today) === d),
+    kind: d === "overdue" ? "danger" : d === "done" ? "quiet" : "plain" }));
+}
+
+/** The name of the filter now, in words (TrackerScreen.dayFilterName). */
+export function filterName(f: Filters, t: (k: string) => string): string {
+  const out: string[] = [];
+  if (f.tab === "tasks") out.push(t(f.owner === "me" ? "day.tasks.mine" : f.owner === "others" ? "day.tasks.others" : "day.tasks.all"));
+  if (f.status !== "open") out.push(t(f.status === "done" ? "page.tasks.done" : "day.tasks.anyState"));
+  if (f.project) out.push(f.project);
+  else if (f.ws) out.push(f.ws);
+  else if (f.tab !== "tasks") out.push(t("proj.filter.all"));
+  if (f.call) out.push(f.call);
+  return out.join(", ");
 }
 
 /** TrackerScreen.sorted: due day (none last), then title. */
