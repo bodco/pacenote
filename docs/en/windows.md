@@ -158,6 +158,14 @@ focuses the search, Escape clears it.
    and screenshots. It is the Mac's tips window: the transcript, the tips, HELP NOW and typed questions, pause, mute
    and End call. It does not take the focus from the meeting when it opens or when a tip arrives; click into it to
    type a question. A tip's buttons work as on the Mac: rate it, Shorter and Said reach the tips engine.
+   The header holds only On me (when something is open), Pause, End call and the three dots. The microphone switch,
+   proactive tips, the call language, the transcript, Home and the call recording (Record the sound and the screen, or
+   only the sound; Pause, Stop, the window or screen, its settings) are in the three dots, each as before, with its
+   current state in the words. Listening, Paused and Mic off show as a word in the header. A recording that runs shows
+   as Screen recording 12:35 (or Sound recording) with its own mark, and an audio problem says Audio is not captured, so
+   the two never read alike. The current tip is never cut off: a long one scrolls inside its card, and an arrow with a
+   fade at the foot of the card shows that there is more. Shortcuts are named by their Windows keys (Ctrl+Alt+H, P and M
+   by default, or what you set in Settings); the Mac's signs never show, and a key that Windows does not have is not shown.
    The Correct context button is in the strip under the header, as on the Mac: it puts `/context` in the question
    field, you type the correction and press Enter (typing `/context` yourself works the same). It takes effect at
    once; Windows makes no new preparation after it.
@@ -1041,7 +1049,7 @@ The audit of 28 December 2026 (main 25bbe7cd, docs/parity.md, section Missing fo
 - **M03** The call page in one layout: notes next to the transcript, a click on a time plays from there, the player under both, a Meeting Sheet tab, and View Meeting Sheet on an Up next row. (PB-400, M)
 - **M04** Settings as a menu of groups on the left and one page on the right, with the '?' hints. (PB-404, M)
 - **M05** One preparation form: Quick by default, Expert opened from it, in the main window. (PB-402, M)
-- **M06** The tips window that shows one thing at a time with fewer buttons in the head; Daybook can be chosen now (PB-449), but its one-view layout and two panes are not checked on Windows yet. (PB-405, M)
+- **M06** The tips window that shows one thing at a time with fewer buttons in the head: done for the head, the words, the key names and the tall tip (PB-405); Daybook can be chosen (PB-449), but its one-view layout for every look and its two panes are not checked on Windows yet. (PB-405, M)
 - **M07** Calls by day, Tasks under Overdue, Today, This week, Later and No date, Statistics with minutes by project colour, and the page of a series, in the Daybook look. (card "Windows › Daybook: Calls by day, Tasks, Statistics and the page of a series", M)
 - **M08** The team page in the Daybook look, and All organizations that merges the people of all your teams. (card "Windows › Daybook: the team page, and a lead's tasks and comments on a member's call", S)
 - **M09** The new project window and the first launch (plates, '?' small print, the permission buttons and switches) in the Daybook look. (card "Windows › Daybook: the new project window and the first launch in the same look", S)

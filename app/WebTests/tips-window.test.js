@@ -853,7 +853,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('homeBtn')).display`), 'none');
       assert.strictEqual(await b.evaluate(`getComputedStyle(document.getElementById('recCtl')).display`), 'none');
       assert.strictEqual(await b.evaluate(`document.documentElement.dataset.platform`), 'windows');
-      assert.notStrictEqual(await b.evaluate(`getComputedStyle(document.getElementById('micBtn')).display`), 'none');
+      assert.notStrictEqual(await b.evaluate(`getComputedStyle(document.getElementById('pauseBtn')).display`), 'none');   // PB-405: mic and proactive tips moved into the three dots on Windows
       await b.evaluate(`document.getElementById('moreBtn').click(); true`); await sleep(120);
       const items = await b.evaluate(`[...document.querySelectorAll('#menu [data-act="menu"]')].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.dataset.item)`);
       assert.ok(items.length > 0 && !items.includes('open-sheet') && !items.includes('settings'), 'menu: ' + items);
@@ -961,6 +961,149 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     }
     await b.evaluate(`LiveTips.setStyle('modern'); LiveTips.setTheme('auto'); true`);
     await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: realId });
+    // PB-405: the tips window of the Windows client: one thing at a time. The head keeps On me, pause, End call and the
+    // three dots, in every look; the rest is in the three dots; words and key names are Windows ones. Platform-gated: the
+    // Mac block below checks that nothing changed there.
+    const WIN_KEYS = { help: 'Ctrl+Alt+H', pause: 'Ctrl+Alt+P', mute: 'Ctrl+Alt+M' };
+    const WIN405 = { platform: 'windows', keys: WIN_KEYS, unsupported: REAL_PREFS.unsupported };
+    const { identifier: id405 } = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.LT_PREFS = ${JSON.stringify(WIN405)};` }).then((r) => r.result);
+    await open(b, 1100);
+    const LIVE405 = `LiveTips.setState({ call: { state: 'live', startedAt: Date.now() - 65000, paused: false, micOff: false, tipsOff: false, prep: 'none', prepInfo: {} } }); true`;
+    const shown405 = `(() => { const out = []; document.querySelectorAll('header.bar button, header.bar [role=button]').forEach((e) => { let ok = true; for (let n = e; n && n !== document; n = n.parentElement) if (getComputedStyle(n).display === 'none' || n.hidden) { ok = false; break; } if (ok && e.getClientRects().length) out.push(e.id || e.dataset.act || e.className); }); return out; })()`;
+    for (const style of ['daybook', 'broadsheet', 'classic']) {
+      await test(`windows head (${style}): only On me, pause, End call and the three dots are buttons; the rest is in the menu`, async () => {
+        await b.evaluate(`LiveTips.setStyle('${style}'); ${LIVE405}`); await sleep(150);
+        const ids = await b.evaluate(shown405);
+        for (const want of ['pauseBtn', 'endBtn', 'moreBtn']) assert.ok(ids.includes(want), `${want} missing: ${ids}`);
+        const extra = ids.filter((x) => !['pauseBtn', 'endBtn', 'moreBtn', 'onmeBtn'].includes(x));
+        assert.deepStrictEqual(extra, [], 'extra buttons in the head: ' + extra);
+        if (await b.evaluate(`!document.getElementById('onmeBtn').hidden`)) assert.ok(ids.includes('onmeBtn'), 'On me has open items but is not shown');
+      });
+    }
+    await b.evaluate(`LiveTips.setStyle('daybook'); ${LIVE405}`); await sleep(150);
+    const menuItems405 = async () => { await b.evaluate(`document.getElementById('moreBtn').click(); true`); await sleep(100); const r = await b.evaluate(`[...document.querySelectorAll('#menu [data-act="menu"]')].map((e) => ({ item: e.dataset.item, text: e.textContent }))`); return r; };
+    await test('windows menu: every control moved out of the head is in the three dots, with its state in the words', async () => {
+      const items = await menuItems405(); const names = items.map((i) => i.item);
+      for (const want of ['mute', 'proactive', 'lang-menu', 'rec-start-video', 'rec-start-audio', 'transcript', 'home']) assert.ok(names.includes(want), `${want} missing: ${names}`);
+      assert.ok(/Turn mic off/.test(items.find((i) => i.item === 'mute').text), items.find((i) => i.item === 'mute').text);
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`);
+    });
+    await test('windows menu: a moved control acts (mute, proactive tips, Record the sound and the screen)', async () => {
+      await menuItems405();
+      await b.evaluate(`document.querySelector('#menu [data-item="mute"]').click(); true`); await sleep(100);
+      assert.strictEqual(await b.evaluate(`document.getElementById('micBtn').getAttribute('aria-pressed')`), 'true');
+      await b.evaluate(`LiveTips.toggleMute(); true`); await sleep(60);
+      const was = await b.evaluate(`document.getElementById('bulbBtn').getAttribute('aria-pressed')`);
+      await menuItems405(); await b.evaluate(`document.querySelector('#menu [data-item="proactive"]').click(); true`); await sleep(100);
+      assert.notStrictEqual(await b.evaluate(`document.getElementById('bulbBtn').getAttribute('aria-pressed')`), was);
+      await menuItems405(); await b.evaluate(`window.__posts = []; document.querySelector('#menu [data-item="rec-start-video"]').click(); true`); await sleep(100);
+      assert.deepStrictEqual(await b.evaluate(`window.__posts.filter((m) => m.action === 'rec').map((m) => m.a + ':' + m.kind)`), ['start:video']);
+      assert.deepStrictEqual(await b.evaluate(`window.__posts.filter((m) => m.action === 'menu')`), [], 'a moved item must not reach the shell as a menu item');
+    });
+    await test('windows menu: the call language opens its own list from the three dots', async () => {
+      await menuItems405(); await b.evaluate(`document.querySelector('#menu [data-item="lang-menu"]').click(); true`); await sleep(150);
+      assert.strictEqual(await b.evaluate(`!document.getElementById('langMenu').hidden`), true);
+      await b.evaluate(`document.getElementById('langMenu').hidden = true; true`);
+    });
+    for (const lang of ['en', 'uk']) {
+      await test(`windows words (${lang}): Screen recording and the audio problem never say Recording and Not recording together`, async () => {
+        await b.evaluate(`LiveTips.setLang('${lang}'); LiveTips.setState({ rec: { state: 'recording', kind: 'video', elapsed: 755, source: '' }, sys: { kind: 'notRecording', mic: 0, call: 0, at: '12:00' } }); true`); await sleep(150);
+        const head = await b.evaluate(`document.getElementById('recCtl').textContent`), sys = await b.evaluate(`document.getElementById('sys').textContent`);
+        const screenWord = lang === 'en' ? /Screen recording/ : /Запис екрана/, bad = lang === 'en' ? /not recording|recording/i : /Запис не йде|запис/i;
+        assert.ok(screenWord.test(head) && /12:35/.test(head), 'head: ' + head);
+        const problem = await b.evaluate(`document.getElementById('sys').textContent`);
+        assert.ok(!bad.test(problem), 'the problem line must not use the recording word: ' + problem);
+        assert.ok(await b.evaluate(`getComputedStyle(document.getElementById('recCtl')).display !== 'none' && !document.querySelector('#recCtl .recstart') || getComputedStyle(document.querySelector('#recCtl .recstart')).display === 'none'`), 'the idle record button is not in the head');
+        assert.ok(await b.evaluate(`!!document.querySelector('#recCtl .pill svg')`), 'the screen recording has its own mark (not the round dot)');
+      });
+    }
+    await b.evaluate(`LiveTips.setLang('en'); LiveTips.setState({ rec: { state: 'off', kind: 'video', elapsed: 0, source: '' }, sys: null }); true`);
+    await test('windows keys: no Mac sign in any shown text, title or label (menu open), the Windows names are there', async () => {
+      await menuItems405();
+      const bad = await b.evaluate(`(() => { const out = []; const vis = (e) => { for (let n = e; n && n !== document; n = n.parentElement) if (getComputedStyle(n).display === 'none' || n.hidden) return false; return true; };
+        document.querySelectorAll('body *').forEach((e) => { if (!vis(e)) return; for (const t of [e.title, e.getAttribute('aria-label'), e.children.length ? '' : e.textContent]) if (t && /[\\u2318\\u2325\\u2303\\u21E7]/.test(t)) out.push(e.id || e.className || e.tagName); }); return out; })()`);
+      assert.deepStrictEqual(bad, []);
+      assert.ok(/Ctrl\+Alt\+M/.test(await b.evaluate(`document.querySelector('#menu [data-item="mute"]').textContent`)));
+      assert.ok(/Ctrl\+Alt\+P/.test(await b.evaluate(`document.getElementById('pauseBtn').title`)));
+      assert.ok(!/undefined/.test(await b.evaluate(`document.getElementById('menu').textContent`)));
+      await b.evaluate(`LiveTips.setKeys({ transcript: '\\u2318\\u21E7T', help: 'Ctrl+Shift+F9' }); true`); await sleep(60);
+      assert.ok(!/[⌘⌥⌃⇧]/.test(await b.evaluate(`document.getElementById('trBtn').title + document.getElementById('menu').textContent`)), 'setKeys with a Mac sign');
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`);
+    });
+    await test('windows tip card: a tall tip scrolls inside its card with a visible sign, the card fits the window', async () => {
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 420, deviceScaleFactor: 1, mobile: false });
+      const long = Array.from({ length: 60 }, (_, i) => 'Point ' + i + ' about the plan').join('. ');
+      await b.evaluate(`window.addItems([{ id: 'long405', type: 'tip', kind: 'tip', key: 'Long tip', say: ${JSON.stringify(long)}, why: ${JSON.stringify(long)}, at: Date.now() / 1000 }]); LiveTips.setState({ ui: { heroOverride: null } }); true`); await sleep(300);
+      const r = await b.evaluate(`(() => { const h = document.getElementById('hero'), s = document.getElementById('stream'); if (h.hidden) return { hidden: true }; const hb = h.getBoundingClientRect(), sb = s.getBoundingClientRect();
+        return { fits: hb.bottom <= sb.bottom + 1, scrolls: h.scrollHeight > h.clientHeight + 1, sign: h.dataset.more === '1', after: getComputedStyle(h, '::after').content, oy: getComputedStyle(h).overflowY }; })()`);
+      assert.ok(!r.hidden, 'the long tip is not the hero');
+      assert.ok(r.fits, 'the card fits the window'); assert.ok(r.scrolls && /auto|scroll/.test(r.oy), JSON.stringify(r)); assert.ok(r.sign && r.after !== 'none', JSON.stringify(r));
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+    });
+    await test('windows menu: a click on any moved item closes the menu', async () => {
+      await b.evaluate(`LiveTips.setState({ rec: { state: 'recording', kind: 'video', elapsed: 5, source: '' } }); true`);
+      for (const item of ['rec-pause', 'rec-source', 'rec-settings', 'rec-stop', 'proactive', 'mute', 'lang-menu']) {
+        await menuItems405(); await b.evaluate(`document.querySelector('#menu [data-item="${item}"]').click(); true`); await sleep(80);
+        assert.strictEqual(await b.evaluate(`document.getElementById('menu').hidden`), true, `${item} left the menu open`);
+        await b.evaluate(`LiveTips.toggleMute && 0; document.getElementById('langMenu').hidden = true; true`);
+        if (item === 'mute') await b.evaluate(`LiveTips.toggleMute(); true`);
+        if (item === 'lang-menu') await b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`);
+      }
+      await b.evaluate(`LiveTips.setState({ rec: { state: 'off', kind: 'video', elapsed: 0, source: '' } }); true`);
+    });
+    await test('windows menu: the AI status and the Deal chip are in the three dots when there is something to open', async () => {
+      await b.evaluate(`LiveTips.setState({ ai: { level: 'warn' }, deal: { chip: true, name: 'BANT', known: 2, total: 4, criteria: [] } }); true`); await sleep(100);
+      const names = (await menuItems405()).map((i) => i.item);
+      assert.ok(names.includes('ai-open') && names.includes('deal'), names + '');
+      await b.evaluate(`document.getElementById('moreBtn').click(); LiveTips.setState({ ai: null, deal: null }); true`);
+    });
+    await test('windows menu: the last item (Settings) is reachable in a short window', async () => {
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 480, deviceScaleFactor: 1, mobile: false });
+      await menuItems405(); await sleep(100);
+      const r = await b.evaluate(`(() => { const m = document.getElementById('menu'); const cs = getComputedStyle(m); return { fits: m.getBoundingClientRect().bottom <= window.innerHeight + 1, scroll: /auto|scroll/.test(cs.overflowY) }; })()`);
+      assert.ok(r.fits && r.scroll, JSON.stringify(r));
+      await b.evaluate(`document.getElementById('moreBtn').click(); true`);
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+    });
+    for (const width of [400, 480]) {
+      await test(`windows head (${width} px, Ukrainian, a paused recording): End call and the three dots stay inside the window`, async () => {
+        await b.send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+        await b.evaluate(`LiveTips.setStyle('daybook'); LiveTips.setLang('uk'); LiveTips.setState({ rec: { state: 'paused', kind: 'video', elapsed: 755, source: '' } }); ${LIVE405}`); await sleep(250);
+        const r = await b.evaluate(`['endBtn', 'moreBtn', 'pauseBtn'].map((id) => { const e = document.getElementById(id).getBoundingClientRect(); return [id, e.left >= 0 && e.right <= window.innerWidth + 1 && e.width > 0]; })`);
+        assert.deepStrictEqual(r.filter((x) => !x[1]), [], JSON.stringify(r));
+        await b.evaluate(`LiveTips.setLang('en'); LiveTips.setState({ rec: { state: 'off', kind: 'video', elapsed: 0, source: '' } }); true`);
+        await b.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+      });
+    }
+    await test('windows keys: presenting and the compact card show no Mac sign and no "undefined"', async () => {
+      const scan = `(() => { const t = document.body.innerText + [...document.querySelectorAll('[title],[aria-label]')].map((e) => (e.title || '') + (e.getAttribute('aria-label') || '')).join(' '); return { glyph: /[⌘⌥⌃⇧]/.test(t), undef: /undefined/.test(t) }; })()`;
+      await b.evaluate(`LiveTips.setState({ steps: [{ n: 1, title: 'Intro' }, { n: 2, title: 'Plan' }] }); LiveTips.presentKey('mode'); true`); await sleep(150);
+      assert.deepStrictEqual(await b.evaluate(scan), { glyph: false, undef: false });
+      await b.evaluate(`LiveTips.presentKey('mode'); LiveTips.setState({ steps: [] }); LiveTips.setView && LiveTips.setView('card'); true`); await sleep(150);
+      assert.deepStrictEqual(await b.evaluate(scan), { glyph: false, undef: false });
+      await b.evaluate(`LiveTips.setView && LiveTips.setView('window'); true`);
+    });
+    await test('windows tip card: the scroll place stays while the card redraws and goes back to the top for a new tip', async () => {
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 420, deviceScaleFactor: 1, mobile: false });
+      await sleep(150);
+      const top = await b.evaluate(`(() => { const h = document.getElementById('hero'); if (h.hidden || h.scrollHeight <= h.clientHeight) return -1; h.scrollTop = 120; LiveTips.setState({ call: { paused: false } }); return h.scrollTop; })()`);
+      assert.ok(top > 0, 'scroll kept: ' + top);
+      await b.evaluate(`window.addItems([{ id: 'long405b', type: 'tip', kind: 'tip', key: 'Another long tip', say: ${JSON.stringify('Plan. '.repeat(400))}, why: '', at: Date.now() / 1000 + 5 }]); true`); await sleep(300);
+      assert.strictEqual(await b.evaluate(`document.getElementById('hero').scrollTop`), 0, 'a new tip starts at the top');
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+    });
+    await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: id405 });
+    // the Mac (no prefs): the head, the menu and the key names are as before (PB-405 changes nothing there)
+    await open(b, 1100);
+    await test('no windows prefs (the Mac, PB-405): the head keeps mic, proactive tips, Transcript and the menu has no moved items; Mac signs stay', async () => {
+      await b.evaluate(`LiveTips.setStyle('broadsheet'); ${LIVE405}`); await sleep(150);
+      const ids = await b.evaluate(shown405);
+      for (const want of ['micBtn', 'pauseBtn', 'bulbBtn', 'trBtn', 'endBtn', 'moreBtn']) assert.ok(ids.includes(want), `${want} missing on the Mac: ${ids}`);
+      const items = await menuItems405(); const names = items.map((i) => i.item);
+      for (const no of ['mute', 'proactive', 'lang-menu', 'rec-start-video']) assert.ok(!names.includes(no), `${no} is in the Mac menu`);
+      assert.ok(await b.evaluate(`document.getElementById('menu').textContent.includes('\\u2318,')`), 'the Mac settings key');
+      await b.evaluate(`document.getElementById('moreBtn').click(); LiveTips.setStyle('modern'); true`);
+    });
     // the Mac (no prefs): the strip is as before, with its text and Prepare button
     await open(b, 1100);
     await test('no unsupported prefs (the Mac): the preparation strip keeps its text and Prepare button next to Correct context', async () => {
