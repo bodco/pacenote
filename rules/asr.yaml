@@ -158,6 +158,29 @@ load_mode:
   battery_below_pct: 20
   thermal: [serious, critical]
   memory: [warn, critical]
+# PB-463 (Mac only, MLX): the recorder logs MLX's active, cache and peak memory (one line "mlx memory: ...", numbers
+# only) when the model has loaded, every log_every_s seconds of a call and at its end; each line's peak is the peak
+# since the previous line. cache_limit: MLX keeps freed buffers for reuse (its cache, by default as large as its memory
+# limit); with enabled, the cache is limited right after the model loads to mb megabytes by the computer's memory (the first
+# tier whose ram_gb holds it, null = more). Windows (faster-whisper) never uses it. Mirrored in recorder/src/transcriber.py
+# (MLX_MEMORY); spikes/m0/tests/test_mlx_memory_pb463.py keeps the two in step.
+# Measured 30.12 (M1 Max 32 GB, MLX 0.29.3, Large v3 Turbo, a 12 min synthetic English recording in 89 phrases of 2 to
+# 14 s, two call languages): MLX active memory stays at 1543 MB, the cache grows from about 960 to 1875 MB and the
+# process footprint with it (2713 to 3631 MB, still rising at the end). Peak footprint (MB) without a limit 3631 to
+# 3722, with 1024 MB 2910, 512 MB 2400, 256 MB 2197. The text was the same in all 12 runs; against the neighbouring
+# run without a limit the speed moved by -0.8% to +4.1% (one +10% pair at load average 164), inside the 11% spread of
+# the runs without a limit on this shared Mac. Details in DEVELOPMENT.md (PB-463). Even 256 MB cost no measurable speed,
+# so the tiers only leave a larger Mac a larger cache; 24 GB and more keep 1024 MB too (a 32 GB Mac then peaks near
+# 2.9 GB instead of 3.7 GB and more).
+mlx_memory:
+  log_every_s: 300
+  cache_limit:
+    enabled: true
+    tiers:
+      - {ram_gb: 8, mb: 256}
+      - {ram_gb: 16, mb: 512}
+      - {ram_gb: 24, mb: 1024}
+      - {ram_gb: null, mb: 1024}
 # W3 (cross-platform plan): the same rules on Windows. Windows has no MLX: the backend is faster-whisper (CTranslate2,
 # CPU int8, W2 spike `work/Bodco/Pacenote/research/spike-windows-audio-2026-12-04.md`). first_run and backlog above are
 # shared on purpose, so a threshold change (PB-271) moves both platforms. Mirrored in recorder/src/asr_choice.py

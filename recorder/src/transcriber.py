@@ -1220,6 +1220,99 @@ def perf_line(d: dict, elapsed: float) -> str:
 PERF = DecodePerf()
 
 
+# PB-463 (rules/asr.yaml > mlx_memory): MLX's own memory numbers in the log a few times per call, and the limit of its
+# buffer cache by the computer's memory. Mirrored here, spikes/m0/tests/test_mlx_memory_pb463.py keeps the two in step.
+MLX_MEMORY: dict = {
+    "log_every_s": 300,
+    "cache_limit": {"enabled": True, "tiers": [{"ram_gb": 8, "mb": 256}, {"ram_gb": 16, "mb": 512},
+                                               {"ram_gb": 24, "mb": 1024}, {"ram_gb": None, "mb": 1024}]},
+}
+_GB = 1024 ** 3
+
+
+def _mlx_core():
+    """The loaded mlx.core, or None: never imports MLX itself, and never on faster-whisper (Windows)."""
+    if ASR.rules_for().get("backend") == "faster-whisper":
+        return None
+    return sys.modules.get("mlx.core")
+
+
+def _mx_call(mx, name):
+    """An MLX memory call: top level from MLX 0.25 (0.29.3 is shipped), under mx.metal before."""
+    return getattr(mx, name, None) or getattr(getattr(mx, "metal", None), name)
+
+
+def mlx_memory_line() -> str | None:
+    """PB-463: 'mlx memory: active A GB, cache C GB, peak P GB' (numbers only), or None without MLX. The peak is the
+    one since the previous line (it is reset after each read), so a late growth is not hidden behind the load's peak."""
+    mx = _mlx_core()
+    if mx is None:
+        return None
+    try:
+        active, cache, peak = (int(_mx_call(mx, n)()) for n in ("get_active_memory", "get_cache_memory",
+                                                                  "get_peak_memory"))
+        _mx_call(mx, "reset_peak_memory")()
+    except Exception:  # noqa: BLE001   (an older or broken MLX: no line, the call goes on)
+        return None
+    return f"mlx memory: active {active / _GB:.2f} GB, cache {cache / _GB:.2f} GB, peak {peak / _GB:.2f} GB"
+
+
+class MlxMemoryLog:
+    """PB-463: the call loop's mlx memory line every `every` seconds (the first tick starts the clock)."""
+
+    def __init__(self, every: float | None = None):
+        self.every = float(every if every is not None else MLX_MEMORY["log_every_s"])
+        self.last_t = None
+
+    def tick(self, t: float) -> str | None:
+        if self.last_t is None:
+            self.last_t = t
+            return None
+        if t - self.last_t < self.every:
+            return None
+        self.last_t = t
+        return mlx_memory_line()
+
+
+def ram_bytes() -> int | None:
+    """The computer's memory in bytes (macOS and Linux), None where unknown."""
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def mlx_cache_limit(ram: int | None, rules: dict | None = None) -> int | None:
+    """PB-463: the cache limit in bytes for a computer with `ram` bytes of memory, None when the rule is off or the
+    memory is unknown. The first tier whose ram_gb holds the computer's memory wins; ram_gb null covers the rest."""
+    r = (rules or MLX_MEMORY)["cache_limit"]
+    if not r.get("enabled") or not ram:
+        return None
+    gb = ram / _GB
+    for t in r["tiers"]:
+        if t["ram_gb"] is None or gb <= float(t["ram_gb"]) + 0.01:
+            return int(t["mb"]) * 1024 * 1024
+    return None
+
+
+def apply_mlx_cache_limit() -> None:
+    """PB-463: right after the MLX model loads; sets and logs the cache limit when the rule gives one, then logs the
+    memory line. Nothing on faster-whisper (Windows) or without a loaded mlx.core."""
+    mx = _mlx_core()
+    if mx is None:
+        return
+    limit = mlx_cache_limit(ram_bytes())
+    if limit is not None:
+        try:
+            _mx_call(mx, "set_cache_limit")(limit)
+            log(f"mlx memory: cache limit {limit // (1024 * 1024)} MB (computer {(ram_bytes() or 0) / _GB:.0f} GB)")
+        except Exception as e:  # noqa: BLE001
+            log(f"mlx memory: cache limit not set ({e!r})")
+    line = mlx_memory_line()
+    if line:
+        log(line + " (model loaded)")
+
+
 # --------------------------------------------------------------------------- Whisper (MLX)
 
 class Whisper:
@@ -1236,6 +1329,7 @@ class Whisper:
         # Warm up and download the model on first run.
         mlx_whisper.transcribe(np.zeros(SR, dtype=np.float32), path_or_hf_repo=self.repo,
                                language=self.langs[0], verbose=None)
+        apply_mlx_cache_limit()     # PB-463: right after the load (the warm-up decode loads the model)
         self._init_detector()
 
     def _init_detector(self) -> None:
@@ -9663,6 +9757,7 @@ def main() -> int:
         meet.clear()
     meet_t = 0.0
     tap_fix = {"done": False, "checked": 0.0, "live_since": 0.0, "reported_at": 0.0, "zero_ep": None}    # 0.8.7: tap_recovery, once per call
+    mlx_mem = MlxMemoryLog()                    # PB-463: numbers only, from this thread (never the speech thread)
     while not stop_ev.is_set():
         time.sleep(0.5)
         writer.tick()
@@ -9689,6 +9784,9 @@ def main() -> int:
         perf_msg = PERF.tick(time.monotonic())      # PB-344: the speech model's minute, numbers only
         if perf_msg:
             log(perf_msg)
+        mem_msg = mlx_mem.tick(time.monotonic())
+        if mem_msg:
+            log(mem_msg)
         if stop_file.exists():
             if meet is not None and meet.active:
                 log(meet.manual_end_note())
@@ -9856,6 +9954,9 @@ def main() -> int:
     # had enough speech after it), and not when other programs loaded the computer
     record_call_speed(cfg, voices.steady if voices.steady["audio_s"] >= float(ASR.RULES["first_run"]["call_min_audio_s"])
                       else asr_meter, load=host_load)
+    mem_msg = mlx_memory_line()                 # PB-463: the call's last memory line
+    if mem_msg:
+        log(mem_msg + " (call end)")
     log("stopping...")
     status["state"] = "stopping"
     put_status()
