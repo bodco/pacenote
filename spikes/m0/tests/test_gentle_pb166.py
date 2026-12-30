@@ -402,6 +402,7 @@ def test_server_takes_the_model_lock_per_batch():
 
     eng.lock = CountingLock()
     eng._run = lambda texts: np.ones((len(texts), 4), dtype=np.float32)
+    eng.token_counts = lambda ts: [1] * len(ts)      # PB-473: short texts, calls of BATCH as before
     out = eng.embed(["x"] * (E.BATCH * 2 + 1))
     assert out.shape == (E.BATCH * 2 + 1, 4)
     assert held == ["in", "out"] * 3              # released between batches: a live line gets in between

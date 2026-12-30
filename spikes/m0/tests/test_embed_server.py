@@ -71,6 +71,7 @@ def test_embed_orders_short_texts_first_in_batches():
         batches.append(texts)
         return np.array([[float(len(t))] for t in texts], dtype=np.float32)
     eng._run = run
+    eng.token_counts = lambda ts: [len(t) for t in ts]     # PB-473: short texts, one call of BATCH as before
     texts = ["x" * n for n in range(20, 0, -1)] + [""]
     out = E.Engine.embed(eng, texts)
     assert [b[0] for b in batches] == [" ", "x" * 16] and len(batches[0]) == E.BATCH

@@ -227,6 +227,13 @@ showed live and not in the replay and the other way round, and the semantic deci
 0.985), which moves the cases near a threshold. The same holds for batching: the model quantizes each request as a whole, so lines are embedded one per request, as live. The live `<stem>.semantic.npz` seeds the fact and card vectors.
 The output holds call text: keep `--out` outside the repository.
 
+The embedding server's memory (PB-473, measured on an M1 Max with ONNX Runtime 1.23.2): the int8 session rests at about
+940 MB of physical footprint, and ONNX Runtime keeps the buffers of the largest model call for the server's life. So a
+CPU model call holds at most `MAX_CALL_TOKENS` padded tokens (texts x the longest of them, 8 x 512, `embed_server.py`):
+16 texts of 512 tokens peak at about 1.32 GB instead of 1.71 GB, in the same time. Calls of up to 8 texts, and of up to
+16 texts of at most 256 tokens, are unchanged, so their vectors are the same. Switching the arena or memory patterns
+off saved under 100 MB, and switching prepacking off saved nothing and doubled the time of a line.
+
 ### Pipeline
 
 1. Local cue detection on each final line (no model): name of the PM, question, second person,
