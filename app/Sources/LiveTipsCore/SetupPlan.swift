@@ -175,11 +175,97 @@ public enum ComponentRefresh {
     /// Fix round 1: other jobs that run Pacenote's own Python or venv (a prep, the Notion mirror, memory, after-call
     /// jobs, call page tools) also hold the refresh. `commands` are the command lines of running processes (`ps`).
     /// The embedding server is left out: it keeps the Python it started with and sleeps after 10 minutes.
+    /// PB-461: the long-running `services` are left out too: they live as long as the person is signed in, so they held
+    /// the refresh for good; the refresh stops them at a safe point and starts them again (`withServicesStopped`).
     public static func pythonJobs(commands: [String], root: String) -> [String] {
+        ownPython(commands: commands, root: root).filter { c in !c.contains("embed_server") && !serviceModules.contains { runsModule(c, $0) } }
+    }
+
+    /// PB-461: the long-running services on Pacenote's own Python the app can stop at a safe point (no upload in flight)
+    /// and start again, by module. Only the SX3 worker for now: the Ask your Mac link (`livetips_m0.apps_link serve`) is
+    /// long-running too, but its holder has no pause for the refresh yet, so it still holds it (never a swap under it).
+    public static let serviceModules = ["livetips_m0.sx3.worker"]
+
+    /// PB-461: the modules of `serviceModules` running now on Pacenote's own Python (the refresh runs only when none is).
+    public static func services(commands: [String], root: String) -> [String] {
+        let own = ownPython(commands: commands, root: root)
+        return serviceModules.filter { m in own.contains { runsModule($0, m) } }
+    }
+
+    private static func ownPython(commands: [String], root: String) -> [String] {
         guard !root.isEmpty else { return [] }
         let r = root.hasSuffix("/") ? String(root.dropLast()) : root
         let dirs = [r + "/python/", r + "/.venv/"]
-        return commands.filter { c in dirs.contains { c.contains($0) } && !c.contains("embed_server") }
+        return commands.filter { c in dirs.contains { c.contains($0) } }
+    }
+
+    /// `python ... -m <module>` as its own argument (an inline script that imports the module is not the service).
+    static func runsModule(_ command: String, _ module: String) -> Bool {
+        let t = command.split(separator: " ")
+        return zip(t, t.dropFirst()).contains { $0 == "-m" && $1 == module }
+    }
+
+    /// PB-461: the name of a job for a log line: its module (`-m`), `python -c`, or its script's file name. Never an
+    /// argument after it (a call file or a title can be one).
+    public static func jobName(_ command: String, root: String) -> String {
+        let r = root.hasSuffix("/") ? String(root.dropLast()) : root
+        let c = r.isEmpty ? command : command.replacingOccurrences(of: r + "/", with: "")
+        // only the interpreter's own options count: a `-m` after the script is the script's argument
+        let t = Array(c.split(separator: " ").map(String.init).dropFirst())
+        let shaped = { (m: String) in !m.isEmpty && m.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == "_") } }
+        for (i, a) in t.enumerated() {
+            if a == "-m" { return i + 1 < t.count && shaped(t[i + 1]) ? t[i + 1] : "python -m" }
+            if a == "-c" { return "python -c" }
+            if !a.hasPrefix("-") { return (a as NSString).lastPathComponent }
+        }
+        return "python"
+    }
+
+    /// PB-461: one long-running service, as the refresh sees it. `busy`: an op in flight (an upload, a move) or a start
+    /// running, so not a safe point. `hold` stops it and keeps it from starting (also lazily, by an op) until `release`;
+    /// `release(true)` starts it again because it ran before the hold.
+    public struct Service {
+        public var name: String
+        public var running: () -> Bool
+        public var busy: () -> Bool
+        public var hold: () -> Void
+        public var release: (Bool) -> Void
+        public init(name: String, running: @escaping () -> Bool, busy: @escaping () -> Bool, hold: @escaping () -> Void,
+                    release: @escaping (Bool) -> Void) {
+            self.name = name; self.running = running; self.busy = busy; self.hold = hold; self.release = release
+        }
+    }
+
+    public enum Stopped: Equatable {
+        /// The refresh ran with every service stopped (its outcome).
+        case ran(Outcome)
+        /// A service had an op in flight: nothing was stopped, the next tick tries again.
+        case busy(String)
+        /// A service did not end after its stop: no refresh (never a swap under a running process).
+        case stillRunning(String)
+    }
+
+    /// PB-461: the refresh with the long-running services stopped. On the main actor: the safe point check and the hold
+    /// are one step, so nothing starts an upload between them. Every service is released at the end (done, failed,
+    /// waiting, or no refresh at all), and the ones that ran are started again. `gone` waits until its process ended.
+    @MainActor
+    public static func withServicesStopped(_ list: [Service], gone: (Service) async -> Bool,
+                                           refresh: () async -> Outcome) async -> Stopped {
+        if let b = list.first(where: { $0.busy() }) { return .busy(b.name) }
+        let ran = list.map { $0.running() }
+        for s in list { s.hold() }
+        defer { for (s, r) in zip(list, ran) { s.release(r) } }
+        for (s, r) in zip(list, ran) where r {
+            guard await gone(s) else { return .stillRunning(s.name) }
+        }
+        return .ran(await refresh())
+    }
+
+    /// PB-461: a refresh that is due and has waited this long writes one log line with what holds it.
+    public static let holdLogAfter: TimeInterval = 86_400
+    public static func holdLogDue(waitingSince: Date?, logged: Bool, now: Date) -> Bool {
+        guard let waitingSince, !logged else { return false }
+        return now.timeIntervalSince(waitingSince) >= holdLogAfter
     }
 
     /// yt-dlp: at most once a week (the last attempt counts, so a Mac without internet does not retry every launch;

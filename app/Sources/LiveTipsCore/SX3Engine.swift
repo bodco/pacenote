@@ -807,6 +807,17 @@ public final class SX3Hub: @unchecked Sendable {
     /// How many ops wait for their answer.
     public var waitingCount: Int { lock.lock(); defer { lock.unlock() }; return waiting.count }
 
+    /// PB-461: the ops sent and not answered yet, with when they were sent. A timeout ends the caller's wait but the
+    /// worker may still upload; only the op's answer (or the worker's exit) clears it.
+    private var sent: [String: Date] = [:]
+
+    /// PB-461: ops sent within `within` seconds that the worker has not answered (also those whose wait timed out). An
+    /// older one is not counted, so a lost answer never holds the components' refresh for good.
+    public func unanswered(within: TimeInterval, now: Date = Date()) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return sent.values.filter { now.timeIntervalSince($0) < within }.count
+    }
+
     /// Sends the op and waits for the event with its id. `timeout` nil waits until the answer or the worker's exit (a
     /// move or a switch can take hours and pauses during a call).
     public func request(_ c: SX3Engine.Command, timeout: Double?) async throws -> SX3Engine.Event {
@@ -815,9 +826,10 @@ public final class SX3Hub: @unchecked Sendable {
             lock.lock()
             if waiting[id] != nil { lock.unlock(); cont.resume(throwing: Failure.duplicateID); return }
             waiting[id] = cont
+            sent[id] = Date()
             if c.longRunning { long.insert(id) }
             lock.unlock()
-            guard send(c) else { finish(id, .failure(Failure.notRunning)); return }
+            guard send(c) else { answered(id); finish(id, .failure(Failure.notRunning)); return }
             if let timeout {
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(id, .failure(Failure.timeout)) }
             }
@@ -846,17 +858,19 @@ public final class SX3Hub: @unchecked Sendable {
         // a worker that ends a move without the id: the one long op that waits is the one it ended
         if id == nil, case .state(let s, _, _) = e, s == "done" || s == "failed" {
             lock.lock(); let only = long.count == 1 ? long.first : nil; lock.unlock()
-            if let only { finish(only, .success(e)) }
+            if let only { answered(only); finish(only, .success(e)) }
             return
         }
         guard let id else { return }
         switch e {
-        case .error(let code, let message): finish(id, .failure(Failure.refused(code: code, message: message)))
-        case .state(let s, _, _): if s == "done" || s == "failed" { finish(id, .success(e)) }
+        case .error(let code, let message): answered(id); finish(id, .failure(Failure.refused(code: code, message: message)))
+        case .state(let s, _, _): if s == "done" || s == "failed" { answered(id); finish(id, .success(e)) }
         case .progress, .log, .needToken, .needsFetch, .ready, .mode, .graphProgress: break
-        case .dryRun, .deletePlan, .deleted, .switchPlan, .pending, .fetchedItems, .mirror, .graph: finish(id, .success(e))
+        case .dryRun, .deletePlan, .deleted, .switchPlan, .pending, .fetchedItems, .mirror, .graph: answered(id); finish(id, .success(e))
         }
     }
+
+    private func answered(_ id: String) { lock.lock(); sent[id] = nil; lock.unlock() }
 
     /// The worker ended: every wait fails (a restarted worker never answers an op it did not get).
     public func exited() {
@@ -864,6 +878,7 @@ public final class SX3Hub: @unchecked Sendable {
         let all = waiting
         waiting = [:]
         long = []
+        sent = [:]
         lock.unlock()
         for c in all.values { c.resume(throwing: Failure.exited) }
     }

@@ -139,6 +139,32 @@ final class SX3Service: ObservableObject {
         w.stop()
     }
 
+    // MARK: PB-461: the refresh of the components after an app update
+
+    /// Set while the refresh after an app update replaces Pacenote's Python and packages: no worker starts (an op fails
+    /// with a start error and is tried again later, as when the worker cannot start).
+    private(set) var heldForUpdate = false
+
+    /// Not a safe point to stop the worker: an op waits for its answer (an upload, a move, a switch), an op whose wait
+    /// timed out is not answered yet (the worker may still upload; an hour at most), or a start runs.
+    var busy: Bool { starting != nil || (running && (hub.waitingCount > 0 || hub.unanswered(within: 3600) > 0)) }
+
+    /// Stops the worker for the refresh and keeps it stopped until `releaseHold`. The caller checked `busy` first.
+    func holdForUpdate() {
+        heldForUpdate = true
+        if running { AppLog.app("sx3 worker: stopped for the update of the components") }
+        stop()
+    }
+
+    /// The refresh ended: the worker may start again; `restart` starts it now (it ran before the hold).
+    func releaseHold(restart: Bool) {
+        guard heldForUpdate else { return }
+        heldForUpdate = false
+        guard restart else { return }
+        AppLog.app("sx3 worker: started again after the update of the components")
+        Task { @MainActor in try? await self.ensureStarted() }
+    }
+
     // MARK: D5: the server project id
 
     /// The project's server id from the call sync's registration (`POST /v1/projects`, the same organization rule as a
@@ -171,6 +197,8 @@ final class SX3Service: ObservableObject {
     // MARK: the worker
 
     func ensureStarted() async throws {
+        // PB-461: first, so an op never reaches a worker that is being stopped for the refresh
+        if heldForUpdate { throw SX3Worker.StartError.launch("held for the update of the components") }
         if running { return }
         // PB-348: the gate is closed after the restarts a worker that cannot start was allowed: nothing is spawned again
         if gate.closed { throw SX3Worker.StartError.launch("the engine keeps ending right after its start") }
