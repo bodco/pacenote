@@ -119,8 +119,8 @@ evidence_sources:
   compact_disk_margin_bytes: 268435456
 # PB-474 (31.12): how long a call's embedding engine waits without an embedding request before it rests (the call's
 # hold, GET /api/hold, no longer counts as use; embed_server.py has a copy pinned by test_embed_quiet_pb474.py). The
-# owner's Full calls of 28-29.12, counted per 5 minutes: in the busy ones every window had use (11 to 34 batches), so
-# no gap reached 10 minutes; 3 of 9 calls (100 of 313 minutes) made no request at all. Its own start (from the import
+# owner's Full calls of 28-29.12, counted per 5 minutes: in the busy ones every window had use (11 to 34 batches; a
+# 7-minute call had 1 in its only window), so no gap reached 10 minutes; 3 of 9 calls (100 of 313 minutes) made no request at all. Its own start (from the import
 # to the first answer; 5.2 to 6.1 s on a Windows PC) decides: slow_start_s or more gives slow_quiet_s. The next request
 # starts it again (semantic.wake_builtin) and the recorder keeps its lines meanwhile (semantic_wake_wait_s).
 call_quiet:

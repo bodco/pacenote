@@ -5915,6 +5915,21 @@ class SemanticLive(threading.Thread):
                                    "calls": st["calls"], "errors": st["errors"]}}
 
     # ---- stop summary
+    def _engine_asleep(self) -> bool:
+        """PB-474: our own engine's port is closed (it rested). One request that never wakes it (_req_once); a
+        client without it, a timeout or any other answer is not asleep."""
+        builtin = getattr(self.client, "_builtin", None)
+        once = getattr(self.client, "_req_once", None)
+        if not (callable(builtin) and callable(once) and builtin()):
+            return False
+        try:
+            once("/api/version", None, 1.0)
+        except SEM.SemanticError as e:
+            return bool(e.refused)
+        except Exception:  # noqa: BLE001
+            return False
+        return False
+
     def summary(self, out: Path, tips_file: Path, them_label: str = "") -> dict:
         """<stem>.semantic-summary.json + one log line: totals, latency, every hit with its PM rating
         and whether a model tip on the same topic followed (or the hit was the only answer)."""
@@ -5943,7 +5958,10 @@ class SemanticLive(threading.Thread):
                 txt += " " + " ".join(map(str, x["items"]))
             model_tips.append((_secs(x.get("src") or x.get("t")), txt))
         # Same topic: cosine with the hit's entry text (when Ollama still answers), else shared words.
-        use_vec = self.state == "on"
+        # PB-474: the built-in engine may have rested in the quiet end of the call; never start it again only for
+        # the summary (shared words then, no model memory)
+        asleep = self.state == "on" and self._engine_asleep()
+        use_vec = self.state == "on" and not asleep
         rated = collections.Counter()
         followed = collections.Counter()
         for h in hits:
@@ -5974,7 +5992,7 @@ class SemanticLive(threading.Thread):
         for h in hits:
             h.pop("text", None)
         mem = None
-        if self.enabled and self.state == "on":
+        if self.enabled and self.state == "on" and not asleep:
             try:
                 mem = self.client.model_memory()
             except Exception:  # noqa: BLE001

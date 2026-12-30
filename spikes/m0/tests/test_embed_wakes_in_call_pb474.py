@@ -235,6 +235,48 @@ def test_the_real_client_gets_its_answer_from_an_engine_that_comes_back_late(T, 
             woke[1].shutdown()
 
 
+def test_the_end_of_a_call_never_starts_an_engine_that_rested(T, tmp_path, monkeypatch):
+    # review r1: the stop summary compared a hit with the tips after it by vectors and asked the model's memory, both
+    # through the client's wake, so a call that ended in a quiet stretch started the engine again only to release it
+    import json
+    import socket
+    import threading
+    from livetips_m0 import embed_server as E
+
+    class Engine:
+        def embed(self, texts):
+            return np.array([[1.0, float(len(t) % 7)] for t in texts], dtype=np.float32)
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    monkeypatch.setattr(SEM, "BUILTIN_PORT", port)
+    woke = []
+    monkeypatch.setattr(SEM, "wake_builtin", lambda url, *a, **k: woke.append(url) or False)
+    srv = E.ThreadingHTTPServer(("127.0.0.1", port), E.make_handler(Engine(), E.Activity(600)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    c = SEM.OllamaClient(url="http://127.0.0.1:%d" % port, timeout=2.0)
+    sl = live(T, tmp_path, c)
+    try:
+        assert sl._engine_asleep() is False          # up: the summary still compares by vectors then
+        srv.shutdown()
+        srv.server_close()                           # it rested in the quiet end of the call
+        assert sl._engine_asleep() is True
+        with sl.acct_lock:                           # a card hit earlier in the call, a tip on it 30 s later
+            sl.hit_list.append({"key": "phase2", "kind": "card", "t": "10:00:00", "gist": "Budget review",
+                                "text": "the budget review of the second quarter"})
+        (tmp_path / "tips.jsonl").write_text(json.dumps({"kind": "tip", "t": "10:00:30",
+                                                         "gist": "budget review numbers for the quarter"}) + "\n",
+                                             encoding="utf-8")
+        res = sl.summary(tmp_path / "call.txt", tmp_path / "tips.jsonl")
+        assert c.release(40) is False                # the release finds it gone and never starts it either
+        assert woke == [], "the end of the call started the engine"
+        assert res["hits"]["list"][0]["followed"] == "same_topic", "matched by shared words instead"
+    finally:
+        sl.stop()
+
+
 def test_an_engine_that_does_not_come_back_turns_the_matching_off_as_before(T, tmp_path):
     c = WakingClient(up_after=None)
     sl = live(T, tmp_path, c, semantic_wake_wait_s=0.3)

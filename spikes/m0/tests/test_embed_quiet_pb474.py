@@ -91,7 +91,7 @@ def test_an_embedding_request_starts_the_quiet_time_again_and_a_hold_does_not():
 
 
 def test_uses_closer_than_the_quiet_time_never_stop_the_engine():
-    # the owner's active Full calls: every 5-minute window had 11 to 34 batches, so no gap reached 10 minutes
+    # the owner's active Full calls: every 5-minute window had use (11 to 34 batches, 1 in a 7-minute call), so no gap reached 10 minutes
     a = E.Activity(600, call_quiet_s=600)
     a.hold()
     for _ in range(12):                             # two hours, one request every 9.5 minutes, holds in between
