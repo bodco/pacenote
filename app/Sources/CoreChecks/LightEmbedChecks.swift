@@ -64,7 +64,11 @@ func lightEmbedPB462() {
     expect(light.contains("LightEmbed.releasePath") && light.contains("LightEmbed.holdPath") && light.contains("LightEmbed.everyS"),
            "PB-462: Light releases the engine every minute, Full holds it again")
     expect(!light.contains("ensure"), "PB-462: a release never wakes the engine")
-    let hold = body(lai, "func holdForCall(", "func lightForCall(")
-    expect(hold.contains("lightCall = false") && hold.contains("!self.lightCall"),
-           "PB-462: the keepalive never starts an engine a Light call let go")
+    let hold = body(lai, "func holdForCall(", "private(set) var lightCall")
+    expect(hold.contains("lightCall = false") && hold.contains("keepAlive?.invalidate()"),
+           "PB-462: a Full call ends a Light call's releases")
+    // PB-474: a Full call does not keep the engine up by itself and never restarts it (the recorder's hold gives it
+    // the call's quiet time, the core's wake starts it at the next request)
+    expect(!hold.contains("/api/keepalive") && !hold.contains("ensure") && !hold.contains("scheduledTimer"),
+           "PB-474: no keepalive and no restart in a Full call")
 }

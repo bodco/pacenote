@@ -166,6 +166,9 @@ DEFAULTS = {
     "semantic_batch_max": 12,
     "semantic_batch_timeout_max_s": 12.0,   # a batch gets semantic_timeout_s per 2 texts, at most this
     "embed_release_s": 40,      # PB-272: after the call the built-in server quits after this many s without use
+    # PB-474: the built-in engine rests in a quiet stretch of the call; a batch it does not answer while it starts again
+    # waits in the queue up to this many s (then the matching goes off for 30 s, as before)
+    "semantic_wake_wait_s": 60,
     # 0.9.2 (audit 04.11, rules/semantic.yaml > fact_window): the other side's argument runs 30-90 s over ~9 s ASR lines,
     # so a fact is also matched against the last semantic_topic_s of their lines joined; two windows in a row above
     # these values hold the topic (like 2 lines do).
@@ -5228,6 +5231,8 @@ class SemanticLive(threading.Thread):
         self.behind = lambda: False          # PB-271 hook, set to ASR.Behind's flag by the call (PB-340)
         self.inflight = False                # a batch request is running
         self.next_hold = 0.0
+        self.wake_until: float | None = None # PB-474: a batch waits for the built-in engine to start until then
+        self.batch_embedded = False          # PB-474: the running batch's lines got their vectors
         self.ev = threading.Event()
         self.stop_ev = threading.Event()
         self.state, self.reason = "loading", None
@@ -5446,10 +5451,12 @@ class SemanticLive(threading.Thread):
         texts = [ln.text for ln, _ in lines]
         wins = self._window_texts(lines)
         self.inflight = True
+        self.batch_embedded = False
         win_failed = False
         try:
             t0 = time.time()
             V = self.client.embed(texts, timeout=self.batch_timeout(len(texts)))
+            self.batch_embedded = True       # PB-474: from here a failure never sends the batch back
             W = []
             if wins:
                 try:
@@ -5536,19 +5543,23 @@ class SemanticLive(threading.Thread):
                 continue
             if self.state != "on" or self.stop_ev.is_set() or not self.batch_due():
                 continue
-            batch = []
+            batch, queued = [], []
             while self.q and len(batch) < int(self.f("semantic_batch_max")):
                 try:
-                    line, is_q, _at = self.q.popleft()
+                    item = self.q.popleft()
                 except IndexError:
                     break
-                batch.append((line, is_q))
+                queued.append(item)
+                batch.append((item[0], item[1]))
             if not batch:
                 continue
             try:
                 self.process_batch(batch)
                 self.fail_streak = 0
+                self.wake_until = None
             except SEM.SemanticError as e:
+                if self._wait_for_engine(e, queued):
+                    continue
                 rec = {"kind": "error", "t": hhmmss(batch[0][0].t), "lines": len(batch), "why": e.reason}
                 if e.timeout:
                     # PB-258: the batch is skipped; a slow answer never counts toward the breaker (call 12-02 had
@@ -5564,6 +5575,34 @@ class SemanticLive(threading.Thread):
                     self._down(e.reason)
             except Exception as e:  # noqa: BLE001
                 log(f"semantic: {e!r}")
+
+    def _wait_for_engine(self, e: "SEM.SemanticError", queued: list) -> bool:
+        """PB-474: the built-in engine rests after a quiet stretch of a Full call and the next batch starts it (the
+        client's wake waits up to 12 s, one start in 30 s). A batch it has not answered yet goes back to the front of
+        the queue with its lines' times and is sent again a second later; the matching stays on and new lines keep
+        coming in. True when the batch waits. Only for our own engine and a batch not embedded yet; the wait begins on
+        a closed port (a timeout alone is a busy engine, PB-258) and, once begun, also covers a timeout or a reset while
+        the engine loads (its port is bound before the model); at most semantic_wake_wait_s, then off as before."""
+        builtin = getattr(self.client, "_builtin", None)
+        if self.batch_embedded or e.status is not None or not (callable(builtin) and builtin()):
+            return False                     # an HTTP answer (a missing model, an error) is not a start
+        if self.wake_until is None and (e.timeout or not e.refused):
+            return False
+        now = time.monotonic()
+        if self.wake_until is None:
+            self.wake_until = now + self.f("semantic_wake_wait_s")
+            self.count("waited_for_engine")
+            log(f"semantic: the embedding engine is starting again, {len(queued)} lines wait for it")
+        elif now >= self.wake_until:
+            self.wake_until = None
+            return False
+        room = self.q.maxlen - len(self.q)
+        if room < len(queued) and self.has_targets():
+            self.dropped += len(queued) - room
+            self.count("dropped", len(queued) - room)
+        self.q.extendleft(reversed(queued[:max(0, room)]))
+        self.stop_ev.wait(1.0)               # new lines do not shorten it: one try a second
+        return True
 
     def _note_timeout(self) -> None:
         self.count("timeouts")

@@ -6,10 +6,10 @@ code change: it only points `ollama_url` at this server.
   GET  /api/version   -> {"version": "livetips-embedded-1"}
   GET  /api/tags      -> {"models": [{"name": "bge-m3:latest"}]}
   GET  /api/ps        -> {"models": [{"name": "bge-m3", "size": <rss bytes>}]}
-  GET  /api/keepalive -> {"ok": true}   (0.26.3: counts as use, the app sends it during a call)
+  GET  /api/keepalive -> {"ok": true}   (0.26.3: counts as use; lt index sends it while it waits)
   GET  /api/priority?mode=interactive|background -> {"ok": true, "priority": mode}   (PB-166)
   GET  /api/release?after=40 -> {"ok", "released_s"}   (PB-272: the call ended, quit after 40 s without use)
-  GET  /api/hold      -> {"ok": true, "released_s": null}   (PB-272: a call holds it, the normal idle limit again)
+  GET  /api/hold      -> {"ok": true, "released_s": null}   (PB-272: a call holds it; PB-474: the call's quiet time)
   POST /api/embed     {"model", "input": str | [str]} -> {"model", "embeddings": [[...]]}
   POST /api/embeddings {"model", "prompt": str}      -> {"embedding": [...]}
 
@@ -43,8 +43,18 @@ model call's buffers for the server's life (one request of 16 texts of 512 token
 model now holds at most MAX_CALL_TOKENS padded tokens (texts x the longest of them): that request peaks at about
 1.32 GB in the same time. Up to 8 texts (live lines, the index pass) and up to 16 texts of at most 256 tokens are one
 call as before, so their vectors are the same (int8 vectors move a little with what shares the call).
+
+PB-474 (31.12): a call's hold no longer counts as use. The recorder holds every 30 s and the Mac app sent a keepalive a
+minute, so the engine stayed for the whole of every Full call, also when the call had nothing to match. Now the first
+hold of a call counts as use, later holds only say the call is on, and the engine quits after the call's quiet time
+without an embedding request (rules/index.yaml > call_quiet: longer when its own start was slow). The next request
+starts it again through the core's launcher (semantic.wake_builtin) and the recorder keeps its lines meanwhile.
 """
 from __future__ import annotations
+
+import time
+
+T_IMPORT = time.monotonic()         # PB-474: the start counts from here (numpy and the runtime are imported below)
 
 import argparse
 import json
@@ -58,7 +68,6 @@ import select
 import socket
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer as _ThreadingHTTPServer
 from pathlib import Path
@@ -516,10 +525,17 @@ class Activity:
     pass from the release (or from its last use after it) without use, so it does not hold ~730 MB for the full idle
     limit, and the call's quality check that starts up to 30 s later still finds it. Use after the release (the
     call's quality check, project memory) keeps it up while it works, with the short limit; a call's hold
-    (GET /api/hold) brings the normal limit back. A request still running never lets it quit."""
+    (GET /api/hold) brings the normal limit back. A request still running never lets it quit.
 
-    def __init__(self, idle_exit_s: float = 0.0):
+    PB-474: while a call holds it the limit is call_quiet_s (the server sets it from its own start, call_quiet_for).
+    Only the first hold of a call (or the first after a release) counts as use: the recorder's hold every 30 s must
+    not keep an engine the call does not use."""
+
+    def __init__(self, idle_exit_s: float = 0.0, call_quiet_s: "float | None" = None):
         self.idle_exit_s = float(idle_exit_s or 0)
+        self.call_quiet_s = self.idle_exit_s if call_quiet_s is None else float(call_quiet_s)
+        self.start_s: "float | None" = None     # PB-474: from the import to the first answer (main sets it)
+        self.held = False
         self.last = time.monotonic()
         self.released_s: "float | None" = None
         self.running = 0
@@ -543,15 +559,20 @@ class Activity:
         if self.idle_exit_s <= 0:
             return False
         self.released_s = max(0.0, min(float(after_s), self.idle_exit_s))
+        self.held = False
         self.touch()                    # fix r1: the short limit counts from the release, never from older use
         return True
 
     def hold(self) -> None:
+        if not self.held or self.released_s is not None:
+            self.touch()                # PB-474: a call never starts with an engine about to quit
         self.released_s = None
-        self.touch()
+        self.held = True
 
     def limit(self) -> float:
-        return self.idle_exit_s if self.released_s is None else self.released_s
+        if self.released_s is not None:
+            return self.released_s
+        return self.call_quiet_s if self.held else self.idle_exit_s
 
     def idle_for(self) -> float:
         return time.monotonic() - self.last
@@ -697,6 +718,7 @@ def make_handler(engine, activity: "Activity | None" = None, priority: "Priority
             if self.path == "/api/version":
                 return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s,
                                         "priority": prio.mode, "released_s": act.released_s,
+                                        "call_quiet_s": act.call_quiet_s, "start_s": act.start_s,
                                         "backend": getattr(engine, "backend", "cpu"),
                                         "cpu_s": round(cpu_seconds(engine), 3)})
             if self.path.startswith("/api/release"):         # PB-272: the short limit counts from now
@@ -784,6 +806,31 @@ def watch_idle(srv, activity: Activity, check_s: float = 5.0) -> threading.Threa
     return t
 
 
+# PB-474: a copy of rules/index.yaml > call_quiet (pinned by tests/test_embed_quiet_pb474.py)
+CALL_QUIET: dict = {"quiet_s": 600, "slow_start_s": 10, "slow_quiet_s": 1200}
+
+
+def load_call_quiet(rules_dir: "Path | None" = None) -> dict:
+    """rules/index.yaml > call_quiet over CALL_QUIET (a missing file, key or yaml module keeps the default)."""
+    out = dict(CALL_QUIET)
+    try:
+        import yaml
+        doc = yaml.safe_load((Path(rules_dir or G.RULES_DIR) / "index.yaml").read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        return out
+    got = doc.get("call_quiet") if isinstance(doc, dict) else None
+    if isinstance(got, dict):
+        out.update({k: float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else out[k]
+                    for k, v in got.items() if k in out})
+    return out
+
+
+def call_quiet_for(start_s: float, rule: dict) -> float:
+    """PB-474: seconds a call's engine waits without an embedding request before it rests; longer after a slow start."""
+    slow = float(start_s or 0) >= float(rule["slow_start_s"])
+    return float(rule["slow_quiet_s"] if slow else rule["quiet_s"])
+
+
 def server_threads(arg: int, cfg: "dict | None" = None) -> int:
     """--threads when given (> 0), otherwise rules/index.yaml > gentle > embed_server > threads."""
     return arg if arg and arg > 0 else int(((cfg or G.DEFAULTS)["embed_server"]).get("threads") or 2)
@@ -823,11 +870,14 @@ def main(argv=None) -> int:
                       log=lambda d: print(json.dumps(d), flush=True))    # a run time fallback: the error class only
     later.engine = sw
     later.engine.embed(["warm up"])
+    activity.start_s = round(time.monotonic() - T_IMPORT, 2)
+    activity.call_quiet_s = call_quiet_for(activity.start_s, load_call_quiet())
     activity.touch()
     if activity.idle_exit_s > 0:
         watch_idle(srv, activity)
     want = pick_backend(a.backend or str(es.get("backend") or "auto"), a.model_dir)
     print(json.dumps({"ready": True, "port": a.port, "load_s": round(time.monotonic() - t0, 2), "version": VERSION,
+                      "start_s": activity.start_s, "call_quiet_s": activity.call_quiet_s,
                       "pid": os.getpid(), "idle_exit_s": activity.idle_exit_s, "threads": threads,
                       "priority": prio.mode, "backend": sw.backend, "accel": want}), flush=True)
     if want == "coreml":

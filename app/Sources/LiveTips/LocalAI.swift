@@ -130,24 +130,19 @@ final class LocalAIService: @unchecked Sendable {
         for _ in 0..<20 where Self.ping(Self.builtinURL) { Thread.sleep(forTimeInterval: 0.1) }
     }
 
-    /// 0.26.3: during a call the engine must not fall asleep in a quiet stretch; a keepalive a minute keeps it up,
-    /// and starts it again if it is gone.
+    /// 0.26.3 kept the engine up for the whole call with a keepalive a minute and started it again when it was gone.
+    /// PB-474: a Full call no longer holds it by itself. The recorder's hold (every 30 s) gives it the call's quiet time
+    /// (rules/index.yaml > call_quiet, from the engine's own start): it rests after that without an embedding request,
+    /// and the next request starts it again through the core's launcher while the recorder keeps its lines. The app
+    /// never restarts it in the call, so it is not started and stopped again and again. Ends a Light call's releases.
     func holdForCall(_ on: Bool) {
         keepAlive?.invalidate(); keepAlive = nil
         lightCall = false
-        guard on, embedded else { return }
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("local_ai_keepalive")); defer { span.end() }
-            guard let self, !self.lightCall else { return }
-            DispatchQueue.global(qos: .utility).async {
-                // PB-164: started off the main thread, as at a call start; PB-462: never one a Light call let go
-                if !Self.get(Self.builtinURL + "/api/keepalive"), !self.lightCall { self.ensureInBackground() }
-            }
-        }
     }
 
-    /// PB-462: the call turned out Light (LightEmbed): no line embedding, so the keepalive stops and the engine is
-    /// released (it quits 20 s after its last use), again every minute, so one woken on demand meanwhile
-    /// goes too. A release never wakes the engine. Full again: the hold and the keepalive come back.
+    /// PB-462: the call turned out Light (LightEmbed): no line embedding, so the engine is released (it quits 20 s
+    /// after its last use), again every minute, so one woken on demand meanwhile goes too. A release never wakes the
+    /// engine. Full again: the hold comes back (PB-474: with the call's quiet time).
     private(set) var lightCall = false
     func lightForCall(_ light: Bool) {
         guard embedded, light != lightCall else { return }
