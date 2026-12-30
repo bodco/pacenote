@@ -984,6 +984,9 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .st-ending::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:pn-spin .8s linear infinite;vertical-align:-1px}
 [data-style] .st-ending::before{border-radius:0;animation-duration:1.2s}
 @media (prefers-reduced-motion:reduce){.pn-spin,.st-ending::before{animation-duration:3s}}
+/* PB-467: Light mode, battery, a covered or hidden window: the endless animations stand still (the same look as Reduce motion).
+   Recording and pause stay apart without motion: the state word, the filled or hollow dot and the timer colour. */
+[data-calm] .empty .ring,[data-calm] .recc .pill .dot,[data-calm] .bar .rec.ring::before,[data-calm] .lvl i,[data-calm] .lmark .lm-ping{animation:none}
 /* PB-102: Verbatim blocks of the Meeting Sheet on top of the Brief tab: folded, Show text opens a teleprompter */
 .vb-list{display:flex;flex-direction:column;gap:8px;margin:0 0 12px}
 .vb{border:1px solid var(--separator);border-radius:var(--radius-m);padding:8px 12px}
@@ -1063,10 +1066,6 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-platform="windows"][data-style] .stream .hero{--hero-fade:var(--pn-focus)}
 [data-platform="windows"] .stream .hero[data-more="1"]::after{content:"\25BE";display:flex;align-items:flex-end;justify-content:center;flex:none;position:sticky;bottom:0;height:28px;margin-top:-28px;font-size:14px;line-height:1;color:var(--text-3);background:linear-gradient(to bottom,transparent,var(--hero-fade) 85%);pointer-events:none}
 [data-platform="windows"] .menu{max-height:calc(100vh - 56px);overflow-y:auto}
-
-/* PB-467: Light mode, battery, a covered or hidden window: the endless animations stand still (the same look as Reduce motion).
-   Recording and pause stay apart without motion: the state word, the filled or hollow dot and the timer colour. */
-[data-calm] .empty .ring,[data-calm] .recc .pill .dot,[data-calm] .bar .rec.ring::before,[data-calm] .lvl i,[data-calm] .lmark .lm-ping{animation:none}
 
 /* ================= PB-76 (Volya theme 3/4): tips window, compact card, after the call =================
    Boards TipsLive, TipsReady, TipsPaused, TipsPresent, TipsColleague, TipsLight, CompactCard, AfterCall. Every rule starts with
