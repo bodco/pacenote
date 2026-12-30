@@ -37,6 +37,12 @@ model (each cosine at least accel_min_cosine, every pair score within accel_max_
 the vectors already in every index stay valid. A CoreML error at run time goes back to the CPU model for the rest of
 the server's life and prints one JSON line (the error class only). Every /api/embed reply and /api/version carry "backend" and "cpu_s" (the
 server's CPU seconds so far): the passes use it for the indexer CPU budget (gentle > budget > indexer_cpu_pct).
+
+PB-473 (30.12): on the owner's M1 Max the int8 CPU session rests at about 940 MB and ONNX Runtime keeps the largest
+model call's buffers for the server's life (one request of 16 texts of 512 tokens: about 1.71 GB). A call on the CPU
+model now holds at most MAX_CALL_TOKENS padded tokens (texts x the longest of them): that request peaks at about
+1.32 GB in the same time. Up to 8 texts (live lines, the index pass) and up to 16 texts of at most 256 tokens are one
+call as before, so their vectors are the same (int8 vectors move a little with what shares the call).
 """
 from __future__ import annotations
 
@@ -69,6 +75,25 @@ VERSION = "livetips-embedded-4"     # 2: /api/version gives pid and idle_exit_s,
                                     # 4 (PB-272): /api/release, /api/hold
 MODEL_NAME = "bge-m3"
 BATCH = 16
+MAX_TOKENS = 512                    # the tokenizer cuts every text here
+MAX_CALL_TOKENS = 8 * MAX_TOKENS    # PB-473: padded tokens of one CPU model call (texts x the longest of them)
+
+
+def plan_calls(lengths, batch: int = BATCH, max_tokens: "int | None" = MAX_CALL_TOKENS) -> list:
+    """PB-473: positions of `lengths` (token counts, in request order) grouped into model calls of at most `batch`
+    texts and, when max_tokens is set, at most max_tokens padded tokens (texts x the longest in the call). One text
+    always makes a call."""
+    groups, cur, top = [], [], 0
+    for i, n in enumerate(lengths):
+        n = max(1, int(n))
+        if cur and (len(cur) >= batch or (max_tokens and (len(cur) + 1) * max(top, n) > max_tokens)):
+            groups.append(cur)
+            cur, top = [], 0
+        cur.append(i)
+        top = max(top, n)
+    if cur:
+        groups.append(cur)
+    return groups
 
 
 class ClientLeft(Exception):
@@ -87,6 +112,8 @@ def check_client() -> None:
 
 
 class Engine:
+    max_call_tokens: "int | None" = MAX_CALL_TOKENS     # PB-473: the int8 session keeps its largest call's buffers
+
     def __init__(self, model_dir: Path, threads: int = 0, inter_op: int = 1, spinning: bool = False):
         import onnxruntime as ort
         from tokenizers import Tokenizer
@@ -129,8 +156,13 @@ class Engine:
         # Short texts first in each batch keeps padding small (live queries are one short line).
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         res: list[np.ndarray | None] = [None] * len(texts)
-        for s in range(0, len(order), BATCH):
-            idx = order[s:s + BATCH]
+        budget = self.max_call_tokens
+        if budget and len(order) * MAX_TOKENS > budget:     # PB-473: up to 8 texts always fit, no tokenizer pass
+            counts = self.token_counts([texts[i] or " " for i in order])
+        else:
+            counts = [1] * len(order)
+        for g in plan_calls(counts, BATCH, budget):
+            idx = [order[k] for k in g]
             with self.lock:                 # PB-166: per batch, so a live or preparation line never waits for a bulk request
                 check_client()              # PB-350: the client may have timed out while this waited for the lock
                 vec = self._run([texts[i] or " " for i in idx])
@@ -314,6 +346,7 @@ class CoreMLEngine(Engine):
     """bge-m3 half precision through ONNX Runtime's CoreML provider (MLProgram; compute units ALL by default, so CoreML
     picks the Neural Engine or the GPU). Batches are padded to a fixed length (BUCKETS). Raises when CoreML is not
     there or does not take the model; SwitchEngine then stays on the CPU model."""
+    max_call_tokens = None              # PB-473: fixed shapes (BUCKETS), calls of BATCH texts as before
 
     def __init__(self, model_dir: Path, units: str = "ALL", cache_dir: "Path | None" = None, threads: int = 1):
         import onnxruntime as ort
