@@ -1151,10 +1151,11 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     });
     await test('PB-467: still, recording and pause differ by the word, the dot fill and the timer, not by motion', async () => {
       await b.evaluate(`LiveTips.setCalm({ battery: true }); ${LIVE467}`); await sleep(200);
-      const live = await b.evaluate(`({ word: document.getElementById('status').textContent, fill: getComputedStyle(document.getElementById('rec')).backgroundColor, ring: document.getElementById('rec').classList.contains('ring'), live: document.getElementById('status').getAttribute('aria-live') })`);
+      const live = await b.evaluate(`({ word: document.getElementById('status').textContent, fill: getComputedStyle(document.getElementById('rec')).backgroundColor, ring: document.getElementById('rec').classList.contains('ring'), timer: getComputedStyle(document.getElementById('timer')).color, live: document.getElementById('status').getAttribute('aria-live') })`);
       await b.evaluate(`LiveTips.setState({ call: { paused: true } }); true`); await sleep(200);
-      const paused = await b.evaluate(`({ word: document.getElementById('status').textContent, fill: getComputedStyle(document.getElementById('rec')).backgroundColor, ring: document.getElementById('rec').classList.contains('ring') })`);
+      const paused = await b.evaluate(`({ word: document.getElementById('status').textContent, fill: getComputedStyle(document.getElementById('rec')).backgroundColor, ring: document.getElementById('rec').classList.contains('ring'), timer: getComputedStyle(document.getElementById('timer')).color })`);
       assert.notStrictEqual(live.word, paused.word); assert.ok(live.word && paused.word);
+      assert.notStrictEqual(live.timer, paused.timer, 'the timer colour changes with pause');
       assert.notStrictEqual(live.fill, paused.fill, 'the dot is filled while recording and hollow while paused');
       assert.strictEqual(live.ring, true); assert.strictEqual(paused.ring, false);
       assert.strictEqual(live.live, 'polite');
