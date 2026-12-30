@@ -367,7 +367,7 @@ func mainThreadFileIOPB164() {
         }
         // PB-264: the stall watch names the last action, and the timers that matter put their steps on the trail
         let watchSrc = readSource("Responsiveness.swift")
-        expect(watchSrc.contains("StallMeter.line(ms: ms, screen: screen, action: action)"), "PB-264 guard: the stall line carries the last action")
+        expect(watchSrc.contains("StallMeter.line(ms: ms, screen: screen, action: action, cpuMs: cpu)"), "PB-264 guard: the stall line carries the last action")
         let menuTrail = readSource("MenuBar.swift")
         for name in ["menu_bar.refresh", "menu_bar.fill_panel", "floating_controls.refresh", "menu_bar.spend_watch"] {
             expect(menuTrail.contains("ActionTrail.span(\"\(name)\")"), "PB-264 guard: the menu bar poll times \(name)")

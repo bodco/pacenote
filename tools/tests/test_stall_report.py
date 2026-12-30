@@ -120,3 +120,83 @@ def test_main_prints_table(tmp_path, capsys):
     assert stall_report.main([str(p)]) == 0
     out = capsys.readouterr().out
     assert "home" in out and "total" in out
+
+
+# PB-470: the stalls grouped by screen, hour, last action, closeness to sleep and wake, and in or outside a call.
+# Synthetic lines only (no owner log, no call text).
+GROUP_LOG = """2026-12-29 01:10:46 +0200 stall: main thread busy 13718 ms (screen none, last action tick.index 9717 ms)
+2026-12-29 01:11:10 +0200 stall: main thread stalled for 30 s, top frames: libicucore.A.dylib`uregex_open+324 < LiveTips`x+8
+2026-12-29 01:11:12 +0200 stall: main thread busy 31000 ms (screen none, last action tick.home_upnext 30000 ms)
+2026-12-29 01:11:13 +0200 stall: main thread busy 1183 ms (screen none, last action menu_bar.refresh 2 s ago)
+2026-12-29 09:56:05 +0200 call: start (ready=true)
+2026-12-29 10:00:00 +0200 stall: main thread busy 1300 ms (screen tips_window, last action tick.index 1200 ms, main cpu 1250 ms)
+2026-12-29 10:33:37 +0200 call: ended, 364 lines, 715 ms after End call
+2026-12-29 17:53:31 +0200 stall: main thread busy 1281 ms (screen tips_window, main cpu 20 ms)
+2026-12-29 18:00:00 +0200 stall: main thread busy 400 ms (screen home)
+2026-12-29 18:00:05 +0200 watch: a wait of 41000 ms crossed sleep (40 s asleep), not a stall
+""".splitlines()
+
+PMSET = """2026-12-29 17:48:57 +0200 Sleep               \tEntering Sleep state due to 'Maintenance Sleep':TCPKeepAlive=ac
+2026-12-29 17:48:58 +0200 Wake Requests       \t[process=mDNSResponder request=Maintenance deltaSecs=7198 wakeA
+2026-12-29 17:53:31 +0200 DarkWake            \tDarkWake from Deep Idle [CDN] : due to smc.sysState.Wake(0x7007
+2026-12-29 17:53:31 +0200 WakeDetails         \tDriverReason:smc.sysState.Wake(0x70070000) - DriverDetails:
+2026-12-29 17:53:35 +0200 Wake                \tDarkWake to FullWake from Deep Idle [CDNVA] : due to Notificati
+""".splitlines()
+
+
+def test_pb470_power_events_take_the_exact_column():
+    ev = stall_report.power_events(PMSET)
+    assert [k for _, k in ev] == ["sleep", "dark_wake", "wake"]          # "Wake Requests" and "WakeDetails" are no wake
+
+
+def test_pb470_closeness_uses_the_stall_interval():
+    ev = stall_report.power_events(PMSET)
+    at = datetime(2026, 12, 29, 17, 53, 31)
+    assert stall_report.closeness(at, 1281, ev) == "dark_wake"
+    assert stall_report.closeness(datetime(2026, 12, 29, 17, 49, 30), 100, ev) == "sleep"
+    assert stall_report.closeness(datetime(2026, 12, 29, 12, 0, 0), 5000, ev) == "awake"
+    # a 20 minute stall that ends far from the Sleep but began before it still counts
+    assert stall_report.closeness(datetime(2026, 12, 29, 18, 3, 0), 1200000, ev) == "sleep"
+
+
+def test_pb470_groups_by_screen_hour_action_power_and_call():
+    g = stall_report.groups(GROUP_LOG, PMSET, min_ms=1000)
+    assert g["screen"]["none"]["stalls"] == 3 and g["screen"]["tips_window"]["stalls"] == 2
+    assert "home" not in g["screen"]                                       # under --min-ms
+    assert g["hour"]["01"]["stalls"] == 3 and g["hour"]["01"]["max_ms"] == 31000
+    assert g["action"]["tick.index"]["stalls"] == 2
+    assert g["action"]["menu_bar.refresh (after)"]["stalls"] == 1         # "2 s ago": work after the action, not in it
+    assert g["action"]["?"]["stalls"] == 1
+    assert g["power"]["dark_wake"]["stalls"] == 1 and g["power"]["awake"]["stalls"] == 4
+    assert g["call"]["in_call"]["stalls"] == 1 and g["call"]["outside"]["stalls"] == 4
+    assert g["cpu"]["busy"]["stalls"] == 1 and g["cpu"]["waiting"]["stalls"] == 1 and g["cpu"]["?"]["stalls"] == 3
+
+
+def test_pb470_stack_belongs_to_the_stall_that_contains_it():
+    owners = stall_report.stack_owners(GROUP_LOG)
+    assert len(owners) == 1
+    stall, frame = owners[0]
+    assert stall[1] == 31000 and stall[3] == "tick.home_upnext" and frame == "libicucore.A.dylib`uregex_open+324"
+
+
+def test_pb470_main_cpu_suffix_keeps_screen_and_action():
+    rows = stall_report.parse(GROUP_LOG)
+    assert ("tips_window" in [r[2] for r in rows]) and all("cpu" not in r[2] for r in rows)
+    c = stall_report.culprits(GROUP_LOG)
+    assert c[("tips_window", "tick.index")]["stalls"] == 1 and c[("tips_window", "?")]["stalls"] == 1
+    # the Windows shell's line (win/app/src-tauri/src/stall.rs) and an action with a comma still parse
+    win = ["2026-12-14 14:18:01 +0200 stall: main thread busy 612 ms (screen settings, last action pn_calls_list 598 ms)",
+           "2026-12-14 14:18:02 +0200 stall: main thread busy 700 ms (screen home, last action a,b 5 ms, main cpu 600 ms)"]
+    s = stall_report.stalls(win)
+    assert [(x["action"], x["cpu_ms"]) for x in s] == [("pn_calls_list", None), ("a,b", 600)]
+
+
+def test_pb470_groups_table_and_sleep_skips(tmp_path, capsys):
+    log, pm = tmp_path / "app.log", tmp_path / "pmset.log"
+    log.write_text("\n".join(GROUP_LOG), encoding="utf-8")
+    pm.write_text("\n".join(PMSET), encoding="utf-8")
+    assert stall_report.main([str(log), "--groups", "--pmset", str(pm)]) == 0
+    out = capsys.readouterr().out
+    for word in ("by screen", "by hour", "by last action", "by sleep and wake", "by call", "by main cpu", "dark_wake",
+                 "uregex_open", "waits that crossed sleep: 1"):
+        assert word in out, word
