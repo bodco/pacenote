@@ -48,7 +48,7 @@ minutes up to an hour. A sign-out under a hold still seals and drops what waits 
   python -m livetips_m0.analytics call --live <project live folder> [--org ID] [--signed-in]
   python -m livetips_m0.analytics flush --api <server> [--force] [--sign-out]          (stdin: {"session": {...}})
   python -m livetips_m0.analytics launch --app-version V [--ms-to-ready N]
-  python -m livetips_m0.analytics quit | preview
+  python -m livetips_m0.analytics quit | clean [--off] | preview
 Common: --policy '{"<org id>": "on"}' (the signed `usage_analytics` policies, D45), --default-org ID (the person's
 default organization when it is not personal), --app-version, --build, --ui-lang, --line (the header at sealing).
 Prints one JSON answer: {"ok": bool, ...}; `session` in a flush answer is the turned-over session to save, `ended`
@@ -1039,6 +1039,17 @@ def snapshot(data: Path, facts: dict, ui_lang: str, signed_in: bool, policy: Dic
                  default_org=default_org, now=now)
 
 
+def mark_clean(data: Path, clean: bool = True) -> dict:
+    """PB-471: only the clean-quit mark, no event, no session, no network. The shell writes it where the app ends without
+    the Exit event (restart, update install, Windows sign-out or shutdown) and takes it back (`clean=False`) when an
+    install failed and the app goes on. A killed process writes nothing, so the next launch still says crash."""
+    with filelock.locked(lock_path(data)):
+        st = load_state(data)
+        st["analytics.cleanQuit"] = bool(clean)
+        save_state(data, st)
+    return {"ok": True, "clean": bool(clean)}
+
+
 def quit_app(data: Path, h: dict, signed_in: bool, policy: Dict[str, str], default_org: Optional[str],
              now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
@@ -1671,7 +1682,7 @@ def _obj(s: str) -> Optional[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pacenote product analytics for the Windows client: one JSON answer")
-    ap.add_argument("op", choices=("consent", "track", "call", "flush", "launch", "quit", "preview", "snapshot", "weekly", "tips"))
+    ap.add_argument("op", choices=("consent", "track", "call", "flush", "launch", "quit", "clean", "preview", "snapshot", "weekly", "tips"))
     ap.add_argument("--get", action="store_true")
     ap.add_argument("--on", action="store_true")
     ap.add_argument("--off", action="store_true")
@@ -1735,6 +1746,8 @@ def main(argv=None) -> int:
         out = launch(data, a.app_version, a.ms_to_ready, a.signed_in, policy, dorg, now)
     elif a.op == "quit":
         out = quit_app(data, hdr(), a.signed_in, policy, dorg, now)
+    elif a.op == "clean":
+        out = mark_clean(data, not a.off)
     elif a.op == "weekly":
         out = weekly(data, a.api, a.app_version, a.ui_lang, a.worker, now)
     elif a.op == "tips":

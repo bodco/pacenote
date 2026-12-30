@@ -193,6 +193,31 @@ def test_launch_and_quit_facts(data):
     assert an.launch(data, "0.25.0", None, False, {}, None, now=NOW + 180)["crashed"] is False
 
 
+def test_a_clean_mark_alone_ends_a_session_without_a_crash(data):
+    """PB-471: restart, update install and Windows sign-out or shutdown end the app without the Exit event, so the shell
+    writes the clean mark by itself (op `clean`: no events, no session, no network); a killed process writes nothing."""
+    an.consent(data, True, {}, None, {}, NOW)
+    an.launch(data, "0.36.1", None, False, {}, None, now=NOW)
+    assert an.main(["clean"]) == 0                                    # a restart, an update or a session end
+    assert an.load_state(data)["analytics.cleanQuit"] is True
+    ok = an.launch(data, "0.36.1", None, False, {}, None, now=NOW + 60)
+    assert ok["crashed"] is False
+    killed = an.launch(data, "0.36.1", None, False, {}, None, now=NOW + 120)   # the run before was killed: no mark
+    assert killed["crashed"] is True
+    an.main(["clean"])
+    an.main(["clean", "--off"])                                       # an install that failed: the app goes on
+    assert an.launch(data, "0.36.1", None, False, {}, None, now=NOW + 180)["crashed"] is True
+    names = [e["e"] for e in open_events(data)]
+    assert names.count("crash_prev_session") == 2 and "app_quit" not in names
+
+
+def test_a_clean_mark_works_with_the_switch_off_and_a_fresh_folder(data):
+    an.consent(data, False, {}, None, {}, NOW)
+    assert an.main(["clean"]) == 0
+    assert an.load_state(data)["analytics.cleanQuit"] is True
+    assert an.launch(data, "0.36.1", None, False, {}, None, now=NOW + 60)["crashed"] is False
+
+
 # --- queue, batches, flush -------------------------------------------------------------------------------------------
 
 def test_queue_and_flush_anonymous(data, fake):

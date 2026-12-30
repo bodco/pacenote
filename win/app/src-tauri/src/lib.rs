@@ -1693,7 +1693,13 @@ async fn pn_update_install(app: AppHandle) -> Result<(), String> {
         return Err("End the call first".into());
     }
     let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?.ok_or("No update")?;
-    u.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("update: {e}"))?;
+    // PB-471: the installer ends this process (and restart skips the Exit event), so the clean mark goes first and is
+    // taken back if the install fails and the app goes on
+    mark_clean(&app, true);
+    if let Err(e) = u.download_and_install(|_, _| {}, || {}).await {
+        mark_clean(&app, false);
+        return Err(format!("update: {e}"));
+    }
     stop_core(&app);
     app.restart();
 }
@@ -2350,6 +2356,65 @@ fn analytics_step(app: &AppHandle, args: &[String]) {
     let version = app.package_info().version.to_string();
     if let Err(e) = analytics::run(&core.python, &core.root, &data, &line::current(), &version, &ui_lang(), args) {
         tips::log_window(&data, &e);
+    }
+}
+
+/// PB-471: the clean-quit mark alone (`analytics clean`; `clean == false` takes it back). It needs no session, no policy
+/// and no network, so nothing before it can fail it, and it is written where the app ends without the Exit event:
+/// `restart`, the update install (the installer ends the process) and a Windows sign-out or shutdown. A kill writes nothing.
+pub fn mark_clean(app: &AppHandle, clean: bool) {
+    let bundled = app.state::<Bundled>().0.clone();
+    let Ok(core) = sidecar::probe_here(bundled) else { return };
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
+    let version = app.package_info().version.to_string();
+    let mut args = vec!["clean".to_string()];
+    if !clean {
+        args.push("--off".into());
+    }
+    let mut c = analytics::command(&core.python, &core.root, &data, &args, &version, &ui_lang(), &line::current().line, false);
+    if let Err(e) = c.output() {
+        tips::log_window(&data, &format!("clean mark: {e}"));
+    }
+}
+
+/// PB-471: Windows sign-out and shutdown end the process without `RunEvent::Exit`. A console control handler (GUI apps
+/// get CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT too) writes the clean mark; any other event is left to Windows.
+#[cfg(windows)]
+mod session_end {
+    use std::sync::OnceLock;
+    static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+    const CTRL_LOGOFF_EVENT: u32 = 5;
+    const CTRL_SHUTDOWN_EVENT: u32 = 6;
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+    pub fn is_session_end(event: u32) -> bool {
+        event == CTRL_LOGOFF_EVENT || event == CTRL_SHUTDOWN_EVENT
+    }
+    unsafe extern "system" fn on_ctrl(event: u32) -> i32 {
+        if is_session_end(event) {
+            if let Some(app) = APP.get() {
+                super::mark_clean(app, true);
+            }
+        }
+        0 // not handled: Windows goes on ending the session
+    }
+    pub fn watch(app: &tauri::AppHandle) {
+        if APP.set(app.clone()).is_ok() {
+            unsafe {
+                SetConsoleCtrlHandler(Some(on_ctrl), 1);
+            }
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn only_a_sign_out_or_a_shutdown_counts_as_the_end_of_the_session() {
+            assert!(super::is_session_end(5) && super::is_session_end(6));
+            for ctrl_c_break_close in [0u32, 1, 2] {
+                assert!(!super::is_session_end(ctrl_c_break_close));
+            }
+        }
     }
 }
 
@@ -4060,6 +4125,7 @@ async fn pn_data_folder(app: AppHandle, op: String, path: Option<String>) -> Res
             if busy {
                 return Err("call_running".into());
             }
+            mark_clean(&app, true); // PB-471: restart skips the Exit event
             stop_core(&app);
             app.restart();
         }
@@ -4487,6 +4553,8 @@ pub fn run() {
                 });
             }
             slice7::init(app.handle());
+            #[cfg(windows)]
+            session_end::watch(app.handle()); // PB-471: sign-out and shutdown are not a crash
             let (handle, slot) = (app.handle().clone(), app.state::<Call>().0.clone());
             let ahandle = app.handle().clone();
             std::thread::spawn(move || meeting_watch(handle, slot, core));
@@ -4671,6 +4739,7 @@ pub fn run() {
         .expect("build the Pacenote shell")
         .run(|app, e| {
             if let tauri::RunEvent::Exit = e {
+                mark_clean(app, true); // PB-471: first and alone, so a failed session read or policy check cannot lose it
                 analytics_step(app, &["quit".into()]); // app_quit and the queue sealed (G7)
                 stop_core(app);
             }
