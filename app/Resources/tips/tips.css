@@ -1064,6 +1064,10 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-platform="windows"] .stream .hero[data-more="1"]::after{content:"\25BE";display:flex;align-items:flex-end;justify-content:center;flex:none;position:sticky;bottom:0;height:28px;margin-top:-28px;font-size:14px;line-height:1;color:var(--text-3);background:linear-gradient(to bottom,transparent,var(--hero-fade) 85%);pointer-events:none}
 [data-platform="windows"] .menu{max-height:calc(100vh - 56px);overflow-y:auto}
 
+/* PB-467: Light mode, battery, a covered or hidden window: the endless animations stand still (the same look as Reduce motion).
+   Recording and pause stay apart without motion: the state word, the filled or hollow dot and the timer colour. */
+[data-calm] .empty .ring,[data-calm] .recc .pill .dot,[data-calm] .bar .rec.ring::before,[data-calm] .lvl i,[data-calm] .lmark .lm-ping{animation:none}
+
 /* ================= PB-76 (Volya theme 3/4): tips window, compact card, after the call =================
    Boards TipsLive, TipsReady, TipsPaused, TipsPresent, TipsColleague, TipsLight, CompactCard, AfterCall. Every rule starts with
    [data-style="volya"], so Classic, Roadbook and Broadsheet do not change. Rounded shapes, 2 pt frames, white chips, the accent
@@ -1325,7 +1329,3 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="daybook"] .app.day.two .dayR>.agenda{flex:0 1 auto}
 [data-style="daybook"] .app.day.two[data-daytab="speech"] .ask{margin-top:0}
 [data-style="daybook"] .app.day :is(.panebody,.stream,.dayspeech){overflow-anchor:none}   /* the page restores the scroll places itself; the browser's anchoring must not move them while the window is resized across 768 px */
-
-/* PB-467: Light mode, battery, a covered or hidden window: the endless animations stand still (the same look as Reduce motion).
-   Recording and pause stay apart without motion: the state word, the filled or hollow dot and the timer colour. */
-[data-calm] .empty .ring,[data-calm] .recc .pill .dot,[data-calm] .bar .rec.ring::before,[data-calm] .lvl i,[data-calm] .lmark .lm-ping{animation:none}

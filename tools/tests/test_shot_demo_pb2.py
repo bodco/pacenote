@@ -167,9 +167,9 @@ def test_live_timers_are_still_in_the_shot_demo():
 def test_animations_are_still_in_the_shot_demo():
     b = read("BrandComponents.swift")
     assert "SheetShots.active || ShotDemo.active" in b           # the route mark
-    assert "!reduce && !ShotDemo.active" in b                     # the listening ring
-    assert "paused: reduce || ShotDemo.active" in b               # the level bars
-    assert "(reduce || ShotDemo.active) && level == nil" in b
+    assert "!reduce && !calm.still && !ShotDemo.active" in b                     # the listening ring
+    assert "paused: reduce || calm.still || ShotDemo.active" in b               # the level bars
+    assert "(reduce || calm.still || ShotDemo.active) && level == nil" in b
 
 
 def test_live_probes_are_fixed_in_the_shot_demo():
