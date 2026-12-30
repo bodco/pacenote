@@ -2388,8 +2388,10 @@ pub fn mark_clean(app: &AppHandle, clean: bool) {
         args.push("--off".into());
     }
     let mut c = analytics::command(&core.python, &core.root, &data, &args, &version, &ui_lang(), &line::current().line, false);
-    if let Err(e) = c.output() {
-        tips::log_window(&data, &format!("clean mark: {e}"));
+    match c.output() {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => tips::log_window(&data, &format!("clean mark: exit {:?}", o.status.code())),
+        Err(e) => tips::log_window(&data, &format!("clean mark: {e}")),
     }
 }
 
