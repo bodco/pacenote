@@ -512,7 +512,7 @@ final class CallEngine {
                                             "resumed": resume != nil, "ready": startReady])
         if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
-        LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
+        LocalAIService.shared.holdForCall(true)   // PB-474: the recorder's hold, the engine rests after the call's quiet time
         self.onReady = onReady
         liveSpent = 0; liveTips = 0; renamed = resume?.renamed     // PB-130: a continued call keeps its new title
         continuing = resume; callPart = nil; partStarted = Date(); endReason = "end_call"
