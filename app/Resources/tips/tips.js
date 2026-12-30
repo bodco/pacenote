@@ -2901,8 +2901,26 @@
   if (window.ResizeObserver && $('app')) new ResizeObserver((en) => { const w = en && en[0] && en[0].contentRect ? Math.round(en[0].contentRect.width) : 0; if (w) dayW = w; dayFit(); }).observe($('app'));   // PB-376: render only when the breakpoint is crossed
   syncBarOrder();
 
+  // PB-467: the endless animations (the ring, the level bars, the blinking dot) draw a frame all the time. They stop (still, at
+  // their resting look) in Light mode (the recorder's status), on battery and while the window is covered (the shell, setCalm)
+  // and while the page is hidden. <html data-calm="light|battery|covered|hidden"> is the switch, tips.css does the rest.
+  const CALM = { light: false, battery: false, covered: false, hidden: !!document.hidden };
+  function applyCalm() {
+    const why = ['light', 'battery', 'covered', 'hidden'].find((k) => CALM[k]);
+    if (why) document.documentElement.setAttribute('data-calm', why); else document.documentElement.removeAttribute('data-calm');
+  }
+  document.addEventListener('visibilitychange', () => { CALM.hidden = !!document.hidden; applyCalm(); });
+  applyCalm();
+
   // ---------- Public API ----------
   window.LiveTips = {
+    /** PB-467: {battery, covered} from the shell (each key optional); the page itself adds Light mode and a hidden page. */
+    setCalm(c) {
+      c = c || {};
+      if (c.battery !== undefined) CALM.battery = !!c.battery;
+      if (c.covered !== undefined) CALM.covered = !!c.covered;
+      applyCalm();
+    },
     setState(partial) {
       for (const k of Object.keys(partial || {})) {
         if (k === 'call') { S.call = Object.assign({}, S.call, partial.call); S.call.mode = 'normal'; }   // a stored compact mode is ignored
@@ -2963,7 +2981,7 @@
   if (feed) {
     window.addItems = (items) => feed.addItems(items);
     window.addThreadEvents = (events) => feed.addThreadEvents(events);     // ask threads (07.12): <call>.app.threads.jsonl
-    window.setStatus = (s) => feed.setStatus(s);
+    window.setStatus = (s) => { feed.setStatus(s); CALM.light = !!s && s.load_mode === 'light'; applyCalm(); };   // PB-467
     window.addTranscript = (lines) => feed.addTranscript(lines);
     window.setTranscript = (lines) => feed.setTranscript(lines);      // PB-30: the transcript file was replaced
     window.updateTranscript = (events) => feed.updateTranscript(events);      // PB-30: a translated row, in place

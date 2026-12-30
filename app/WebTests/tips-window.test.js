@@ -1113,6 +1113,61 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.strictEqual(await b.evaluate(visible(CC)), true);
       assert.strictEqual(await b.evaluate(`document.documentElement.dataset.platform === undefined && !document.getElementById('platformLimits')`), true);
     });
+
+    // PB-467: the endless animations (ring, level bars, blinking dot) stop in Light mode, on battery and while the window
+    // is covered or hidden; the state word and the dot's fill still tell recording from pause.
+    await open(b, 1100);
+    const endless = `document.getAnimations().filter((a) => a.effect && a.effect.getComputedTiming().iterations === Infinity && a.playState === 'running').length`;
+    const LIVE467 = `LiveTips.setState({ call: { state: 'live', startedAt: Date.now() - 65000, paused: false, micOff: false, tipsOff: false, prep: 'none', prepInfo: {} } }); window.setStatus && window.setStatus({ state: 'recording', load_mode: 'full' }); true`;
+    const calm467 = `document.documentElement.dataset.calm || ''`;
+    const hide467 = (on) => `Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${on} }); document.dispatchEvent(new Event('visibilitychange')); true`;
+    await test('PB-467: a live call in full mode on power has endless animations (the baseline)', async () => {
+      await b.evaluate(LIVE467); await sleep(200);
+      assert.ok(await b.evaluate(endless) > 0, 'no endless animation at all: the test would prove nothing');
+      assert.strictEqual(await b.evaluate(calm467), '');
+    });
+    await test('PB-467: Light mode from the recorder status makes every endless animation still, full mode brings them back', async () => {
+      await b.evaluate(`window.setStatus({ state: 'recording', load_mode: 'light', load_reason: 'battery' }); true`); await sleep(200);
+      assert.strictEqual(await b.evaluate(endless), 0);
+      assert.strictEqual(await b.evaluate(calm467), 'light');
+      await b.evaluate(`window.setStatus({ state: 'recording', load_mode: 'full' }); true`); await sleep(200);
+      assert.ok(await b.evaluate(endless) > 0);
+      assert.strictEqual(await b.evaluate(calm467), '');
+    });
+    await test('PB-467: the shell says battery or covered through LiveTips.setCalm, and the animations stop and return', async () => {
+      for (const [arg, why] of [['{ battery: true }', 'battery'], ['{ covered: true }', 'covered']]) {
+        await b.evaluate(`LiveTips.setCalm(${arg}); true`); await sleep(200);
+        assert.strictEqual(await b.evaluate(endless), 0, why);
+        assert.strictEqual(await b.evaluate(calm467), why);
+        await b.evaluate(`LiveTips.setCalm({ battery: false, covered: false }); true`); await sleep(200);
+        assert.ok(await b.evaluate(endless) > 0, 'back on power: ' + why);
+      }
+    });
+    await test('PB-467: a hidden page (visibilitychange) is still, and the animations return when it shows again', async () => {
+      await b.evaluate(hide467(true)); await sleep(200);
+      assert.strictEqual(await b.evaluate(endless), 0); assert.strictEqual(await b.evaluate(calm467), 'hidden');
+      await b.evaluate(hide467(false)); await sleep(200);
+      assert.ok(await b.evaluate(endless) > 0);
+    });
+    await test('PB-467: still, recording and pause differ by the word, the dot fill and the timer, not by motion', async () => {
+      await b.evaluate(`LiveTips.setCalm({ battery: true }); ${LIVE467}`); await sleep(200);
+      const live = await b.evaluate(`({ word: document.getElementById('status').textContent, fill: getComputedStyle(document.getElementById('rec')).backgroundColor, ring: document.getElementById('rec').classList.contains('ring'), live: document.getElementById('status').getAttribute('aria-live') })`);
+      await b.evaluate(`LiveTips.setState({ call: { paused: true } }); true`); await sleep(200);
+      const paused = await b.evaluate(`({ word: document.getElementById('status').textContent, fill: getComputedStyle(document.getElementById('rec')).backgroundColor, ring: document.getElementById('rec').classList.contains('ring') })`);
+      assert.notStrictEqual(live.word, paused.word); assert.ok(live.word && paused.word);
+      assert.notStrictEqual(live.fill, paused.fill, 'the dot is filled while recording and hollow while paused');
+      assert.strictEqual(live.ring, true); assert.strictEqual(paused.ring, false);
+      assert.strictEqual(live.live, 'polite');
+      assert.strictEqual(await b.evaluate(endless), 0);
+      await b.evaluate(`LiveTips.setCalm({ battery: false }); LiveTips.setState({ call: { paused: false } }); true`);
+    });
+    await test('PB-467: the level bars keep their resting heights while still (not collapsed to nothing)', async () => {
+      await b.evaluate(`LiveTips.setCalm({ battery: true }); ${LIVE467}`); await sleep(200);
+      const h = await b.evaluate(`[...document.querySelectorAll('#lvl i')].map((i) => Math.round(i.getBoundingClientRect().height * 10) / 10)`);
+      assert.strictEqual(h.length, 5); assert.ok(h.every((x) => x > 1), 'bars: ' + h);
+      assert.ok(new Set(h).size > 1, 'bars all equal: ' + h);
+      await b.evaluate(`LiveTips.setCalm({ battery: false }); true`);
+    });
   } finally {
     try { b.ws.close(); } catch (e) {}
     br.proc.kill('SIGKILL');

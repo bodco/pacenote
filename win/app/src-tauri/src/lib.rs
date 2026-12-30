@@ -1078,6 +1078,8 @@ struct Live {
     last_status: String,
     prep_base: Option<String>,
     last_meet: String,
+    /// PB-467: the last "stand still" push (battery, covered), so the page hears only a change
+    last_calm: String,
     /// G7: new tips lines since the last tip_shown count, and when it ran
     tips_new: bool,
     tips_counted: Option<std::time::Instant>,
@@ -1177,7 +1179,7 @@ impl Live {
         // a new call: the last call's engine state (no key, failed) must not answer HELP NOW before this one's is known
         app.state::<TipsPage>().engine.store(tips::Engine::Waiting as u8, Ordering::SeqCst);
         app.state::<TipsPage>().retry.store(false, Ordering::SeqCst);
-        Live { data: data.to_path_buf(), req, identifier, started: false, engine: keeper::Keeper::new(keeper::CALM), tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, event: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
+        Live { data: data.to_path_buf(), req, identifier, started: false, engine: keeper::Keeper::new(keeper::CALM), tips: None, transcript: None, speakers: None, threads: None, last_status: String::new(), last_meet: String::new(), last_calm: String::new(), tips_new: false, tips_counted: None, prep_base: None, meeting_lock: None, event_end_ms: None, event: None, onyou_at: None, onyou_sync_at: None, onyou_busy: Arc::new(AtomicBool::new(false)) }
     }
 
     /// The first status that names the call's files opens the panel and starts the tips engine; every status after
@@ -1235,6 +1237,13 @@ impl Live {
         if raw != self.last_status {
             page.push(app, format!("window.setStatus({raw})"));
             self.last_status = raw;
+        }
+        // PB-467: battery and a minimized or hidden window stop the page's endless animations (the page adds Light mode itself)
+        let covered = app.get_webview_window("tips").map(|w| w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true)).unwrap_or(false);
+        let calm = calm_js(power::on_battery(), covered);
+        if calm != self.last_calm {
+            page.push(app, calm.clone());
+            self.last_calm = calm;
         }
         // D10: the recorder's meeting-end question (status.json meeting_end) in the page's banner, and a toast once
         let meet = meeting::meet_end_js(s);
@@ -1658,6 +1667,12 @@ fn hold_meeting(core: &sidecar::Core, data: &std::path::Path, event_id: &str, pr
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// PB-467: what the tips page needs to stand still (the endless animations stop): on battery, or the window minimized or
+/// not shown. Light mode and a hidden page reach the page by themselves (status load_mode, visibilitychange).
+fn calm_js(battery: bool, covered: bool) -> String {
+    format!("window.LiveTips && LiveTips.setCalm({{battery:{battery},covered:{covered}}})")
 }
 
 /// B25: the status the tips window gets, with the minutes left to the calendar event's end when the call has one
@@ -4799,6 +4814,12 @@ mod w15_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_is_told_to_stand_still_on_battery_or_when_covered() {
+        assert_eq!(calm_js(true, false), "window.LiveTips && LiveTips.setCalm({battery:true,covered:false})");
+        assert_eq!(calm_js(false, true), "window.LiveTips && LiveTips.setCalm({battery:false,covered:true})");
+    }
 
     #[test]
     fn minutes_left_count_down_to_the_events_end() {

@@ -2286,7 +2286,9 @@ uses the system font for those faces. The Pacenote mark is the same in every sty
 no call, red with a ring while it listens, orange while the tips are paused. The menu bar icon has no clock any more,
 only its states (waiting for the call, recording, update, near a spending limit). The tips window header shows the
 state in the style: Listening (a ring and five sound level bars), Paused (the word on an orange plate), Mic off, Ready.
-Everything that moves stops under Reduce motion.
+Everything that moves stops under Reduce motion. The ring, the sound level bars and the blinking recording dot also stand
+still in Light mode, on battery and while the window is minimized or hidden, and on the Mac also while it is covered by other windows (PB-467); a still window tells
+Listening from Paused by the word, the filled or hollow dot and the timer colour.
 
 **Roadbook and Broadsheet redrawn (0.25).** Settings > General > Appearance offers two styles, Roadbook and
 Broadsheet, each with the Mode; Classic is no longer offered (its code stays), and whoever was on it starts on
