@@ -854,6 +854,43 @@ Get ready. How to check it on a real Mac: use those screens, then `grep "stall:"
 - **Checks.** CoreChecks `responsivenessPB99` (the gate, the 250 ms budget, the log line, the prep completion running
   once, no sync `launch` in Home, the auto-start banner, the call page and Get ready).
 
+## Speech model memory on the Mac (PB-463)
+
+The recorder's memory grew by 0.7 to 1.6 GB during a call (28.12: 2.35 to 3.22 GB on an 8 GB M2, 2.7 to 4.0 GB on a
+32 GB M1 Max). The cause is MLX's buffer cache: MLX keeps freed buffers for reuse, and by default the cache may grow
+as large as its memory limit. The model itself (MLX active memory) does not grow.
+
+- **Measuring.** The recorder logs `mlx memory: active A GB, cache C GB, peak P GB` when the model has loaded, every
+  `log_every_s` seconds of a call (300) and at its end (`rules/asr.yaml > mlx_memory`, `transcriber.mlx_memory_line`,
+  numbers only). The peak is the peak since the previous line. The lines come from the call loop, never the speech
+  thread, and only when `mlx.core` is already loaded; Windows (faster-whisper) never logs them.
+- **The limit.** Right after the model loads (`Whisper.__init__`, after the warm-up decode) `mx.set_cache_limit` is set by
+  the computer's memory: 256 MB up to 8 GB, 512 MB up to 16 GB, 1024 MB for 24 GB and more (`cache_limit` there). The MLX
+  calls are the top-level ones of MLX 0.29.3 (`get_active_memory`, `get_cache_memory`, `get_peak_memory`,
+  `reset_peak_memory`, `set_cache_limit`), with the older `mx.metal` names as a fallback.
+- **Measured 30.12** (M1 Max 32 GB, MLX 0.29.3, mlx-whisper 0.4.3, Large v3 Turbo, a 12 min synthetic English
+  recording made with `say`, cut into 89 phrases of 2 to 14 s with a fixed seed, two call languages, the real
+  `transcriber.Whisper`; the process footprint read with `footprint`, in MB as it prints them; 12 runs in a scratch
+  folder, in the order off, 256, 2048, off, 256, off, 512, 1024, off, 256, 512, off):
+
+  | Cache limit | Peak footprint (MB) | MLX cache at the end (MB) | RTF |
+  |---|---|---|---|
+  | none (5 runs) | 3631 to 3722 (the first run: 2713 after the load, still rising at the end) | 1872 to 1875 | 0.110 to 0.122 |
+  | 2048 MB | 3722 (the limit was not reached in 12 min) | 1872 | 0.124 |
+  | 1024 MB | 2910 | 1025 | 0.121 |
+  | 512 MB (2 runs) | 2397, 2400 | 512 | 0.109, 0.119 |
+  | 256 MB (3 runs) | 2182 to 2197 | 258 | 0.110, 0.121, 0.132 |
+
+  MLX active memory was 1543 MB at the end of every run. The text of all 89 phrases was the same in all 12 runs.
+  Against the neighbouring run without a limit the speed was: 256 MB -0.3% and +1.8% (+10% in the first pair, while
+  Swift builds of other work held the load average at 120 to 164), 512 MB -0.8% and +4.1%, 1024 MB +1.9%. The runs
+  without a limit differ by up to 11% among themselves, so these differences are the noise of a shared Mac, not the
+  limit. One more 256 MB run in the recorder's thread shape (load and limit on the main thread, decoding on a worker
+  thread, a memory line every second from the main thread): cache at most 267 MB, the same text, RTF 0.109, no error.
+  The limit also covers Transcribe a recording (`fromfile.py` loads through `new_whisper`). Not measured: an 8 GB Mac,
+  a call longer than 12 minutes, the voices and the line embedding during a call (only the speech model ran), the other
+  models (q4, Small, the file model).
+
 ## Design package and themes (PB-144)
 
 One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).
