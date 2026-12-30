@@ -14,8 +14,11 @@ setting:
   text_uk: "Лише назви подій і числа, ніколи слова дзвінка. Лишається на цьому Mac, доки ви самі не вирішите надіслати."
 events:
   call_started: [type, sales, has_brief]
-  # PB-271: asr_rtf = how fast this Mac transcribed the call (0-0.4, 0.4-0.6, 0.6-1, 1+: seconds of decoding per second
-  # of speech), queue_peak = the longest queue of waiting segments (0, 1, 2-5, 6-20, 21-100, 100+). Buckets only.
+  # PB-271: asr_rtf = how fast this Mac transcribed the call (seconds of decoding per second of speech), queue_peak = the
+  # longest queue of waiting segments. Buckets only. PB-465: the server's buckets (rules/analytics.yaml bucket_rtf
+  # 0-0.5, 0.5-1, 1-2, 2+ and bucket_queue 0, 1, 2-5, 6-20, 21+); the app's own edges before were dropped there. The rest
+  # of the call's load (on_battery, energy, mem_pressure, swap_peak, mem_class, load_mode, load_reason, speech_model,
+  # battery_per_hour) goes only with product analytics call_ended, as fixed words (rules/analytics.yaml).
   call_ended: [minutes, asr_rtf, queue_peak]
   call_resumed: [n]               # PB-130: an ended call continued
   prepare_run: [type, source, seconds]

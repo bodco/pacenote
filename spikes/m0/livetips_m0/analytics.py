@@ -1119,8 +1119,8 @@ def tips_shown(data: Path, tips_file: Path, o: Optional[str] = None, signed_in: 
 
 def call_ended_params(minutes: int, tips: int, rated: int, asks: int, recorded: bool, lines: Optional[int] = None,
                       stop_ms: Optional[int] = None, brief: Optional[str] = None, resumed: int = 0,
-                      on_battery: Optional[bool] = None, energy_mw: Optional[str] = None) -> dict:
-    """Analytics.callEnded (+ callEndedResumed, callEndedPower)."""
+                      load: Optional[dict] = None) -> dict:
+    """Analytics.callEnded (+ callEndedResumed, callEndedLoad)."""
     p = {"minutes": _clamp(minutes, 1440), "tips": tips, "rated": rated, "asks": _clamp(asks, 100_000),
          "recorded": recorded}
     if brief:
@@ -1131,10 +1131,84 @@ def call_ended_params(minutes: int, tips: int, rated: int, asks: int, recorded: 
         p["stop_ms"] = _clamp(stop_ms, 3_600_000)
     if resumed > 0:
         p["resumed"] = min(resumed, 100)
-    if on_battery is not None:
-        p["on_battery"] = on_battery
-        if energy_mw:
-            p["energy_mw"] = energy_mw
+    if load:
+        p.update(call_load_params(load))
+    return p
+
+
+# PB-465: call_ended's load (rules/analytics.yaml, the same block as the server's). Mirror of Analytics.callLoad (Swift);
+# spikes/m0/tests/fixtures/call_load_pb465.json holds the vectors both run. What is not known is left out.
+LOAD_REASONS = ("manual", "benchmark", "battery", "thermal", "memory")       # transcriber.load_decision's reasons
+SPEECH_MODELS = {"mlx-community/whisper-large-v3-turbo": "turbo", "mlx-community/whisper-large-v3-turbo-q4": "turbo_q4"}
+
+
+def _num(v: Any) -> Optional[float]:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        return None
+    return float(v)
+
+
+def bucket_rtf(x: float) -> str:
+    return "0-0.5" if x < 0.5 else "0.5-1" if x < 1 else "1-2" if x < 2 else "2+"
+
+
+def bucket_queue(n: int) -> str:
+    return "0" if n == 0 else "1" if n == 1 else "2-5" if n <= 5 else "6-20" if n <= 20 else "21+"
+
+
+def energy_level(mw: float) -> str:
+    return "low" if mw < 300 else "medium" if mw <= 1000 else "high"
+
+
+def bucket_swap(mb: float) -> str:
+    return "0" if mb <= 0 else "0-1" if mb < 1024 else "1-4" if mb < 4096 else "4-8" if mb < 8192 else "8+"
+
+
+def mem_class(nbytes: float) -> str:
+    gb = int(nbytes // 2 ** 30)
+    return "8" if gb < 16 else "16" if gb < 24 else "24" if gb < 32 else "32" if gb < 64 else "64+"
+
+
+def bucket_batt_hour(per_hour: float) -> str:
+    return "0" if per_hour <= 0 else "0-10" if per_hour < 10 else "10-25" if per_hour < 25 else \
+        "25-50" if per_hour < 50 else "50+"
+
+
+def call_load_params(f: dict) -> dict:
+    """The raw facts of one call (the shell's `load` block of call --ended) -> call_ended's load buckets."""
+    f = f if isinstance(f, dict) else {}
+    p: Dict[str, str] = {}
+    rtf = _num(f.get("asr_rtf"))
+    if rtf is not None and rtf >= 0:
+        p["asr_rtf"] = bucket_rtf(rtf)
+    q = _num(f.get("queue_peak"))
+    if q is not None and q >= 0:
+        p["queue_peak"] = bucket_queue(int(q))
+    share = _num(f.get("battery_share"))
+    if share is not None and 0 <= share <= 1:
+        p["on_battery"] = bucket_pct(share * 100)
+    mw = _num(f.get("energy_mw"))
+    if mw is not None and mw >= 0:
+        p["energy"] = energy_level(mw)
+    if f.get("mem_pressure") in ("normal", "warn", "critical"):
+        p["mem_pressure"] = f["mem_pressure"]
+    sw = _num(f.get("swap_mb"))
+    if sw is not None and sw >= 0:
+        p["swap_peak"] = bucket_swap(sw)
+    mem = _num(f.get("mem_bytes"))
+    if mem is not None and mem > 0:
+        p["mem_class"] = mem_class(mem)
+    if f.get("load_mode") in ("full", "light"):
+        p["load_mode"] = f["load_mode"]
+        r = f.get("load_reason")
+        p["load_reason"] = "none" if r is None else r if r in LOAD_REASONS else "other"
+    model = f.get("asr_model")
+    if isinstance(model, str) and model:
+        p["speech_model"] = SPEECH_MODELS.get(model, "other")
+    mins, a, b = _num(f.get("minutes")), _num(f.get("batt_start")), _num(f.get("batt_end"))
+    if f.get("all_battery") is True and mins is not None and mins >= 5 and a is not None and b is not None \
+            and 0 <= b <= a <= 100:
+        p["battery_per_hour"] = bucket_batt_hour((a - b) / (mins / 60))
     return p
 
 
@@ -1454,8 +1528,8 @@ def call_events(data: Path, md: Optional[Path] = None, live: Optional[Path] = No
                               rated=_int(ended.get("rated")) or 0, asks=asks, recorded=recorded,
                               lines=_int(ended.get("lines")), stop_ms=_int(ended.get("stop_ms")),
                               brief=ended.get("brief") if isinstance(ended.get("brief"), str) else None,
-                              resumed=_int(ended.get("resumed")) or 0, on_battery=_bool(ended.get("on_battery")),
-                              energy_mw=ended.get("energy_mw") if isinstance(ended.get("energy_mw"), str) else None)
+                              resumed=_int(ended.get("resumed")) or 0,
+                              load=ended.get("load") if isinstance(ended.get("load"), dict) else None)   # PB-465
         out["asks"] = asks
         tr("call_ended", p)
     files = recent_files(live, now) if live is not None else (

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 // PB-274 (battery mode): one on-battery signal the app's parts read, the rule that slows or stops the UI timers of a
-// window nobody sees, and the call's energy estimate for call_ended (on_battery, energy_mw). The Python side does not
+// window nobody sees, and the call's energy estimate for call_ended (PB-465: on_battery, energy). The Python side does not
 // read PowerState: the recorder has its own start-of-call snapshot, cfg["on_battery"] (transcriber.resolve_model, pmset).
 // (livetips_m0.gentle.on_battery is the indexer's rule, not a plain signal: LT_INDEX_ON_BATTERY=1 makes it say power.)
 
@@ -67,21 +67,37 @@ public enum UITimerPolicy {
 /// The energy of one call: the app and the recorder, from the kernel's per-process energy counter (proc_pid_rusage,
 /// ri_energy_nj, nanojoules), read at the start and at every status poll (the recorder may be gone at the end, its
 /// last reading counts). Thread safe. Only the bucket of the average power leaves the Mac.
+/// PB-465: the same polls also keep the call's share on battery, its worst memory pressure, its swap peak and the
+/// battery level at the start and the end (call_ended's on_battery, mem_pressure, swap_peak, battery_per_hour).
 public final class CallEnergy: @unchecked Sendable {
     public struct Result: Equatable {
         public let onBattery: Bool
         public let milliwatts: Int?      // nil: no counter on this Mac or too short to tell
+        /// PB-465: the share of the call's polls on battery (0 to 1); nil when nothing was polled
+        public var batteryShare: Double?
+        /// PB-465: every poll of the call was on battery
+        public var allBattery = false
+        /// PB-465: the worst memory pressure of the call (normal, warn, critical); nil when never known
+        public var memPressure: String?
+        /// PB-465: the most swap in use during the call, MB; nil when it could not be read
+        public var swapPeakMB: Int?
+        /// PB-465: the battery level at the start and at the end, percent; nil without a battery
+        public var batteryStart: Int?
+        public var batteryEnd: Int?
         public init(onBattery: Bool, milliwatts: Int?) { self.onBattery = onBattery; self.milliwatts = milliwatts }
     }
 
     public typealias Reader = (Int32) -> UInt64?
+    /// PB-465: the memory pressure word (PerfSampler.pressureWord) and the swap in use (MB) now.
+    public typealias Machine = () -> (pressure: String, swapMB: Int?)
 
     public static let shared = CallEnergy(reader: CallEnergy.processEnergy, clock: { ProcessInfo.processInfo.systemUptime },
-                                          battery: { PowerState.onBattery })
+                                          battery: { PowerState.onBattery }, machine: CallEnergy.machineNow)
 
     private let reader: Reader
     private let clock: () -> TimeInterval
     private let battery: () -> Bool
+    private let machine: Machine?
     private let lock = NSLock()
     private var first: [Int32: UInt64] = [:]
     private var last: [Int32: UInt64] = [:]
@@ -89,17 +105,26 @@ public final class CallEnergy: @unchecked Sendable {
     private var started: TimeInterval?
     private var samples = 0
     private var onBatterySamples = 0
+    private var percent: (() -> Int?)?
+    private var worstPressure = 0
+    private var swapPeak: Int?
+    private var levelStart: Int?
+    private var levelEnd: Int?
 
-    public init(reader: @escaping Reader, clock: @escaping () -> TimeInterval, battery: @escaping () -> Bool) {
-        self.reader = reader; self.clock = clock; self.battery = battery
+    public init(reader: @escaping Reader, clock: @escaping () -> TimeInterval, battery: @escaping () -> Bool,
+                machine: Machine? = nil) {
+        self.reader = reader; self.clock = clock; self.battery = battery; self.machine = machine
     }
 
-    /// A call (or a continued part) starts: these processes are measured from now.
-    public func begin(pids: [Int32]) {
+    /// A call (or a continued part) starts: these processes are measured from now. `percent`: the battery level now
+    /// (PowerWatch.percent), read at every poll; nil on a Mac without a battery.
+    public func begin(pids: [Int32], percent: (() -> Int?)? = nil) {
         lock.lock(); defer { lock.unlock() }
         self.pids = pids; first = [:]; last = [:]; samples = 0; onBatterySamples = 0
+        self.percent = percent; worstPressure = 0; swapPeak = nil; levelStart = nil; levelEnd = nil
         started = clock()
         takeLocked()
+        levelStart = levelEnd
     }
 
     /// A process that joins the call later (the tips engine, also after a restart).
@@ -127,8 +152,18 @@ public final class CallEnergy: @unchecked Sendable {
         for (pid, a) in first { if let b = last[pid], b >= a { nj += b - a } }
         started = nil
         let mw = Self.milliwatts(nanojoules: nj, seconds: seconds)
-        return Result(onBattery: samples > 0 && onBatterySamples * 2 >= samples, milliwatts: mw)
+        var r = Result(onBattery: samples > 0 && onBatterySamples * 2 >= samples, milliwatts: mw)
+        if samples > 0 { r.batteryShare = Double(onBatterySamples) / Double(samples) }
+        r.allBattery = samples > 0 && onBatterySamples == samples
+        r.memPressure = Self.pressureWords[worstPressure]
+        r.swapPeakMB = swapPeak
+        r.batteryStart = levelStart; r.batteryEnd = levelEnd
+        percent = nil
+        return r
     }
+
+    /// PB-465: the memory pressure words by rank (0: never known).
+    static let pressureWords: [Int: String] = [1: "normal", 2: "warn", 3: "critical"]
 
     private func takeLocked() {
         samples += 1
@@ -138,6 +173,19 @@ public final class CallEnergy: @unchecked Sendable {
             if first[pid] == nil { first[pid] = v }
             last[pid] = v
         }
+        if let m = machine?() {
+            let rank = ["normal": 1, "warn": 2, "critical": 3][m.pressure] ?? 0
+            worstPressure = max(worstPressure, rank)
+            if let s = m.swapMB { swapPeak = max(swapPeak ?? 0, s) }
+        }
+        if let p = percent?() { levelEnd = p }
+    }
+
+    /// PB-465: the memory pressure level (kern.memorystatus_vm_pressure_level) and the swap in use (vm.swapusage).
+    public static func machineNow() -> (pressure: String, swapMB: Int?) {
+        var sw = xsw_usage(), size = MemoryLayout<xsw_usage>.size
+        let swap = sysctlbyname("vm.swapusage", &sw, &size, nil, 0) == 0 ? Int(sw.xsu_used / 1_048_576) : nil
+        return (PerfSampler.pressureWord(Int(HardwareFacts.sysctlInt("kern.memorystatus_vm_pressure_level"))), swap)
     }
 
     /// Average power over the call in mW; nil for no energy or under 30 s.
@@ -146,16 +194,9 @@ public final class CallEnergy: @unchecked Sendable {
         return Int((Double(nanojoules) / seconds / 1_000_000).rounded())
     }
 
-    /// rules/analytics.yaml > types > bucket_mw.
-    public static let buckets = ["0-100", "100-300", "300-1000", "1000-3000", "3000+"]
-    public static func bucket(milliwatts mw: Int) -> String {
-        switch mw {
-        case ..<100: return buckets[0]
-        case ..<300: return buckets[1]
-        case ..<1000: return buckets[2]
-        case ..<3000: return buckets[3]
-        default: return buckets[4]
-        }
+    /// PB-465: rules/analytics.yaml > enums > energy_level (low under 300 mW, medium 300 to 1000, high over 1000).
+    public static func level(milliwatts mw: Int) -> String {
+        mw < 300 ? "low" : mw <= 1000 ? "medium" : "high"
     }
 
     /// The kernel's energy counter of one process (ri_energy_nj, nanojoules), nil when it cannot be read (the process is

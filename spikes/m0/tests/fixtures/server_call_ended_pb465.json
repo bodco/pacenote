@@ -1,0 +1,26 @@
+{
+  "_source": "PB-465: the server's call_ended block (bodco/pacenote-server src/pacenote_server/analytics_events.yaml) as the agreed set of the PB-465 and PB-465-SRV cards has it, with every type resolved to what the server checks. The same agreed set stands in the app card and the server card: change a name or a value here only together with the server.",
+  "_app_only": {"resumed": "PB-130: the app sends the continue count; the server's block does not list it yet (dropped there), see PB-465 NEEDS"},
+  "call_ended": {
+    "minutes": {"kind": "int", "min": 0, "max": 1440},
+    "tips": {"kind": "int", "min": 0, "max": 100000},
+    "rated": {"kind": "int", "min": 0, "max": 100000},
+    "asks": {"kind": "int", "min": 0, "max": 100000},
+    "cpu_peak": {"kind": "enum", "values": ["0-25", "25-50", "50-75", "75-100"]},
+    "recorded": {"kind": "bool"},
+    "lines": {"kind": "int", "min": 0, "max": 100000},
+    "stop_ms": {"kind": "int", "min": 0, "max": 3600000},
+    "brief": {"kind": "enum", "values": ["none", "chosen", "auto", "late"]},
+    "asr_rtf": {"kind": "enum", "values": ["0-0.5", "0.5-1", "1-2", "2+"]},
+    "queue_peak": {"kind": "enum", "values": ["0", "1", "2-5", "6-20", "21+"]},
+    "on_battery": {"kind": "enum", "values": ["0-25", "25-50", "50-75", "75-100"]},
+    "energy": {"kind": "enum", "values": ["low", "medium", "high"]},
+    "mem_pressure": {"kind": "enum", "values": ["normal", "warn", "critical"]},
+    "swap_peak": {"kind": "enum", "values": ["0", "0-1", "1-4", "4-8", "8+"]},
+    "mem_class": {"kind": "enum", "values": ["8", "16", "24", "32", "64+"]},
+    "load_mode": {"kind": "enum", "values": ["full", "light"]},
+    "load_reason": {"kind": "enum", "values": ["manual", "benchmark", "battery", "thermal", "memory", "none", "other"]},
+    "speech_model": {"kind": "enum", "values": ["turbo", "turbo_q4", "other"]},
+    "battery_per_hour": {"kind": "enum", "values": ["0", "0-10", "10-25", "25-50", "50+"]}
+  }
+}

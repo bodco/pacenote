@@ -871,8 +871,13 @@ fn pn_call_start(
         let mut tail: Option<Child> = None;
         // PB-462: a Light call lets the embedding engine go (released at once and every minute); Full is as before
         let mut light_hold = embed::LightHold::default();
+        // PB-465: the call's power and memory readings every 10 s, for call_ended's load
+        let mut load = analytics::CallLoad::default();
         let ok = loop {
             tick += 1;
+            if tick % 20 == 1 {
+                load.sample(&analytics::signals_now());
+            }
             let status = call::read_status(&data);
             strip::tick(&app, &data, status.as_ref(), &strip_lang, &app.state::<Shortcuts>().now());
             if let Some(s) = status {
@@ -941,7 +946,11 @@ fn pn_call_start(
         strip::hide(&app);
         live.end();
         notices::tips_back(&app); // Try again belongs to the call
-        let end = call::read_status(&data).map(|s| call::view(&s));
+        let end_status = call::read_status(&data);
+        // PB-465: the load is taken now, before the tail (a next call may own status.json by the time call_ended goes)
+        load.sample(&analytics::signals_now());
+        let load_facts = load.facts(call_began.elapsed().as_secs() / 60, end_status.as_ref(), analytics::total_memory());
+        let end = end_status.map(|s| call::view(&s));
         let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
         let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();
         // W15 (A16): the ended call can be continued for 60 minutes (the core's resumable_call keeps the state)
@@ -1056,7 +1065,7 @@ fn pn_call_start(
                 judge_after_call(&app, &file, minutes, &part_req);
             }
             // W15 (G7): call_ended once, then call_quality, tip_scored and call_usage from the call's files
-            analytics_step(&app, &["call".into(), "--file".into(), file.clone(), "--ended".into(), analytics::ended(minutes).to_string()]);
+            analytics_step(&app, &["call".into(), "--file".into(), file.clone(), "--ended".into(), analytics::ended(minutes, load_facts).to_string()]);
         }
     });
     Ok(())

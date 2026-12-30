@@ -105,6 +105,10 @@ final class CallEngine {
     /// PB-271: the recorder's asr_rtf and queue_peak of this call (status.json), sent as buckets with call_ended
     var lastAsrRtf: Double?
     var lastQueuePeak: Int?
+    /// PB-465: the recorder's load mode, its reason and the speech model of this call (status.json), for call_ended
+    var lastLoadMode: String?
+    var lastLoadReason: String?
+    var lastAsrModel: String?
     // 0.24.1 (F6, F7): the readiness answer of the call being started, End call time, the model load at the start
     var startReady = true
     /// PB-89: where the PM pressed Start (call_started.from, a start_from value; "" = not sent) and whether a
@@ -489,6 +493,7 @@ final class CallEngine {
         AppLog.app("call: start (ready=\(startReady))")
         stopAt = nil; loadingSince = nil; sawLoading = false; sawRecording = false; lastLines = 0
         lastAsrRtf = nil; lastQueuePeak = nil                                // PB-271
+        lastLoadMode = nil; lastLoadReason = nil; lastAsrModel = nil         // PB-465
         let p = files.process
         NotificationCenter.default.post(name: CallEngine.callStarting, object: nil)       // the player of a past call stops
         MainActor.assumeIsolated { if PNThemeModel.shared.style == .daybook { RecordingPlayerWindow.pauseAll() } }
@@ -498,7 +503,7 @@ final class CallEngine {
             return L("eng.cantStart", ["err": error.localizedDescription])
         }
         recorder = p
-        CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])     // PB-274: call_ended on_battery and energy_mw
+        CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier], percent: { PowerWatch.percent })   // PB-274, PB-465: call_ended's load
         // PB-344: logs/perf.jsonl every 5 s; 0.36.2: with what was on in this call (code words and yes or no only)
         PerfSampler.shared.start(file: { (AppLog.logs as NSString).appendingPathComponent(PerfSampler.fileName) },
                                  features: ["type": Analytics.callType(request["call_type"] as? String), "tips": Analytics.provider(route: tipsRoute),
@@ -576,6 +581,8 @@ final class CallEngine {
             if st.lines > 0 { self.lastLines = st.lines }
             if let r = st.asrRtf { self.lastAsrRtf = r }                  // PB-271: for call_ended
             if let q = st.queuePeak { self.lastQueuePeak = max(self.lastQueuePeak ?? 0, q) }
+            if let m = st.loadMode { self.lastLoadMode = m; self.lastLoadReason = st.loadReason }    // PB-465
+            if let m = st.asrModel { self.lastAsrModel = m }
             if st.callSpentUSD > self.liveSpent { self.liveSpent = st.callSpentUSD }
             if st.tips > self.liveTips { self.liveTips = st.tips }
             // PB-164 (fix round 11, review finding 5): the steps that run once per call (the first recording: prep check,
@@ -2185,6 +2192,9 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             let power = CallEnergy.shared.end()       // PB-274: on_battery and energy_mw of this call, before a next start
+            // PB-465: the call's load for call_ended, taken now (a next start resets these)
+            let load = Analytics.callLoadFacts(minutes: mins, power: power, asrRtf: lastAsrRtf, queuePeak: lastQueuePeak,
+                                               loadMode: lastLoadMode, loadReason: lastLoadReason, asrModel: lastAsrModel)
             // PB-344; 0.36.2: the call's one line in logs/perf-calls.jsonl, with how the speech model kept up
             var perfEnd: [String: Any] = ["lines": lines, "on_battery": power?.onBattery ?? false]
             if let r = lastAsrRtf { perfEnd["asr_rtf"] = r }
@@ -2198,7 +2208,7 @@ final class CallEngine {
             judgeFacts = ["--minutes", String(callMins), "--brief", brief,                     // PB-92
                           "--type", Analytics.callType(callRequest["call_type"] as? String)]
             judgeFactsFile = file
-            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed, tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }, power: power) }   // PB-177: the file quality.py reads
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed, tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }, load: load) }   // PB-177: the file quality.py reads
             qualityArgs = ["--minutes", "\(callMins)", "--brief", brief]   // PB-91: the same values for quality.json
         }
         qualityArgs += ["--type", Analytics.callType(callRequest["call_type"] as? String), "--sheet", CallBriefSignal.sheet(callRequest)]

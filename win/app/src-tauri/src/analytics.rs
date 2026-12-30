@@ -69,9 +69,116 @@ pub fn ask_screen(place: &str) -> &'static str {
 }
 
 /// The facts `call --ended` takes at the end of a call (CallEndedFacts): its minutes; the core finds the rest (the
-/// tips shown, the asks, whether it was recorded) in the call's files.
-pub fn ended(minutes: u64) -> Value {
-    json!({ "minutes": minutes, "rated": 0 })
+/// tips shown, the asks, whether it was recorded) in the call's files. PB-465: `load` is the call's raw load
+/// (`CallLoad::facts`); the core turns it into call_ended's buckets (`call_load_params`), the same as the Mac's.
+pub fn ended(minutes: u64, load: Value) -> Value {
+    json!({ "minutes": minutes, "rated": 0, "load": load })
+}
+
+/// PB-465: the load of one call as the shell sees it, from the power signals read every few seconds of the call
+/// (`signals_now`): the share on battery, the worst memory load (the Mac's words) and the battery level at
+/// the first and the last reading. Windows has no per-process energy counter and no swap figure here: call_ended
+/// leaves energy and swap_peak out.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct CallLoad {
+    samples: u32,
+    battery: u32,
+    worst: u8,
+    first_pct: Option<u8>,
+    last_pct: Option<u8>,
+}
+
+impl CallLoad {
+    pub fn sample(&mut self, s: &crate::power::Signals) {
+        self.samples += 1;
+        if s.battery {
+            self.battery += 1;
+        }
+        let rank = match crate::power::memory_word(s.memory_load) {
+            "normal" => 1,
+            "warn" => 2,
+            "critical" => 3,
+            _ => 0,
+        };
+        self.worst = self.worst.max(rank);
+        if self.samples == 1 {
+            self.first_pct = s.percent;
+        }
+        self.last_pct = s.percent;
+    }
+
+    /// The raw facts for `ended`: these readings, the recorder's numbers from the call's last status (asr_rtf,
+    /// queue_peak, load_mode, load_reason, asr_model) and the PC's memory. They stay on this PC; only buckets go.
+    pub fn facts(&self, minutes: u64, status: Option<&Value>, mem_bytes: Option<u64>) -> Value {
+        let mut f = json!({ "minutes": minutes });
+        if self.samples > 0 {
+            f["battery_share"] = json!(self.battery as f64 / self.samples as f64);
+            f["all_battery"] = json!(self.battery == self.samples);
+        }
+        if let Some(w) = ["", "normal", "warn", "critical"].get(self.worst as usize).filter(|w| !w.is_empty()) {
+            f["mem_pressure"] = json!(w);
+        }
+        if let (Some(a), Some(b)) = (self.first_pct, self.last_pct) {
+            f["batt_start"] = json!(a);
+            f["batt_end"] = json!(b);
+        }
+        if let Some(m) = mem_bytes.filter(|m| *m > 0) {
+            f["mem_bytes"] = json!(m);
+        }
+        if let Some(s) = status {
+            for k in ["asr_rtf", "queue_peak"] {
+                if let Some(n) = s.get(k).filter(|v| v.is_number()) {
+                    f[k] = n.clone();
+                }
+            }
+            if let Some(m) = s.get("load_mode").and_then(|v| v.as_str()) {
+                f["load_mode"] = json!(m);
+                f["load_reason"] = s.get("load_reason").cloned().unwrap_or(Value::Null);
+            }
+            if let Some(m) = s.get("asr_model").and_then(|v| v.as_str()) {
+                f["asr_model"] = json!(m);
+            }
+        }
+        f
+    }
+}
+
+#[cfg(windows)]
+fn memory_status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 { None } else { Some(m) }
+}
+
+/// PB-465: the PC's physical memory in bytes (call_ended's mem_class); None when it cannot be read.
+#[cfg(windows)]
+pub fn total_memory() -> Option<u64> {
+    memory_status().map(|m| m.ullTotalPhys)
+}
+
+#[cfg(not(windows))]
+pub fn total_memory() -> Option<u64> {
+    None
+}
+
+/// PB-465: the power source, the battery level and the memory load now, as `power.rs` reads them for the load mode
+/// (`GetSystemPowerStatus`, `GlobalMemoryStatusEx`), for one `CallLoad::sample`.
+#[cfg(windows)]
+pub fn signals_now() -> crate::power::Signals {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    let (battery, percent) = if unsafe { GetSystemPowerStatus(&mut s) } == 0 {
+        (false, None)
+    } else {
+        (crate::power::battery_of(s.ACLineStatus), crate::power::percent_of(s.BatteryLifePercent))
+    };
+    crate::power::Signals { battery, percent, memory_load: memory_status().map(|m| m.dwMemoryLoad) }
+}
+
+#[cfg(not(windows))]
+pub fn signals_now() -> crate::power::Signals {
+    crate::power::Signals { battery: false, percent: None, memory_load: None }
 }
 
 /// G7 (D45, Rights.analyticsPolicy): the organizations' signed `usage_analytics` policies and the default organization,
@@ -219,6 +326,28 @@ mod tests {
         let c = command(Path::new("py"), Path::new("C:/core"), Path::new("C:/data"), &["launch".into()], "0.1.0", "uk", "dev", true);
         let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["-m", "livetips_m0.analytics", "launch", "--app-version", "0.1.0", "--ui-lang", "uk", "--line", "dev", "--signed-in"]);
-        assert_eq!(ended(42), json!({"minutes": 42, "rated": 0}));
+        assert_eq!(ended(42, json!({})), json!({"minutes": 42, "rated": 0, "load": {}}));
+    }
+
+    #[test]
+    fn pb465_the_call_load_is_raw_facts_for_the_core() {
+        use crate::power::Signals;
+        let mut l = CallLoad::default();
+        assert_eq!(l.facts(3, None, None), json!({"minutes": 3}), "nothing read: only the minutes");
+        l.sample(&Signals { battery: true, percent: Some(80), memory_load: Some(50) });
+        l.sample(&Signals { battery: true, percent: Some(78), memory_load: Some(96) });
+        l.sample(&Signals { battery: false, percent: Some(77), memory_load: Some(91) });
+        let status = json!({"asr_rtf": 0.62, "queue_peak": 4, "load_mode": "full", "load_reason": null,
+                            "asr_model": "Systran/faster-whisper-small", "file": "C:\\calls\\a.md", "lines": 12});
+        let f = l.facts(30, Some(&status), Some(17_179_869_184));
+        assert_eq!(f, json!({"minutes": 30, "battery_share": 2.0 / 3.0, "all_battery": false, "mem_pressure": "critical",
+                             "batt_start": 80, "batt_end": 77, "mem_bytes": 17_179_869_184u64, "asr_rtf": 0.62, "queue_peak": 4,
+                             "load_mode": "full", "load_reason": null, "asr_model": "Systran/faster-whisper-small"}));
+        assert!(f.get("file").is_none() && f.get("lines").is_none(), "only the load keys of the status");
+        let mut quiet = CallLoad::default();
+        quiet.sample(&Signals { battery: false, percent: None, memory_load: None });
+        let q = quiet.facts(10, Some(&json!({"asr_rtf": "fast"})), None);
+        assert_eq!(q, json!({"minutes": 10, "battery_share": 0.0, "all_battery": false}), "unknown words and numbers are left out");
+        let _ = (total_memory(), signals_now());
     }
 }

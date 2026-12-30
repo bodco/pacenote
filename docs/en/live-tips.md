@@ -2233,7 +2233,8 @@ the Speech model section and in the start banner before a call (a transcript-onl
 come back (choose Automatic in the section to see it again) (PB-343). An app update that changes which models may be picked measures them once again. When more
 than 20 phrases wait during a call, live translation pauses until the queue is back at 2;
 the recorder log says when it pauses and resumes. The usage log's `call_ended` gets the call's RTF and longest queue
-as buckets (`asr_rtf`, `queue_peak`).
+as buckets (`asr_rtf` 0-0.5, 0.5-1, 1-2 or 2+; `queue_peak` 0, 1, 2-5, 6-20 or 21+; PB-465: the server's buckets, the
+older app edges were dropped there), and so does the product analytics `call_ended` (see "The load of a call" below).
 
 **Load mode (PB-354, rules/asr.yaml > load_mode).** Settings > Components > Load mode: Automatic (the default), Full or
 Light, kept in `asr_model.json` > `load_mode`. The recorder decides once at the start of a call and the call keeps it.
@@ -5002,9 +5003,19 @@ once "Live translation is unavailable: lines stay in the language heard" (`trans
 at the next translated line). A stall line names the periodic task
 that ran ("last action tick.meeting_sheet 480 ms"; every repeating timer of the app has a name, for example
 `tick.call_status` or `tick.tips_feed`), and each of them is an os_signpost interval (subsystem
-`pacenote`, category `ticks`) in Instruments. `call_ended` adds `on_battery` (most of the call on battery) and
-`energy_mw`, the average power of the app and the recorder during the call as a range (0-100 to 3000+ mW), from the
-energy counter macOS keeps per process.
+`pacenote`, category `ticks`) in Instruments.
+
+**The load of a call (PB-465, Mac and Windows).** With Help improve Pacenote on, `call_ended` says how the computer
+coped with the call, only as fixed words and ranges (each one left out when it is not known): `asr_rtf` (seconds of
+decoding per second of speech: 0-0.5, 0.5-1, 1-2, 2+), `queue_peak` (the most phrases waiting: 0, 1, 2-5, 6-20, 21+),
+`on_battery` (the share of the call on battery: 0-25, 25-50, 50-75, 75-100), `energy` (the average power of the app
+and the recorder from the energy counter macOS keeps per process: low under 300 mW, medium 300 to 1000, high over
+1000; Mac only), `mem_pressure` (the worst memory pressure of the call: normal, warn, critical), `swap_peak` (the most
+swap in use: 0, 0-1, 1-4, 4-8, 8+ GB; Mac only), `mem_class` (the computer's memory rounded down: 8, 16, 24, 32, 64+
+GB), `load_mode` (full or light), `load_reason` (why Light: manual, benchmark, battery, thermal, memory; none or
+other), `speech_model` (turbo, turbo_q4 or other, never the model's path) and `battery_per_hour` (percent of the
+battery used per hour: 0, 0-10, 10-25, 25-50, 50+; only for a call of 5 minutes or more that ran on battery all the
+time). The list is the same in the app and on the server; a contract test compares the two.
 
 **Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
 Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second

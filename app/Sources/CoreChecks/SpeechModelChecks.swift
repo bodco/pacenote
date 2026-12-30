@@ -72,10 +72,18 @@ func speechModelPB271() {
     expect(SpeechModel.whyText(SpeechModel.Why(reason: "not_measured", rtf: nil, maxRtf: 0.6, model: turbo)) == nil,
            "PB-271: nothing measured, no reason line")
     expect(SpeechModel.parse(nil).whyPower == nil, "PB-271: an old file has no reason")
-    expect(SpeechModel.rtfBucket(0.2) == "0-0.4" && SpeechModel.rtfBucket(0.4) == "0.4-0.6" && SpeechModel.rtfBucket(0.6) == "0.6-1"
-           && SpeechModel.rtfBucket(1.3) == "1+" && SpeechModel.rtfBucket(nil) == nil, "PB-271: asr_rtf buckets")
-    expect(SpeechModel.queueBucket(0) == "0" && SpeechModel.queueBucket(5) == "2-5" && SpeechModel.queueBucket(21) == "21-100"
-           && SpeechModel.queueBucket(400) == "100+" && SpeechModel.queueBucket(nil) == nil, "PB-271: queue_peak buckets")
-    expect(UsageLog.line("call_ended", ["minutes": 30, "asr_rtf": "0.6-1", "queue_peak": "21-100"]) != nil,
+    // PB-465: the server's bucket_rtf and bucket_queue (the app's own edges were dropped by the server)
+    expect(SpeechModel.rtfBucket(0.2) == "0-0.5" && SpeechModel.rtfBucket(0.5) == "0.5-1" && SpeechModel.rtfBucket(1.0) == "1-2"
+           && SpeechModel.rtfBucket(2.0) == "2+" && SpeechModel.rtfBucket(nil) == nil, "PB-465: asr_rtf buckets")
+    expect(SpeechModel.queueBucket(0) == "0" && SpeechModel.queueBucket(5) == "2-5" && SpeechModel.queueBucket(20) == "6-20"
+           && SpeechModel.queueBucket(21) == "21+" && SpeechModel.queueBucket(nil) == nil, "PB-465: queue_peak buckets")
+    expect(UsageLog.line("call_ended", ["minutes": 30, "asr_rtf": "0.5-1", "queue_peak": "21+"]) != nil,
            "PB-271: the usage log takes asr_rtf and queue_peak")
+    let types = Analytics.catalog.types
+    for r in stride(from: 0.0, through: 5.0, by: 0.05) {
+        expect((types["bucket_rtf"]?["values"] as? [String])?.contains(SpeechModel.rtfBucket(r) ?? "") == true, "PB-465: rtf \(r) is a catalog word")
+    }
+    for n in 0...200 {
+        expect((types["bucket_queue"]?["values"] as? [String])?.contains(SpeechModel.queueBucket(n) ?? "") == true, "PB-465: queue \(n) is a catalog word")
+    }
 }

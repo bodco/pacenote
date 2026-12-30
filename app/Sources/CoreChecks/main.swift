@@ -5829,12 +5829,11 @@ func analyticsS4() {
     typealias A = Analytics
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()       // .../app (the repository)
-    // the embedded catalog is the YAML (tools/gen_analytics_catalog.py), and the server's copy is the same file
+    // the embedded catalog is the YAML (tools/gen_analytics_catalog.py). PB-465: the server's call_ended is compared with
+    // its copy kept in this repo on every machine (callLoadPB465), no longer only when the server repo lies beside.
     if let y = try? Data(contentsOf: root.appendingPathComponent("rules/analytics.yaml")) {
         let h = SHA256.hash(data: y).map { String(format: "%02x", $0) }.joined()
         expect(h == A.catalogSHA256, "analytics: embedded catalog is current (run tools/gen_analytics_catalog.py)")
-        let server = root.deletingLastPathComponent().appendingPathComponent("server/src/pacenote_server/analytics_events.yaml")
-        if let sv = try? Data(contentsOf: server) { expect(sv == y, "analytics: server catalog equals rules/analytics.yaml") }
     } else { expect(false, "analytics: rules/analytics.yaml") }
     let cat = A.catalog
     expect(cat.events.count >= 80 && cat.screens["plans"] != nil && cat.actions.contains("refresh_calendars")
@@ -9906,6 +9905,7 @@ sheetSyncPB270()
 heardSuggestionsPB255()
 batteryModePB274()
 loadModePB354()
+callLoadPB465()
 lightEmbedPB462()
 perfSamplerPB344()
 stallSleepPB470()

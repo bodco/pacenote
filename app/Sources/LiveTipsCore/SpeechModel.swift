@@ -21,16 +21,28 @@ public enum SpeechModel {
     /// The models Settings > Components lists (PB-271: an unverified repo is never offered nor listed).
     public static var listed: [Model] { models.filter(\.verified) }
 
-    /// PB-271 (rules/usage.yaml call_ended): the call's real-time factor as a bucket, edges at the rules bars.
+    /// PB-271, PB-465: the call's real-time factor as a bucket (rules/analytics.yaml > bucket_rtf, the server's list;
+    /// the usage log and call_ended send the same words). Until PB-465 the edges were the app's own and the server
+    /// dropped every value.
     public static func rtfBucket(_ rtf: Double?) -> String? {
         guard let r = rtf, r >= 0, r.isFinite else { return nil }
-        return r < 0.4 ? "0-0.4" : r < 0.6 ? "0.4-0.6" : r < 1.0 ? "0.6-1" : "1+"
+        return r < 0.5 ? "0-0.5" : r < 1.0 ? "0.5-1" : r < 2.0 ? "1-2" : "2+"
     }
 
-    /// PB-271: the longest queue of waiting segments as a bucket (the bucket_n values of rules/analytics.yaml).
+    /// PB-271, PB-465: the longest queue of waiting segments as a bucket (rules/analytics.yaml > bucket_queue).
     public static func queueBucket(_ n: Int?) -> String? {
         guard let n, n >= 0 else { return nil }
-        return n == 0 ? "0" : n == 1 ? "1" : n <= 5 ? "2-5" : n <= 20 ? "6-20" : n <= 100 ? "21-100" : "100+"
+        return n == 0 ? "0" : n == 1 ? "1" : n <= 5 ? "2-5" : n <= 20 ? "6-20" : "21+"
+    }
+
+    /// PB-465: call_ended's speech_model, by the exact repo of the call's model (never the path itself).
+    public static func telemetryName(repo: String?) -> String? {
+        guard let r = repo, !r.isEmpty else { return nil }
+        switch r {
+        case "mlx-community/whisper-large-v3-turbo": return "turbo"
+        case "mlx-community/whisper-large-v3-turbo-q4": return "turbo_q4"
+        default: return "other"
+        }
     }
 
     /// PB-271: why the recorder picked what it picked for one power state (asr_model.json > why).

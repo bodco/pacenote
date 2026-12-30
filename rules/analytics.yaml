@@ -1,7 +1,8 @@
 # Pacenote product analytics v2 (D43, plan research/pacenote-analytics-plan-2026-11-17.md, spec
 # research/pacenote-analytics-spec-2026-11-17.md). Contract for S2 (server), S3 (console) and S4 (app).
 # Since S4 (app 0.19.0) the master is app/rules/analytics.yaml; server/src/pacenote_server/analytics_events.yaml and
-# research/pacenote-usage-v2-2026-11-17.yaml are byte-for-byte copies (checked by pytest and CoreChecks). The app embeds
+# research/pacenote-usage-v2-2026-11-17.yaml are its copies. PB-465: call_ended is compared with the server's block on
+# every machine (spikes/m0/tests/fixtures/server_call_ended_pb465.json, by pytest and CoreChecks). The app embeds
 # it (LiveTipsCore/AnalyticsCatalog.swift, made by tools/gen_analytics_catalog.py). rules/usage.yaml stays schema 1:
 # the local usage log and Settings > Show what is sent.
 #
@@ -28,7 +29,15 @@ types:
   model: {kind: pattern, re: '^[a-z0-9][a-z0-9.:-]{0,39}$'}          # a model id as the provider names it (gpt-5.4, sonnet-4.5)
   bucket_n: {kind: enum, values: ['0', '1', '2-5', '6-20', '21-100', '100+']}
   bucket_pct: {kind: enum, values: ['0-25', '25-50', '50-75', '75-100']}
-  bucket_mw: {kind: enum, values: ['0-100', '100-300', '300-1000', '1000-3000', '3000+']}   # PB-274: average power, mW
+  # PB-465 (the same text stands in the server's block; change it only together): a call's load, buckets only.
+  # asr_rtf = seconds of decoding per second of speech, over 1 means the transcript lags
+  bucket_rtf: {kind: enum, values: ['0-0.5', '0.5-1', '1-2', '2+']}
+  # queue_peak = the most speech segments waiting for the transcriber at once
+  bucket_queue: {kind: enum, values: ['0', '1', '2-5', '6-20', '21+']}
+  # swap_peak = the most swap in use during the call, GB
+  bucket_gb: {kind: enum, values: ['0', '0-1', '1-4', '4-8', '8+']}
+  # battery_per_hour = percent of the battery used per hour (only a call of 5 minutes or more, all of it on battery)
+  bucket_batt_hour: {kind: enum, values: ['0', '0-10', '10-25', '25-50', '50+']}
   screen: {kind: list, of: screens}                                # a key of `screens`
   screen_sub: {kind: list, of: screens.sub}                        # a part listed under that screen
   action: {kind: list, of: actions}
@@ -71,6 +80,16 @@ enums:
   quality_tip_kind: [tip, fact, answer]
   # PB-122 graph-T12b (SX3 5.6): where the project's material lives, so M1 and M2 or M3 quality can be compared.
   storage_mode: [local, server, server_copy]
+  # PB-465: call_ended's load words. energy = the average power of the app and the recorder (low under 300 mW, medium
+  # 300 to 1000, high over 1000); mem_pressure = the worst of the call; mem_class = the computer's memory in GB, rounded
+  # down to a class (under 16 is '8'); load_reason = what transcriber.load_decision can return, plus none and other;
+  # speech_model = the live model by its exact repo (anything else is other, never a path).
+  energy_level: [low, medium, high]
+  mem_pressure_level: [normal, warn, critical]
+  mem_class_gb: ['8', '16', '24', '32', '64+']
+  load_mode: [full, light]
+  load_reason: [manual, benchmark, battery, thermal, memory, none, other]
+  speech_model: [turbo, turbo_q4, other]
 
 # --- screens (scr) and their parts (sub) -------------------------------------------------------------------------------
 # screen_view {scr, sub, from}. `from` is the previous scr of the session (or `launch`). A screen not in this list is
@@ -188,7 +207,11 @@ events:
                lines: count, stop_ms: ms,           # 0.24.1 (F7): lines 0 = nothing was recorded; End call to the end
                brief: brief_kind,                   # PB-89: from the call's sidecar files at its end
                resumed: small,                      # PB-130: parts 2 and later of a continued call (minutes of that part)
-               on_battery: bool, energy_mw: bucket_mw}   # PB-274: most of the call on battery; app and recorder energy
+               # PB-465 (PB-271, PB-274): how the computer coped; every one optional, left out when not known.
+               # on_battery = the share of the call's minutes on battery, a bucket like '25-50', never a bool
+               asr_rtf: bucket_rtf, queue_peak: bucket_queue, on_battery: bucket_pct, energy: energy_level,
+               mem_pressure: mem_pressure_level, swap_peak: bucket_gb, mem_class: mem_class_gb, load_mode: load_mode,
+               load_reason: load_reason, speech_model: speech_model, battery_per_hour: bucket_batt_hour}
   # PB-170 (owner 04.12, PB-126 decision 6): per role token numbers of one call, for the cost per call hour. Sent once the
   # call's quality file is final (the after-call jobs are over), by the same sweep as call_quality. Numbers and one model id
   # per role, never a prompt, an answer or a transcript. Only Help improve Pacenote allows it (as tip_scored).
