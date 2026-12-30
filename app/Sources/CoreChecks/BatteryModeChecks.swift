@@ -2,7 +2,7 @@ import Foundation
 import LiveTipsCore
 
 /// PB-274 (battery mode): one on-battery signal, UI timers that stop while their window is not seen and slow x5 on
-/// battery, every periodic tick named on the trail (and as an os_signpost), and call_ended on_battery and energy_mw.
+/// battery, every periodic tick named on the trail (and as an os_signpost), and call_ended's load (PB-465: on_battery as a share, energy and the rest of the call's load).
 func batteryModePB274() {
     // 1. the power source
     expect(PowerState.isBattery(providingType: "Battery Power") && !PowerState.isBattery(providingType: "AC Power")
@@ -57,13 +57,15 @@ func batteryModePB274() {
     now = 600
     let r = e.end()
     // 120 J over 600 s = 200 mW; battery at 2 of 3 readings
-    expect(r == CallEnergy.Result(onBattery: true, milliwatts: 200), "PB-274: app and recorder energy, the recorder's last reading counts")
+    expect(r?.onBattery == true && r?.milliwatts == 200, "PB-274: app and recorder energy, the recorder's last reading counts")
+    expect(r.map { abs(($0.batteryShare ?? 0) - 2.0 / 3.0) < 0.001 && !$0.allBattery && $0.memPressure == nil && $0.swapPeakMB == nil } == true,
+           "PB-465: the share on battery; no machine reader, no pressure or swap")
     expect(e.end() == nil, "PB-274: one result per call")
     expect(CallEnergy.milliwatts(nanojoules: 0, seconds: 600) == nil && CallEnergy.milliwatts(nanojoules: 1_000_000_000, seconds: 10) == nil,
            "PB-274: no counter or a call under 30 s sends no energy")
-    expect(CallEnergy.bucket(milliwatts: 99) == "0-100" && CallEnergy.bucket(milliwatts: 100) == "100-300"
-           && CallEnergy.bucket(milliwatts: 2999) == "1000-3000" && CallEnergy.bucket(milliwatts: 50_000) == "3000+",
-           "PB-274: the buckets")
+    expect(CallEnergy.level(milliwatts: 299) == "low" && CallEnergy.level(milliwatts: 300) == "medium"
+           && CallEnergy.level(milliwatts: 1000) == "medium" && CallEnergy.level(milliwatts: 1001) == "high",
+           "PB-465: the energy levels")
     // fix round 1: the own energy counter (ri_energy_nj); ri_billed_energy stayed flat here through CPU work
     let before = CallEnergy.processEnergy(pid: getpid())
     var x: UInt64 = 1
@@ -83,19 +85,36 @@ func batteryModePB274() {
     e.begin(pids: [1])
     now = 100; e.add(pid: 3); counters[3] = 32_000_000_000; e.sample()                    // +30 J from the engine
     now = 300
-    expect(e.end() == CallEnergy.Result(onBattery: false, milliwatts: 100), "PB-274: the tips engine's energy is added")
+    let tipsEngine = e.end()
+    expect(tipsEngine?.onBattery == false && tipsEngine?.milliwatts == 100, "PB-274: the tips engine's energy is added")
+
+    // PB-465: the machine and the battery level over the call (the worst pressure, the swap peak, the first and last level)
+    var words = ["normal", "critical", "warn", "unknown"], swaps: [Int?] = [100, 3000, nil, 50], level = 90
+    let m = CallEnergy(reader: { _ in nil }, clock: { now }, battery: { true },
+                       machine: { (words.isEmpty ? "unknown" : words.removeFirst(), swaps.isEmpty ? nil : swaps.removeFirst()) })
+    now = 0
+    m.begin(pids: [1], percent: { level })
+    level = 85; now = 60; m.sample()
+    level = 80; now = 120; m.sample()
+    level = 78; now = 600
+    let lr = m.end()
+    expect(lr?.memPressure == "critical" && lr?.swapPeakMB == 3000 && lr?.batteryStart == 90 && lr?.batteryEnd == 78
+           && lr?.allBattery == true && lr?.batteryShare == 1, "PB-465: worst pressure, swap peak, the level at both ends")
 
     // 5. call_ended carries them, as the catalog types them
     let base = Analytics.callEnded(minutes: 10, tips: 3, rated: 0, asks: 1, recorded: true)
-    let p = Analytics.callEndedPower(base, CallEnergy.Result(onBattery: true, milliwatts: 450))
-    expect(p["on_battery"] as? Bool == true && p["energy_mw"] as? String == "300-1000", "PB-274: call_ended on_battery and energy_mw")
+    let facts = Analytics.callLoadFacts(minutes: 10, power: lr, asrRtf: 0.7, queuePeak: 3, loadMode: "full", loadReason: nil,
+                                        asrModel: "mlx-community/whisper-large-v3-turbo-q4", memBytes: 17_179_869_184)
+    let p = Analytics.callEndedLoad(base, facts)
+    expect(p["on_battery"] as? String == "75-100" && p["mem_pressure"] as? String == "critical" && p["swap_peak"] as? String == "1-4"
+           && p["asr_rtf"] as? String == "0.5-1" && p["queue_peak"] as? String == "2-5" && p["load_mode"] as? String == "full"
+           && p["load_reason"] as? String == "none" && p["speech_model"] as? String == "turbo_q4" && p["mem_class"] as? String == "16"
+           && p["battery_per_hour"] as? String == "50+" && p["energy"] == nil && p["energy_mw"] == nil,
+           "PB-465: call_ended's load from the facts")
     let c = Analytics.clean("call_ended", p, scr: nil)
-    expect(c?.dropped == 0 && c?.p["energy_mw"] as? String == "300-1000" && c?.p["on_battery"] as? Bool == true,
-           "PB-274: the catalog keeps both")
-    expect(!Analytics.valid("call_ended", "energy_mw", "bucket_mw", "450", scr: nil), "PB-274: energy_mw is a closed bucket list")
-    let noEnergy = Analytics.callEndedPower(base, CallEnergy.Result(onBattery: false, milliwatts: nil))
-    expect(noEnergy["on_battery"] as? Bool == false && noEnergy["energy_mw"] == nil, "PB-274: no energy key without a counter")
-    expect(Analytics.callEndedPower(base, nil).count == base.count, "PB-274: no call measured, the event as before")
+    expect(c?.dropped == 0 && c?.p.count == p.count, "PB-465: the catalog keeps every load parameter")
+    expect(!Analytics.valid("call_ended", "on_battery", "bucket_pct", true, scr: nil), "PB-465: on_battery is a share, never a bool")
+    expect(Analytics.callEndedLoad(base, nil).count == base.count, "PB-274: no call measured, the event as before")
 
     // 6. source guards: the timers go through the rule, the poll samples the energy
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
@@ -124,13 +143,14 @@ func batteryModePB274() {
     expect(watch.contains("IOPSNotificationCreateRunLoopSource") && watch.contains("ActionTrail.span(UITimerPolicy.tickName(name))")
            && watch.contains("occlusionState.contains(.visible)"), "PB-274: power by notification, ticks named, occlusion read")
     let engine = src("CallEngine.swift")
-    expect(engine.contains("CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier])") && engine.contains("CallEnergy.shared.sample()")
+    expect(engine.contains("CallEnergy.shared.begin(pids: [getpid(), p.processIdentifier], percent: { PowerWatch.percent })") && engine.contains("CallEnergy.shared.sample()")
            && engine.contains("CallEnergy.shared.add(pid: p.processIdentifier)"),
            "PB-274: the call's energy is measured from the start, at every status poll, with the tips engine")
     // taken next to brief, before the hop to the main thread (an Up next switch may start the next call meanwhile)
-    expect(engine.contains("let power = CallEnergy.shared.end()") && engine.contains(", power: power) }"),
-           "PB-274: recorderEnded takes the call's energy before the hop")
-    expect(src("AnalyticsTracker.swift").contains("Analytics.callEndedPower(base, power)"), "PB-274: call_ended gets on_battery and energy_mw")
+    expect(engine.contains("let power = CallEnergy.shared.end()") && engine.contains("let load = Analytics.callLoadFacts(minutes: mins, power: power,")
+           && engine.contains(", load: load) }"),
+           "PB-465: recorderEnded takes the call's load before the hop")
+    expect(src("AnalyticsTracker.swift").contains("Analytics.callEndedLoad(base, load)"), "PB-465: call_ended gets the call's load")
 }
 
 /// PB-354 (rules/asr.yaml > load_mode): the load mode Auto / Full / Light in asr_model.json, the power signals the

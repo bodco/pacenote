@@ -302,7 +302,8 @@ def test_usage_rules_and_app_send_asr_rtf_and_queue_peak():
     engine = (REPO / "app" / "Sources" / "LiveTips" / "CallEngine.swift").read_text(encoding="utf-8")
     assert "SpeechModel.rtfBucket(lastAsrRtf)" in engine and "SpeechModel.queueBucket(lastQueuePeak)" in engine
     core = (REPO / "app" / "Sources" / "LiveTipsCore" / "SpeechModel.swift").read_text(encoding="utf-8")
-    for b in ('"0-0.4"', '"0.4-0.6"', '"0.6-1"', '"1+"', '"21-100"', '"100+"'):
+    # PB-465: the server's bucket_rtf and bucket_queue (the app's own edges were dropped by the server)
+    for b in ('"0-0.5"', '"0.5-1"', '"1-2"', '"2+"', '"21+"'):
         assert b in core, b
 
 

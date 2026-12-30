@@ -465,13 +465,81 @@ public enum Analytics {
         return q
     }
 
-    /// PB-274: whether the call ran on battery (most of its status polls) and the bucket of its average power (app and
-    /// recorder, CallEnergy); no energy_mw when the Mac has no counter or the call was too short.
-    public static func callEndedPower(_ p: [String: Any], _ r: CallEnergy.Result?) -> [String: Any] {
-        guard let r else { return p }
+    /// PB-465: the raw facts of one call's load, the same keys the Windows shell gives the core (call --ended > load):
+    /// the recorder's numbers (status.json asr_rtf, queue_peak, load_mode, load_reason, asr_model), the call's polls
+    /// (CallEnergy) and the Mac's memory. They stay on the Mac; only callLoad's buckets go.
+    public static func callLoadFacts(minutes: Int, power: CallEnergy.Result?, asrRtf: Double?, queuePeak: Int?,
+                                     loadMode: String?, loadReason: String?, asrModel: String?,
+                                     memBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> [String: Any] {
+        var f: [String: Any] = ["minutes": minutes, "mem_bytes": memBytes]
+        if let asrRtf { f["asr_rtf"] = asrRtf }
+        if let queuePeak { f["queue_peak"] = queuePeak }
+        if let loadMode { f["load_mode"] = loadMode; f["load_reason"] = loadReason ?? NSNull() }
+        if let asrModel { f["asr_model"] = asrModel }
+        if let r = power {
+            if let s = r.batteryShare { f["battery_share"] = s }
+            f["all_battery"] = r.allBattery
+            if let mw = r.milliwatts { f["energy_mw"] = mw }
+            if let m = r.memPressure { f["mem_pressure"] = m }
+            if let s = r.swapPeakMB { f["swap_mb"] = s }
+            if let a = r.batteryStart { f["batt_start"] = a }
+            if let b = r.batteryEnd { f["batt_end"] = b }
+        }
+        return f
+    }
+
+    /// PB-465: the recorder's load_reason (nil = none) and asr_model (a repo id) from status.json, read in the call's
+    /// poll for call_ended (only callLoad's fixed words for them go); `read` is false when the file cannot be read.
+    public static func statusLoadWords(path: String) -> (read: Bool, reason: String?, model: String?) {
+        guard let d = FileManager.default.contents(atPath: path),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return (false, nil, nil) }
+        return (true, o["load_reason"] as? String, o["asr_model"] as? String)
+    }
+
+    /// PB-465: transcriber.load_decision's reasons; call_ended's load_reason adds none and other.
+    public static let loadReasons = ["manual", "benchmark", "battery", "thermal", "memory"]
+
+    /// PB-465: call_ended's load buckets from the raw facts (rules/analytics.yaml, the same block as the server's).
+    /// Mirror of livetips_m0.analytics.call_load_params; the vectors of spikes/m0/tests/fixtures/call_load_pb465.json
+    /// run on both. What is not known is left out; never a number, a path or free text.
+    public static func callLoad(_ f: [String: Any]) -> [String: String] {
+        func num(_ k: String) -> Double? {
+            guard let n = f[k] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            let d = n.doubleValue
+            return d.isFinite ? d : nil
+        }
+        var p: [String: String] = [:]
+        if let r = num("asr_rtf"), r >= 0, let b = SpeechModel.rtfBucket(r) { p["asr_rtf"] = b }
+        if let q = num("queue_peak"), q >= 0, let b = SpeechModel.queueBucket(Int(q)) { p["queue_peak"] = b }
+        if let s = num("battery_share"), s >= 0, s <= 1 { p["on_battery"] = bucketPct(s * 100) }
+        if let mw = num("energy_mw"), mw >= 0 { p["energy"] = mw < 300 ? "low" : mw <= 1000 ? "medium" : "high" }
+        if let m = f["mem_pressure"] as? String, ["normal", "warn", "critical"].contains(m) { p["mem_pressure"] = m }
+        if let mb = num("swap_mb"), mb >= 0 {
+            p["swap_peak"] = mb <= 0 ? "0" : mb < 1024 ? "0-1" : mb < 4096 ? "1-4" : mb < 8192 ? "4-8" : "8+"
+        }
+        if let bytes = num("mem_bytes"), bytes > 0 {
+            let gb = Int((bytes / 1_073_741_824).rounded(.down))
+            p["mem_class"] = gb < 16 ? "8" : gb < 24 ? "16" : gb < 32 ? "24" : gb < 64 ? "32" : "64+"
+        }
+        if let m = f["load_mode"] as? String, ["full", "light"].contains(m) {
+            p["load_mode"] = m
+            let r = f["load_reason"] as? String
+            p["load_reason"] = r == nil ? "none" : loadReasons.contains(r!) ? r! : "other"
+        }
+        if let name = SpeechModel.telemetryName(repo: f["asr_model"] as? String) { p["speech_model"] = name }
+        if f["all_battery"] as? Bool == true, let mins = num("minutes"), mins >= 5, let a = num("batt_start"),
+           let b = num("batt_end"), b >= 0, b <= a, a <= 100 {
+            let h = (a - b) / (mins / 60)
+            p["battery_per_hour"] = h <= 0 ? "0" : h < 10 ? "0-10" : h < 25 ? "10-25" : h < 50 ? "25-50" : "50+"
+        }
+        return p
+    }
+
+    /// PB-465: call_ended with the load buckets of `facts` (callLoadFacts) added.
+    public static func callEndedLoad(_ p: [String: Any], _ facts: [String: Any]?) -> [String: Any] {
+        guard let facts else { return p }
         var q = p
-        q["on_battery"] = r.onBattery
-        if let mw = r.milliwatts { q["energy_mw"] = CallEnergy.bucket(milliwatts: mw) }
+        for (k, v) in callLoad(facts) { q[k] = v }
         return q
     }
 
