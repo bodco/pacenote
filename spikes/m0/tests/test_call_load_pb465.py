@@ -101,7 +101,7 @@ def test_every_value_is_a_closed_word_of_the_catalog():
                  "mem_bytes": rnd.randint(1, 256) * 2 ** 30 - rnd.randint(0, 2 ** 29),
                  "load_mode": rnd.choice(["full", "light"]),
                  "load_reason": rnd.choice([None, "manual", "battery", "x"]),
-                 "asr_model": rnd.choice(["mlx-community/whisper-large-v3-turbo", "/Users/mike/models/x", "a"]),
+                 "asr_model": rnd.choice(["mlx-community/whisper-large-v3-turbo", "/Users/you/models/x", "a"]),
                  "all_battery": True, "batt_start": rnd.randint(0, 100), "batt_end": rnd.randint(0, 100)}
         p = an.call_load_params(facts)
         for k, val in p.items():

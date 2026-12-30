@@ -49,7 +49,7 @@ func callLoadPB465() {
     let none = Analytics.callLoadFacts(minutes: 0, power: nil, asrRtf: nil, queuePeak: nil, loadMode: nil, loadReason: nil, asrModel: nil, memBytes: 0)
     expect(Analytics.callLoad(none).isEmpty, "PB-465: nothing known, nothing sent")
     let path = Analytics.callLoad(Analytics.callLoadFacts(minutes: 30, power: nil, asrRtf: nil, queuePeak: nil, loadMode: "light",
-                                                          loadReason: "Memory pressure", asrModel: "/Users/mike/models/whisper"))
+                                                          loadReason: "Memory pressure", asrModel: "/Users/you/models/whisper"))
     expect(path["speech_model"] == "other" && path["load_reason"] == "other" && !path.values.contains { $0.contains("/") },
            "PB-465: a model path or a free reason goes as other")
     expect(Analytics.callLoad(["all_battery": true, "minutes": 30, "batt_start": 60, "batt_end": 45])["battery_per_hour"] == "25-50"
