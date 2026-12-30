@@ -9346,6 +9346,65 @@ func refreshRunPB131() async {
               "/opt/homebrew/bin/python3 other.py"]
     expect(ComponentRefresh.pythonJobs(commands: ps, root: root) == [ps[1], ps[3]], "PB-131 r1: prep and mirror jobs hold the refresh")
     expect(ComponentRefresh.pythonJobs(commands: ps, root: root + "/").count == 2 && ComponentRefresh.pythonJobs(commands: ps, root: "").isEmpty, "PB-131 r1: root with or without slash")
+    // PB-461: the SX3 worker lives as long as the person is signed in, so it never holds the refresh (it is stopped for
+    // it); a one-shot script that imports the sx3 package (python -c) and the Ask your Mac link still hold it
+    let sx3 = root + "/.venv/bin/python -u -m livetips_m0.sx3.worker"
+    let inline = root + "/.venv/bin/python -c from livetips_m0.sx3.workspace import Workspace"
+    let link = root + "/.venv/bin/python -u -m livetips_m0.apps_link serve"
+    expect(ComponentRefresh.pythonJobs(commands: ps + [sx3], root: root) == [ps[1], ps[3]], "PB-461: the SX3 worker does not hold the refresh for good")
+    expect(ComponentRefresh.pythonJobs(commands: [sx3, inline, link], root: root) == [inline, link], "PB-461: a one-shot sx3 script and the apps link still hold it")
+    expect(ComponentRefresh.services(commands: ps + [sx3, inline], root: root) == ["livetips_m0.sx3.worker"]
+           && ComponentRefresh.services(commands: ps + [inline], root: root).isEmpty
+           && ComponentRefresh.services(commands: ["/opt/homebrew/bin/python3 -m livetips_m0.sx3.worker"], root: root).isEmpty,
+           "PB-461: the running worker is seen as a service, an inline script or another Python is not")
+    // the log line names a module or a script, never an argument (a call file)
+    expect(ComponentRefresh.jobName(sx3, root: root) == "livetips_m0.sx3.worker" && ComponentRefresh.jobName(ps[1], root: root) == "lt"
+           && ComponentRefresh.jobName(ps[3], root: root) == "notion_mirror.py" && ComponentRefresh.jobName(inline, root: root) == "python -c",
+           "PB-461: a job is named by its module or script only")
+    expect(!ComponentRefresh.jobName(ps[1], root: root).contains("x.md"), "PB-461: no call file in the log line")
+    // stop at a safe point, refresh, start again
+    final class Svc { var running = true; var busy = false; var dies = true; var log: [String] = [] }
+    func service(_ v: Svc) -> ComponentRefresh.Service {
+        ComponentRefresh.Service(name: "livetips_m0.sx3.worker", running: { v.running }, busy: { v.busy },
+                                 hold: { v.log.append("hold"); if v.dies { v.running = false } },
+                                 release: { again in v.log.append(again ? "start" : "release"); if again { v.running = true } })
+    }
+    var v = Svc()
+    var s = await ComponentRefresh.withServicesStopped([service(v)], gone: { _ in !v.running }, refresh: {
+        v.log.append(v.running ? "refresh under a running worker" : "refresh"); return .done(updated: ["venv"]) })
+    expect(s == .ran(.done(updated: ["venv"])) && v.log == ["hold", "refresh", "start"] && v.running, "PB-461: the worker stops, the refresh runs, the worker starts again")
+    // an upload in flight: nothing is stopped, no refresh, the next tick tries again
+    v = Svc(); v.busy = true
+    s = await ComponentRefresh.withServicesStopped([service(v)], gone: { _ in !v.running }, refresh: { v.log.append("refresh"); return .done(updated: []) })
+    expect(s == .busy("livetips_m0.sx3.worker") && v.log.isEmpty && v.running, "PB-461: an upload in flight is never cut, the refresh waits")
+    // a worker that does not end: no swap under it, and it is released
+    v = Svc(); v.dies = false
+    s = await ComponentRefresh.withServicesStopped([service(v)], gone: { _ in !v.running }, refresh: { v.log.append("refresh"); return .done(updated: []) })
+    expect(s == .stillRunning("livetips_m0.sx3.worker") && v.log == ["hold", "start"], "PB-461: a worker still running means no refresh")
+    // a worker that was not running is held during the refresh (no lazy start) and not started after it
+    v = Svc(); v.running = false
+    s = await ComponentRefresh.withServicesStopped([service(v)], gone: { _ in false }, refresh: { v.log.append("refresh"); return .waiting(updated: []) })
+    expect(s == .ran(.waiting(updated: [])) && v.log == ["hold", "refresh", "release"] && !v.running, "PB-461: a stopped worker stays stopped, the hold is released")
+    // an upload whose wait timed out is still in flight until the worker answers it (or ends)
+    let hub = SX3Hub(idPrefix: "u", send: { _ in true }, mode: SX3Hub.ModePorts(slug: { _ in nil }, write: { _, _ in false }, read: { _ in nil }))
+    let up1 = hub.newID()
+    let late = try? await hub.request(.uploadPending(id: up1, project: "srv-1", workspace: "/s/w"), timeout: 0.2)
+    expect(late == nil && hub.waitingCount == 0 && hub.unanswered(within: 3600) == 1, "PB-461: a timed-out upload still counts as in flight")
+    expect(hub.unanswered(within: 3600, now: Date().addingTimeInterval(7200)) == 0, "PB-461: an answer lost for over an hour does not hold the refresh")
+    hub.receive(id: up1, event: .error(code: "offline", message: ""))
+    expect(hub.unanswered(within: 3600) == 0, "PB-461: the late answer ends it")
+    _ = try? await hub.request(.uploadPending(id: hub.newID(), project: "srv-1", workspace: "/s/w"), timeout: 0.2)
+    hub.exited()
+    expect(hub.unanswered(within: 3600) == 0, "PB-461: the worker's exit ends it")
+    expect(ComponentRefresh.jobName(root + "/.venv/bin/python " + root + "/bin/lt prep -m Mike", root: root) == "lt"
+           && ComponentRefresh.jobName(root + "/.venv/bin/python -m ../calls/x.md", root: root) == "python -m",
+           "PB-461: a script's own -m and an odd module are never logged")
+    // a refresh that waits: one line after 24 hours, then no more
+    let w0 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(!ComponentRefresh.holdLogDue(waitingSince: w0, logged: false, now: w0.addingTimeInterval(23 * 3600)), "PB-461: no line before 24 hours")
+    expect(ComponentRefresh.holdLogDue(waitingSince: w0, logged: false, now: w0.addingTimeInterval(86_400)), "PB-461: one line after 24 hours")
+    expect(!ComponentRefresh.holdLogDue(waitingSince: w0, logged: true, now: w0.addingTimeInterval(3 * 86_400))
+           && !ComponentRefresh.holdLogDue(waitingSince: nil, logged: false, now: w0), "PB-461: only once, and only while waiting")
     // fix round 1: a Python swap cut short is out of date, so the background run repairs it
     expect(ComponentRefresh.action("MISSING an update of Python was cut short: will be repaired") == .update, "PB-131 r1: a cut swap is repaired")
 }
