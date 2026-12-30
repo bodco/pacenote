@@ -699,3 +699,21 @@ items:
     title_uk: "Pacenote каже, чого бракує"
     body_en: "Without the components or a connected AI you see one clear sentence and a button that fixes it, not a system error."
     body_uk: "Без компонентів або підключеного AI ви бачите одне зрозуміле речення і кнопку, що це виправляє, а не системну помилку."
+  - id: lighter_calls
+    version: 0.36.4
+    title_en: "Calls are lighter on your Mac"
+    title_uk: "Дзвінки менше навантажують Mac"
+    body_en: "The speech model keeps less memory during a call. In Light mode the local AI engine closes and the language is checked less often."
+    body_uk: "Модель мовлення тримає менше памʼяті під час дзвінка. У легкому режимі локальний рушій AI закривається, а мова перевіряється рідше."
+  - id: still_call_window
+    version: 0.36.4
+    title_en: "A still call window on battery"
+    title_uk: "Спокійне вікно дзвінка на батареї"
+    body_en: "On battery, in Light mode or behind other windows, the moving marks of the call window stand still. Listening and Paused still look different."
+    body_uk: "На батареї, у легкому режимі або за іншими вікнами рухомі позначки вікна дзвінка стоять на місці. Стани «Слухаю» і «Пауза» і далі легко розрізнити."
+  - id: update_while_signed_in
+    version: 0.36.4
+    title_en: "Components update while you stay signed in"
+    title_uk: "Компоненти оновлюються без виходу з акаунта"
+    body_en: "After an app update the components and the right speech model for your Mac arrive in the background, never during a call."
+    body_uk: "Після оновлення застосунку компоненти і відповідна для вашого Mac модель мовлення завантажуються у фоні, ніколи під час дзвінка."

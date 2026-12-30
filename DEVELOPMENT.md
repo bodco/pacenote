@@ -897,7 +897,7 @@ as large as its memory limit. The model itself (MLX active memory) does not grow
 0.36.3: `proc_listallpids` returns the number of pids, and the sampler divided it by 4 as if it were bytes, so it saw
 about a sixteenth of the processes, and the old ones (a long-running app, its recorder) were the ones left out.
 Pacenote's own parts, the app itself included, were often missing from a line, and the load of Pacenote (and so
-`other_cpu_pct`, the Mac's load minus Pacenote's) was wrong. **The first release after 0.36.3 is the first with right
+`other_cpu_pct`, the Mac's load minus Pacenote's) was wrong. **0.36.4, the first release after 0.36.3, is the first with right
 numbers.** Do not compare `perf.jsonl` and `perf-calls.jsonl` of 0.36.3 or older with newer ones (the `n` of a role,
 the CPU, memory, disk and energy of the parts, `other_cpu_pct`); the machine-level fields (load, power, thermal state,
 memory pressure, swap, `sys_cpu_pct`, GPU) were right before. A part whose role could not be read at its first sight is
