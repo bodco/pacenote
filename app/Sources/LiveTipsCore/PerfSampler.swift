@@ -363,7 +363,15 @@ public final class PerfSampler: @unchecked Sendable {
     public static let phases = ["call", "after_call", "idle"]
 
     private struct Counters { var cpuNs: UInt64; var disk: UInt64; var wake: UInt64; var nj: UInt64 }
-    private struct Seen { var start: UInt64; var role: String?; var prev: Counters? }
+    private struct Seen { var start: UInt64; var role: String?; var prev: Counters?; var tries = 1 }
+
+    /// How many readings ask for a role the Mac would not give (a path or arguments that could not be read); then it is none.
+    public static let roleTries = 4
+
+    /// What reading a process's role gave: a role, a settled "none" (read fine, not Pacenote's), or "unread" (the Mac
+    /// refused the path or the arguments just now; asked again at a later reading).
+    public enum RoleRead: Equatable { case role(String), none, unread }
+    public typealias RoleReader = @Sendable (Int32) -> RoleRead
     private struct Acc { var n = 0; var cpuNs: UInt64 = 0; var mem: UInt64 = 0; var disk: UInt64 = 0; var wake: UInt64 = 0; var nj: UInt64 = 0; var hasNj = false }
     private let queue = DispatchQueue(label: "pacenote.perf", qos: .utility)
     private var timer: DispatchSourceTimer?
@@ -389,11 +397,13 @@ public final class PerfSampler: @unchecked Sendable {
     private let idleEvery: TimeInterval
     private let afterFor: TimeInterval
     private let idleAt: Double
+    private let readRole: RoleReader
 
     /// `mainThread`: the Mach port of the app's main thread (0: its share is not read).
     public init(interval: TimeInterval = PerfSampler.interval, idleInterval: TimeInterval = PerfSampler.idleInterval,
-                afterCall: TimeInterval = PerfSampler.afterCall, idleCpu: Double = PerfSampler.idleCpu, mainThread: mach_port_t = 0) {
-        every = interval; idleEvery = idleInterval; afterFor = afterCall; idleAt = idleCpu; mainPort = mainThread
+                afterCall: TimeInterval = PerfSampler.afterCall, idleCpu: Double = PerfSampler.idleCpu, mainThread: mach_port_t = 0,
+                roleReader: @escaping RoleReader = PerfSampler.roleRead) {
+        every = interval; idleEvery = idleInterval; afterFor = afterCall; idleAt = idleCpu; mainPort = mainThread; readRole = roleReader
     }
 
     /// The app's main thread, told once at launch from the main thread itself.
@@ -538,15 +548,32 @@ public final class PerfSampler: @unchecked Sendable {
         var parent: [Int32: Int32] = [:]
         var fresh: [Int32] = []                  // seen for the first time, with no role of their own
         let me = getpid()
-        let pids = Self.allPids()
+        let pids = Self.listPids()
         for pid in pids {
             var info = proc_bsdinfo()
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { continue }
             let start = info.pbi_start_tvsec &* 1_000_000 &+ info.pbi_start_tvusec
             if seen[pid] == nil || seen[pid]!.start != start {
-                let role = pid == me ? "app" : Self.roleOf(pid: pid)
-                seen[pid] = Seen(start: start, role: role, prev: nil)
+                var role: String? = "app"
+                var tries = Self.roleTries
+                if pid != me {
+                    switch readRole(pid) {
+                    case .role(let r): role = r
+                    case .none: role = nil
+                    case .unread: role = nil; tries = 1
+                    }
+                }
+                seen[pid] = Seen(start: start, role: role, prev: nil, tries: tries)
                 if role == nil { fresh.append(pid) }
+            } else if seen[pid]!.tries < Self.roleTries {
+                // the Mac would not tell the role last time (a part of Pacenote may hold "helpers" meanwhile): ask again,
+                // a role that was read or a settled "none" is never asked again
+                switch readRole(pid) {
+                case .role(let r): seen[pid]?.role = r; seen[pid]?.tries = Self.roleTries
+                case .none: seen[pid]?.tries = Self.roleTries
+                case .unread: seen[pid]?.tries += 1
+                }
+                if seen[pid]?.role == nil { fresh.append(pid) }
             }
             parent[pid] = Int32(truncatingIfNeeded: info.pbi_ppid)
             alive.insert(pid)
@@ -658,13 +685,23 @@ public final class PerfSampler: @unchecked Sendable {
 
     // MARK: kernel readers
 
-    private static func allPids() -> [Int32] {
-        let bytes = proc_listallpids(nil, 0)
-        guard bytes > 0 else { return [] }
-        var pids = [Int32](repeating: 0, count: Int(bytes) / MemoryLayout<Int32>.size + 64)
-        let got = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
-        guard got > 0 else { return [] }
-        return Array(pids.prefix(Int(got) / MemoryLayout<Int32>.size).filter { $0 > 0 })
+    /// Every pid on the Mac. `proc_listallpids` takes the buffer's size in bytes but returns a NUMBER of pids (PB-464: it
+    /// was divided by the size of a pid as if it were bytes, which kept a sixteenth of the list). The buffer has room for
+    /// the processes started between the count and the read; a buffer that came back full is made larger and read again.
+    public static func listPids() -> [Int32] {
+        var count = Int(proc_listallpids(nil, 0))
+        guard count > 0 else { return [] }
+        var last: [Int32] = []
+        for _ in 0..<3 {
+            let room = count + count / 4 + 64
+            var pids = [Int32](repeating: 0, count: room)
+            let got = Int(proc_listallpids(&pids, Int32(room * MemoryLayout<Int32>.size)))
+            guard got > 0 else { return last }
+            last = pids.prefix(min(got, room)).filter { $0 > 0 }
+            if got < room { break }
+            count = room * 2                               // full: there may be more
+        }
+        return last
     }
 
     private static func rusage(pid: Int32) -> rusage_info_v6? {
@@ -724,12 +761,14 @@ public final class PerfSampler: @unchecked Sendable {
         return best
     }
 
-    private static func roleOf(pid: Int32) -> String? {
+    public static func roleRead(pid: Int32) -> RoleRead {
         var buf = [CChar](repeating: 0, count: 4096)
-        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
+        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return .unread }
         let path = String(cString: buf)
-        guard PerfRole.isCandidate(path: path) else { return nil }
-        return PerfRole.classify(path: path, args: arguments(pid: pid))
+        guard PerfRole.isCandidate(path: path) else { return .none }
+        let args = arguments(pid: pid)
+        if let role = PerfRole.classify(path: path, args: args) { return .role(role) }
+        return args.isEmpty ? .unread : .none
     }
 
     /// argv of a process (KERN_PROCARGS2), only to match it against the role rules; never stored or logged.
