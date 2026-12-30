@@ -193,12 +193,35 @@ def test_launch_and_quit_facts(data):
     assert an.launch(data, "0.25.0", None, False, {}, None, now=NOW + 180)["crashed"] is False
 
 
+def test_an_update_install_writes_the_clean_mark_before_the_installer_ends_the_app():
+    """PB-471, the found cause: on Windows the updater starts the installer and ends the shell at once
+    (std::process::exit(0) in tauri-plugin-updater's install), so RunEvent::Exit and its `quit` step never run and the
+    next start said the previous session crashed. Every update install of the shell has to write the clean mark from
+    the updater's on_before_exit hook. On the base `pn_update_install` calls `download_and_install` on `app.updater()`,
+    which has no hook, and this test fails there."""
+    shell = REPO / "win" / "app" / "src-tauri" / "src"
+    if not shell.is_dir():
+        pytest.skip("no Windows shell in this checkout")
+    src = (shell / "lib.rs").read_text(encoding="utf-8")
+    start = src.index("async fn pn_update_install(")
+    body = src[start:src.index("\n}\n", start)]
+    assert ".updater()" not in body, "the plain updater has no on_before_exit hook"
+    hook = body.find(".on_before_exit(")
+    assert hook >= 0 and "mark_clean(" in body[hook:body.find(".build()", hook)], "the hook writes the clean mark"
+    assert body.index(".on_before_exit(") < body.index("download_and_install(")
+    for f in sorted(shell.glob("*.rs")):
+        text = f.read_text(encoding="utf-8")
+        installs = text.count("download_and_install(") + text.count(".install(&bytes")
+        assert installs <= text.count(".on_before_exit("), f"{f.name}: an update install without the clean mark hook"
+
+
 def test_a_clean_mark_alone_ends_a_session_without_a_crash(data):
-    """PB-471: restart, update install and Windows sign-out or shutdown end the app without the Exit event, so the shell
-    writes the clean mark by itself (op `clean`: no events, no session, no network); a killed process writes nothing."""
+    """PB-471: the update install ends the app without the Exit event, so the shell writes the clean mark by itself
+    (op `clean`: no events, no session, no network), also when the Exit's `quit` step failed; a killed process writes
+    nothing."""
     an.consent(data, True, {}, None, {}, NOW)
     an.launch(data, "0.36.1", None, False, {}, None, now=NOW)
-    assert an.main(["clean"]) == 0                                    # a restart, an update or a session end
+    assert an.main(["clean"]) == 0                                    # an update install
     assert an.load_state(data)["analytics.cleanQuit"] is True
     ok = an.launch(data, "0.36.1", None, False, {}, None, now=NOW + 60)
     assert ok["crashed"] is False

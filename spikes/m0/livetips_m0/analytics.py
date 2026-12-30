@@ -1040,9 +1040,10 @@ def snapshot(data: Path, facts: dict, ui_lang: str, signed_in: bool, policy: Dic
 
 
 def mark_clean(data: Path, clean: bool = True) -> dict:
-    """PB-471: only the clean-quit mark, no event, no session, no network. The shell writes it where the app ends without
-    the Exit event (restart, update install, Windows sign-out or shutdown) and takes it back (`clean=False`) when an
-    install failed and the app goes on. A killed process writes nothing, so the next launch still says crash."""
+    """PB-471: only the clean-quit mark, no event, no session, no network. The Windows shell writes it right before the
+    updater's installer ends the app (no Exit event comes then) and at Exit when the `quit` step failed, and takes it
+    back (`clean=False`) when an install failed and the app goes on. A killed process writes nothing, so the next
+    launch still says crash."""
     with filelock.locked(lock_path(data)):
         st = load_state(data)
         st["analytics.cleanQuit"] = bool(clean)
