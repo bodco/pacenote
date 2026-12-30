@@ -581,12 +581,15 @@ final class CallEngine {
             // PB-164 (fix round 11, review finding 5): the steps that run once per call (the first recording: prep check,
             // tips engine, consent) or after a crash of the tips engine (at most 5 times) are their own function, so the
             // once-a-second part above stays a clean root of the call graph guard; each call here is behind its flag.
+            // PB-462: this call's load mode is known and differs from the engine's hold (Light lets the engine go)
+            let embedDue = LightEmbed.changes(LightEmbed.light(loadMode: st.loadMode, state: st.state, file: st.file), releasing: p.embedLight)
+                && (p.resume == nil || p.accepted != nil)
             let firstReady = !p.sidecarStarted && st.file != nil && ["recording", "loading_model", "standby"].contains(st.state)
                 && (p.resume == nil || p.accepted != nil)
             let consentDue = !p.consentDone && !p.adopting && st.state == "recording"
             let restartDue = p.sidecarStarted && !p.adopting && p.apiAllowed && st.state == "recording" && st.file != nil
                 && self.sidecar.map { !$0.isRunning } == true && self.sidecarRestarts < 5
-            if firstReady || consentDue || restartDue { pollStartSteps(st, p) }
+            if firstReady || consentDue || restartDue || embedDue { pollStartSteps(st, p) }
             if ended { pollEnded(t, st, p, saved: saved) }
     }
 
@@ -638,6 +641,11 @@ final class CallEngine {
                     AppLog.app("tips engine: stopped 5 times, tips are off for this call (see tips-engine.log)")
                     self.notifyFromLogTail("tips-engine.log", key: "preflight.tipsDown")
                 }
+            }
+            // PB-462: a Light call releases the embedding engine (no line embedding); Full holds it again
+            if let light = LightEmbed.light(loadMode: st.loadMode, state: st.state, file: st.file),
+               LightEmbed.changes(light, releasing: p.embedLight), p.resume == nil || p.accepted != nil {
+                p.embedLight = light; LocalAIService.shared.lightForCall(light)
             }
     }
 
@@ -748,7 +756,7 @@ final class CallEngine {
             // card; it is stopped only if it hangs (P2 26.10).
             let sc = s.sidecar
             DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
-            if let file = s.file { self.writeQuality(file: file, after: sc, facts: s.quality) }      // PB-91
+            if let file = s.file { self.writeQuality(file: file, after: sc, facts: s.quality, light: p.embedLight) }      // PB-91
             if !self.isRunning {           // PB-262: a next call started meanwhile keeps them paused until it ends
                 IndexService.shared.resume()
                 LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
@@ -1773,7 +1781,7 @@ final class CallEngine {
     /// said check only talks to the built-in embedding server on 127.0.0.1, nothing leaves the Mac.
     /// Starts once the tips engine has ended (it writes its last cards then, 25 s at most), in the background; the notes
     /// and Notion never wait for it. Any failure only leaves a line in logs/quality.log.
-    func writeQuality(file: String, after engine: Process?, facts: [String]) {
+    func writeQuality(file: String, after engine: Process?, facts: [String], light: Bool = false) {
         let c = config
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
@@ -1805,7 +1813,10 @@ final class CallEngine {
             let log = FileHandle.forAppending(path: logPath)
             p.standardOutput = FileHandle.nullDevice           // the numbers are in quality.json; the log keeps errors only
             p.standardError = log
-            p.terminationHandler = { _ in try? log?.close() }    // one log handle per call, closed when the run ends
+            // one log handle per call, closed when the run ends. PB-462: after a Light call the engine this check woke
+            // is released as the recorder releases it after a Full call (it quits 40 s after its last use)
+            let release = LocalAIService.builtinURL + LightEmbed.afterCallReleasePath
+            p.terminationHandler = { _ in try? log?.close(); if light { _ = LocalAIService.get(release) } }
             do { try p.run() } catch { try? log?.close(); AppLog.app("quality: not started (\(error.localizedDescription))") }
         }
     }
@@ -2533,5 +2544,6 @@ final class CallPoll {
     var consentDone = false
     var accepted: Int?            // PB-130: the continue count the recorder accepted (its status resumed_n)
     var reading = false           // the status file is being read off the main thread
+    var embedLight = false        // PB-462: this part let the embedding engine go (a Light call); each part starts holding
     init(resume: ResumableCall?, apiAllowed: Bool) { self.resume = resume; self.apiAllowed = apiAllowed }
 }

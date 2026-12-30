@@ -134,12 +134,36 @@ final class LocalAIService: @unchecked Sendable {
     /// and starts it again if it is gone.
     func holdForCall(_ on: Bool) {
         keepAlive?.invalidate(); keepAlive = nil
+        lightCall = false
         guard on, embedded else { return }
         keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in let span = ActionTrail.span(UITimerPolicy.tickName("local_ai_keepalive")); defer { span.end() }
-            guard let self else { return }
+            guard let self, !self.lightCall else { return }
             DispatchQueue.global(qos: .utility).async {
-                if !Self.get(Self.builtinURL + "/api/keepalive") { self.ensureInBackground() }     // PB-164: started off the main thread, as at a call start
+                // PB-164: started off the main thread, as at a call start; PB-462: never one a Light call let go
+                if !Self.get(Self.builtinURL + "/api/keepalive"), !self.lightCall { self.ensureInBackground() }
             }
+        }
+    }
+
+    /// PB-462: the call turned out Light (LightEmbed): no line embedding, so the keepalive stops and the engine is
+    /// released (it quits 20 s after its last use), again every minute, so one woken on demand meanwhile
+    /// goes too. A release never wakes the engine. Full again: the hold and the keepalive come back.
+    private(set) var lightCall = false
+    func lightForCall(_ light: Bool) {
+        guard embedded, light != lightCall else { return }
+        if !light {
+            let hold = Self.builtinURL + LightEmbed.holdPath
+            DispatchQueue.global(qos: .utility).async { _ = Self.get(hold) }
+            holdForCall(true)
+            return
+        }
+        keepAlive?.invalidate(); keepAlive = nil
+        lightCall = true
+        AppLog.app("local AI: Light call, the embedding engine is let go")
+        let release = Self.builtinURL + LightEmbed.releasePath
+        DispatchQueue.global(qos: .utility).async { _ = Self.get(release) }
+        keepAlive = Timer.scheduledTimer(withTimeInterval: LightEmbed.everyS, repeats: true) { _ in let span = ActionTrail.span(UITimerPolicy.tickName("local_ai_release")); defer { span.end() }
+            DispatchQueue.global(qos: .utility).async { _ = Self.get(release) }
         }
     }
 

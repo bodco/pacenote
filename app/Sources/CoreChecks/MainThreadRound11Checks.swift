@@ -65,7 +65,7 @@ func mainThreadRound11PB164() {
     let ce = read("LiveTips/CallEngine.swift")
     expect(!MainThreadIOBaseline.startLater.contains("CallEngine.pollTick")
            && MainThreadIOBaseline.periodicRoots.contains("CallEngine.pollTick"), "PB-164 r11: pollTick is checked, not cut")
-    expect(ce.contains("if firstReady || consentDue || restartDue { pollStartSteps(st, p) }")
+    expect(ce.contains("if firstReady || consentDue || restartDue || embedDue { pollStartSteps(st, p) }")   // PB-462: embedDue
            && ce.contains("if ended { pollEnded(t, st, p, saved: saved) }"),
            "PB-164 r11: pollTick calls its once-per-call steps only behind their flags")
     expect(ce.contains("&& self.sidecarRestarts < 5\n            if firstReady"), "PB-164 r11: tips engine restarts stay capped at 5")
