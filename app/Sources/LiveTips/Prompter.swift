@@ -60,6 +60,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     var pageReady = false
     var pending: [String] = []
     var lastStatus = ""
+    var lastCalm: String?      // PB-467: the last setCalm line pushed
     var ticks = 0
     var isSplit = false              // presentation split view: slide cards on one side, tips on the other
     var baseWidth: CGFloat = 0       // window width before the split, restored when it ends
@@ -167,6 +168,16 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         NotificationCenter.default.addObserver(forName: .pnStyleChanged, object: nil, queue: .main) { [weak self] _ in
             self?.web?.evaluateJavaScript("window.LiveTips && LiveTips.setStyle('\(PNThemeModel.shared.style.rawValue)')", completionHandler: nil)
             MainActor.assumeIsolated { self?.reapplyAppearance() }     // 0.23.0: the title bar buttons follow the style too
+        }
+
+        // PB-467: on battery or with the window covered or minimized the page's endless animations stand still (the page adds
+        // Light mode and a hidden page itself; the Windows shell sends the same setCalm)
+        NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.pushCalm()
+        }
+        // the web view moves between the card's panel and the window (Expand), so any window's change is looked at
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] n in
+            if let w = n.object as? NSWindow, w === self?.web?.window { self?.pushCalm() }
         }
 
         web = WKWebView(frame: NSRect(origin: .zero, size: window.contentView?.bounds.size ?? window.frame.size), configuration: cfg)
@@ -714,6 +725,18 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         for js in queued { web.evaluateJavaScript(js, completionHandler: nil) }
         pushNotice()           // 0.26.0: a notice that came before the page loaded
         pushAsk()              // 0.26.0 (block 2): an open question (the card became the window, or the page reloaded)
+        lastCalm = nil; pushCalm()      // PB-467: a reloaded page knows nothing of the battery or the cover
+    }
+
+    /// PB-467: LiveTips.setCalm({battery, covered}), only when one of them changed (the same line the Windows shell builds).
+    func pushCalm() {
+        guard !args.demo, !ShotDemo.active else { return }
+        let host: NSWindow? = web?.window ?? window      // the card's panel or the window, wherever the page is now
+        let covered = host.map { !$0.isVisible || $0.isMiniaturized || !$0.occlusionState.contains(.visible) } ?? false
+        let js = "window.LiveTips && LiveTips.setCalm({battery:\(PowerState.onBattery),covered:\(covered)})"
+        guard js != lastCalm else { return }
+        lastCalm = js
+        push(js)
     }
 
     /// 0.26.0 (block 2): the open question asked in the tips as a row in the card or a strip in the window; null hides it.
