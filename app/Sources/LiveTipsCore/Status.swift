@@ -98,6 +98,9 @@ public struct EngineStatus {
     public var queuePeak: Int?
     /// PB-354: the median lag of the last lines (status asr_lag_s); nil when unknown or the file is over 10 s old
     public var asrLagS: Double?
+    /// PB-462: this call's load mode as the recorder decided it (status load_mode, "light" or "full"); nil from a
+    /// recorder before PB-354 or before the recorder wrote it.
+    public var loadMode: String?
     public var pmSpeakingInStandby: Bool { state == "standby" && standbyMeS >= 30 }
     /// PB-130: the live timers count from here: the current part's start, so the gap between the parts never counts.
     public var liveSince: Date? { (resumedAt ?? startedAt).flatMap { ISO8601DateFormatter().date(from: $0) } }
@@ -130,6 +133,7 @@ public struct EngineStatus {
         s.standbyMeS = (o["standby_me_s"] as? NSNumber)?.doubleValue ?? 0
         s.asrRtf = (o["asr_rtf"] as? NSNumber)?.doubleValue
         s.queuePeak = (o["queue_peak"] as? NSNumber)?.intValue
+        s.loadMode = o["load_mode"] as? String
         s.asrLagS = (mtime.map { Date().timeIntervalSince($0) <= 10 } ?? false) ? (o["asr_lag_s"] as? NSNumber)?.doubleValue : nil
         // model-tips engine numbers (state/llm.json next to status.json)
         let llm = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("llm.json")

@@ -293,6 +293,7 @@ One row for every CHANGELOG entry of those versions that names the Mac or both (
 
 | Version | Entry (its first 40 characters) | Row | Windows | Proof | Gap | Note |
 |---|---|---|---|---|---|---|
+| Unreleased | Fixed on the Mac and on Windows: a Light | H14c | Done | `win/app/src-tauri/src/embed.rs`; `win/app/src-tauri/src/lib.rs` | - | `embed::LightHold` in the call loop releases the engine (`/api/release?after=20`) once status `load_mode` is light, again every minute, and after the quality check (`after=40`), as the Mac's `LightEmbed` (PB-462). |
 | Unreleased | Fixed: your quick reply no longer carrie | A10 | Same core | `recorder/src/transcriber.py`; `win/app/src-tauri/src/call.rs` | - | `echo_cut` and `Writer.add` (PB-442) are in the recorder, which `call.rs` starts for every call. |
 | Unreleased | Mac: Help > Demo call and Demo presentat | H24 | Missing | - | M11 | Windows has no demo call or demo presentation (no match in win/app/src), so there is no window that could stay white. |
 | Unreleased | A move to the server no longer stops as  | G8 | Done | `win/app/src/storage.tsx`; `spikes/m0/livetips_m0/sx3/migrate.py`; `win/app/src-tauri/src/sx3.rs` | - | `moveStopWords` and `moveEndWords` put the engine's counts into words; the reasons come from the core's migrate report. |

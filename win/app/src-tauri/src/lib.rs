@@ -869,6 +869,8 @@ fn pn_call_start(
         // W15 (A22, PB-262): the recorder saved the call and finishes its tail in the background; the call ends for the
         // window now and the slot is free for the next call, the after-call work waits for the recorder's exit
         let mut tail: Option<Child> = None;
+        // PB-462: a Light call lets the embedding engine go (released at once and every minute); Full is as before
+        let mut light_hold = embed::LightHold::default();
         let ok = loop {
             tick += 1;
             let status = call::read_status(&data);
@@ -889,6 +891,9 @@ fn pn_call_start(
                     }
                     let _ = app.emit("pn://call-status", v.clone());
                     last = Some(v);
+                }
+                if let Some(route) = light_hold.step(&s, std::time::Instant::now()) {
+                    std::thread::spawn(move || embed::life_at(embed::PORT, &route));
                 }
                 live.feed(&app, &s, &python, &core_root);
                 notices::feed_status(&app, &s);
@@ -918,6 +923,7 @@ fn pn_call_start(
             let _ = tick;
             std::thread::sleep(std::time::Duration::from_millis(500));
         };
+        let was_light = light_hold.was_light();
         if tail.is_none() {
             if let Ok(mut g) = slot.lock() {
                 *g = None;
@@ -975,6 +981,10 @@ fn pn_call_start(
                     tips::log_window(&data, &format!("storage: the call's files were not registered: {}", reg["error"]));
                 }
                 write_quality(&app, &python, &core_root, &data, std::path::Path::new(&file));
+                // PB-462: after a Light call the engine the quality check woke goes as after a Full call (40 s)
+                if was_light {
+                    embed::life_at(embed::PORT, embed::AFTER_CALL_RELEASE);
+                }
                 let md = PathBuf::from(&file);
                 let notes_ok = write_notes(&app, &python, &core_root, &data, &identifier2, md.clone());
                 // slice 4 (C8): the call's page in Notion, once its notes are there (nothing when Notion is not connected)
