@@ -97,6 +97,22 @@ lang_check:
   first_segments: 3
   pause_s: 20.0
   recheck_every: 8
+# PB-267, PB-466: the offer to change the call's language (recorder/src/language_offer.py) runs the speech model's
+# language detector itself on a channel with one language. It checks every sample_every-th segment (a check is a full
+# encoder pass: about 17.7 percent of the model's time at 2 s per check and 3.1 s per decode, the 17 percent of a 17
+# minute call on 28.12), and every segment while another language was heard in the last minute (one hit on a short
+# noisy segment keeps all checks on for 60 s: the minutes with up to 7 of 8 phrases checked). In Light mode on a call
+# with one allowed language, once light_settle_s seconds passed since the start (or the last language switch), only
+# every light_every-th segment that can be checked (at least 1 s of speech, transcription not behind) is checked: about
+# 4 percent. An unsure decode or a line the decode marked as translated is checked at once (never more often than
+# every sample_every-th), and a hit (or a line in another script) turns every check back on for the minute. A
+# change of language with no such sign is offered after at most light_every checkable phrases plus the usual 20 s of
+# it. Full mode and calls with several languages: unchanged (PB-345: never rarer there). Mirrored in
+# recorder/src/language_offer.py (RULES); spikes/m0/tests/test_language_offer_light_pb466.py keeps the two in step.
+language_offer:
+  sample_every: 3
+  light_settle_s: 180.0
+  light_every: 16
 
 # PB-355 (research P-17): speaker voices only with headroom. With a measured RTF over live_max_rtf (asr_model.json for
 # the call's model and power state at the start, or this call's own measure once it holds first_run call_min_audio_s)
