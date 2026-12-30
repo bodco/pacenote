@@ -56,14 +56,14 @@ func callLoadPB465() {
            && Analytics.callLoad(["all_battery": false, "minutes": 30, "batt_start": 60, "batt_end": 45])["battery_per_hour"] == nil,
            "PB-465: battery_per_hour only when the whole call ran on battery")
 
-    // 4. the reason and the speech model are read from status.json in the call's poll (round 2: not through EngineStatus)
+    // 4. the reason and the speech model are read with the rest of status.json, off the main thread
     let st = FileManager.default.temporaryDirectory.appendingPathComponent("pb465-status-\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: st) }
     try? Data(#"{"state":"recording","load_mode":"light","load_reason":"battery","asr_model":"mlx-community/whisper-large-v3-turbo-q4"}"#.utf8).write(to: st)
-    let w = Analytics.statusLoadWords(path: st.path)
-    expect(w.read && w.reason == "battery" && w.model == "mlx-community/whisper-large-v3-turbo-q4", "PB-465: status load_reason and asr_model are read")
+    let w = EngineStatus.load(path: st.path)
+    expect(w.loadMode == "light" && w.loadReason == "battery" && w.asrModel == "mlx-community/whisper-large-v3-turbo-q4", "PB-465: status load_reason and asr_model are read")
     try? Data(#"{"state":"recording","load_mode":"full","load_reason":null}"#.utf8).write(to: st)
-    let n = Analytics.statusLoadWords(path: st.path)
-    expect(n.read && n.reason == nil && n.model == nil, "PB-465: a null reason is none, a missing model is unknown")
-    expect(!Analytics.statusLoadWords(path: st.path + ".missing").read, "PB-465: a missing status.json is not read")
+    let n = EngineStatus.load(path: st.path)
+    expect(n.loadMode == "full" && n.loadReason == nil && n.asrModel == nil, "PB-465: a null reason is none, a missing model is unknown")
+    expect(EngineStatus.load(path: st.path + ".missing").loadMode == nil, "PB-465: a missing status.json says nothing")
 }

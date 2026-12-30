@@ -488,14 +488,6 @@ public enum Analytics {
         return f
     }
 
-    /// PB-465: the recorder's load_reason (nil = none) and asr_model (a repo id) from status.json, read in the call's
-    /// poll for call_ended (only callLoad's fixed words for them go); `read` is false when the file cannot be read.
-    public static func statusLoadWords(path: String) -> (read: Bool, reason: String?, model: String?) {
-        guard let d = FileManager.default.contents(atPath: path),
-              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return (false, nil, nil) }
-        return (true, o["load_reason"] as? String, o["asr_model"] as? String)
-    }
-
     /// PB-465: transcriber.load_decision's reasons; call_ended's load_reason adds none and other.
     public static let loadReasons = ["manual", "benchmark", "battery", "thermal", "memory"]
 
