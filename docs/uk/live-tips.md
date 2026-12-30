@@ -5047,9 +5047,10 @@ ms"; кожен повторюваний таймер застосунку ма�
 `on_battery` (частка дзвінка від батареї: 0-25, 25-50, 50-75, 75-100), `energy` (середня потужність застосунку і
 рекордера за лічильником енергії, який macOS веде для кожного процесу: low до 300 мВт, medium від 300 до 1000, high
 понад 1000; лише Mac), `mem_pressure` (найгірший тиск пам'яті за дзвінок: normal, warn, critical), `swap_peak`
-(найбільше зайнятого swap: 0, 0-1, 1-4, 4-8, 8+ ГБ; лише Mac), `mem_class` (пам'ять комп'ютера, округлена вниз: 8, 16,
-24, 32, 64+ ГБ), `load_mode` (full або light), `load_reason` (чому Light: manual, benchmark, battery, thermal, memory;
-none або other), `speech_model` (turbo, turbo_q4 або other, ніколи не шлях до моделі) і `battery_per_hour` (відсоток
+(найбільше зайнятого swap: 0, 0-1, 1-4, 4-8, 8+ ГБ; лише Mac), `mem_class` (встановлена пам'ять комп'ютера, округлена
+вниз: 8, 16, 24, 32, 64+ ГБ), `load_mode` (full або light), `load_reason` (чому Light: manual, benchmark, battery,
+thermal, memory; none або other), `speech_model` (turbo, turbo_q4 або other, ніколи не шлях до моделі; на Windows
+завжди other, бо її моделі faster-whisper не turbo) і `battery_per_hour` (відсоток
 батареї за годину: 0, 0-10, 10-25, 25-50, 50+; лише для дзвінка від 5 хвилин, який весь час ішов від батареї). Список
 однаковий у застосунку і на сервері; контрактний тест їх порівнює.
 

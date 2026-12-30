@@ -5011,9 +5011,10 @@ decoding per second of speech: 0-0.5, 0.5-1, 1-2, 2+), `queue_peak` (the most ph
 `on_battery` (the share of the call on battery: 0-25, 25-50, 50-75, 75-100), `energy` (the average power of the app
 and the recorder from the energy counter macOS keeps per process: low under 300 mW, medium 300 to 1000, high over
 1000; Mac only), `mem_pressure` (the worst memory pressure of the call: normal, warn, critical), `swap_peak` (the most
-swap in use: 0, 0-1, 1-4, 4-8, 8+ GB; Mac only), `mem_class` (the computer's memory rounded down: 8, 16, 24, 32, 64+
-GB), `load_mode` (full or light), `load_reason` (why Light: manual, benchmark, battery, thermal, memory; none or
-other), `speech_model` (turbo, turbo_q4 or other, never the model's path) and `battery_per_hour` (percent of the
+swap in use: 0, 0-1, 1-4, 4-8, 8+ GB; Mac only), `mem_class` (the computer's installed memory rounded down: 8, 16, 24,
+32, 64+ GB), `load_mode` (full or light), `load_reason` (why Light: manual, benchmark, battery, thermal, memory; none or
+other), `speech_model` (turbo, turbo_q4 or other, never the model's path; on Windows always other, because its
+faster-whisper models are not turbo) and `battery_per_hour` (percent of the
 battery used per hour: 0, 0-10, 10-25, 25-50, 50+; only for a call of 5 minutes or more that ran on battery all the
 time). The list is the same in the app and on the server; a contract test compares the two.
 

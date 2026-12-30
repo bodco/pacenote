@@ -55,4 +55,15 @@ func callLoadPB465() {
     expect(Analytics.callLoad(["all_battery": true, "minutes": 30, "batt_start": 60, "batt_end": 45])["battery_per_hour"] == "25-50"
            && Analytics.callLoad(["all_battery": false, "minutes": 30, "batt_start": 60, "batt_end": 45])["battery_per_hour"] == nil,
            "PB-465: battery_per_hour only when the whole call ran on battery")
+
+    // 4. the reason and the speech model are read from status.json in the call's poll (round 2: not through EngineStatus)
+    let st = FileManager.default.temporaryDirectory.appendingPathComponent("pb465-status-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: st) }
+    try? Data(#"{"state":"recording","load_mode":"light","load_reason":"battery","asr_model":"mlx-community/whisper-large-v3-turbo-q4"}"#.utf8).write(to: st)
+    let w = Analytics.statusLoadWords(path: st.path)
+    expect(w.read && w.reason == "battery" && w.model == "mlx-community/whisper-large-v3-turbo-q4", "PB-465: status load_reason and asr_model are read")
+    try? Data(#"{"state":"recording","load_mode":"full","load_reason":null}"#.utf8).write(to: st)
+    let n = Analytics.statusLoadWords(path: st.path)
+    expect(n.read && n.reason == nil && n.model == nil, "PB-465: a null reason is none, a missing model is unknown")
+    expect(!Analytics.statusLoadWords(path: st.path + ".missing").read, "PB-465: a missing status.json is not read")
 }

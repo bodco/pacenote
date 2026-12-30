@@ -151,10 +151,28 @@ fn memory_status() -> Option<windows_sys::Win32::System::SystemInformation::MEMO
     if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 { None } else { Some(m) }
 }
 
+/// PB-465: `GetPhysicallyInstalledSystemMemory`'s kilobytes as bytes; 0 or an overflow is unknown.
+pub fn installed_bytes(kb: u64) -> Option<u64> {
+    if kb == 0 { None } else { kb.checked_mul(1024) }
+}
+
+/// PB-465: the memory for mem_class: the installed memory (the Mac's physicalMemory counts it the same way), else
+/// what Windows can use (`ullTotalPhys`, less the firmware's and the graphics' share, so a 16 GB PC would read as "8").
+/// The larger of the two when both are known (some VMs report a wrong or small installed size).
+pub fn memory_for_class(installed: Option<u64>, usable: Option<u64>) -> Option<u64> {
+    match (installed, usable.filter(|&u| u > 0)) {
+        (Some(i), Some(u)) => Some(i.max(u)),
+        (i, u) => i.or(u),
+    }
+}
+
 /// PB-465: the PC's physical memory in bytes (call_ended's mem_class); None when it cannot be read.
 #[cfg(windows)]
 pub fn total_memory() -> Option<u64> {
-    memory_status().map(|m| m.ullTotalPhys)
+    use windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
+    let mut kb: u64 = 0;
+    let installed = if unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) } == 0 { None } else { installed_bytes(kb) };
+    memory_for_class(installed, memory_status().map(|m| m.ullTotalPhys))
 }
 
 #[cfg(not(windows))]
@@ -348,6 +366,23 @@ mod tests {
         quiet.sample(&Signals { battery: false, percent: None, memory_load: None });
         let q = quiet.facts(10, Some(&json!({"asr_rtf": "fast"})), None);
         assert_eq!(q, json!({"minutes": 10, "battery_share": 0.0, "all_battery": false}), "unknown words and numbers are left out");
-        let _ = (total_memory(), signals_now());
+        let _ = signals_now();
+    }
+
+    #[test]
+    fn pb465_mem_class_counts_the_installed_memory() {
+        assert_eq!(installed_bytes(16_777_216), Some(17_179_869_184), "16 GB installed is the fixture's 16 GB vector");
+        assert_eq!(installed_bytes(0), None, "0 KB is unknown");
+        assert_eq!(installed_bytes(u64::MAX), None, "an overflow is unknown");
+        // a 16 GB PC: Windows can use about 15.8 GiB, the class must still be 16
+        let usable = 16_965_000_000u64;
+        assert_eq!(memory_for_class(Some(17_179_869_184), Some(usable)), Some(17_179_869_184));
+        assert_eq!(memory_for_class(None, Some(usable)), Some(usable), "the usable memory when the installed is unknown");
+        assert_eq!(memory_for_class(Some(1_073_741_824), Some(usable)), Some(usable), "a too small installed size loses");
+        assert_eq!(memory_for_class(None, Some(0)), None);
+        assert_eq!(memory_for_class(None, None), None);
+        if let Some(b) = total_memory() {
+            assert!(b >= 1_073_741_824, "this PC has at least 1 GB: {b}");
+        }
     }
 }

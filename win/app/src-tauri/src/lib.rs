@@ -873,6 +873,7 @@ fn pn_call_start(
         let mut light_hold = embed::LightHold::default();
         // PB-465: the call's power and memory readings every 10 s, for call_ended's load
         let mut load = analytics::CallLoad::default();
+        let mut last_status: Option<serde_json::Value> = None; // PB-465: the load when status.json is gone at the end
         let ok = loop {
             tick += 1;
             if tick % 20 == 1 {
@@ -881,6 +882,7 @@ fn pn_call_start(
             let status = call::read_status(&data);
             strip::tick(&app, &data, status.as_ref(), &strip_lang, &app.state::<Shortcuts>().now());
             if let Some(s) = status {
+                last_status = Some(s.clone());
                 let v = call::view(&s);
                 if last.as_ref() != Some(&v) {
                     // owed notes (QA live, 0.36.1): marked as soon as the transcript is known, so a quit after Stop, in
@@ -949,7 +951,7 @@ fn pn_call_start(
         let end_status = call::read_status(&data);
         // PB-465: the load is taken now, before the tail (a next call may own status.json by the time call_ended goes)
         load.sample(&analytics::signals_now());
-        let load_facts = load.facts(call_began.elapsed().as_secs() / 60, end_status.as_ref(), analytics::total_memory());
+        let load_facts = load.facts(call_began.elapsed().as_secs() / 60, end_status.as_ref().or(last_status.as_ref()), analytics::total_memory());
         let end = end_status.map(|s| call::view(&s));
         let lines = end.as_ref().map(|v| v.lines).or(last.as_ref().map(|v| v.lines)).unwrap_or(0);
         let file = end.map(|v| v.file).or(last.map(|v| v.file)).unwrap_or_default();

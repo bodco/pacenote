@@ -581,8 +581,11 @@ final class CallEngine {
             if st.lines > 0 { self.lastLines = st.lines }
             if let r = st.asrRtf { self.lastAsrRtf = r }                  // PB-271: for call_ended
             if let q = st.queuePeak { self.lastQueuePeak = max(self.lastQueuePeak ?? 0, q) }
-            if let m = st.loadMode { self.lastLoadMode = m; self.lastLoadReason = st.loadReason }    // PB-465
-            if let m = st.asrModel { self.lastAsrModel = m }
+            // PB-465: the reason and the speech model come with the load mode; read again when the mode changes
+            if let m = st.loadMode, m != self.lastLoadMode || self.lastAsrModel == nil {
+                let w = Analytics.statusLoadWords(path: self.statusPath)
+                if w.read { self.lastLoadMode = m; self.lastLoadReason = w.reason; self.lastAsrModel = w.model ?? self.lastAsrModel }
+            }
             if st.callSpentUSD > self.liveSpent { self.liveSpent = st.callSpentUSD }
             if st.tips > self.liveTips { self.liveTips = st.tips }
             // PB-164 (fix round 11, review finding 5): the steps that run once per call (the first recording: prep check,
