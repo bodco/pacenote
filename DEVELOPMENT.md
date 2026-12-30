@@ -891,6 +891,20 @@ as large as its memory limit. The model itself (MLX active memory) does not grow
   a call longer than 12 minutes, the voices and the line embedding during a call (only the speech model ran), the other
   models (q4, Small, the file model).
 
+## Performance log: which release has right numbers (PB-464)
+
+`PerfSampler` (`logs/perf.jsonl`, `logs/perf-calls.jsonl`) read the process list wrongly on the Mac up to and including
+0.36.3: `proc_listallpids` returns the number of pids, and the sampler divided it by 4 as if it were bytes, so it saw
+about a sixteenth of the processes, and the old ones (a long-running app, its recorder) were the ones left out.
+Pacenote's own parts, the app itself included, were often missing from a line, and the load of Pacenote (and so
+`other_cpu_pct`, the Mac's load minus Pacenote's) was wrong. **The first release after 0.36.3 is the first with right
+numbers.** Do not compare `perf.jsonl` and `perf-calls.jsonl` of 0.36.3 or older with newer ones (the `n` of a role,
+the CPU, memory, disk and energy of the parts, `other_cpu_pct`); the machine-level fields (load, power, thermal state,
+memory pressure, swap, `sys_cpu_pct`, GPU) were right before. A part whose role could not be read at its first sight is
+asked again at the next readings (up to `PerfSampler.roleTries` = 4 readings, then it is settled as none) instead of
+being kept as "none" for the whole call.
+Windows has its own reader (`perf.rs`) and is not affected. Check: CoreChecks `perfSamplerPB464`.
+
 ## Design package and themes (PB-144)
 
 One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).

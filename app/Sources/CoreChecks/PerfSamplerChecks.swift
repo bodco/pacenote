@@ -339,6 +339,7 @@ func perfSamplerWave2Review() {
     expect((r?.roles[PerfRole.helpers]?.cpuPct ?? 0) > 10 && (r?.roles[PerfRole.helpers]?.n ?? 0) >= 1,
            "perf review: what Pacenote starts with no role of its own is the role helpers, got \(String(describing: r?.roles[PerfRole.helpers]?.cpuPct))")
     expect(!(r?.line() ?? "bash").contains("bash"), "perf review: a helper is never named in the line")
+    perfSamplerPB464()
 
     // 5. a state the Mac never told is not the best one
     var unknown = PerfCallTotal(began: 0)
@@ -356,4 +357,76 @@ func perfSamplerWave2Review() {
     expect(engine.contains("\"auto_record\": c.recording.auto") && !engine.contains("\"recording\": c.recording.auto"),
            "perf review: the setting is named auto_record, not as if this call was recorded")
     expect(src("MenuBar.swift").contains("PerfSampler.shared.flush(end: \"quit\")"), "perf review: the app writes a running call's line when it quits")
+}
+
+/// PB-464: the list of processes was read as bytes (divided by 4 again), so the log saw about a sixteenth of the Mac; a
+/// role the Mac refused once was kept as "none" for the whole call.
+func perfSamplerPB464() {
+    // 1. the list: this process, its parent and the first process are in it, and its size is the kernel's count
+    let kernel = Int(proc_listallpids(nil, 0))
+    let pids = PerfSampler.listPids()
+    expect(pids.contains(getpid()), "PB-464: the list holds this process, \(pids.count) of \(kernel)")
+    expect(pids.contains(getppid()), "PB-464: the list holds the parent, \(pids.count) of \(kernel)")
+    expect(pids.contains(1), "PB-464: the list holds the first process (launchd), \(pids.count) of \(kernel)")
+    expect(kernel > 50 && pids.count + 64 >= kernel && pids.count <= kernel + 100,
+           "PB-464: the list is about the size the kernel gives, got \(pids.count) of \(kernel)")
+    expect(Set(pids).count == pids.count && !pids.contains { $0 <= 0 }, "PB-464: every pid once, none below 1")
+
+    // 2. a role that could not be read is asked again, a settled none is not
+    let parent = getppid()
+    let calls = RoleCalls()
+    let reader: PerfSampler.RoleReader = { pid in
+        guard pid == parent else { return .none }
+        return calls.next() == 1 ? .unread : .role("recorder")
+    }
+    let s = PerfSampler(roleReader: reader)
+    _ = s.read()
+    let first = calls.count
+    Thread.sleep(forTimeInterval: 0.6)
+    let r = s.read()
+    expect(first == 1 && calls.count == 2, "PB-464: an unread role is asked again at the next reading, asked \(first) then \(calls.count) times")
+    expect((r?.roles["recorder"]?.n ?? 0) == 1, "PB-464: the role read on the second try is counted, got \(String(describing: r?.roles["recorder"]?.n))")
+    Thread.sleep(forTimeInterval: 0.6)
+    _ = s.read()
+    expect(calls.count == 2, "PB-464: a role that is read is not asked again, asked \(calls.count) times")
+
+    // a child of the app that was unread once: it is held as helpers meanwhile and still gets its role
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sleep"); child.arguments = ["30"]
+    if (try? child.run()) != nil {
+        let kid = child.processIdentifier, kidCalls = RoleCalls()
+        let kidReader: PerfSampler.RoleReader = { pid in
+            guard pid == kid else { return .none }
+            return kidCalls.next() == 1 ? .unread : .role("recorder")
+        }
+        let k = PerfSampler(roleReader: kidReader)
+        _ = k.read()
+        Thread.sleep(forTimeInterval: 0.6)
+        let kr = k.read()
+        child.terminate()
+        expect((kr?.roles["recorder"]?.n ?? 0) == 1 && kidCalls.count == 2,
+               "PB-464: a child of the app that was unread once gets its role, got \(String(describing: kr?.roles["recorder"]?.n)), asked \(kidCalls.count) times")
+    } else { expect(false, "PB-464: a child process starts") }
+
+    // 3. the cost with 500 processes: the reading's wall time per process, times 500, stays under the 25 ms limit
+    var best = Double.infinity
+    let cost = PerfSampler()
+    _ = cost.read()
+    for _ in 0..<3 {
+        Thread.sleep(forTimeInterval: 0.55)
+        let t = DispatchTime.now().uptimeNanoseconds
+        _ = cost.read()
+        best = min(best, Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6)
+    }
+    let n = max(PerfSampler.listPids().count, 1)
+    let at500 = best / Double(n) * 500
+    print("PB-464: a reading took \(best) ms for \(n) processes (\(at500) ms scaled to 500)")
+    let limited = n >= 500 ? best : at500
+    expect(limited < 25, "PB-464: a reading with 500 processes would cost under 25 ms, measured \(best) ms for \(n) processes (\(at500) ms at 500)")
+}
+
+private final class RoleCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var count = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count }
 }
