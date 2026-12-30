@@ -1702,8 +1702,25 @@ async fn pn_update_install(app: AppHandle) -> Result<(), String> {
     if busy {
         return Err("End the call first".into());
     }
-    let u = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?.ok_or("No update")?;
-    u.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("update: {e}"))?;
+    // PB-471: on Windows the updater starts the installer and ends this process at once (std::process::exit(0) in
+    // tauri-plugin-updater's install), so RunEvent::Exit and its clean-quit mark never come and the next start said
+    // the previous session crashed. Its on_before_exit hook writes the mark after the download and the signature check,
+    // right before the installer starts; a kill during the download still counts as a crash. The hook replaces the
+    // plugin's own one, so it also does that one's cleanup_before_exit.
+    let h = app.clone();
+    let updater = app
+        .updater_builder()
+        .on_before_exit(move || {
+            mark_clean(&h, true);
+            h.cleanup_before_exit();
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    let u = updater.check().await.map_err(|e| e.to_string())?.ok_or("No update")?;
+    if let Err(e) = u.download_and_install(|_, _| {}, || {}).await {
+        mark_clean(&app, false); // the installer did not start and the app goes on: a later kill is a crash again
+        return Err(format!("update: {e}"));
+    }
     stop_core(&app);
     app.restart();
 }
@@ -2352,14 +2369,39 @@ async fn pn_account(app: AppHandle, bundled: State<'_, Bundled>, req: serde_json
     .map_err(|e| e.to_string())?
 }
 
-/// W15 (G7): one step of the core's analytics in this thread; a failure only goes to the log.
-fn analytics_step(app: &AppHandle, args: &[String]) {
+/// W15 (G7): one step of the core's analytics in this thread; a failure only goes to the log. True when the core
+/// answered.
+fn analytics_step(app: &AppHandle, args: &[String]) -> bool {
+    let bundled = app.state::<Bundled>().0.clone();
+    let Ok(core) = sidecar::probe_here(bundled) else { return false };
+    let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return false };
+    let version = app.package_info().version.to_string();
+    match analytics::run(&core.python, &core.root, &data, &line::current(), &version, &ui_lang(), args) {
+        Ok(_) => true,
+        Err(e) => {
+            tips::log_window(&data, &e);
+            false
+        }
+    }
+}
+
+/// PB-471: the clean-quit mark alone (`analytics clean`; `clean == false` takes it back). It needs no session, no
+/// policy and no network. Written by the updater's hook right before its installer ends the app (no Exit event comes
+/// then), and at Exit when the `quit` step failed. A kill writes nothing, so the next start still says crash.
+pub fn mark_clean(app: &AppHandle, clean: bool) {
     let bundled = app.state::<Bundled>().0.clone();
     let Ok(core) = sidecar::probe_here(bundled) else { return };
     let Ok(data) = line::data_dir(&line::current(), line::appdata()) else { return };
     let version = app.package_info().version.to_string();
-    if let Err(e) = analytics::run(&core.python, &core.root, &data, &line::current(), &version, &ui_lang(), args) {
-        tips::log_window(&data, &e);
+    let mut args = vec!["clean".to_string()];
+    if !clean {
+        args.push("--off".into());
+    }
+    let mut c = analytics::command(&core.python, &core.root, &data, &args, &version, &ui_lang(), &line::current().line, false);
+    match c.output() {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => tips::log_window(&data, &format!("clean mark: exit {:?}", o.status.code())),
+        Err(e) => tips::log_window(&data, &format!("clean mark: {e}")),
     }
 }
 
@@ -4681,7 +4723,11 @@ pub fn run() {
         .expect("build the Pacenote shell")
         .run(|app, e| {
             if let tauri::RunEvent::Exit = e {
-                analytics_step(app, &["quit".into()]); // app_quit and the queue sealed (G7)
+                // app_quit, the clean-quit mark and the queue sealed (G7); PB-471: the mark alone if that step failed
+                // (it can stop at the session read before the core starts)
+                if !analytics_step(app, &["quit".into()]) {
+                    mark_clean(app, true);
+                }
                 stop_core(app);
             }
         });
