@@ -55,6 +55,7 @@ enum MainThreadWatch {
     nonisolated(unsafe) private static var run = StallRun()               // `queue` only (PB-344)
     nonisolated(unsafe) private static var lastBeat: TimeInterval = 0   // main thread only
     nonisolated(unsafe) private static var longest = 0                  // main thread only
+    private static let wake = WakeMark()                                // PB-470: observed on `queue`, read on main
 
     static func start() {
         guard timer == nil, !SheetShots.active else { return }
@@ -65,6 +66,7 @@ enum MainThreadWatch {
         t.schedule(deadline: .now() + 2, repeating: 0.1, leeway: .milliseconds(20))
         t.setEventHandler {
             let now = ProcessInfo.processInfo.systemUptime
+            wake.observe(up: now, cont: StallMeter.continuousNow())     // PB-470: a sleep between two ticks is a wake
             // PB-344: a run of stalls over 30 s logs the top frames of the main thread once (taken while it is busy)
             let stalled = inFlight && now - postedAt > StallMeter.budget
             if run.observe(now: now, stalled: stalled) {
@@ -75,17 +77,28 @@ enum MainThreadWatch {
             inFlight = true
             let posted = now
             postedAt = posted
+            // PB-470: the continuous clock (runs while the Mac sleeps) and the main thread's CPU, both at the post
+            let postedCont = StallMeter.continuousNow()
+            let cpuBefore = PerfSampler.threadSeconds(mainPort)
             DispatchQueue.main.async {
                 let ran = ProcessInfo.processInfo.systemUptime
-                if let ms = StallMeter.stall(posted: posted, ran: ran) {
+                let ranCont = StallMeter.continuousNow()
+                let slept = StallMeter.crossesSleep(posted: posted, ran: ran, postedCont: postedCont, ranCont: ranCont, lastWake: wake.last)
+                if let ms = StallMeter.stall(posted: posted, ran: ran, postedCont: postedCont, ranCont: ranCont, lastWake: wake.last) {
                     let screen = MainActor.assumeIsolated { AnalyticsTracker.shared.lastScreen }
                     // PB-264 (acceptance 3): the last action before the stall (the longest timed step inside the wait, or the
                     // newest click or tick before it), so the next report names the culprit and not only the screen
                     let action = ActionTrail.shared.describe(posted: posted, ran: ran)
-                    AppLog.app(StallMeter.line(ms: ms, screen: screen, action: action))
+                    // PB-470: the main thread's own CPU in the wait: near the wait it worked, far under it it was not run
+                    let cpu = cpuBefore.flatMap { b in PerfSampler.threadSeconds(mainPort).map { max(0, Int((($0 - b) * 1000).rounded())) } }
+                    AppLog.app(StallMeter.line(ms: ms, screen: screen, action: action, cpuMs: cpu))
+                } else if slept, let ms = StallMeter.stall(posted: posted, ran: ran) {
+                    // PB-470: the Mac slept (or was waking): one line for the report, no stall
+                    let s = StallMeter.asleep(postedUp: posted, ranUp: ran, postedCont: postedCont, ranCont: ranCont, lastWake: wake.last)
+                    AppLog.app(StallMeter.sleptLine(waitMs: ms, asleepS: Int(s.rounded())))
                 }
                 // review round 10 (acceptance 6): one heartbeat a minute with the longest wait since the last one
-                longest = max(longest, Int(((ran - posted) * 1000).rounded()))
+                if !slept { longest = max(longest, Int(((ran - posted) * 1000).rounded())) }
                 if lastBeat == 0 { lastBeat = ran }
                 if StallMeter.heartbeatDue(last: lastBeat, now: ran) {
                     let screen = MainActor.assumeIsolated { AnalyticsTracker.shared.lastScreen }

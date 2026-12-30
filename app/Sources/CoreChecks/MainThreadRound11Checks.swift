@@ -73,6 +73,6 @@ func mainThreadRound11PB164() {
     // 5. The stall logger stays (acceptance 5), and its heartbeat.
     let resp = read("LiveTips/Responsiveness.swift")
     // PB-264: the line now carries the last action before the stall too
-    expect(resp.contains("enum MainThreadWatch") && resp.contains("StallMeter.line(ms: ms, screen: screen, action: action)"),
+    expect(resp.contains("enum MainThreadWatch") && resp.contains("StallMeter.line(ms: ms, screen: screen, action: action, cpuMs: cpu)"),
            "PB-164 r11: the stall logger is still there")
 }

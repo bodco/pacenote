@@ -14,8 +14,18 @@ Since fix round 8 the app also writes one line per call page switch (SwitchTimin
 moment the page shows that call's data:
     2026-12-01 10:42:09 +0200 call page: switch 84 ms
 
+PB-470: the line may end with the main thread's own CPU time during the wait, so a stall where the main thread worked
+(busy) is told apart from one where it was not given the CPU or waited (waiting):
+    2026-12-29 10:00:00 +0200 stall: main thread busy 1300 ms (screen home, last action tick.index 1200 ms, main cpu 1250 ms)
+A wait that crossed a sleep of the Mac is no stall line but this one:
+    2026-12-29 18:00:05 +0200 watch: a wait of 41000 ms crossed sleep (40 s asleep), not a stall
+--groups: the stalls of --min-ms or longer (1000) by screen, hour, last action ("name (after)" when the action had
+ended before the wait, "N s ago"), main cpu, in or outside a call and, with --pmset (the lines of `pmset -g log`),
+closeness to Sleep, DarkWake and Wake; and each "stalled for 30 s" stack with the stall it belongs to.
+
 Usage:
     python3 tools/stall_report.py <path to logs/app.log> [--since "2026-12-02 10:00"] [--until "2026-12-02 10:10"]
+    python3 tools/stall_report.py <app.log> --groups [--pmset pmset.log] [--min-ms 1000]
     python3 tools/stall_report.py <app.log> --rest --screen home --since ... --until ...  # 10 minutes at rest
     python3 tools/stall_report.py <app.log> --switches --since ... --until ...  # 20 switches on the call page
 
@@ -29,9 +39,18 @@ Measure before and after on the same machine: run the old build and the new one 
 import argparse
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
-LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} stall: main thread busy (\d+) ms \(screen ([^,)]*)(?:, last action ([^)]*))?\)")
+LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} stall: main thread busy (\d+) ms \(screen ([^,)]*)"
+                  r"(?:, last action ([^)]*?))?(?:, main cpu (\d+) ms)?\)")
+STACK = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} stall: main thread stalled for \d+ s, top frames: (\S+)")
+SLEPT = re.compile(r"^\S+ \S+ [+-]\d{4} watch: a wait of \d+ ms crossed sleep")
+CALL = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} call: (start|ended)\b")
+# pmset -g log: the event column exactly ("Wake Requests", "WakeDetails" and "WakeTime" are no wake)
+PMSET = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} (Sleep|DarkWake|Wake)\s{2,}")
+POWER_KINDS = {"Sleep": "sleep", "DarkWake": "dark_wake", "Wake": "wake"}
+NEAR_S = 60          # a stall this close to a power event (before its start or after its end) is "near" it
+GROUP_MS = 1000
 BEAT = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} watch: alive, longest wait (\d+) ms \(screen ([^)]*)\)")
 SWITCH = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) [+-]\d{4} call page: switch (\d+) ms")
 REST_MS = 250
@@ -139,6 +158,131 @@ def summary(rows):
     return out
 
 
+def at_of(text):
+    return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+
+
+def power_events(lines):
+    """PB-470: (time, sleep | dark_wake | wake) from the lines of `pmset -g log`."""
+    out = []
+    for line in lines:
+        m = PMSET.match(line)
+        if m:
+            out.append((at_of(m.group(1)), POWER_KINDS[m.group(2)]))
+    return out
+
+
+def closeness(at, ms, events, near_s=NEAR_S):
+    """PB-470: the power event nearest to the stall's interval (it began `ms` before `at`, the time of its line):
+    sleep, then dark_wake, then wake; "awake" when none is within `near_s` seconds of it."""
+    start = at - timedelta(milliseconds=ms) - timedelta(seconds=near_s)
+    end = at + timedelta(seconds=near_s)
+    kinds = {k for t, k in events if start <= t <= end}
+    for k in ("sleep", "dark_wake", "wake"):
+        if k in kinds:
+            return k
+    return "awake"
+
+
+def action_key(action):
+    """"tick.index 9717 ms" -> tick.index (the wait was inside it); "menu_bar.refresh 2 s ago" -> "menu_bar.refresh
+    (after)" (the action had ended; the work in the wait has no name); none -> "?"."""
+    if not action:
+        return "?"
+    name = action.split(" ")[0] or "?"
+    return name + " (after)" if action.endswith(" ago") else name
+
+
+def stalls(lines, since=None, until=None):
+    """PB-470: every stall line as a dict (at, ms, screen, action, cpu_ms or None, in_call)."""
+    out, in_call = [], False
+    for line in lines:
+        c = CALL.match(line)
+        if c:
+            in_call = c.group(2) == "start"
+            continue
+        m = LINE.match(line)
+        if not m:
+            continue
+        at = at_of(m.group(1))
+        if since and at < since or until and at > until:
+            continue
+        out.append({"at": at, "ms": int(m.group(2)), "screen": m.group(3) or "?", "action": action_key(m.group(4)),
+                    "cpu_ms": int(m.group(5)) if m.group(5) else None, "in_call": in_call})
+    return out
+
+
+def cpu_key(s):
+    """busy: the main thread itself ran for at least half the wait; waiting: it did not (not given the CPU, or it
+    waited for a lock or a file); "?": a line from a build without the main cpu."""
+    if s["cpu_ms"] is None:
+        return "?"
+    return "busy" if s["cpu_ms"] * 2 >= s["ms"] else "waiting"
+
+
+GROUP_KEYS = {
+    "screen": lambda s, ev: s["screen"],
+    "hour": lambda s, ev: s["at"].strftime("%H"),
+    "action": lambda s, ev: s["action"],
+    "power": lambda s, ev: closeness(s["at"], s["ms"], ev),
+    "call": lambda s, ev: "in_call" if s["in_call"] else "outside",
+    "cpu": lambda s, ev: cpu_key(s),
+}
+
+
+def groups(lines, pm_lines=(), since=None, until=None, min_ms=GROUP_MS):
+    """PB-470: the stalls of `min_ms` or longer counted by screen, hour, last action, sleep and wake, call and cpu."""
+    events = power_events(pm_lines)
+    out = {g: {} for g in GROUP_KEYS}
+    for s in stalls(lines, since, until):
+        if s["ms"] < min_ms:
+            continue
+        for g, key in GROUP_KEYS.items():
+            r = out[g].setdefault(key(s, events), {"stalls": 0, "max_ms": 0, "sum_ms": 0})
+            r["stalls"] += 1
+            r["max_ms"] = max(r["max_ms"], s["ms"])
+            r["sum_ms"] += s["ms"]
+    return out
+
+
+def stack_owners(lines):
+    """PB-470: each "stalled for 30 s" stack with the stall whose interval holds it: ((at, ms, screen, action), top
+    frame). The stall line comes after its stack (it is written when the wait ends)."""
+    rows = [(s["at"], s["ms"], s["screen"], s["action"]) for s in stalls(lines)]
+    out = []
+    for line in lines:
+        m = STACK.match(line)
+        if not m:
+            continue
+        t = at_of(m.group(1))
+        owner = next((r for r in rows if r[0] >= t and r[0] - timedelta(milliseconds=r[1]) <= t), None)
+        if owner:
+            out.append((owner, m.group(2)))
+    return out
+
+
+GROUP_TITLES = {"screen": "by screen", "hour": "by hour", "action": "by last action", "power": "by sleep and wake",
+                "call": "by call", "cpu": "by main cpu"}
+
+
+def print_groups(lines, pm_lines, since, until, min_ms):
+    g = groups(lines, pm_lines, since, until, min_ms)
+    for name, title in GROUP_TITLES.items():
+        if name == "power" and not pm_lines:
+            continue
+        print(f"{title} (stalls of {min_ms} ms or longer)")
+        print(f"  {'':<34} {'stalls':>7} {'max ms':>8} {'sum s':>8}")
+        order = (lambda kv: kv[0]) if name == "hour" else (lambda kv: -kv[1]["sum_ms"])
+        for k, r in sorted(g[name].items(), key=order):
+            print(f"  {k:<34} {r['stalls']:>7} {r['max_ms']:>8} {r['sum_ms'] / 1000:>8.1f}")
+        print()
+    owners = stack_owners(lines)
+    print(f"stacks of 30 s runs: {len(owners)}")
+    for (at, ms, screen, action), frame in owners:
+        print(f"  {at:%Y-%m-%d %H:%M:%S} {ms} ms, screen {screen}, last action {action}: {frame}")
+    print(f"waits that crossed sleep: {sum(1 for line in lines if SLEPT.match(line))}")
+
+
 def when(text):
     return datetime.strptime(text, "%Y-%m-%d %H:%M") if text else None
 
@@ -151,9 +295,19 @@ def main(argv=None):
     p.add_argument("--rest", action="store_true", help="PASS when no stall of 250 ms or longer in a 10 minute window the heartbeat covers")
     p.add_argument("--screen", help="--rest: the screen measured (home, transcribe_window)")
     p.add_argument("--switches", action="store_true", help="PASS when 20 or more call page switches, each under 200 ms")
+    p.add_argument("--groups", action="store_true", help="PB-470: stalls by screen, hour, last action, sleep and wake, call, cpu")
+    p.add_argument("--pmset", help="--groups: a file with the lines of `pmset -g log` (the Mac's sleep and wake)")
+    p.add_argument("--min-ms", type=int, default=GROUP_MS, help="--groups: the shortest stall counted (1000)")
     a = p.parse_args(argv)
     with open(a.log, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
+    if a.groups:
+        pm = []
+        if a.pmset:
+            with open(a.pmset, encoding="utf-8", errors="replace") as f:
+                pm = f.read().splitlines()
+        print_groups(lines, pm, when(a.since), when(a.until), a.min_ms)
+        return 0
     if a.rest or a.switches:
         if not (a.since and a.until):
             print("--rest and --switches need --since and --until (the measured window)")

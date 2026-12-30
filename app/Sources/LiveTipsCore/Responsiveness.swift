@@ -38,6 +38,51 @@ public enum StallMeter {
         return "stall: main thread busy \(ms) ms (screen \(screen), last action \(action))"
     }
 
+    /// PB-470: the same line ending with the main thread's own CPU time in the wait ("main cpu 1250 ms"): near the wait,
+    /// the main thread worked; far under it, it was not run (another process had the CPU) or it waited for a lock or a
+    /// file. nil (no reading) is the line without it.
+    public static func line(ms: Int, screen: String, action: String?, cpuMs: Int?) -> String {
+        let base = line(ms: ms, screen: screen, action: action)
+        guard let cpuMs else { return base }
+        return String(base.dropLast()) + ", main cpu \(cpuMs) ms)"
+    }
+
+    /// PB-470 (owner's Mac, 28.12 to 30.12): stall lines on the second the Mac went to sleep or left a dark wake. The
+    /// probe's clock (`systemUptime`) stops while the Mac sleeps, the continuous clock (`continuousNow`) does not.
+    /// The seconds the Mac slept during a wait: the continuous clock ran ahead of the uptime clock (both in seconds).
+    public static func asleep(postedUp: TimeInterval, ranUp: TimeInterval, postedCont: TimeInterval, ranCont: TimeInterval,
+                              lastWake: TimeInterval?) -> TimeInterval {
+        max(0, (ranCont - postedCont) - (ranUp - postedUp))
+    }
+
+    /// A gap of the clocks under this is clock noise, not sleep; a wait that began this soon after a wake is the Mac
+    /// waking (apps are thawed seconds after a dark wake begins), not the main thread busy.
+    public static let sleepSlack: TimeInterval = 0.5
+    public static let afterWake: TimeInterval = 15
+
+    /// The stall of a probe with both clocks: nil when within `budget`, when the wait crossed a sleep, or when it began
+    /// within `afterWake` seconds after the last wake (`lastWake`, on the continuous clock).
+    public static func stall(posted: TimeInterval, ran: TimeInterval, postedCont: TimeInterval, ranCont: TimeInterval,
+                             lastWake: TimeInterval?, budget: TimeInterval = budget) -> Int? {
+        guard !crossesSleep(posted: posted, ran: ran, postedCont: postedCont, ranCont: ranCont, lastWake: lastWake) else { return nil }
+        return stall(posted: posted, ran: ran, budget: budget)
+    }
+
+    public static func crossesSleep(posted: TimeInterval, ran: TimeInterval, postedCont: TimeInterval, ranCont: TimeInterval,
+                                    lastWake: TimeInterval?) -> Bool {
+        if asleep(postedUp: posted, ranUp: ran, postedCont: postedCont, ranCont: ranCont, lastWake: lastWake) > sleepSlack { return true }
+        if let w = lastWake, postedCont <= w + afterWake, ranCont >= w { return true }
+        return false
+    }
+
+    /// The line written instead of a stall for a wait that crossed sleep (no screen, no action: nothing ran).
+    public static func sleptLine(waitMs: Int, asleepS: Int) -> String {
+        "watch: a wait of \(waitMs) ms crossed sleep (\(asleepS) s asleep), not a stall"
+    }
+
+    /// Seconds on a clock that keeps running while the Mac sleeps (CLOCK_MONOTONIC on Darwin).
+    public static func continuousNow() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+
     /// Review round 10 (acceptance 6): one line a minute while the watch runs, so a window with no stall line is told
     /// apart from a window where the app did not run (tools/stall_report.py --rest needs one for every minute).
     public static let heartbeatEvery: TimeInterval = 60
@@ -46,6 +91,26 @@ public enum StallMeter {
     }
     /// Whether a heartbeat is due at `now` (seconds, monotonic) after the last one at `last`.
     public static func heartbeatDue(last: TimeInterval, now: TimeInterval) -> Bool { now - last >= heartbeatEvery }
+}
+
+/// PB-470: the last wake of the Mac as the watch sees it: between two of its ticks the continuous clock ran ahead of the
+/// uptime clock (the Mac slept). `observe` runs on the watch's queue, `last` is read on the main thread.
+public final class WakeMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var gap: TimeInterval?          // continuous minus uptime at the last tick
+    private var wake: TimeInterval?
+    public init() {}
+
+    /// `up`: systemUptime; `cont`: StallMeter.continuousNow, read together.
+    public func observe(up: TimeInterval, cont: TimeInterval) {
+        lock.lock(); defer { lock.unlock() }
+        let g = cont - up
+        if let old = gap, g - old > StallMeter.sleepSlack { wake = cont }
+        gap = g
+    }
+
+    /// The continuous clock's time of the last wake; nil before any.
+    public var last: TimeInterval? { lock.lock(); defer { lock.unlock() }; return wake }
 }
 
 /// PB-264 (acceptance 3): what the main thread did last, so a stall line names the work and not only the screen. Timers

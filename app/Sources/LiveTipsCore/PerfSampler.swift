@@ -129,7 +129,8 @@ public struct StallRun {
 
 /// The top frames of the main thread, taken with the process's own means (no `sample`, no child process).
 public enum MainStack {
-    public static let frames = 15
+    /// PB-470: 40 (was 15): on 30.12 both 30 s stacks were 15 frames inside ICU's regex compile, with no Pacenote frame.
+    public static let frames = 40
 
     /// Suspends `thread`, walks its frame pointers (arm64) and resumes it; nothing is allocated while it is suspended
     /// (the malloc lock may be held by that thread). Addresses only: `symbols` names them afterwards.
@@ -729,7 +730,7 @@ public final class PerfSampler: @unchecked Sendable {
     }
 
     /// CPU seconds one thread of this process has used (user and system); nil without a port.
-    static func threadSeconds(_ port: mach_port_t) -> Double? {
+    public static func threadSeconds(_ port: mach_port_t) -> Double? {
         guard port != 0 else { return nil }
         var info = thread_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.stride / MemoryLayout<integer_t>.stride)
