@@ -32,22 +32,27 @@ final class ComponentRefresher {
     var appVersion: String { AppLog.appVersion + " (" + AppLog.build + ")" }
 
     /// No call (also standby and loading the model), no transcription (running or waiting for a call to end), no other
-    /// job running Pacenote's own Python or venv, and no call refused during this run.
-    var quiet: Bool {
+    /// job running Pacenote's own Python or venv, and no call refused during this run. `lines`: the processes' command
+    /// lines (`processLines()`, read off the main thread).
+    func quiet(_ lines: [String]) -> Bool {
         let t = TranscribeModel.shared
         return ComponentRefresh.idle(callLive: t.duringCall, transcribing: t.phase == .running || t.phase == .waiting, setupBusy: false)
-            && !callWanted && pythonJobs.isEmpty
+            && !callWanted && pythonJobs(lines).isEmpty
     }
     /// Quiet and no install or check of the parts running: the gate to start (inside a run its own busy flag is set,
     /// so the run itself asks only `quiet`).
-    var idle: Bool { quiet && !SetupWindow.model.holdsAppFolder }
+    func idle(_ lines: [String]) -> Bool { quiet(lines) && !SetupWindow.model.holdsAppFolder }
 
     /// Running processes started from <appRoot>/python or <appRoot>/.venv (prep, Notion mirror, memory, after-call jobs),
     /// without the long-running services (PB-461: the refresh stops those itself).
-    var pythonJobs: [String] { ComponentRefresh.pythonJobs(commands: processLines, root: SetupWindow.model.appRoot) }
+    func pythonJobs(_ lines: [String]) -> [String] { ComponentRefresh.pythonJobs(commands: lines, root: SetupWindow.model.appRoot) }
 
     /// PB-461: the long-running services still running on Pacenote's Python (the SX3 worker).
-    var runningServices: [String] { ComponentRefresh.services(commands: processLines, root: SetupWindow.model.appRoot) }
+    func runningServices(_ lines: [String]) -> [String] { ComponentRefresh.services(commands: lines, root: SetupWindow.model.appRoot) }
+
+    /// The refresh's own check between its steps (SetupModel.refreshAfterUpdate's `canRun` is synchronous): it still
+    /// reads `ps` where it is asked, only while a refresh runs (once per app update).
+    func quietNow() -> Bool { let l = Self.readProcessLines(); return quiet(l) && runningServices(l).isEmpty }
 
     /// PB-461: the services the refresh stops at a safe point and starts again.
     private var services: [ComponentRefresh.Service] {
@@ -56,8 +61,17 @@ final class ComponentRefresher {
                                          hold: { s.holdForUpdate() }, release: { s.releaseHold(restart: $0) })]
     }
 
-    /// The command lines of the running processes (`ps`).
-    private var processLines: [String] {
+    /// PB-472 (owner's Mac, 31.12): the 10-minute tick read `ps` on the main thread and waited for it (the stalls at
+    /// x4:30, "last action tick.components 2579 ms" with the main thread near 0 ms of CPU). It runs here now.
+    private static let psQueue = DispatchQueue(label: "pacenote.components-ps", qos: .utility)
+
+    /// The command lines of the running processes, read on `psQueue`.
+    static func processLines() async -> [String] {
+        await withCheckedContinuation { c in psQueue.async { c.resume(returning: readProcessLines()) } }
+    }
+
+    /// The command lines of the running processes (`ps`). Waits for the child: never on the main thread in a tick.
+    nonisolated static func readProcessLines() -> [String] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         p.arguments = ["-axww", "-o", "command="]
@@ -99,15 +113,27 @@ final class ComponentRefresher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MainActor.assumeIsolated { ComponentRefresher.shared.tick() } }
     }
 
+    /// PB-472: the processes are read off the main thread first, then the tick decides on it (`decide`).
+    private var reading = false
     func tick() {
+        guard !working, !reading else { return }
+        reading = true
+        Task { @MainActor in
+            let lines = await Self.processLines()
+            self.reading = false
+            self.decide(lines)
+        }
+    }
+
+    private func decide(_ lines: [String]) {
         guard !working else { return }
         callWanted = false
         let d = UserDefaults.standard
         let due = ComponentRefresh.retryDue(failedAt: failedAt, now: Date()) && ComponentRefresh.due(app: appVersion, refreshed: d.string(forKey: Self.refreshedKey))
         // the 24 hour clock runs until this version is refreshed (a failure's 3 hour pause does not reset it)
         if !ComponentRefresh.due(app: appVersion, refreshed: d.string(forKey: Self.refreshedKey)) { noteWait(nil) }
-        guard idle else {
-            if due { noteWait(pythonJobs.first.map { ComponentRefresh.jobName($0, root: SetupWindow.model.appRoot) } ?? "a call, a transcription or Setup") }
+        guard idle(lines) else {
+            if due { noteWait(pythonJobs(lines).first.map { ComponentRefresh.jobName($0, root: SetupWindow.model.appRoot) } ?? "a call, a transcription or Setup") }
             return
         }
         if due {
@@ -117,7 +143,7 @@ final class ComponentRefresher {
                 // PB-461: the long-running services stop at a safe point for the refresh and start again after it; the
                 // refresh itself runs only while none of them runs (a swap never happens under a running process)
                 let s = await ComponentRefresh.withServicesStopped(self.services, gone: { _ in await self.servicesGone() }, refresh: {
-                    await SetupWindow.model.refreshAfterUpdate(canRun: { ComponentRefresher.shared.quiet && ComponentRefresher.shared.runningServices.isEmpty },
+                    await SetupWindow.model.refreshAfterUpdate(canRun: { ComponentRefresher.shared.quietNow() },
                                                                installing: { ComponentRefresher.shared.installing = $0 })
                 })
                 switch s {
@@ -155,7 +181,7 @@ final class ComponentRefresher {
     /// PB-461: the stopped services' processes ended (the worker's stop ends it within 5 s; up to 15 s are waited).
     private func servicesGone() async -> Bool {
         for _ in 0..<30 {
-            if !SX3Service.shared.running && runningServices.isEmpty { return true }
+            if !SX3Service.shared.running, runningServices(await Self.processLines()).isEmpty { return true }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         return false
@@ -188,7 +214,7 @@ final class ComponentRefresher {
         var out = ""
         _ = await setup.run("check", "whisper") { out = $0 }
         guard out.hasPrefix("OK"), ComponentRefresh.action(out) == .update else { return true }
-        guard quiet else { return false }
+        guard quiet(await Self.processLines()) else { return false }
         AppLog.header("setup.log", "speech model speed")
         installing = "whisper"
         let rc = await setup.installAddOn("whisper") { AppLog.setup("  " + $0) }
@@ -206,7 +232,7 @@ final class ComponentRefresher {
         var out = ""
         _ = await setup.run("check", "linkdl") { out = $0 }
         guard out.hasPrefix("OK") else { return true }
-        guard quiet else { return false }
+        guard quiet(await Self.processLines()) else { return false }
         AppLog.header("setup.log", "weekly yt-dlp upgrade")
         let rc = await setup.installAddOn("linkdl") { AppLog.setup("  " + $0) }
         guard rc != -1 else { return false }                      // Setup was busy: nothing ran, try again later
