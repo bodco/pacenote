@@ -200,3 +200,74 @@ def test_pb470_groups_table_and_sleep_skips(tmp_path, capsys):
     for word in ("by screen", "by hour", "by last action", "by sleep and wake", "by call", "by main cpu", "dark_wake",
                  "uregex_open", "waits that crossed sleep: 1"):
         assert word in out, word
+
+
+# PB-472: a wait of 1 s or longer writes the main thread's stack at once (MainStack.waitLine), with the main thread's
+# state, the watch's own lateness, the page-ins and the load, so a report tells a wait of the app's own (a lock, a read,
+# a child process) from a Mac that did not run it, and names the place. Synthetic lines only.
+PS = "LiveTips`$s8LiveTips17ComponentRefresherC12processLinesSaySSGvg"
+WAIT_LOG = [
+    "2026-12-31 15:33:40 +0200 stall: main thread waiting 1003 ms (state waiting, watch late 4 ms, pageins 0, load 3.1 of 10),"
+    " top frames: libsystem_kernel.dylib`read+8 < Foundation`-[NSConcreteFileHandle readDataToEndOfFile]+60 < " + PS + "+640"
+    " < -[NSApplication run]+12",
+    "2026-12-31 15:33:41 +0200 stall: main thread busy 1853 ms (screen none, last action tick.components 1800 ms, main cpu 1 ms)",
+    "2026-12-31 16:34:40 +0200 stall: main thread waiting 1010 ms (state waiting, watch late 2 ms, pageins 0, load 2.0 of 10),"
+    " top frames: libsystem_kernel.dylib`read+8 < Foundation`-[NSConcreteFileHandle readDataToEndOfFile]+64 < " + PS + "+652",
+    "2026-12-31 16:34:41 +0200 watch: alive, longest wait 30 ms (screen none)",
+    "2026-12-31 16:34:42 +0200 stall: main thread busy 2050 ms (screen none, last action tick.components 2000 ms, main cpu 7 ms)",
+    "2026-12-31 19:45:31 +0200 stall: main thread waiting 1001 ms (state running, watch late 900 ms, pageins 812, load 14.2 of 10),"
+    " top frames: libswiftCore.dylib`swift_retain+4 < LiveTips`$s8LiveTips7MenuBarC7refreshyyF+120",
+    "2026-12-31 19:45:38 +0200 stall: main thread busy 8099 ms (screen none, last action tick.index 2001 ms, main cpu 122 ms)",
+    "2026-12-31 19:46:00 +0200 stall: main thread busy 1500 ms (screen none, last action tick.menu_bar 1 s ago, main cpu 0 ms)",
+    "2026-12-31 20:00:00 +0200 stall: main thread waiting 1002 ms (state waiting, watch late 0 ms, pageins 0, load 1.0 of 10),"
+    " top frames: libsystem_kernel.dylib`mach_msg2_trap+8",
+    "2026-12-31 20:00:40 +0200 watch: a wait of 41000 ms crossed sleep (40 s asleep), not a stall",
+]
+
+
+def test_pb472_wait_stack_line_is_parsed_and_no_stall():
+    w = stall_report.wait_stacks(WAIT_LOG)
+    assert len(w) == 4
+    first = w[0]
+    assert first["ms"] == 1003 and first["state"] == "waiting" and first["late_ms"] == 4 and first["pageins"] == 0
+    assert first["load"] == "3.1 of 10"
+    # frames split on " < " only: an Objective-C symbol keeps its space
+    assert first["frames"][1] == "Foundation`-[NSConcreteFileHandle readDataToEndOfFile]+60"
+    assert first["frames"][-1] == "-[NSApplication run]+12"
+    # the new line is neither a stall nor a 30 s stack (no double count)
+    assert len(stall_report.stalls(WAIT_LOG)) == 4 and stall_report.stack_owners(WAIT_LOG) == []
+
+
+def test_pb472_frame_key_is_the_leaf_and_the_first_app_frame_without_offsets():
+    w = stall_report.wait_stacks(WAIT_LOG)
+    assert stall_report.frame_key(w[0]["frames"]) == "libsystem_kernel.dylib`read < " + PS
+    assert stall_report.frame_key(w[0]["frames"]) == stall_report.frame_key(w[1]["frames"])     # other offsets, same place
+    assert stall_report.frame_key(w[3]["frames"]) == "libsystem_kernel.dylib`mach_msg2_trap"    # no app frame
+    assert stall_report.frame_key([]) == "none readable"
+    # a release build may name its own frames only by the nearest exported symbol: there the offset is the place
+    # (atos with that build names it), so it stays, and two places stay apart
+    a = ["libsystem_kernel.dylib`read+8", "LiveTips`_mh_execute_header+81234", "LiveTips`_mh_execute_header+90000"]
+    b = ["libsystem_kernel.dylib`read+12", "LiveTips`_mh_execute_header+55555"]
+    assert stall_report.frame_key(a) == "libsystem_kernel.dylib`read < LiveTips`_mh_execute_header+81234"
+    assert stall_report.frame_key(a) != stall_report.frame_key(b)
+
+
+def test_pb472_stack_belongs_to_the_next_stall_and_an_orphan_to_none():
+    w = stall_report.wait_stacks(WAIT_LOG)
+    assert [x["stall"]["ms"] if x["stall"] else None for x in w] == [1853, 2050, 8099, None]   # the last crossed sleep
+    assert w[2]["stall"]["action"] == "tick.index"
+
+
+def test_pb472_groups_by_top_frames_and_state_and_counts_stalls_without_a_stack(tmp_path, capsys):
+    g = stall_report.wait_groups(WAIT_LOG)
+    key = "libsystem_kernel.dylib`read < " + PS
+    assert g["frames"][key]["stalls"] == 2 and g["frames"][key]["max_ms"] == 2050
+    assert g["state"]["waiting"]["stalls"] == 2 and g["state"]["running"]["stalls"] == 1
+    assert "libsystem_kernel.dylib`mach_msg2_trap" not in g["frames"]       # an orphan is no stall
+    log = tmp_path / "app.log"
+    log.write_text("\n".join(WAIT_LOG), encoding="utf-8")
+    assert stall_report.main([str(log), "--groups"]) == 0
+    out = capsys.readouterr().out
+    for word in ("by top frames (stacks of waits of 1 s or longer)", key, "by main thread state", "watch late 900 ms",
+                 "stalls of 1000 ms or longer without a stack: 1 of 4", "stacks with no stall (crossed sleep or cut off): 1"):
+        assert word in out, word

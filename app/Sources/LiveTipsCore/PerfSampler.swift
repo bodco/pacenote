@@ -8,6 +8,7 @@ import IOKit
 //     source, thermal state, memory pressure. Only fixed role names and numbers: never a process name, a path or an argument.
 //  3. PerfSampler.energyLine: the call's energy (CallEnergy) as one app.log line at End call.
 //  4. StallRun and MainStack: a run of main-thread stalls longer than 30 s logs the top frames of the main thread once.
+//     PB-472: WaitStackGate: a single wait of 1 s logs them too (MainStack.waitLine), once per wait and rate limited.
 // 0.36.2 (second wave, what the first export with these logs still could not say):
 //  5. The sampler lives as long as the app: 5 s lines in a call and for 5 minutes after it (phase call, after_call), and
 //     outside a call one reading a minute, written only when Pacenote is busy or once an hour (phase idle).
@@ -183,6 +184,67 @@ public enum MainStack {
     /// The app.log line of one stall run (the frames are code names, never a title or a file).
     public static func line(runSeconds: Int, symbols: [String]) -> String {
         "stall: main thread stalled for \(runSeconds) s, top frames: " + (symbols.isEmpty ? "none readable" : symbols.joined(separator: " < "))
+    }
+
+    /// PB-472: the kernel's run state of a thread by name (thread_basic_info.run_state): `running` is on a core or ready
+    /// for one, `waiting` is blocked (a lock, a reply, a read), `uninterruptible` is blocked in the kernel (a page-in, a
+    /// disk read); "?" for anything else.
+    public static func runStateName(_ code: Int32) -> String {
+        switch code {
+        case 1: return "running"
+        case 2: return "stopped"
+        case 3: return "waiting"
+        case 4: return "uninterruptible"
+        case 5: return "halted"
+        default: return "?"
+        }
+    }
+
+    /// PB-472: the run state of `thread` now ("?" without a port or a reading). Read before `capture` suspends it.
+    public static func runState(thread: mach_port_t) -> String {
+        guard thread != 0 else { return "?" }
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.stride / MemoryLayout<integer_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? runStateName(info.run_state) : "?"
+    }
+
+    /// PB-472 (owner's Mac, 31.12: 40 waits of 1 to 18.5 s with the main thread at 0 to 337 ms of CPU and no stack): the
+    /// line written while the main thread has waited 1 s, from the watch's queue. `state`: the main thread's run state
+    /// (waiting: blocked on something, the frames say what; running with little CPU: ready but not given a core);
+    /// `lateMs`: how late the watch's own 0.1 s ticks came in the wait (late too fits a Mac that did not run the app,
+    /// though the watch runs at utility priority, so it is a hint, not proof); `pageins`: the process's page-ins in the
+    /// wait; `load`: the Mac's one-minute load and its cores. Fixed words, numbers and code names only.
+    public static func waitLine(waitMs: Int, state: String, lateMs: Int, pageins: Int?, load: Double, cores: Int, symbols: [String]) -> String {
+        "stall: main thread waiting \(waitMs) ms (state \(state), watch late \(lateMs) ms, pageins \(pageins.map(String.init) ?? "?"), "
+            + "load \(String(format: "%.1f", load)) of \(cores)), top frames: "
+            + (symbols.isEmpty ? "none readable" : symbols.joined(separator: " < "))
+    }
+}
+
+/// PB-472: when the watch writes the main thread's stack for a wait (`MainStack.waitLine`): once the probe in flight has
+/// waited `after` (1 s), once per wait, at most one every `minGap` seconds and `perHour` in any hour, so a burst of
+/// waits (the owner's 15:33: ten in two minutes) gives a few stacks and never floods app.log. Decision (PB-472): 60 s
+/// and 20 an hour; the 30 s rule (StallRun) stays as it is.
+public struct WaitStackGate {
+    public static let after: TimeInterval = 1
+    public static let minGap: TimeInterval = 60
+    public static let perHour = 20
+    private var lastWait: TimeInterval?
+    private var written: [TimeInterval] = []
+    public init() {}
+
+    /// `postedAt`: when the probe in flight was posted, nil when none is. True when its stack is to be written now.
+    public mutating func observe(now: TimeInterval, postedAt: TimeInterval?) -> Bool {
+        guard let p = postedAt, now - p >= Self.after, p != lastWait else { return false }
+        written.removeAll { now - $0 >= 3600 }
+        if let last = written.last, now - last < Self.minGap { return false }
+        guard written.count < Self.perHour else { return false }
+        lastWait = p
+        written.append(now)
+        return true
     }
 }
 
@@ -740,6 +802,17 @@ public final class PerfSampler: @unchecked Sendable {
         guard kr == KERN_SUCCESS else { return nil }
         return Double(info.user_time.seconds) + Double(info.user_time.microseconds) / 1e6
             + Double(info.system_time.seconds) + Double(info.system_time.microseconds) / 1e6
+    }
+
+    /// PB-472: this process's page-ins so far (pages read back from disk or the swap); nil without a reading. Many in a
+    /// stall point to memory; none does not rule it out (pages taken back from compressed memory may not count here).
+    public static func pageins() -> Int? {
+        var info = task_events_info()
+        var count = mach_msg_type_number_t(MemoryLayout<task_events_info>.stride / MemoryLayout<integer_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_EVENTS_INFO), $0, &count) }
+        }
+        return kr == KERN_SUCCESS ? Int(info.pageins) : nil
     }
 
     /// The GPU's utilization in percent, as the graphics driver publishes it in the registry (readable by any process,
